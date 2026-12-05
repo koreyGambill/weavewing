@@ -45,14 +45,14 @@ describe("AppRouteModal", () => {
     await expect.element(settings).toHaveAttribute("data-open");
   });
 
-  it("leaves the page beside it usable when docked", async () => {
+  it("leaves the page usable while floating", async () => {
     const onPageClick = vi.fn();
     await using _screen = await render(
       <>
         <button type="button" onClick={onPageClick}>
           Copy instructions
         </button>
-        <AppRouteModal label="Settings" docked>
+        <AppRouteModal label="Settings" floating>
           <CommitOnBlurField onCommit={() => undefined} />
         </AppRouteModal>
       </>,

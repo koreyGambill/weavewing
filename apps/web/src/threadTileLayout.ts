@@ -37,34 +37,53 @@ function placeTabs(group: TileGroup, tabIds: string[]): TileGroup {
   return { ...group, tabs, activeTabId: tabIds[0] ?? group.activeTabId };
 }
 
-// The header at its narrowest measures 160.2px: grip, group number, a 40px icon-only tab, the +N
-// chip, New tab and tile actions, with gaps, padding and borders. Seven more fit tile 10 and up.
-export const TILE_MIN_WIDTH_PX = 168;
+export const TILE_GUTTER_PX = 6;
+// The final overflow button still needs a target once the other controls have folded.
+export const TILE_MIN_WIDTH_PX = 22 + TILE_GUTTER_PX;
+
+export function clampTileSplitRatio(ratio: number) {
+  return Math.max(0.001, Math.min(0.999, ratio));
+}
 
 /** Minimum canvas width that keeps every docked header usable. */
-export function tileMinimumWidth(node: TileNode): number {
-  if (node.kind === "group") return TILE_MIN_WIDTH_PX;
-  const first = tileMinimumWidth(node.first);
-  const second = tileMinimumWidth(node.second);
+export function tileMinimumWidth(
+  node: TileNode,
+  headerInsets?: ReadonlyMap<string, number>,
+): number {
+  if (node.kind === "group") return TILE_MIN_WIDTH_PX + (headerInsets?.get(node.id) ?? 0);
+  const first = tileMinimumWidth(node.first, headerInsets);
+  const second = tileMinimumWidth(node.second, headerInsets);
   return node.axis === "horizontal" ? first + second : Math.max(first, second);
 }
 
 /** Clamps split ratios against descendant minimums, including restored layouts. */
-export function clampTileWidths(node: TileNode, availableWidth: number): TileNode {
+export function clampTileWidths(
+  node: TileNode,
+  availableWidth: number,
+  headerInsets?: ReadonlyMap<string, number>,
+): TileNode {
   if (node.kind === "group") return node;
-  const width = Math.max(availableWidth, tileMinimumWidth(node));
+  const width = Math.max(availableWidth, tileMinimumWidth(node, headerInsets));
   const ratio =
     node.axis === "horizontal"
       ? Math.max(
-          tileMinimumWidth(node.first) / width,
-          Math.min(1 - tileMinimumWidth(node.second) / width, node.ratio),
+          tileMinimumWidth(node.first, headerInsets) / width,
+          Math.min(1 - tileMinimumWidth(node.second, headerInsets) / width, node.ratio),
         )
       : node.ratio;
   return {
     ...node,
     ratio,
-    first: clampTileWidths(node.first, node.axis === "horizontal" ? width * ratio : width),
-    second: clampTileWidths(node.second, node.axis === "horizontal" ? width * (1 - ratio) : width),
+    first: clampTileWidths(
+      node.first,
+      node.axis === "horizontal" ? width * ratio : width,
+      headerInsets,
+    ),
+    second: clampTileWidths(
+      node.second,
+      node.axis === "horizontal" ? width * (1 - ratio) : width,
+      headerInsets,
+    ),
   };
 }
 
@@ -128,6 +147,7 @@ export type TileGroup = {
   tabs: string[];
   activeTabId: string;
   colorIndex?: number;
+  minimized?: true;
   floating?: FloatingTileRect;
   /** Where the tile floated last, so floating it again puts it back there. */
   lastFloating?: FloatingTileRect;
@@ -154,6 +174,8 @@ export type ThreadTileLayout = {
 export type TileAction =
   | { type: "float-group"; groupId: string; rect: FloatingTileRect }
   | { type: "restore-group"; groupId: string }
+  | { type: "minimize-group"; groupId: string }
+  | { type: "restore-minimized"; groupId: string | null }
   | { type: "show-beside"; groupId: string | null }
   | { type: "swap-beside" }
   | { type: "rotate" }
@@ -199,6 +221,11 @@ export type TileAction =
       splitId: string;
     }
   | { type: "resize"; splitId: string; ratio: number }
+  | {
+      type: "resize-splits";
+      changes: readonly { splitId: string; ratio: number }[];
+      separate?: string;
+    }
   | { type: "maximize"; groupId: string | null };
 
 export function getTileGroups(layout: ThreadTileLayout | TileNode): TileGroup[] {
@@ -206,6 +233,57 @@ export function getTileGroups(layout: ThreadTileLayout | TileNode): TileGroup[] 
   return node.kind === "group"
     ? [node]
     : [...getTileGroups(node.first), ...getTileGroups(node.second)];
+}
+
+export function filterTileTree(
+  node: TileNode,
+  keep: (group: TileGroup) => boolean,
+): TileNode | null {
+  if (node.kind === "group") return keep(node) ? node : null;
+  const first = filterTileTree(node.first, keep);
+  const second = filterTileTree(node.second, keep);
+  return first && second ? { ...node, first, second } : (first ?? second);
+}
+
+/** Turn an aligned grid across a shared divider without changing any tile rectangles. */
+export function separateTileDivider(
+  root: TileNode,
+  splitId: string,
+): { root: TileNode; segments: readonly [string, string] } | null {
+  if (root.kind !== "split") return null;
+  const { first, second } = root;
+  if (root.id !== splitId) {
+    const left = separateTileDivider(first, splitId);
+    if (left) return { ...left, root: { ...root, first: left.root } };
+    const right = separateTileDivider(second, splitId);
+    return right ? { ...right, root: { ...root, second: right.root } } : null;
+  }
+  if (
+    first.kind !== "split" ||
+    second.kind !== "split" ||
+    first.axis === root.axis ||
+    second.axis !== first.axis ||
+    Math.abs(first.ratio - second.ratio) > 1e-9
+  )
+    return null;
+  const segment = (id: string, leading: TileNode, trailing: TileNode): TileNode => ({
+    kind: "split",
+    id,
+    axis: root.axis,
+    ratio: root.ratio,
+    first: leading,
+    second: trailing,
+  });
+  return {
+    root: {
+      ...root,
+      axis: first.axis,
+      ratio: first.ratio,
+      first: segment(first.id, first.first, second.first),
+      second: segment(second.id, first.second, second.second),
+    },
+    segments: [first.id, second.id],
+  };
 }
 
 function mapNode(node: TileNode, transform: (node: TileNode) => TileNode): TileNode {
@@ -249,17 +327,24 @@ function prune(node: TileNode, valid: Set<string>, seen = new Set<string>()): Ti
 }
 
 function settle(input: ThreadTileLayout): ThreadTileLayout {
-  // Floating tiles hover over the docked ones, so at least one tile stays docked.
-  const { floating, ...firstGroup } = getTileGroups(input)[0]!;
-  const layout =
-    floating && getTileGroups(input).every((group) => group.floating)
-      ? {
-          ...input,
-          root: mapNode(input.root, (node) =>
-            node.id === firstGroup.id ? { ...firstGroup, lastFloating: floating } : node,
-          ),
-        }
-      : input;
+  // A close can remove the last visible docked tile while other tiles are in the stack.
+  const inputGroups = getTileGroups(input);
+  const docked = inputGroups.find((group) => !group.minimized && !group.floating);
+  const fallback =
+    docked ??
+    inputGroups.find((group) => !group.floating) ??
+    inputGroups.find((group) => !group.minimized) ??
+    inputGroups[0]!;
+  const layout = docked
+    ? input
+    : {
+        ...input,
+        root: mapNode(input.root, (node) => {
+          if (node.kind !== "group" || node.id !== fallback.id) return node;
+          const { floating, minimized: _minimized, ...group } = node;
+          return { ...group, ...(floating ? { lastFloating: floating } : {}) };
+        }),
+      };
   // A tile always holds a tab; an empty one holds a New tab showing the area chooser.
   const filled = mapNode(layout.root, (node) => {
     if (node.kind !== "group" || node.tabs.length) return node;
@@ -279,7 +364,7 @@ function settle(input: ThreadTileLayout): ThreadTileLayout {
     occupiedColors.add(colorIndex);
     return { ...node, colorIndex };
   });
-  const ids = new Set(groups.map((group) => group.id));
+  const ids = new Set(groups.filter((group) => !group.minimized).map((group) => group.id));
   const maximizedGroupId =
     layout.maximizedGroupId && ids.has(layout.maximizedGroupId) ? layout.maximizedGroupId : null;
   const besideGroupId =
@@ -296,7 +381,7 @@ function settle(input: ThreadTileLayout): ThreadTileLayout {
     ...(besideGroupId ? { besideGroupId } : {}),
     focusedGroupId: ids.has(layout.focusedGroupId)
       ? layout.focusedGroupId
-      : (maximizedGroupId ?? groups[0]!.id),
+      : (maximizedGroupId ?? fallback.id),
     maximizedGroupId,
   };
 }
@@ -402,7 +487,7 @@ export function syncTileLayout(
     const target =
       fillChooser || !showsChooser(focused)
         ? focused
-        : (groups.find((group) => !showsChooser(group)) ?? focused);
+        : (groups.find((group) => !group.minimized && !showsChooser(group)) ?? focused);
     next = {
       ...next,
       root: mapNode(next.root, (node) =>
@@ -464,13 +549,47 @@ export function applyTileAction(layout: ThreadTileLayout, action: TileAction): T
     Boolean(group.floating) ||
     group.id === layout.maximizedGroupId ||
     group.id === layout.besideGroupId;
+  if (action.type === "minimize-group" || action.type === "restore-minimized") {
+    const selected = groups.find((group) => group.id === action.groupId);
+    if (action.type === "minimize-group") {
+      if (
+        !selected ||
+        selected.minimized ||
+        (!selected.floating &&
+          groups.filter((group) => !group.floating && !group.minimized).length < 2)
+      )
+        return layout;
+      return settle({
+        ...layout,
+        root: mapNode(layout.root, (node) =>
+          node === selected ? { ...selected, minimized: true } : node,
+        ),
+      });
+    }
+    if (action.groupId !== null && !selected?.minimized) return layout;
+    return settle({
+      ...layout,
+      root: mapNode(layout.root, (node) => {
+        if (node.kind !== "group" || !node.minimized || (selected && node.id !== selected.id))
+          return node;
+        const { minimized: _minimized, ...group } = node;
+        return group;
+      }),
+      focusedGroupId: selected?.id ?? layout.focusedGroupId,
+      maximizedGroupId: null,
+    });
+  }
   if (action.type === "float-group" || action.type === "restore-group") {
     if (!groups.some((group) => group.id === action.groupId)) return layout;
     const target = groups.find((group) => group.id === action.groupId)!;
     if (action.type === "float-group") {
       if (!Object.values(action.rect).every(Number.isFinite)) return layout;
       // The last docked tile stays docked; floating tiles hover over the docked ones.
-      if (!target.floating && groups.filter((group) => !group.floating).length < 2) return layout;
+      if (
+        !target.floating &&
+        groups.filter((group) => !group.floating && !group.minimized).length < 2
+      )
+        return layout;
     }
     return settle({
       ...layout,
@@ -492,13 +611,13 @@ export function applyTileAction(layout: ThreadTileLayout, action: TileAction): T
     if (
       !layout.maximizedGroupId ||
       action.groupId === layout.maximizedGroupId ||
-      !groups.some((group) => group.id === action.groupId)
+      !groups.some((group) => group.id === action.groupId && !group.minimized)
     )
       return layout;
     return { ...layout, besideGroupId: action.groupId, focusedGroupId: action.groupId };
   }
   if (action.type === "rotate") {
-    const docked = groups.filter((group) => !group.floating);
+    const docked = groups.filter((group) => !group.floating && !group.minimized);
     if (docked.length < 2) return layout;
     return {
       ...layout,
@@ -518,10 +637,10 @@ export function applyTileAction(layout: ThreadTileLayout, action: TileAction): T
       : layout;
   if (action.type === "resize-focus-pair")
     return Number.isFinite(action.ratio)
-      ? { ...layout, focusPairRatio: Math.min(0.9, Math.max(0.1, action.ratio)) }
+      ? { ...layout, focusPairRatio: clampTileSplitRatio(action.ratio) }
       : layout;
   if (action.type === "maximize") {
-    const group = groups.find((entry) => entry.id === action.groupId);
+    const group = groups.find((entry) => entry.id === action.groupId && !entry.minimized);
     return settle({
       ...layout,
       besideGroupId: null,
@@ -529,20 +648,36 @@ export function applyTileAction(layout: ThreadTileLayout, action: TileAction): T
       focusedGroupId: group?.id ?? layout.focusedGroupId,
     });
   }
-  if (action.type === "resize")
-    return Number.isFinite(action.ratio)
-      ? {
-          ...layout,
-          root: mapNode(layout.root, (node) =>
-            node.kind === "split" && node.id === action.splitId
-              ? { ...node, ratio: Math.min(0.9, Math.max(0.1, action.ratio)) }
-              : node,
-          ),
-        }
-      : layout;
+  if (action.type === "resize" || action.type === "resize-splits") {
+    const changes = action.type === "resize" ? [action] : action.changes;
+    const ratios = new Map(
+      changes
+        .filter(({ ratio }) => Number.isFinite(ratio))
+        .map(({ splitId, ratio }) => [splitId, clampTileSplitRatio(ratio)]),
+    );
+    if (!ratios.size) return layout;
+    const root =
+      action.type === "resize-splits" && action.separate
+        ? separateTileDivider(layout.root, action.separate)?.root
+        : layout.root;
+    if (!root) return layout;
+    return {
+      ...layout,
+      root: mapNode(root, (node) => {
+        const ratio = ratios.get(node.id);
+        return node.kind === "split" && ratio !== undefined ? { ...node, ratio } : node;
+      }),
+    };
+  }
   if (action.type === "focus" || action.type === "activate") {
     const group = groups.find((entry) => entry.id === action.groupId);
     if (!group || (action.type === "activate" && !group.tabs.includes(action.tabId))) return layout;
+    if (group.minimized) {
+      return applyTileAction(
+        applyTileAction(layout, { type: "restore-minimized", groupId: group.id }),
+        action,
+      );
+    }
     return settle({
       ...layout,
       focusedGroupId: group.id,
@@ -835,6 +970,7 @@ export function parseTileLayout(value: unknown): ThreadTileLayout | undefined {
       return {
         kind: "group",
         id: raw.id,
+        ...("minimized" in raw && raw.minimized === true ? { minimized: true } : {}),
         ...("floating" in raw && parseFloatingRect(raw.floating)
           ? { floating: parseFloatingRect(raw.floating)! }
           : {}),
@@ -870,7 +1006,7 @@ export function parseTileLayout(value: unknown): ThreadTileLayout | undefined {
           kind: "split",
           id: raw.id,
           axis: raw.axis,
-          ratio: Math.min(0.9, Math.max(0.1, raw.ratio)),
+          ratio: clampTileSplitRatio(raw.ratio),
           first,
           second,
         }
@@ -886,7 +1022,7 @@ export function parseTileLayout(value: unknown): ThreadTileLayout | undefined {
         ...("focusPairRatio" in value &&
         typeof value.focusPairRatio === "number" &&
         Number.isFinite(value.focusPairRatio)
-          ? { focusPairRatio: Math.min(0.9, Math.max(0.1, value.focusPairRatio)) }
+          ? { focusPairRatio: clampTileSplitRatio(value.focusPairRatio) }
           : {}),
         ...("pendingAreas" in value && value.pendingAreas && typeof value.pendingAreas === "object"
           ? {

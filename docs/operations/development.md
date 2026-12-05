@@ -489,7 +489,7 @@ preparations and claimed activations are retained while their recorded PID and s
 owner. Stale markers are reported and removed. A failed Windows staging attempt keeps its verified
 build cache, so a fresh preparation can retry staging without rebuilding.
 Pruning removes their owned Windows slots and saves logs, manifests and timings under
-`~/evidence/t3code/prepared-installs/`. Unmarked older output directories are left alone.
+`~/.xwing/evidence/projects/weavewing/prepared-installs/`. Unmarked older output directories are left alone.
 `prepare-timing.json` records preparation time and cache reuse. The activation receipt records
 `durationMilliseconds`, covering validation, fresh backups and restart. It also records
 `timeToCloseDesktopMilliseconds` from activation start until the desktop exits,

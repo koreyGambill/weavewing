@@ -1870,6 +1870,41 @@ describe("Active threads", () => {
     expect(grouped[1]).toMatchObject({ label: "Work", expanded: false, count: 2 });
   });
 
+  it("lists a thread once per label and gives each copy its own row key", () => {
+    const labeled = makeThread({
+      id: ThreadId.make("labeled"),
+      title: "Labeled",
+      tags: ["Review", "Unlabeled"],
+    });
+    const unlabeled = makeThread({ id: ThreadId.make("untagged"), title: "No labels" });
+    const layout = buildThreadListV2Items({
+      threads: [labeled, unlabeled],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const grouped = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      grouping: {
+        byLabel: true,
+        collapsed: [],
+        sectionOf: () => ({ key: "none", label: null }),
+      },
+    });
+    expect(
+      grouped.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.key)),
+    ).toEqual([
+      "v2-group:label:Review",
+      "labeled",
+      "v2-group:label:Unlabeled",
+      "labeled",
+      "v2-group:unlabeled",
+      "untagged",
+    ]);
+    expect(new Set(grouped.map(({ key }) => key)).size).toBe(grouped.length);
+  });
+
   it("keeps an explicitly created group visible before adding its first chat", () => {
     const grouped = buildThreadListV2ListItems({
       items: [],

@@ -1,3 +1,4 @@
+import { threadLabelAccent } from "@t3tools/client-runtime/state/sidebar-grouping";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -33,6 +34,10 @@ export function buildHomeListFilterMenuItems(props: {
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly labels?: readonly string[];
+  readonly selectedLabel?: string | null;
+  readonly labelAppearance?: "light" | "dark";
+  readonly onLabelChange?: (label: string | null) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
 }): AppBarMenuItem[] {
@@ -80,5 +85,38 @@ export function buildHomeListFilterMenuItems(props: {
     });
   }
 
+  const labels = buildThreadLabelFilterMenuItems(
+    props.labels ?? [],
+    props.selectedLabel ?? null,
+    props.onLabelChange,
+    props.labelAppearance,
+  );
+  if (labels.length > 0) items.push({ id: "label", title: "Labels", items: labels });
+
   return items;
+}
+
+export function buildThreadLabelFilterMenuItems(
+  labels: readonly string[],
+  selectedLabel: string | null,
+  onChange: ((label: string | null) => void) | undefined,
+  appearance: "light" | "dark" = "light",
+): AppBarMenuItem[] {
+  if (onChange === undefined || (labels.length === 0 && selectedLabel === null)) return [];
+  return [
+    {
+      id: "label:all",
+      title: "All labels",
+      selected: selectedLabel === null,
+      onPress: () => onChange(null),
+    },
+    ...labels.map((label) => ({
+      id: `label:name:${label}`,
+      title: label,
+      icon: "circle.fill",
+      iconColor: threadLabelAccent(label)[appearance],
+      selected: selectedLabel === label,
+      onPress: () => onChange(label),
+    })),
+  ];
 }

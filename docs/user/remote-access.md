@@ -225,9 +225,11 @@ devices must be connected to the same Tailscale network.
 The WSL environment keeps the port it first started on, so saved links keep
 working after the desktop app restarts, including when you switch between
 running WSL beside Windows and running WSL only. The Windows startup scan leaves
-that port free even when WSL is disabled. If another program holds it, Settings shows an error instead of
-moving WSL to a new port, and in WSL-only mode the app reports the port and does
-not start. To let WSL choose a new port, quit the desktop app, remove `wslBackendPort` from
+that port free even when WSL is disabled. If another program holds it while
+running WSL beside Windows, stop that program, then select **Retry WSL backend**
+in **Settings → Environments**. WSL tries the same port while the Windows
+backend keeps running. In WSL-only mode, free the port and restart the app.
+To let WSL choose a new port, quit the desktop app, remove `wslBackendPort` from
 `desktop-settings.json` in the Windows `userdata` folder, and pair your devices
 again. Linked environments follow WSL to its new port if it lands within a few
 ports of the old one, so they need no new link.
@@ -499,17 +501,33 @@ Over a link paired with full access, the thread's work goes with it:
 - **Uncommitted edits.** They arrive as uncommitted edits in the new checkout.
   The source checkout is left exactly as it was. Ignored folders such as `.t3/`
   stay behind.
-- **Evidence folders.** Each `~/evidence/<project>/<work>/` folder the thread's
-  edits or commands wrote to is copied to the same place on the destination,
-  once the checkout is in place. A folder it only read stays behind.
+- **Evidence folders.** Each `~/.xwing/evidence/projects/<project>/<work>/` or
+  `~/.xwing/evidence/envs/<session-id>/` folder the thread's edits or commands
+  wrote to is copied to the destination once the checkout is in place, along
+  with the thread's own Xwing environment `.evidence` folder when it ran inside
+  one. Environment-owned evidence from the thread's own environment (and from
+  carried sibling environments) is remapped into the new destination
+  environment's `~/.xwing/evidence/envs/<dest-session-id>/` folder so it appears
+  directly under `<dest-env>/.evidence`. Project evidence and evidence belonging
+  to other unowned environments keep their source paths under
+  `~/.xwing/evidence/`. Legacy `~/evidence/` folders and older `T3EVIDENCE1`
+  archives are no longer transferred; upgrade both machines and run `xwing env migrate`
+  before handoff. A project folder the thread only read stays behind.
   Files the destination already has are kept as they are. Database copies
   (`*.sqlite*`, `*.db`, `*-wal`, `*-shm`), app builds (`*.ipa`, `*.dmg`,
   `*.app`, `*.apk`, `*.aab`), files that usually hold credentials (`.env`,
   `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*.p12`, `.npmrc`,
   `.netrc`), `.git` and `.t3` folders, files over 25 MiB and anything past
   10,000 files stay behind, and the destination thread counts them. Symlinks
-  are never followed, and a file with more than one name (a hard link) stays
-  behind.
+  are never followed (except verified Xwing `<env>/.evidence` aliases), and a
+  file with more than one name (a hard link) stays behind.
+- **Scratch folder (`.scratch/`).** When the thread ran inside an Xwing
+  environment, its env-local `<env>/.scratch/` directory is copied into
+  `<dest-env>/.scratch/` once the destination environment is bound, using the
+  same safety boundaries as evidence: real directory only (symlinks and hard
+  links are never followed), no secrets, no databases, no app builds, no `.git`
+  or `.t3` folders, up to 25 MiB per file and 10,000 files, and never
+  overwriting existing files on the destination.
 
 - **Context carry and the Claude or Codex session.** **Context carry** in the dialog uses the same
   four choices as provider and folder moves: **Whole conversation** (the default), **Messages
@@ -545,40 +563,51 @@ an agent's `t3_thread_transfer` handoff accepts `contextCarry` for the same choi
 
 - **Other Xwing environments.** An environment the thread worked in besides its
   own, named by a path in its file changes or commands (including `cd <path>`,
-  `git -C <path>` and `env -C <path>`), goes too when it holds unpushed commits
-  or uncommitted edits. Each lands in a new Xwing environment of its own on the
-  destination, rebuilt as an Xwing pull would, and no thread is bound to it. The
-  source environment is left exactly as it was. Only environments inside
-  `~/.xwing/envs` count, and a checkout that links out of that folder stays
-  behind. A handoff carries at most 10 such environments, each with work in at
-  most 20 repositories, and refuses a thread with more before it stops anything.
-  When one does not arrive or land, the destination keeps everything else and
-  says why, and the thread stays open on the source; continuing it again
-  finishes the rest.
+  `git -C <path>` and `env -C <path>`), goes too when it is active and holds
+  unpushed commits or uncommitted edits. Each lands in a new Xwing environment
+  of its own on the destination, rebuilt as an Xwing pull would (including its
+  remapped `.evidence` and env-local `.scratch/`), and no thread is bound to
+  it. The source environment is left exactly as it was. Only active
+  environments inside `~/.xwing/envs` count (in-place archived environments have
+  dehydrated worktrees and stay on the source until restored), and a checkout
+  that links out of that folder stays behind. A handoff carries at most 10 such
+  environments, each with work in at most 20 repositories, and refuses a thread
+  with more before it stops anything. When one does not arrive or land, the
+  destination keeps everything else and says why, and the thread stays open on
+  the source; continuing it again finishes the rest.
 
 The destination thread's notice lists what came: the branch and where it is
-checked out, each other environment and its new path, how many evidence files,
-the records, and the provider session. It counts the evidence files that stayed
-behind and names the first three. It also names the other Xwing environments
-that stay on the source: those with nothing unpushed or uncommitted, and any
-whose work could not travel. To bring one over later, ask an agent on the
-destination to pull it. When the destination has its own link to the source,
-the notice also shows a copyable `t3_xwing_environment_pull` call for each of
-the first five whose ids are plain letters, digits, `-` and `_`.
+checked out, each other environment and its new path, how many evidence files
+(and the new `<dest-env>/.evidence` path when environment-owned evidence was
+remapped), how many scratch files and their `<dest-env>/.scratch` path, the
+records, and the provider session. It counts the evidence and scratch files
+that stayed behind and names the first three. It also names the other Xwing
+environments that stay on the source: those with nothing unpushed or
+uncommitted, archived ones, and any whose work could not travel. To bring one
+over later, ask an agent on the destination to pull it. When the destination
+has its own link to the source, the notice also shows a copyable
+`t3_xwing_environment_pull` call for each of the first five whose ids are plain
+letters, digits, `-` and `_`.
 
 ### Pull an Xwing environment from another machine
 
-An agent can copy an Xwing environment from a linked machine to this one with
-`t3_xwing_environment_pull`. Pulling copies every repository in the
+An agent can copy an active Xwing environment from a linked machine to this one
+with `t3_xwing_environment_pull`. Pulling copies every repository in the
 environment that has a project on this machine, matched by repository like a
-handoff. Each repository brings its branch, the commits its origin lacks and
-its uncommitted edits. They land in one Xwing environment here, with the edits
+handoff, along with the environment's `.evidence` (remapped into the new
+destination environment's `~/.xwing/evidence/envs/<dest-session-id>/`) and
+env-local `.scratch/` directory under the same safety filters as a handoff.
+Each repository brings its branch, the commits its origin lacks and its
+uncommitted edits. They land in one Xwing environment here, with the edits
 still uncommitted. Nothing is pushed, and a branch name this machine already
 has gets the same `<branch>-from-<machine>-<commit>` name as a handoff. The
 other machine's checkout and branch stay as they were; the pull records the
 edits there only as a hidden ref, as a handoff does. No thread moves into the
 environment until you or an agent picks it, for example with
-`t3_xwing_environment_select`.
+`t3_xwing_environment_select`. If the target environment on the source machine
+is archived in place, its worktrees are dehydrated and cannot be pulled
+directly; the refusal says so, and you can restore it on the source machine
+first and pull again.
 
 Some repositories are left out, and the result says why for each:
 

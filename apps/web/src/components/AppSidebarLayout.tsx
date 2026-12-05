@@ -18,7 +18,6 @@ import {
   undoLatestThreadAction,
 } from "../hooks/showThreadUndoNotice";
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
-import { useSettingsDocked } from "./settings/settingsDock";
 import {
   isRichTextBoldShortcut,
   resolveShortcutCommand,
@@ -38,7 +37,9 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
+import { DropdownTerminalButton, DropdownTerminalOverflowItem } from "./DropdownTerminal";
 import { ToolSidebarLayout } from "./ToolSidebar";
+import { WorkspaceStripControlsHost } from "./WorkspaceTitlebar";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
@@ -407,8 +408,9 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       {showSidebar ? (
         <TitlebarControls
           compact
-          expanded={isSidebarVisible}
           onBackdrop={onBackdrop}
+          terminalControl={<DropdownTerminalButton />}
+          terminalOverflowControl={<DropdownTerminalOverflowItem />}
           collapser={
             <span className="relative flex">
               <Tooltip>
@@ -441,21 +443,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
           }
         />
       ) : null}
+      {!showSidebar && (
+        <div className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]">
+          <DropdownTerminalButton />
+        </div>
+      )}
     </div>
   );
 }
 
-/**
- * Docked Settings takes the window's right edge, so the shell narrows beside it. Layout
- * containment makes the shell's fixed controls place against the shell, not the window, and
- * the native window controls now sit over Settings, so the shell reserves no inset for them.
- */
-const SETTINGS_DOCKED_SHELL_STYLE = {
-  width: "calc(100% - var(--settings-dock-width))",
-  contain: "layout",
-  "--workspace-tools-controls-right": "0.75rem",
-  "--workspace-native-controls-inset": "0px",
-} as CSSProperties;
+function WorkspaceSwipeNavigation({ showSidebar }: { showSidebar: boolean }) {
+  const { isMobile, open, setOpen } = useSidebar();
+  return <HistorySwipeNavigation sidebar={showSidebar && !isMobile ? { open, setOpen } : null} />;
+}
 
 export function AppSidebarLayout({
   children,
@@ -465,7 +465,6 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const sidebarArea = workspaceAreaProps("sidebar", 0, "Threads");
-  const settingsDocked = useSettingsDocked();
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -480,6 +479,7 @@ export function AppSidebarLayout({
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [wordmarkWidth, setWordmarkWidth] = useState(0);
+  const [workspaceControlsHost, setWorkspaceControlsHost] = useState<HTMLDivElement | null>(null);
   const sidebarMinimumWidth = THREAD_SIDEBAR_MIN_WIDTH;
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
@@ -504,17 +504,16 @@ export function AppSidebarLayout({
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     "--workspace-titlebar-wordmark-width": `${wordmarkWidth}px`,
     "--workspace-titlebar-content-left":
-      "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-count) * var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) + var(--workspace-titlebar-visible-wordmark-width, 0px))",
+      "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-count) * var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) + var(--workspace-titlebar-visible-wordmark-width, 0px) + var(--workspace-terminal-toggle-width, 0px))",
     ...windowControlsInsetStyle,
-    ...(settingsDocked ? SETTINGS_DOCKED_SHELL_STYLE : {}),
   } as CSSProperties;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <ThreadToolsHost>
         <SidebarProvider
-          // Reserve only the controls visible at each titlebar breakpoint.
-          className="h-dvh! min-h-0! [--workspace-titlebar-control-count:2] min-[981px]:[--workspace-titlebar-control-count:5] min-[501px]:[--workspace-titlebar-visible-wordmark-width:var(--workspace-titlebar-wordmark-width)]"
+          // Window navigation overflow adjusts the reserved titlebar space.
+          className="h-dvh! min-h-0! [--workspace-titlebar-control-count:5] min-[501px]:[--workspace-titlebar-visible-wordmark-width:var(--workspace-titlebar-wordmark-width)]"
           data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
           storageKey="chat_thread_sidebar_open"
           style={sidebarProviderStyle}
@@ -543,20 +542,29 @@ export function AppSidebarLayout({
                 <SidebarFolderDrop>
                   <SidebarChromeHeader isElectron={isElectron} />
                   <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                  <SidebarChromeFooter />
+                  <SidebarChromeFooter workspaceControlsRef={setWorkspaceControlsHost} />
                 </SidebarFolderDrop>
                 <SidebarRail onDoubleClick={resetSidebarWidth} />
               </Sidebar>
             </>
           ) : null}
           <SelectedToolSignalsHost>
-            <ToolSidebarLayout>{children}</ToolSidebarLayout>
+            <WorkspaceStripControlsHost value={workspaceControlsHost}>
+              <ToolSidebarLayout>{children}</ToolSidebarLayout>
+            </WorkspaceStripControlsHost>
             {/* Electron resolves app-region rects in DOM order, so a later drag-region header
               would swallow clicks on this fixed cluster. It must follow every titlebar. */}
             <SidebarControl showSidebar={showSidebar} />
           </SelectedToolSignalsHost>
           <BackgroundThreadAnnouncer />
-          {isElectron ? <HistorySwipeNavigation /> : null}
+          {isElectron && (
+            <div
+              aria-hidden="true"
+              data-window-drag-strip
+              className="drag-region fixed inset-x-0 top-0 z-[52] h-1.5"
+            />
+          )}
+          {isElectron ? <WorkspaceSwipeNavigation showSidebar={showSidebar} /> : null}
         </SidebarProvider>
       </ThreadToolsHost>
     </PanelAnimationSuppressionProvider>

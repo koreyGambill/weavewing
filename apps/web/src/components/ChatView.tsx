@@ -1,6 +1,7 @@
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
 import { WorkspaceTitlebar } from "./WorkspaceTitlebar";
+import { useWorkspaceVisit } from "./reviews/WorkspaceHistoryButton";
 import * as DateTime from "effect/DateTime";
 import { ContextArchiveRow } from "./chat/ContextArchiveRow";
 import SideChatPane from "./chat/SideChatPane";
@@ -1139,6 +1140,10 @@ export default function ChatView(props: ChatViewProps) {
     return labels;
   })();
   const activeThreadRef = useActiveThreadRef(activeThread);
+  useWorkspaceVisit(
+    !embedded && isServerThread ? activeThreadRef : null,
+    activeThread?.title ?? "",
+  );
   const reviewsSupported = useReviewSupport(activeThreadRef?.environmentId ?? null);
   const detailsDestination = use(ThreadDetailsDestination);
   const detailsInSidebar =
@@ -3633,6 +3638,26 @@ export default function ChatView(props: ChatViewProps) {
     }
     focusThreadDraft(parent);
   };
+  const chatHeaderProps = {
+    activeThreadEnvironmentId: activeThread.environmentId,
+    activeThreadId: activeThread.id,
+    isServerThread,
+    activeThreadTitle: activeThread.title,
+    activeThreadLinkOrigin: activeThreadShell?.linkOrigin?.label ?? null,
+    activeThreadDelegateRole: activeThreadShell?.delegateRole,
+    activeProject: activeProject ?? null,
+    parentThreadLink: headerParentThreadLink,
+    onBringBack: canBringBackFork ? () => void bringForkBack() : undefined,
+    onOpenThread: onOpenRelatedThreadStable,
+    rightPanelOpen: false,
+    onOpenSideChat: sideChatsOffered && sideChat.available ? openSideChatStable : undefined,
+    onOpenChanges: isServerThread && isGitRepo ? openChangesFromThreadPanelStable : undefined,
+    onNewThreadInProject: handleNewThreadInActiveProjectStable,
+    onOpenProjectSettings: activeDraftLogicalProjectKey
+      ? handleOpenDraftProjectSettingsStable
+      : undefined,
+    onFindInThread: threadFindEnabled ? openThreadFindStable : undefined,
+  };
   const conversationHeader = embedded ? null : (
     <WorkspaceTitlebar>
       <header
@@ -3649,26 +3674,7 @@ export default function ChatView(props: ChatViewProps) {
           WORKSPACE_TITLEBAR_INSET_CLASS,
         )}
       >
-        <ChatHeader
-          activeThreadEnvironmentId={activeThread.environmentId}
-          activeThreadId={activeThread.id}
-          isServerThread={isServerThread}
-          activeThreadTitle={activeThread.title}
-          activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
-          activeThreadDelegateRole={activeThreadShell?.delegateRole}
-          activeProject={activeProject ?? null}
-          parentThreadLink={headerParentThreadLink}
-          onBringBack={canBringBackFork ? () => void bringForkBack() : undefined}
-          onOpenThread={onOpenRelatedThreadStable}
-          rightPanelOpen={false}
-          onOpenSideChat={sideChatsOffered && sideChat.available ? openSideChatStable : undefined}
-          onOpenChanges={isServerThread && isGitRepo ? openChangesFromThreadPanelStable : undefined}
-          onNewThreadInProject={handleNewThreadInActiveProjectStable}
-          {...(activeDraftLogicalProjectKey
-            ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
-            : {})}
-          {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-        />
+        <ChatHeader {...chatHeaderProps} />
       </header>
     </WorkspaceTitlebar>
   );
@@ -4534,6 +4540,15 @@ export default function ChatView(props: ChatViewProps) {
               (!isServerThread || (serverProjection !== null && activeMessageCount === 0))
             }
             header={conversationHeader}
+            sharedTitlebar={
+              isElectron && !embedded
+                ? {
+                    title: activeThread.title,
+                    glyphSeed: activeThreadShell?.glyphSeed,
+                    details: <ChatHeader {...chatHeaderProps} compact />,
+                  }
+                : undefined
+            }
             conversation={conversationColumn}
             panels={tiledPanels}
             runningTerminalIds={runningTerminalIds}

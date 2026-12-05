@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { WorkspaceStripControlsHost, WorkspaceTitlebarControlsHost } from "../WorkspaceTitlebar";
+import { TitlebarControls } from "../sidebar/SidebarChrome";
+import { DropdownTerminalButton, DropdownTerminalOverflowItem } from "../DropdownTerminal";
+import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
 import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { dispatchMenuAction } from "../../shortcuts/dispatcher";
 import {
@@ -22,9 +25,16 @@ import {
   selectThreadTileLayout,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { getTileGroups, isNewTab, newTabId, TILE_MIN_WIDTH_PX } from "../../threadTileLayout";
+import {
+  getTileGroups,
+  isNewTab,
+  newTabId,
+  TILE_GUTTER_PX,
+  TILE_MIN_WIDTH_PX,
+} from "../../threadTileLayout";
 import { tileLayoutPaletteItems } from "./tilePaletteItems";
 import { ThreadTileWorkspace } from "./ThreadTileWorkspace";
+import { bindTilePinch } from "./tilePinch";
 
 const tabTitles = vi.hoisted(() => new Map<string, string>());
 vi.mock("../SurfaceTabContent", () => ({
@@ -56,6 +66,7 @@ async function setup(
   newThread = false,
   leader = false,
   layouts: readonly SavedTileLayout[] = [],
+  sharedTitlebar = false,
 ) {
   savedLayouts.layouts = layouts;
   savedLayouts.save.mockClear();
@@ -110,6 +121,9 @@ async function setup(
         projectId={null}
         newThread={newThread}
         header={<header style={{ height: 32 }}>Thread header</header>}
+        sharedTitlebar={
+          sharedTitlebar ? { title: "Main chat", glyphSeed: undefined, details: null } : undefined
+        }
         runningTerminalIds={[]}
         onCloseTileSurfaces={(surfaces) => {
           for (const surface of surfaces) store.closeSurface(threadRef, surface.id);
@@ -167,8 +181,17 @@ async function setup(
     return (
       <WorkspaceTitlebarControlsHost value={controlsHost}>
         <WorkspaceStripControlsHost value={stripHost}>
-          <div ref={setControlsHost} aria-label="Title bar controls" />
-          <div ref={setStripHost} aria-label="Side panel strip" />
+          <div
+            ref={setControlsHost}
+            aria-label="Title bar controls"
+            className={sharedTitlebar ? "absolute top-0 right-0" : undefined}
+            data-workspace-global-controls={sharedTitlebar || undefined}
+          />
+          <div
+            ref={setStripHost}
+            aria-label="Side panel strip"
+            className={sharedTitlebar ? "absolute right-0 bottom-0" : undefined}
+          />
           {workspace}
         </WorkspaceStripControlsHost>
       </WorkspaceTitlebarControlsHost>
@@ -176,7 +199,29 @@ async function setup(
   }
   const screen = resources.use(
     await render(
-      <div style={{ display: "flex", width: "min(900px, 100vw)", height: 600 }}>
+      <div
+        data-sidebar-state={sharedTitlebar ? "collapsed" : undefined}
+        data-tool-sidebar-layout={sharedTitlebar || undefined}
+        style={{ display: "flex", width: "min(900px, 100vw)", height: 600, position: "relative" }}
+      >
+        {sharedTitlebar && (
+          <div data-sidebar-control className="absolute top-0 left-0 z-50">
+            <TitlebarControls
+              compact
+              onBackdrop={false}
+              collapser={
+                <button
+                  type="button"
+                  data-sidebar="trigger"
+                  aria-label="Toggle main sidebar"
+                  className="size-7"
+                />
+              }
+              terminalControl={<DropdownTerminalButton />}
+              terminalOverflowControl={<DropdownTerminalOverflowItem />}
+            />
+          </div>
+        )}
         <Harness />
       </div>,
     ),
@@ -190,10 +235,12 @@ async function setup(
         .closest("[data-tile-group]")!
         .querySelector('[role="tab"][aria-selected="true"]')!
         .getAttribute("aria-label");
+      await userEvent.click(screen.getByRole("tab", { name: active!, exact: true }));
       await userEvent.click(
         screen
           .getByRole("region", { name: `Tile: ${active}`, exact: true })
-          .getByRole("button", { name: "Tile actions", exact: true }),
+          .getByRole("toolbar", { name: /^Move tile:/ }),
+        { button: "right" },
       );
       await userEvent.hover(screen.getByRole("menuitem", { name: "Switch tab", exact: true }));
       await userEvent.click(screen.getByRole("menuitem", { name, exact: true }));
@@ -202,9 +249,11 @@ async function setup(
     }
   };
   const newTile = async (where: "right" | "below") => {
-    await userEvent.click(
-      screen.getByRole("button", { name: "Tile actions", exact: true }).first(),
-    );
+    const firstTile = screen.getByRole("region", { name: /^Tile:/ }).first();
+    await userEvent.click(firstTile.getByRole("tab", { selected: true }));
+    await userEvent.click(firstTile.getByRole("toolbar", { name: /^Move tile:/ }), {
+      button: "right",
+    });
     await userEvent.click(
       screen.getByRole("menuitem", {
         name: where === "right" ? /New tile to the right/ : /New tile below/,
@@ -228,6 +277,11 @@ async function setup(
 it("keeps conversation and editor contents mounted through grouping, splitting and maximizing", async () => {
   await using fixture = await setup();
   const { screen, store, threadRef, layout, selectTab, newTile } = fixture;
+  await using settings = new AsyncDisposableStack();
+  const duration = getClientSettings().panelAnimationDurationMs;
+  settings.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
+  await updateClientSettings({ panelAnimationDurationMs: 175 });
+  using animate = vi.spyOn(Element.prototype, "animate");
   await userEvent.fill(
     screen.getByRole("textbox", { name: "Conversation draft" }),
     "unfinished conversation",
@@ -267,8 +321,14 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   await expect
     .element(screen.getByRole("textbox", { name: "Editor files" }))
     .toHaveValue("unsaved editor contents");
+  await userEvent.hover(screen.getByRole("toolbar", { name: /^Move tile:/ }).first());
   await userEvent.click(screen.getByRole("button", { name: "Restore tiles" }));
   expect(layout().maximizedGroupId).toBeNull();
+  expect(
+    animate.mock.results.some(
+      (result) => result.type === "return" && result.value.id === "tile-layout-motion",
+    ),
+  ).toBe(true);
   await expect
     .element(screen.getByRole("textbox", { name: "Conversation draft" }))
     .toHaveValue("unfinished conversation");
@@ -285,7 +345,9 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   expect(getTileGroups(layout()).find((group) => group.id === chooser.id)?.tabs).toContain(
     "terminal:new-terminal",
   );
-  await userEvent.click(screen.getByRole("button", { name: "New tab", exact: true }).nth(0));
+  const firstTile = screen.getByRole("region", { name: /^Tile:/ }).first();
+  await userEvent.click(firstTile.getByRole("tab", { selected: true }));
+  await userEvent.click(firstTile.getByRole("button", { name: "New tab", exact: true }));
   await expect.element(screen.getByRole("tab", { name: "New tab", exact: true })).toBeVisible();
   await userEvent.keyboard("t");
   await expect
@@ -338,9 +400,9 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   const movedGroup = getTileGroups(layout()).find((group) => group.tabs.includes("files"))!;
   const targetGroup = getTileGroups(layout()).find((group) => group.tabs.includes("conversation"))!;
   await userEvent.dragAndDrop(
-    screen.getByRole("toolbar", { name: "Move tile: files", exact: true }),
+    screen.getByRole("button", { name: /Move tile \d+: files/ }),
     screen.getByRole("region", { name: "Tile: Main chat", exact: true }),
-    { sourcePosition: { x: 5, y: 12 }, force: true },
+    { force: true },
   );
   expect(getTileGroups(layout()).findIndex((group) => group.id === movedGroup.id)).toBeLessThan(
     getTileGroups(layout()).findIndex((group) => group.id === targetGroup.id),
@@ -351,10 +413,15 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   await expect
     .element(screen.getByRole("textbox", { name: "Editor files" }))
     .toHaveValue("unsaved editor contents");
+  await vi.waitFor(() =>
+    expect(
+      document.getAnimations().some((animation) => animation.id === "tile-layout-motion"),
+    ).toBe(false),
+  );
   await userEvent.dragAndDrop(
-    screen.getByRole("toolbar", { name: "Move tile: files", exact: true }),
+    screen.getByRole("button", { name: /Move tile \d+: files/ }),
     screen.getByRole("toolbar", { name: "Move tile: Main chat", exact: true }),
-    { sourcePosition: { x: 5, y: 12 }, force: true },
+    { force: true },
   );
   expect(getTileGroups(layout()).find((group) => group.tabs.includes("files"))?.tabs).toContain(
     "conversation",
@@ -452,6 +519,7 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   await userEvent.click(screen.getByRole("textbox", { name: "Editor notes" }));
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
   expect(layout().maximizedGroupId).toBe(notesChooser.id);
+  await userEvent.hover(screen.getByRole("toolbar", { name: /^Move tile:/ }).first());
   const restoreButton = screen
     .getByRole("button", { name: "Restore tiles", exact: true })
     .element();
@@ -502,6 +570,7 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
 it("moves and resizes floating tiles without docking, and drives the empty chooser by keys", async () => {
   await using fixture = await setup(true);
   const { screen, store, threadRef, layout } = fixture;
+  await userEvent.hover(screen.getByRole("toolbar", { name: "Move tile: terminal", exact: true }));
   await userEvent.click(
     screen
       .getByRole("region", { name: "Tile: terminal", exact: true })
@@ -529,10 +598,12 @@ it("moves and resizes floating tiles without docking, and drives the empty choos
   await userEvent.dragAndDrop(corner, target, { targetPosition: { x: 10, y: 10 }, force: true });
   const resized = getTileGroups(layout()).find((group) => group.id === "terminal-group")!;
   expect(resized.floating!.width).not.toBe(moved.floating!.width);
+  await userEvent.hover(titlebar);
   await userEvent.click(
     screen
       .getByRole("region", { name: "Tile: terminal", exact: true })
-      .getByRole("button", { name: "Tile actions", exact: true }),
+      .getByRole("toolbar", { name: /^Move tile:/ }),
+    { button: "right" },
   );
   await userEvent.click(screen.getByRole("menuitem", { name: /Dock tile/ }));
   await vi.waitFor(() =>
@@ -553,11 +624,12 @@ it("moves and resizes floating tiles without docking, and drives the empty choos
   await expect.element(mainChat).toBeVisible();
   // Main chat opens in one tile at a time; choosing it here shows where it is.
   await expect.element(mainChat).toHaveAttribute("aria-disabled", "true");
-  // Focus is still on the other tile's Dock button, which keeps its keys.
+  await userEvent.click(screen.getByRole("tab", { name: "terminal", exact: true }));
   await userEvent.keyboard("n");
   expect(getTileGroups(layout()).find((group) => group.id === "chooser")?.tabs).toEqual([
     newTabId("chooser"),
   ]);
+  await userEvent.click(screen.getByRole("tab", { name: "New tab", exact: true }));
   await userEvent.click(
     screen
       .getByRole("region", { name: "Tile: New tab", exact: true })
@@ -623,6 +695,7 @@ it("moves and resizes floating tiles without docking, and drives the empty choos
     tabId: "terminal:new-terminal",
     targetGroupId: "conversation-group",
   });
+  await userEvent.hover(screen.getByRole("toolbar", { name: "Move tile: terminal", exact: true }));
   await userEvent.click(
     screen
       .getByRole("region", { name: "Tile: terminal", exact: true })
@@ -659,6 +732,218 @@ it("lays out a new draft from the default layout, filling placeholders with fres
   expect(tabs()).toEqual(arranged);
 });
 
+it("drags a divider junction to resize rows and columns together", async () => {
+  await using fixture = await setup(true);
+  const { screen, newTile } = fixture;
+  await newTile("below");
+  const junction = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>("[data-tile-resize-junction]");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const canvas = junction.parentElement!;
+  using capture = vi.spyOn(canvas, "setPointerCapture").mockImplementation(() => {});
+  const corners = [...junction.querySelectorAll("[data-resize-corner]")];
+  expect(corners.map((corner) => corner.getAttribute("data-resize-corner"))).toEqual([
+    "bottom-right",
+    "top-right",
+  ]);
+  expect(corners.map((corner) => getComputedStyle(corner).cursor)).toEqual([
+    "nwse-resize",
+    "nesw-resize",
+  ]);
+  const bounds = junction.getBoundingClientRect();
+  const start = {
+    clientX: bounds.left + bounds.width / 2,
+    clientY: bounds.top + bounds.height / 2,
+  };
+  const end = { clientX: start.clientX + 72, clientY: start.clientY + 48 };
+  const pointer = (type: string, point: typeof start, target: Element = canvas) =>
+    target.dispatchEvent(new PointerEvent(type, { ...point, bubbles: true, pointerId: 1 }));
+  const separators = () =>
+    [
+      screen.getByRole("separator", { name: "Resize columns" }).element(),
+      screen.getByRole("separator", { name: "Resize rows" }).element(),
+    ].map((separator) => Number(separator.getAttribute("aria-valuenow")));
+
+  const before = separators();
+  pointer("pointerdown", start, corners[1]);
+  expect(canvas.style.cursor).toBe("nesw-resize");
+  pointer("pointermove", end);
+  await vi.waitFor(() => expect(separators()).toEqual(before.map((ratio) => ratio + 8)));
+  pointer("pointerup", end);
+  await vi.waitFor(() => expect(separators()).toEqual(before.map((ratio) => ratio + 8)));
+  const root = fixture.layout().root;
+  expect(root.kind).toBe("split");
+  if (root.kind !== "split") throw new Error("Expected a column split");
+  expect(root.ratio).toBeCloseTo((before[0]! + 8) / 100);
+  const rows = [root.first, root.second].find((node) => node.kind === "split");
+  expect(rows?.ratio).toBeCloseTo((before[1]! + 8) / 100);
+  expect(capture).toHaveBeenCalledWith(1);
+});
+
+it.each([
+  { direction: "rows", shared: false },
+  { direction: "columns", shared: false },
+  { direction: "rows", shared: true },
+  { direction: "columns", shared: true },
+])(
+  "resizes one $direction edge and joins the aligned edges with Shift (shared: $shared)",
+  async ({ direction, shared }) => {
+    await using fixture = await setup(true);
+    const { screen, store, threadRef, newTile } = fixture;
+    const columns = direction === "columns";
+    const stacked = columns !== shared;
+    if (stacked) {
+      store.applyTileAction(threadRef, {
+        type: "dock-group",
+        groupId: "terminal-group",
+        targetGroupId: "conversation-group",
+        axis: "vertical",
+        side: "after",
+        splitId: "workspace-rows",
+      });
+    }
+    await newTile(stacked ? "right" : "below");
+    store.applyTileAction(threadRef, {
+      type: "new-group",
+      targetGroupId: "terminal-group",
+      axis: stacked ? "horizontal" : "vertical",
+      side: "after",
+      groupId: "opposite-corner",
+      splitId: "opposite-split",
+    });
+    const edges = screen.getByRole("separator", { name: `Resize ${direction}`, exact: true });
+    await vi.waitFor(() => expect(edges.elements()).toHaveLength(shared ? 1 : 2));
+    const edge = edges.first().element();
+    const canvas = edge.parentElement!;
+    using _capture = vi.spyOn(canvas, "setPointerCapture").mockImplementation(() => {});
+    const { x, y, width, height } = edge.getBoundingClientRect();
+    const canvasBounds = canvas.getBoundingClientRect();
+    const length = columns ? canvasBounds.width : canvasBounds.height;
+    const pointer = (type: string, target: Element, fraction: number, shiftKey = false) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 1,
+          clientX: x + width / 2 + (columns ? fraction * length : -width / 4),
+          clientY: y + height / 2 + (columns ? -height / 4 : fraction * length),
+          shiftKey,
+        }),
+      );
+    const values = () => edges.elements().map((item) => Number(item.getAttribute("aria-valuenow")));
+    const highlighted = () =>
+      edges.elements().map((item) => item.hasAttribute("data-resize-highlighted"));
+
+    pointer("pointerdown", edge, 0);
+    pointer("pointermove", canvas, 0.05);
+    await vi.waitFor(() => expect(values()).toEqual([55, 50]));
+    await userEvent.keyboard("{Shift>}");
+    await vi.waitFor(() => expect(highlighted()).toEqual([true, true]));
+    expect(values()).toEqual([55, 55]);
+    pointer("pointermove", canvas, 0.1, true);
+    await vi.waitFor(() => expect(values()).toEqual([60, 60]));
+    await userEvent.keyboard("{/Shift}");
+    await vi.waitFor(() => expect(highlighted()).toEqual([false, false]));
+    pointer("pointermove", canvas, 0.13);
+    pointer("pointerup", canvas, 0.13);
+    await vi.waitFor(() => expect(values()).toEqual([63, 60]));
+  },
+);
+
+it("turns a modified wheel sequence into one pinch for the tile under the pointer", async () => {
+  await using fixture = await setup(true);
+  const tile = fixture.screen
+    .getByRole("region", { name: "Tile: terminal", exact: true })
+    .element();
+  const root = tile.parentElement!;
+  const pinch = vi.fn(() => true);
+  using _binding = { [Symbol.dispose]: bindTilePinch(root, pinch) };
+  const wheel = (deltaY: number, time: number, ctrlKey: boolean) => {
+    const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY, ctrlKey });
+    Object.defineProperty(event, "timeStamp", { value: time });
+    tile.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  expect(wheel(-40, 0, false)).toBe(false);
+  expect(wheel(-12, 10, true)).toBe(true);
+  expect(wheel(-18, 20, true)).toBe(true);
+  expect(wheel(-40, 30, true)).toBe(true);
+  expect(wheel(40, 400, true)).toBe(true);
+  expect(pinch.mock.calls).toEqual([
+    ["terminal-group", "in", false],
+    ["terminal-group", "in", true],
+    ["terminal-group", "out", true],
+  ]);
+});
+
+it("shows tile actions on the hovered tile", async () => {
+  await using fixture = await setup(true);
+  const { screen } = fixture;
+  const chat = screen.getByRole("region", { name: "Tile: Main chat", exact: true });
+  const terminal = screen.getByRole("region", { name: "Tile: terminal", exact: true });
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  const actions = (tile: typeof chat) =>
+    tile.getByRole("button", { name: "Minimize tile", exact: true });
+  await userEvent.hover(screen.getByRole("textbox", { name: "Conversation draft" }));
+  await expect.element(actions(chat)).toBeVisible();
+  await expect.element(actions(terminal)).not.toBeInTheDocument();
+  await userEvent.hover(screen.getByRole("textbox", { name: "Editor terminal:new-terminal" }));
+  await expect.element(actions(terminal)).toBeVisible();
+  await expect.element(actions(chat)).not.toBeInTheDocument();
+  await userEvent.hover(screen.getByRole("textbox", { name: "Conversation draft" }));
+  await expect.element(actions(terminal)).not.toBeInTheDocument();
+  await expect.element(actions(chat)).toBeVisible();
+  await expect.element(chat.getByRole("tab", { selected: true })).toBeVisible();
+});
+
+it("minimizes multiple tiles into one stack and restores their contents", async () => {
+  await using fixture = await setup(true);
+  const { screen, newTile } = fixture;
+  await using settings = new AsyncDisposableStack();
+  const duration = getClientSettings().panelAnimationDurationMs;
+  settings.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
+  await updateClientSettings({ panelAnimationDurationMs: 175 });
+  using animate = vi.spyOn(Element.prototype, "animate");
+  const terminal = screen.getByRole("textbox", { name: "Editor terminal:new-terminal" });
+  const tile = (name: string) => screen.getByRole("region", { name: `Tile: ${name}`, exact: true });
+  const minimize = async (name: string) => {
+    await userEvent.click(tile(name).getByRole("tab", { selected: true }));
+    await userEvent.click(tile(name).getByRole("button", { name: "Minimize tile", exact: true }));
+    await expect.element(tile(name)).not.toBeInTheDocument();
+  };
+
+  await userEvent.fill(terminal, "unfinished terminal input");
+  await newTile("below");
+  await userEvent.click(tile("terminal").getByRole("tab", { selected: true }));
+  await expect
+    .element(tile("terminal").getByRole("button", { name: "Minimize tile", exact: true }))
+    .toBeVisible();
+  await userEvent.click(tile("terminal").getByRole("button", { name: "Float tile", exact: true }));
+  await minimize("terminal");
+  expect(animate.mock.results.some((result) => result.value?.id === "tile-minimize-motion")).toBe(
+    true,
+  );
+  await minimize("New tab");
+  const stack = (count: number) =>
+    screen.getByRole("button", { name: `Minimized tiles (${count})` });
+  await userEvent.click(stack(2));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Restore tile: terminal" }));
+  await expect.element(terminal).toHaveValue("unfinished terminal input");
+  expect(animate.mock.results.some((result) => result.value?.id === "tile-restore-motion")).toBe(
+    true,
+  );
+  await expect.element(stack(1)).toBeVisible();
+
+  await minimize("terminal");
+  await userEvent.click(stack(2));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Restore all tiles" }));
+  await expect.element(tile("New tab")).toBeVisible();
+  await expect.element(terminal).toHaveValue("unfinished terminal input");
+  await expect.element(stack(2)).not.toBeInTheDocument();
+});
+
 it("keeps the focused tile and its editors when the window becomes narrow", async () => {
   await using fixture = await setup(true);
   const { screen, store, threadRef, layout } = fixture;
@@ -679,6 +964,7 @@ it("keeps the focused tile and its editors when the window becomes narrow", asyn
   expect(
     document.querySelector("[data-thread-tiling]")!.getBoundingClientRect().width,
   ).toBeLessThanOrEqual(390);
+  await userEvent.hover(screen.getByRole("toolbar", { name: /^Move tile:/ }).first());
   await userEvent.click(screen.getByRole("button", { name: "Tile actions", exact: true }));
   await expect
     .element(screen.getByRole("menuitem", { name: /Maximize tile/ }))
@@ -751,65 +1037,115 @@ function fourTabTile({ store, threadRef, layout }: Fixture) {
   };
 }
 
-it("folds tabs that do not fit into a +N list as a tile narrows, keeping the active tab", async () => {
+it("folds window actions individually and opens a menu of the hidden actions", async () => {
+  await using fixture = await setup(true, false, false, [], true);
+  const { screen, store, threadRef } = fixture;
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  const menu = button("Window controls");
+  const stage = () =>
+    document.querySelector("[data-window-navigation]")?.getAttribute("data-window-navigation");
+  const resize = (ratio: number) =>
+    store.applyTileAction(threadRef, { type: "resize", splitId: "terminal-split", ratio });
+
+  resize(0.5);
+  await expect.element(button("Recent Threads")).toBeVisible();
+  resize(0.217);
+  await vi.waitFor(() => expect(stage()).toBe("1"));
+  await expect.element(menu).toBeVisible();
+  await menu.click({ timeout: 1500 });
+  await expect.element(page.getByRole("menuitem", { name: "Command palette" })).toBeVisible();
+  await expect.element(button("Command palette")).not.toBeInTheDocument();
+  await expect.element(button("Recent Threads")).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Go back" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  resize(0.1);
+  await vi.waitFor(() => expect(stage()).toBe("5"));
+  await expect.element(button("Toggle main sidebar")).toBeVisible();
+  await expect.element(menu).toBeVisible();
+  await menu.click({ timeout: 1500 });
+  for (const name of [
+    "Go back",
+    "Go forward",
+    "Recent Threads",
+    "Command palette",
+    /Drop-down terminal/,
+  ]) {
+    await expect.element(page.getByRole("menuitem", { name })).toBeVisible();
+  }
+  await page.getByRole("menuitem", { name: "Recent Threads" }).click();
+  const history = page.getByRole("dialog", { name: "Recent Threads" });
+  await expect.element(history.getByRole("heading", { name: "Recent Threads" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(history).not.toBeInTheDocument();
+  await menu.click({ timeout: 1500 });
+  try {
+    await page.getByRole("menuitem", { name: /Drop-down terminal/ }).click({ timeout: 1500 });
+    await vi.waitFor(() => expect(useDropdownTerminalStore.getState().open).toBe(true));
+  } finally {
+    useDropdownTerminalStore.getState().close();
+  }
+
+  resize(0.5);
+  await expect.element(button("Recent Threads")).toBeVisible();
+  await expect.element(menu).not.toBeInTheDocument();
+
+  const shell = screen.container.querySelector<HTMLElement>("[data-sidebar-state]")!;
+  shell.dataset.sidebarState = "expanded";
+  shell.style.paddingLeft = "145px";
+  await vi.waitFor(() => expect(stage()).toBe("2"));
+  await expect.element(button("Recent Threads")).toBeVisible();
+  shell.style.paddingLeft = "75px";
+  await vi.waitFor(() => expect(stage()).toBe("5"));
+  await expect.element(button("Toggle main sidebar")).toBeVisible();
+});
+
+it("keeps the active tab through overflow and leaves only the menu at the narrowest width", async () => {
   await using fixture = await setup(true);
   const { screen, layout } = fixture;
   const { tile, shownTabs, shown, resize } = fourTabTile(fixture);
 
   resize(0.9);
+  await userEvent.hover(screen.getByRole("toolbar", { name: "Move tile: New tab", exact: true }));
   await vi.waitFor(() => expect(shownTabs()).toEqual(["Main chat", "diff", "notes", "New tab"]));
+  const tab = screen.getByRole("tab", { name: "Main chat", exact: true });
+  const tabFrame = tab.element().parentElement!;
+  const beforeHover = tabFrame.getBoundingClientRect().width;
+  await userEvent.hover(tab);
+  await expect
+    .element(screen.getByRole("button", { name: "Close Main chat", exact: true }))
+    .toBeVisible();
+  expect(tabFrame.getBoundingClientRect().width).toBe(beforeHover);
   expect(shown("New tile to the right")).toBe(true);
-  expect(
-    tile().querySelector("[data-fit-chip]")!.checkVisibility({ visibilityProperty: true }),
-  ).toBe(false);
+  expect(shown("Tile actions")).toBe(false);
 
-  // Controls give way before any tab folds; New tab and tile actions stay.
-  resize(0.435);
-  await vi.waitFor(() => expect(shown("Close tile")).toBe(false));
-  expect(shownTabs()).toEqual(["Main chat", "diff", "notes", "New tab"]);
-  expect(shown("New tile to the right")).toBe(false);
-  expect(shown("Maximize tile")).toBe(false);
-  expect(shown("New tab")).toBe(true);
-  expect(shown("Tile actions")).toBe(true);
-
-  // Then the tail folds, and the active tab takes the last place.
-  resize(0.38);
-  await vi.waitFor(() => expect(shownTabs()).toEqual(["Main chat", "New tab"]));
-  expect(shown("2 more tabs")).toBe(true);
-
-  // At the minimum width only the active tab's icon is left beside +3.
-  resize(0.1);
-  await vi.waitFor(() => expect(shown("3 more tabs")).toBe(true));
-  expect(shownTabs()).toEqual(["New tab"]);
-  const activeTab = tile().querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
-  expect(activeTab.querySelector("span")!.checkVisibility()).toBe(false);
+  resize(0.085);
+  await vi.waitFor(() => expect(shownTabs()).toEqual(["New tab"]));
+  const menu = tile().querySelector<HTMLElement>("[data-fit-menu]")!;
+  resize(0.001);
+  await vi.waitFor(() => expect(shownTabs()).toEqual([]));
+  expect(menu.checkVisibility({ visibilityProperty: true })).toBe(true);
   const tileRect = tile().getBoundingClientRect();
-  expect(tileRect.width).toBeGreaterThanOrEqual(TILE_MIN_WIDTH_PX - 0.5);
-  // Nothing in the header is clipped at the minimum.
-  expect(
-    tile().querySelector('[aria-label="Tile actions"]')!.getBoundingClientRect().right,
-  ).toBeLessThanOrEqual(tileRect.right);
+  expect(tileRect.width).toBeGreaterThanOrEqual(TILE_MIN_WIDTH_PX - TILE_GUTTER_PX - 0.5);
+  expect(menu.getBoundingClientRect().right).toBeLessThanOrEqual(tileRect.right);
 
-  await userEvent.click(screen.getByRole("button", { name: "3 more tabs", exact: true }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "diff", exact: true }));
+  await userEvent.click(menu);
+  await screen.getByRole("menuitem", { name: "Switch tab" }).click();
+  await screen.getByRole("menuitem", { name: "diff", exact: true }).click();
   expect(
     getTileGroups(layout()).find((group) => group.id === "conversation-group")?.activeTabId,
   ).toBe("diff");
-  await vi.waitFor(() => expect(shownTabs()).toEqual(["diff"]));
 });
 
-it("moves focus to the +N chip when the focused tab folds", async () => {
+it("moves focus to the overflow menu when the focused tab folds", async () => {
   await using fixture = await setup(true);
-  const { screen } = fixture;
   const { tile, shownTabs, resize } = fourTabTile(fixture);
   resize(0.9);
   await vi.waitFor(() => expect(shownTabs()).toHaveLength(4));
   tile().querySelector<HTMLElement>('[role="tab"][aria-label="diff"]')!.focus();
-  resize(0.38);
-  await vi.waitFor(() => expect(shownTabs()).toEqual(["Main chat", "New tab"]));
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "2 more tabs", exact: true }).element(),
-  );
+  resize(0.085);
+  await vi.waitFor(() => expect(shownTabs()).toEqual(["New tab"]));
+  expect(document.activeElement).toBe(tile().querySelector("[data-fit-menu]"));
 });
 
 it("re-measures a tab whose title changes while truncated, without a resize observer loop", async () => {
@@ -829,7 +1165,7 @@ it("re-measures a tab whose title changes while truncated, without a resize obse
     groupId: "conversation-group",
     tabId: notes,
   });
-  resize(0.25);
+  resize(0.14);
   await vi.waitFor(() => expect(shownTabs()).toEqual(["notes"]));
   expect(tabFit(notes)).toBe("full");
   retitle("notes with a title long enough to truncate");
@@ -839,29 +1175,11 @@ it("re-measures a tab whose title changes while truncated, without a resize obse
   expect(errors.filter((message) => message.includes("ResizeObserver"))).toEqual([]);
 });
 
-it("keeps the +N chip one width for one- and two-digit counts", async () => {
-  await using fixture = await setup(true);
-  const { store, threadRef } = fixture;
-  const { tile, shown, resize } = fourTabTile(fixture);
-  const chipWidth = () => tile().querySelector("[data-fit-chip]")!.getBoundingClientRect().width;
-  resize(0.1);
-  await vi.waitFor(() => expect(shown("3 more tabs")).toBe(true));
-  const single = chipWidth();
-  for (const id of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
-    store.applyTileAction(threadRef, {
-      type: "new-tab",
-      groupId: "conversation-group",
-      tabId: newTabId(id),
-    });
-  await vi.waitFor(() => expect(shown("13 more tabs")).toBe(true));
-  expect(chipWidth()).toBe(single);
-});
-
 it("refuses a side-by-side split of a tile narrower than two minimum widths", async () => {
   await using fixture = await setup(true);
   const { screen, store, threadRef, layout } = fixture;
-  // 630px beside 270px: the right tile has no room to halve.
-  store.applyTileAction(threadRef, { type: "resize", splitId: "terminal-split", ratio: 0.7 });
+  // The right tile has room for one control but no room to halve.
+  store.applyTileAction(threadRef, { type: "resize", splitId: "terminal-split", ratio: 0.98 });
   const control = (groupId: string, label: string) =>
     document.querySelector<HTMLButtonElement>(
       `[data-tile-group="${groupId}"] button[aria-label="${label}"]`,
@@ -872,7 +1190,7 @@ it("refuses a side-by-side split of a tile narrower than two minimum widths", as
   expect(control("conversation-group", "New tile to the right").disabled).toBe(false);
   expect(control("terminal-group", "New tile below").disabled).toBe(false);
   const terminalTile = screen.getByRole("region", { name: "Tile: terminal", exact: true });
-  await userEvent.click(terminalTile.getByRole("button", { name: "Tile actions", exact: true }));
+  await terminalTile.getByRole("button", { name: "Tile actions" }).click();
   await expect
     .element(screen.getByRole("menuitem", { name: /New tile to the right/ }))
     .toHaveAttribute("aria-disabled", "true");
@@ -1197,11 +1515,18 @@ it("sends tile keys and menu actions only to the workspace that owns focus, else
 
   // A tile menu renders in a portal, yet its workspace still owns the input.
   const openTileMenu = async (workspace: "Thread" | "Overlay") => {
+    await userEvent.hover(
+      screen
+        .getByRole("group", { name: workspace, exact: true })
+        .getByRole("toolbar", { name: /^Move tile:/ })
+        .first(),
+    );
     await userEvent.click(
       screen
         .getByRole("group", { name: workspace, exact: true })
-        .getByRole("button", { name: "Tile actions", exact: true })
+        .getByRole("toolbar", { name: /^Move tile:/ })
         .first(),
+      { button: "right" },
     );
     await expect.element(screen.getByRole("menu")).toBeVisible();
     await userEvent.keyboard("{ArrowDown}");

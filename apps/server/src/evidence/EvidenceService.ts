@@ -60,7 +60,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { QaPaused } from "./QaPaused.ts";
 
-/** Captures must resolve under ~/evidence. This catches wrong paths; minting a URL needs `filesystem:read`, which is the real boundary. */
+/** Captures must resolve under ~/.xwing/evidence. This catches wrong paths; minting a URL needs `filesystem:read`, which is the real boundary. */
 const EVIDENCE_ROOT_NAME = "evidence";
 
 export interface RecordInput extends Omit<EvidenceRecordInput, "threadId"> {
@@ -481,7 +481,8 @@ const make = Effect.gen(function* () {
     roots: ReadonlyArray<string>,
     warnings: string[],
   ) {
-    const expanded = expandHomePath(raw, yield* HostProcess.HomeDirectory);
+    const home = yield* HostProcess.HomeDirectory;
+    const expanded = expandHomePath(raw, home);
     if (!path.isAbsolute(expanded)) return yield* invalid(`Capture path must be absolute: ${raw}`);
     const resolved = path.resolve(expanded);
     const canonicalRoots = yield* Effect.forEach(roots, (root) =>
@@ -490,17 +491,33 @@ const make = Effect.gen(function* () {
       ),
     );
     const outside = invalid(`Capture must be under ${roots.join(" or ")}: ${raw}`);
-    if (
-      !canonicalRoots.some(
+    const insideAllowed = (candidate: string) =>
+      canonicalRoots.some(
         ({ root, canonical }) =>
-          isWithinRoot(path, resolved, root) || isWithinRoot(path, resolved, canonical),
-      )
-    )
-      return yield* outside;
-    const canonical = yield* realPath(resolved);
+          isWithinRoot(path, candidate, root) || isWithinRoot(path, candidate, canonical),
+      );
+    // Resolve a verified Xwing environment `.evidence` symlink (e.g. ~/.xwing/envs/2247/.evidence/...)
+    // to its canonical target before checking containment so missing files under the alias work too.
+    let effective = resolved;
+    if (!insideAllowed(effective)) {
+      const envsRoot = path.resolve(path.join(home, ".xwing", "envs"));
+      if (isWithinRoot(path, effective, envsRoot)) {
+        const relFromEnvs = path.relative(envsRoot, effective);
+        const parts = relFromEnvs.split(path.sep);
+        if (parts.length >= 2 && parts[1] === ".evidence") {
+          const aliasLink = path.join(envsRoot, parts[0]!, ".evidence");
+          const aliasTarget = yield* realPath(aliasLink);
+          if (Option.isSome(aliasTarget)) {
+            effective = path.resolve(aliasTarget.value, ...parts.slice(2));
+          }
+        }
+      }
+    }
+    if (!insideAllowed(effective)) return yield* outside;
+    const canonical = yield* realPath(effective);
     if (Option.isNone(canonical)) {
-      warnings.push(`capture missing: ${resolved}`);
-      return resolved;
+      warnings.push(`capture missing: ${effective}`);
+      return effective;
     }
     if (!canonicalRoots.some(({ canonical: root }) => isWithinRoot(path, canonical.value, root)))
       return yield* outside;
@@ -618,10 +635,7 @@ const make = Effect.gen(function* () {
       landedAt = DateTime.formatIso(parsed.value);
     }
     const home = yield* HostProcess.HomeDirectory;
-    const roots = [
-      path.join(home, EVIDENCE_ROOT_NAME),
-      path.join(home, ".xwing", EVIDENCE_ROOT_NAME),
-    ];
+    const roots = [path.join(home, ".xwing", EVIDENCE_ROOT_NAME)];
     const warnings: string[] = [];
     const childRoles = yield* readChildRoles(input.threadId);
     const changes: EvidenceChange[] = [];

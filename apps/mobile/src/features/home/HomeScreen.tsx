@@ -1,3 +1,4 @@
+import { sidebarThreadLabels } from "@t3tools/client-runtime/state/sidebar-grouping";
 import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
@@ -154,6 +155,8 @@ interface HomeScreenProps {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
   ) => Promise<boolean>;
+  readonly selectedLabel: string | null;
+  readonly onLabelChange: (label: string | null) => void;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
@@ -380,7 +383,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}:${props.selectedLabel ?? ""}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -427,6 +430,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
   } = useThreadListV2({
     threads: props.threads,
+    labelFilter: props.selectedLabel,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -511,6 +515,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return (
         <ThreadListV2GroupHeader
           label={item.label}
+          labelAccent={item.groupKey.startsWith("label:")}
           count={item.count}
           expanded={item.expanded}
           onToggle={() => grouping.toggleSection(item.groupKey)}
@@ -731,6 +736,9 @@ export function HomeScreen(props: HomeScreenProps) {
           }))}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
+          labels={sidebarThreadLabels(props.threads)}
+          selectedLabel={props.selectedLabel}
+          onLabelChange={props.onLabelChange}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
         >

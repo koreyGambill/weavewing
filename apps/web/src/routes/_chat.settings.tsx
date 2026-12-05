@@ -1,17 +1,23 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
-import { PanelRightIcon, RotateCcwIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { PanelsTopLeftIcon, RotateCcwIcon, SquarePlusIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import {
-  useSettingsDockAvailable,
-  useSettingsDockPreference,
-  useSettingsDocked,
-} from "../components/settings/settingsDock";
+  useSettingsFloatAvailable,
+  useSettingsFloating,
+  useSettingsFloatPreference,
+} from "../components/settings/settingsFloating";
+import { openSettingsTile, useSettingsTile } from "../components/settings/settingsTile";
+import {
+  getAppModalReturnThreadTarget,
+  useCloseAppModal,
+} from "../components/sidebar/mainAppLocation";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -48,11 +54,11 @@ function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void })
   );
 }
 
-function SettingsDockToggle() {
-  const [docked, setDocked] = useSettingsDockPreference();
-  const available = useSettingsDockAvailable();
+function SettingsFloatToggle() {
+  const [floating, setFloating] = useSettingsFloatPreference();
+  const available = useSettingsFloatAvailable();
   if (!available) return null;
-  const label = docked ? "Show Settings over the app" : "Dock Settings beside the chat";
+  const label = floating ? "Stop floating Settings" : "Float Settings";
   return (
     <Tooltip>
       <TooltipTrigger
@@ -61,12 +67,12 @@ function SettingsDockToggle() {
             size="icon-sm"
             variant="ghost-toggle"
             aria-label={label}
-            aria-pressed={docked}
-            onClick={() => setDocked(!docked)}
+            aria-pressed={floating}
+            onClick={() => setFloating(!floating)}
           />
         }
       >
-        <PanelRightIcon />
+        <PanelsTopLeftIcon />
       </TooltipTrigger>
       <TooltipPopup side="bottom">{label}</TooltipPopup>
     </Tooltip>
@@ -146,32 +152,73 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
-  const docked = useSettingsDocked();
+  const floating = useSettingsFloating();
 
-  return (
-    <AppRouteModal label="Settings" docked={docked}>
-      <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={location.pathname} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="@container flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-            <SettingsBreadcrumb pathname={location.pathname} />
-            <div className="ms-auto flex shrink-0 items-center gap-1">
-              {location.pathname === "/settings/general" ? (
-                <RestoreDeviceDefaultsButton
-                  onRestored={() => setRestoreSignal((value) => value + 1)}
-                />
-              ) : null}
-              <SettingsDockToggle />
-              <AppRouteModalClose />
-            </div>
-          </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={location.pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
+  const tiled = useSettingsTile((state) => state.ownerKey !== null);
+  const tileHost = useSettingsTile((state) => state.host);
+  const hadTile = useRef(false);
+  const closeSettings = useEffectEvent(useCloseAppModal());
+  const owner = getAppModalReturnThreadTarget();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closing or hiding the host tile leaves the routed Settings page
+  useEffect(() => {
+    if (tileHost) hadTile.current = true;
+    else if (hadTile.current && tiled) {
+      hadTile.current = false;
+      void closeSettings();
+    }
+  }, [tileHost, tiled]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the host only belongs to this Settings route visit
+  useEffect(() => () => useSettingsTile.setState({ ownerKey: null, host: null }), []);
+
+  const content = (
+    <div className="@container/settings relative flex min-h-0 flex-1">
+      <SettingsSidebarNav pathname={location.pathname} />
+      <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="@container flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+          <SettingsBreadcrumb pathname={location.pathname} />
+          <div className="ms-auto flex shrink-0 items-center gap-1">
+            {location.pathname === "/settings/general" ? (
+              <RestoreDeviceDefaultsButton
+                onRestored={() => setRestoreSignal((value) => value + 1)}
+              />
+            ) : null}
+            {!tiled && owner?.kind === "server" && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Open Settings as a tile"
+                      onClick={() => openSettingsTile(owner.threadRef)}
+                    />
+                  }
+                >
+                  <SquarePlusIcon />
+                </TooltipTrigger>
+                <TooltipPopup>Open Settings as a tile</TooltipPopup>
+              </Tooltip>
+            )}
+            {!tiled && (
+              <>
+                <SettingsFloatToggle />
+                <AppRouteModalClose />
+              </>
+            )}
           </div>
+        </header>
+        <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
+          <SettingsScopeBoundary pathname={location.pathname}>
+            <Outlet />
+          </SettingsScopeBoundary>
         </div>
       </div>
+    </div>
+  );
+  if (tiled) return tileHost ? createPortal(content, tileHost) : null;
+  return (
+    <AppRouteModal label="Settings" floating={floating}>
+      {content}
     </AppRouteModal>
   );
 }

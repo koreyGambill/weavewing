@@ -17,6 +17,9 @@ commands:
     description: Install dependencies and link the main checkout's env files
   build:
     argv: [vp, run, build]
+  desktop-artifact:
+    argv: [vp, run, dist:desktop:artifact]
+    description: Build a local desktop installer without publishing
   test:
     # Linked worktrees share the primary checkout's gate memo.
     argv:

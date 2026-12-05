@@ -4,7 +4,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import {
   ChevronDownIcon,
+  EyeIcon,
   EyeOffIcon,
+  EllipsisIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  GripHorizontalIcon,
+  PanelsTopLeftIcon,
   LockIcon,
   LockOpenIcon,
   Maximize2,
@@ -12,13 +18,14 @@ import {
   PanelRight,
   PinIcon,
   SquarePlus,
-  Settings2Icon,
   ExternalLink,
   X,
 } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { isElectron } from "../env";
+import { useFloatingWindow } from "../hooks/useFloatingWindow";
+import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useResizeDrag } from "../hooks/useResizeDrag";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -26,6 +33,7 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { usePanelAnimationSettings, usePanelExpansionMotion } from "../panelAnimations";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { useThreadShell } from "../state/entities";
 import { DeferEnvironmentQueries } from "../state/query";
@@ -55,7 +63,6 @@ import {
 } from "../views/viewRegistry";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
 import { promoteViewToTile } from "./chat/viewTileActions";
-import { DropdownTerminalButton } from "./DropdownTerminal";
 import { useStatusSignal } from "./statusSources/StatusSources";
 import { StatusSourceDot } from "./statusSources/StatusSourceIcon";
 import { useRouteDraft, useSideAreaDetailsSetter, useSideAreaThreadRef } from "./threadToolsHost";
@@ -64,6 +71,7 @@ import {
   SIDE_AREA_WIDE_MEDIA_QUERY,
   canHideView,
   describeLockedThread,
+  fitToolRail,
   resolveSideAreaWidth,
   resolveViewLayout,
   type LockedThreadState,
@@ -91,11 +99,9 @@ import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
   WorkspaceContentVisible,
-  WorkspaceStripControlsHost,
   WorkspaceTitlebarControlsHost,
   WorkspaceTitlebarHost,
 } from "./WorkspaceTitlebar";
-import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
@@ -153,12 +159,33 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const isWide = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const [titlebarHost, setTitlebarHost] = useState<HTMLElement | null>(null);
   const [titlebarControlsHost, setTitlebarControlsHost] = useState<HTMLElement | null>(null);
-  const [stripControlsHost, setStripControlsHost] = useState<HTMLElement | null>(null);
+  const floating = useToolSidebarStore((state) => state.floating) && isWide;
   const shortcut = shortcutLabelForCommand(keybindings, "toolSidebar.toggle");
+  const { active: animatePanel, durationMs } = usePanelAnimationSettings();
+  const [retainedPanel, setRetainedPanel] = useState<{
+    maximized: boolean;
+    besideStrip: boolean;
+  } | null>(null);
+  if (
+    open &&
+    isWide &&
+    animatePanel &&
+    (retainedPanel?.maximized !== maximized || retainedPanel?.besideStrip !== stripVisible)
+  ) {
+    setRetainedPanel({ maximized, besideStrip: stripVisible });
+  }
+  const closing = !open && isWide && animatePanel && retainedPanel !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fall back when an exit transition never starts or the browser cancels it
+  useEffect(() => {
+    if (open || retainedPanel === null) return;
+    const dispose = window.setTimeout(() => setRetainedPanel(null), closing ? durationMs + 50 : 0);
+    return () => window.clearTimeout(dispose);
+  }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
   const stripWidth = isWide && stripVisible ? 44 : 0;
+  const panelStripWidth = closing ? (retainedPanel?.besideStrip ? 44 : 0) : stripWidth;
   const panelWidth = isWide
-    ? resolveSideAreaWidth(width, availableWidth - stripWidth)
+    ? resolveSideAreaWidth(width, availableWidth - panelStripWidth)
     : availableWidth < 640
       ? availableWidth
       : Math.min(width, availableWidth);
@@ -298,20 +325,19 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         <WorkspaceContentVisible value={!coversContent}>
           <WorkspaceTitlebarHost value={titlebarHost}>
             <WorkspaceTitlebarControlsHost value={titlebarControlsHost}>
-              <WorkspaceStripControlsHost value={stripControlsHost}>
-                {children}
-              </WorkspaceStripControlsHost>
+              {children}
             </WorkspaceTitlebarControlsHost>
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
       </div>
       <div
+        data-workspace-global-controls=""
         className={cn(
-          "pointer-events-auto fixed top-[var(--workspace-controls-top)] right-[var(--workspace-tools-controls-right)] z-30 flex h-[var(--workspace-topbar-height)] items-center [-webkit-app-region:no-drag]",
+          "pointer-events-auto fixed top-[var(--workspace-controls-top)] right-[var(--workspace-tools-controls-right)] z-[32] flex h-[var(--workspace-topbar-height)] items-center [-webkit-app-region:no-drag]",
+          isWide && "right-[calc(var(--workspace-tools-controls-right)-0.25rem)]",
           mobileSidebarSheetMounted && "hidden",
         )}
       >
-        <DropdownTerminalButton />
         <div ref={setTitlebarControlsHost} className="flex" />
         <Tooltip>
           <TooltipTrigger
@@ -342,18 +368,19 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </TooltipPopup>
         </Tooltip>
       </div>
-      {isWide && stripVisible ? (
-        <SideAreaStrip controls={<div ref={setStripControlsHost} className="flex" />} />
-      ) : null}
-      {open ? (
+      {isWide && stripVisible ? <SideAreaStrip /> : null}
+      {open || closing ? (
         <SideArea
-          maximized={isWide && maximized}
+          open={open}
+          floating={floating}
+          onExit={() => setRetainedPanel(null)}
+          maximized={closing ? retainedPanel?.maximized === true : isWide && maximized}
           wide={isWide}
           pinned={pinned}
           width={panelWidth}
-          fullWidth={availableWidth - stripWidth}
-          maximizedWidth={document.documentElement.clientWidth - stripWidth}
-          besideStrip={stripWidth > 0}
+          fullWidth={availableWidth - panelStripWidth}
+          maximizedWidth={document.documentElement.clientWidth - panelStripWidth}
+          besideStrip={panelStripWidth > 0}
         />
       ) : null}
     </div>
@@ -361,6 +388,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
 }
 
 function SideArea({
+  open,
+  floating,
+  onExit,
   maximized,
   wide,
   pinned,
@@ -369,6 +399,9 @@ function SideArea({
   maximizedWidth,
   besideStrip,
 }: {
+  open: boolean;
+  floating: boolean;
+  onExit: () => void;
   maximized: boolean;
   wide: boolean;
   pinned: boolean;
@@ -402,11 +435,18 @@ function SideArea({
   const heading = useSideAreaOpenFocus<HTMLHeadingElement>();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const bindPanel = useStableCallback((node: HTMLElement | null) => {
+    panelRef.current = node;
+    setPanel(node);
+  });
+  const motion = usePanelExpansionMotion(panelRef, maximized, "top right");
+  const { floatingStyle, moveHandle } = useFloatingWindow(panelRef, useNativeTitlebarHeight());
   const insideClicks = useRef(new WeakSet<Event>());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An unpinned side area closes on a click outside it, which only a document listener sees.
   useEffect(() => {
-    if (pinned || !panel) return;
+    if (pinned || floating || !panel || !open) return;
     let pending: number | undefined;
     let startedOutside = false;
     const isOutside = (event: Event) =>
@@ -439,16 +479,16 @@ function SideArea({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("click", onClick, true);
     };
-  }, [pinned, panel]);
+  }, [pinned, floating, panel, open]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The drop-down terminal portals to the body and stops at the side area's left edge, so the edge is published there.
   useEffect(() => {
-    if (!panel || !wide) return;
+    if (!panel || !wide || !open || floating) return;
     const root = document.documentElement;
     const publish = () =>
       root.style.setProperty(
         SIDE_AREA_COVER_VARIABLE,
-        `${Math.max(0, root.clientWidth - panel.getBoundingClientRect().left)}px`,
+        `${Math.max(0, root.clientWidth - (panel.offsetParent?.getBoundingClientRect().left ?? 0) - panel.offsetLeft)}px`,
       );
     publish();
     const stopObserving = observeResize(panel, publish);
@@ -458,16 +498,31 @@ function SideArea({
       window.removeEventListener("resize", publish);
       root.style.removeProperty(SIDE_AREA_COVER_VARIABLE);
     };
-  }, [panel, wide]);
+  }, [panel, wide, open, floating]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The floating surface follows the live geometry of composers in the workspace.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {
-    if (panel && wide && !maximized) return observeSideAreaComposerClearance(panel);
-  }, [panel, wide, maximized]);
+    if (!panel || !wide || floating) return;
+    const navigation = panel
+      .closest("[data-sidebar-state]")
+      ?.querySelector("[data-sidebar-control]");
+    const controls = panel.parentElement?.querySelector("[data-workspace-global-controls]");
+    const update = () => {
+      const start = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
+      const end = start + panel.offsetWidth;
+      const left = (navigation?.getBoundingClientRect().right ?? start) - start;
+      const right = end - (controls?.getBoundingClientRect().left ?? end);
+      panel.style.setProperty("--side-area-header-left", `${Math.max(0, left)}px`);
+      panel.style.setProperty("--side-area-header-right", `${Math.max(0, right)}px`);
+    };
+    update();
+    return observeResize([panel, ...[navigation, controls].filter((node) => node != null)], update);
+  }, [panel, wide, floating]);
 
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     const pane = event.currentTarget.parentElement;
     if (!pane || maximized || !wide) return null;
+    motion.animation.current?.cancel();
     const max = resolveSideAreaWidth(SIDE_AREA_MAX_WIDTH, fullWidth);
     return {
       width: pane.getBoundingClientRect().width,
@@ -498,24 +553,36 @@ function SideArea({
   return (
     <aside
       id="side-area"
-      ref={setPanel}
+      ref={bindPanel}
       aria-label="Side panel"
-      data-side-area={maximized ? "maximized" : pinned ? "pinned" : "open"}
+      data-side-area={open ? (maximized ? "maximized" : pinned ? "pinned" : "open") : undefined}
+      data-side-area-closing={!open || undefined}
+      data-side-area-beside-strip={(!floating && besideStrip) || undefined}
+      data-side-area-floating={floating || undefined}
+      inert={!open || undefined}
+      aria-hidden={!open || undefined}
+      onTransitionEnd={(event) => {
+        if (!open && event.target === event.currentTarget && event.propertyName === "translate")
+          onExit();
+      }}
       data-view-dragging={viewDragging || undefined}
       {...workspaceAreaProps("tools", 5)}
       onClickCapture={(event) => insideClicks.current.add(event.nativeEvent)}
       className={cn(
-        "workspace-tools-panel absolute right-0 bottom-0 top-[var(--workspace-topbar-height)] z-30 flex min-h-0 min-w-0 flex-col",
-        wide && !maximized
-          ? "dropdown-glass popover-elevation rounded-bl-lg border-l-foreground/25 bottom-(--side-area-composer-clearance)"
-          : "border-l bg-background",
-        besideStrip && "right-11",
+        "workspace-tools-panel absolute flex min-h-0 min-w-0 flex-col",
+        floating
+          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-14 z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
+          : "right-0 bottom-0 z-30",
+        !floating && wide && motion.active && "workspace-tools-slide",
+        !floating && (wide ? "top-0" : "top-[var(--workspace-topbar-height)]"),
+        wide && !maximized && "popover-elevation",
+        !floating && besideStrip && "right-11",
         // The tiles under the panel take a view dragged from its grip.
         viewDragging && "pointer-events-none opacity-30",
       )}
-      style={{ width: maximized ? maximizedWidth : width }}
+      style={{ width: maximized ? maximizedWidth : width, ...(floating ? floatingStyle : {}) }}
     >
-      {!maximized && wide ? (
+      {!maximized && !floating && wide ? (
         <button
           type="button"
           aria-label="Resize side panel"
@@ -529,7 +596,15 @@ function SideArea({
           onDoubleClick={() => dispatch({ type: "resize", width: 300 })}
         />
       ) : null}
-      <header className="flex h-10 shrink-0 items-center gap-1 border-b pr-2 pl-1.5">
+      <header
+        className={cn(
+          "flex shrink-0 items-center gap-1",
+          wide && !floating
+            ? "workspace-tools-titlebar h-[var(--workspace-topbar-height)]"
+            : "h-10 pe-2 ps-1.5",
+          wide && maximized && isElectron && "drag-region",
+        )}
+      >
         {wide ? (
           <h2
             ref={heading}
@@ -541,6 +616,16 @@ function SideArea({
           </h2>
         ) : (
           <ViewPicker definition={definition} target={target} />
+        )}
+        {floating && (
+          <button
+            type="button"
+            aria-label={`Move ${definition.title} window`}
+            className="flex h-full min-w-6 flex-1 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing"
+            {...moveHandle}
+          >
+            <GripHorizontalIcon className="size-4" />
+          </button>
         )}
         <div ref={setActions} className="ms-auto flex min-w-0 items-center" />
         <div
@@ -584,7 +669,15 @@ function SideArea({
                   aria-label="Open as tile"
                   disabled={!canPromote}
                   onClick={() => {
-                    if (tileOwner) promoteViewToTile(tileOwner, view, viewThread);
+                    if (tileOwner)
+                      promoteViewToTile(
+                        tileOwner,
+                        view,
+                        viewThread,
+                        motion.active && panel
+                          ? { from: panel.getBoundingClientRect(), duration: motion.durationMs }
+                          : undefined,
+                      );
                   }}
                 />
               }
@@ -613,7 +706,17 @@ function SideArea({
               <TooltipPopup>Open {definition.title} as a page</TooltipPopup>
             </Tooltip>
           ) : null}
-          {wide ? (
+          {wide && (
+            <HeaderToggle
+              label={floating ? "Return tool to side panel" : "Float tool"}
+              hint={floating ? "Return tool to side panel" : "Float tool"}
+              pressed={floating}
+              onClick={() => dispatch({ type: "float" })}
+            >
+              <PanelsTopLeftIcon />
+            </HeaderToggle>
+          )}
+          {wide && !floating ? (
             <HeaderToggle
               label={maximized ? "Restore side panel size" : "Maximize side panel"}
               hint={maximized ? "Restore side panel size" : "Maximize side panel"}
@@ -658,6 +761,11 @@ function SideArea({
           width={maximized ? maximizedWidth : width}
           slots={{ actions, setDetails }}
         />
+      )}
+      {!wide && (
+        <div className="flex shrink-0 justify-end gap-1 border-t px-2 py-1">
+          <ToolHelpActions views={HELP_VIEWS} active={definition.id} />
+        </div>
       )}
     </aside>
   );
@@ -799,7 +907,7 @@ function SideAreaBody({
   );
 }
 
-function SideAreaStrip(props: { controls: ReactNode }) {
+function SideAreaStrip() {
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
   const dispatch = useToolSidebarStore((state) => state.dispatch);
@@ -808,19 +916,29 @@ function SideAreaStrip(props: { controls: ReactNode }) {
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
   const unavailable = useUnavailableViews(thread);
-  const visible = PANEL_VIEW_DEFINITIONS.filter(
-    (entry) => !hidden.includes(entry.id) && !unavailable.includes(entry.id),
-  );
-  const priority = visible.filter((entry) => entry.id === "alerts" || entry.id === "waiting");
-  const groups = [
-    { id: "priority", divider: false, entries: priority },
-    { id: "thread", divider: false, entries: visible.filter((entry) => entry.scope === "thread") },
-    {
-      id: "global",
-      divider: true,
-      entries: visible.filter((entry) => entry.scope === "global" && !priority.includes(entry)),
-    },
-  ];
+  const order = useToolSidebarStore((state) => state.toolOrder);
+  const visible = order
+    .filter(
+      (id) => id !== "shortcut-reference" && !hidden.includes(id) && !unavailable.includes(id),
+    )
+    .map(viewDefinition);
+  const available = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The OS controls the available rail height.
+  useLayoutEffect(() => {
+    const list = available.current;
+    const button = controls.current?.querySelector("button");
+    if (!list || !button) return;
+    const measure = () => {
+      const gap = Number.parseFloat(getComputedStyle(list).rowGap) || 0;
+      setFit(fitToolRail(visible.length, list.clientHeight, button.offsetHeight, gap));
+    };
+    measure();
+    return observeResize([list, button], measure);
+  }, [visible.length]);
+  const displayed = visible.slice(0, fit ?? visible.length);
+  const overflow = visible.slice(displayed.length);
   return (
     <div
       id="side-area-strip"
@@ -828,58 +946,78 @@ function SideAreaStrip(props: { controls: ReactNode }) {
       role="toolbar"
       aria-label="Side panel views"
       aria-orientation="vertical"
-      className="absolute right-0 bottom-0 top-[var(--workspace-topbar-height)] z-30 flex w-11 flex-col items-center border-l bg-background py-1 [-webkit-app-region:no-drag]"
+      className="workspace-tools-rail absolute inset-y-0 right-0 z-[31] flex w-11 flex-col items-center pb-1 [-webkit-app-region:no-drag]"
     >
-      <div className="flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none]">
-        {groups
-          .filter(({ entries }) => entries.length > 0)
-          .map(({ id, divider, entries }) => (
-            <Fragment key={id}>
-              {divider ? <div role="separator" className="h-px w-5 shrink-0 bg-border" /> : null}
-              {entries.map((entry) => {
-                const viewThread = entry.scope === "thread" ? thread : null;
-                const draggable =
-                  tileOwner !== null &&
-                  canPromoteToTile(entry) &&
-                  (entry.scope === "global" || viewThread !== null);
-                return (
-                  <Tooltip key={entry.id}>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          data-strip-view={entry.id}
-                          aria-label={entry.title}
-                          aria-pressed={active === entry.id}
-                          size="icon-sm"
-                          variant="ghost-toggle"
-                          draggable={draggable}
-                          onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
-                          onDragStart={(event) => {
-                            if (!draggable) return;
-                            event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
-                            event.dataTransfer.effectAllowed = "move";
-                            useViewDragStore.setState({
-                              drag: { viewId: entry.id, thread: viewThread },
-                            });
-                          }}
-                          onDragEnd={() => useViewDragStore.setState({ drag: null })}
-                        />
-                      }
-                    >
-                      <span className="relative flex">
-                        <entry.icon />
-                        <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipPopup side="left">{entry.title}</TooltipPopup>
-                  </Tooltip>
-                );
-              })}
-            </Fragment>
-          ))}
+      <div ref={available} className="flex min-h-0 w-full flex-1 flex-col items-center gap-1">
+        {displayed.map((entry) => {
+          const viewThread = entry.scope === "thread" ? thread : null;
+          const draggable =
+            tileOwner !== null &&
+            canPromoteToTile(entry) &&
+            (entry.scope === "global" || viewThread !== null);
+          return (
+            <Tooltip key={entry.id}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    data-strip-view={entry.id}
+                    aria-label={entry.title}
+                    aria-pressed={active === entry.id}
+                    size="icon-sm"
+                    variant="ghost-toggle"
+                    draggable={draggable}
+                    onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
+                    onDragStart={(event) => {
+                      if (!draggable) return;
+                      event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
+                      event.dataTransfer.effectAllowed = "move";
+                      useViewDragStore.setState({
+                        drag: { viewId: entry.id, thread: viewThread },
+                      });
+                    }}
+                    onDragEnd={() => useViewDragStore.setState({ drag: null })}
+                  />
+                }
+              >
+                <span className="relative flex">
+                  <entry.icon />
+                  <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup side="left">{entry.title}</TooltipPopup>
+            </Tooltip>
+          );
+        })}
+        {overflow.length > 0 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost-toggle"
+                  aria-label="More tools"
+                  aria-pressed={overflow.some((entry) => entry.id === active)}
+                />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup side="left" align="end">
+              {overflow.map((entry) => (
+                <MenuItem
+                  key={entry.id}
+                  onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
+                >
+                  <entry.icon />
+                  {entry.title}
+                  <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
       </div>
-      <div className="mt-auto flex flex-col items-center gap-1 pt-1">
-        {props.controls}
+      <div ref={controls} className="shrink-0 pt-1">
         <ViewPicker
           strip
           active={active}
@@ -889,6 +1027,37 @@ function SideAreaStrip(props: { controls: ReactNode }) {
       </div>
     </div>
   );
+}
+
+const HELP_VIEWS = [viewDefinition("quick-help"), viewDefinition("shortcut-reference")];
+
+function ToolHelpActions({
+  views,
+  active,
+}: {
+  views: ReadonlyArray<ViewDefinition>;
+  active: ViewId | null;
+}) {
+  const dispatch = useToolSidebarStore((state) => state.dispatch);
+  return views.map((entry) => (
+    <Tooltip key={entry.id}>
+      <TooltipTrigger
+        render={
+          <Button
+            data-strip-view={entry.id}
+            aria-label={entry.title}
+            aria-pressed={active === entry.id}
+            size="icon-sm"
+            variant="ghost-toggle"
+            onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
+          />
+        }
+      >
+        <entry.icon />
+      </TooltipTrigger>
+      <TooltipPopup side="left">{entry.title}</TooltipPopup>
+    </Tooltip>
+  ));
 }
 
 function StripViewMark({
@@ -935,7 +1104,12 @@ function ViewPicker({
   const hidden = useToolSidebarStore((state) => state.hidden);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const unavailable = useUnavailableViews(target.threadRef);
-  const offered = PANEL_VIEW_DEFINITIONS.filter((entry) => !unavailable.includes(entry.id));
+  const order = useToolSidebarStore((state) => state.toolOrder);
+  const offered = (
+    strip
+      ? order.filter((id) => id !== "shortcut-reference").map(viewDefinition)
+      : PANEL_VIEW_DEFINITIONS
+  ).filter((entry) => !unavailable.includes(entry.id));
   const visibleViews = offered.filter((entry) => !hidden.includes(entry.id));
   const hiddenViews = offered.filter((entry) => hidden.includes(entry.id));
   const Icon = definition.icon;
@@ -961,7 +1135,7 @@ function ViewPicker({
       >
         {strip ? (
           <span className="relative flex">
-            <Settings2Icon />
+            <EyeIcon />
             {hiddenViews.map((entry) => (
               <StripViewMark key={entry.id} entry={entry} target={target} dot />
             ))}
@@ -1051,6 +1225,40 @@ function ViewPicker({
             })}
           </MenuSubPopup>
         </MenuSub>
+        {strip && visibleViews.length > 1 ? (
+          <MenuSub>
+            <MenuSubTrigger>Reorder tools</MenuSubTrigger>
+            <MenuSubPopup>
+              {visibleViews.map((entry, index) => (
+                <MenuSub key={entry.id}>
+                  <MenuSubTrigger>
+                    <entry.icon />
+                    {entry.title}
+                  </MenuSubTrigger>
+                  <MenuSubPopup>
+                    {[
+                      { anchor: visibleViews[index - 1], label: "Move up", icon: ArrowUpIcon },
+                      { anchor: visibleViews[index + 1], label: "Move down", icon: ArrowDownIcon },
+                    ].map(({ anchor, label, icon: MoveIcon }) => (
+                      <MenuItem
+                        key={label}
+                        disabled={!anchor}
+                        closeOnClick={false}
+                        onClick={() =>
+                          anchor &&
+                          dispatch({ type: "moveTool", view: entry.id, anchor: anchor.id })
+                        }
+                      >
+                        <MoveIcon />
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </MenuSubPopup>
+                </MenuSub>
+              ))}
+            </MenuSubPopup>
+          </MenuSub>
+        ) : null}
         {hiddenViews.length > 0 ? (
           <>
             <MenuSeparator />

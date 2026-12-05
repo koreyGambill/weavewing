@@ -111,18 +111,26 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
   }
 });
 
-it("loads the emitted packaged boot entry and backend cache preload", async () => {
+it("preserves the packaged boot dependencies across all desktop bundles", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-boot-"));
   try {
-    const entries = ["src/boot.ts", "src/compileCache.ts"];
+    const entries = ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"];
+    const fixture = `console.log(require('node:module').getCompileCacheDir() ? 'cached' : 'uncached');`;
     assert.ok(Array.isArray(desktopConfig.pack));
     for (const packConfig of desktopConfig.pack) {
       if (!Array.isArray(packConfig.entry)) continue;
-      if (!packConfig.entry.some((entry) => entries.includes(entry))) continue;
+      for (const entry of packConfig.entry) {
+        if (entries.includes(entry)) continue;
+        const filename = NodePath.join(directory, entry);
+        await NodeFSP.mkdir(NodePath.dirname(filename), { recursive: true });
+        await NodeFSP.writeFile(filename, entry === "src/main.ts" ? fixture : "export {};");
+      }
       await build({
         ...packConfig,
         entry: packConfig.entry.map((entry) =>
-          NodeURL.fileURLToPath(new URL(`../${entry}`, import.meta.url)),
+          entries.includes(entry)
+            ? NodeURL.fileURLToPath(new URL(`../${entry}`, import.meta.url))
+            : NodePath.join(directory, entry),
         ),
         outDir: NodePath.join(directory, "dist-electron"),
         config: false,
@@ -134,8 +142,6 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
       });
     }
     const outputDirectory = NodePath.join(directory, "dist-electron");
-    const fixture = `console.log(require('node:module').getCompileCacheDir() ? 'cached' : 'uncached');`;
-    await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), fixture);
     await NodeFSP.writeFile(
       NodePath.join(outputDirectory, "backend.mjs"),
       `import { getCompileCacheDir } from 'node:module'; console.log(getCompileCacheDir() ? 'cached' : 'uncached');`,

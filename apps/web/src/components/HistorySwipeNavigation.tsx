@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { cn, isMacPlatform } from "../lib/utils";
 import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../navigationHistory";
@@ -12,13 +12,15 @@ const SWIPE_AXIS_LOCK_DISTANCE = 8;
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
 const MOMENTUM_SAMPLE_SIZE = 5;
+const SIDEBAR_SWIPE_EDGE_PX = 28;
 
 type SwipeBounds = { left: number; top: number; width: number; height: number };
 type SwipeGesture =
-  | { kind: "pending"; path: EventTarget[]; y: number; sumX: number; sumY: number }
+  | { kind: "pending"; path: EventTarget[]; x: number; y: number; sumX: number; sumY: number }
   | {
       kind: "tracking";
       direction: HistoryDirection;
+      sidebar: boolean;
       distance: number;
       deltas: number[];
       travelX: number;
@@ -66,6 +68,7 @@ function isVerticalScroll(travelX: number, travelY: number): boolean {
 
 function lockSwipeAxis(
   pending: Extract<SwipeGesture, { kind: "pending" }>,
+  claimsSidebar: (direction: HistoryDirection) => boolean,
 ): Exclude<SwipeGesture, { kind: "pending" }> {
   const { path, sumX, sumY } = pending;
   if (Math.abs(sumX) <= Math.abs(sumY) || isVerticalScroll(Math.abs(sumX), Math.abs(sumY))) {
@@ -76,10 +79,12 @@ function lockSwipeAxis(
   }
   if (canScrollHorizontally(path, sumX)) return { kind: "ignored" };
   const direction = sumX < 0 ? "back" : "forward";
-  if (!canNavigateHistory(direction)) return { kind: "ignored" };
+  const sidebar = claimsSidebar(direction);
+  if (!sidebar && !canNavigateHistory(direction)) return { kind: "ignored" };
   return {
     kind: "tracking",
     direction,
+    sidebar,
     distance: Math.abs(sumX),
     deltas: [],
     travelX: Math.abs(sumX),
@@ -105,11 +110,35 @@ export function isMomentumTail(deltas: readonly number[]): boolean {
 }
 
 /**
- * Two-finger horizontal trackpad swipes go back and forward, like a browser.
+ * Two-finger horizontal trackpad swipes move the sidebar or navigate browser history.
  * macOS only: on Windows and Linux a mouse tilt wheel is indistinguishable from a trackpad swipe.
  */
-export function HistorySwipeNavigation() {
+export function HistorySwipeNavigation({
+  sidebar,
+}: {
+  sidebar?: { open: boolean; setOpen: (open: boolean) => void } | null;
+}) {
   const [swipe, setSwipe] = useState<SwipeIndicatorState | null>(null);
+  const claimsSidebar = useEffectEvent(
+    (direction: HistoryDirection, x: number, path: EventTarget[]) => {
+      if (!sidebar) return false;
+      if (sidebar.open) {
+        return (
+          direction === "forward" &&
+          path.some((node) => node instanceof Element && node.matches("[data-app-sidebar]"))
+        );
+      }
+      return (
+        direction === "back" &&
+        x <= SIDEBAR_SWIPE_EDGE_PX &&
+        !path.some(
+          (node) =>
+            node instanceof Element && node.matches("[data-dropdown-terminal], [role=menu]"),
+        )
+      );
+    },
+  );
+  const setSidebarOpen = useEffectEvent((open: boolean) => sidebar?.setOpen(open));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
   useEffect(() => {
@@ -120,7 +149,8 @@ export function HistorySwipeNavigation() {
     // The fingers lifted: navigate if the swipe went far enough, then ignore its momentum.
     const release = () => {
       if (gesture?.kind === "tracking" && gesture.distance >= SWIPE_TRIGGER_DISTANCE) {
-        navigateHistory(gesture.direction);
+        if (gesture.sidebar) setSidebarOpen(gesture.direction === "back");
+        else navigateHistory(gesture.direction);
       }
       gesture = { kind: "ignored" };
       hideIndicator();
@@ -138,14 +168,25 @@ export function HistorySwipeNavigation() {
         gesture =
           event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
             ? { kind: "ignored" }
-            : { kind: "pending", path: event.composedPath(), y: event.clientY, sumX: 0, sumY: 0 };
+            : {
+                kind: "pending",
+                path: event.composedPath(),
+                x: event.clientX,
+                y: event.clientY,
+                sumX: 0,
+                sumY: 0,
+              };
       }
       if (gesture.kind === "ignored") return;
       if (gesture.kind === "pending") {
         gesture.sumX += event.deltaX;
         gesture.sumY += event.deltaY;
         if (Math.abs(gesture.sumX) + Math.abs(gesture.sumY) < SWIPE_AXIS_LOCK_DISTANCE) return;
-        gesture = lockSwipeAxis({ ...gesture, path: [...gesture.path, ...event.composedPath()] });
+        const { path, x } = gesture;
+        gesture = lockSwipeAxis(
+          { ...gesture, path: [...path, ...event.composedPath()] },
+          (direction) => claimsSidebar(direction, x, path),
+        );
         if (gesture.kind === "ignored") return;
       } else {
         const delta = gesture.direction === "back" ? -event.deltaX : event.deltaX;
@@ -160,13 +201,14 @@ export function HistorySwipeNavigation() {
         if (isMomentumTail(gesture.deltas)) return release();
         gesture.distance = Math.max(0, gesture.distance + delta);
       }
-      setSwipe({
-        direction: gesture.direction,
-        progress: Math.min(1, gesture.distance / SWIPE_TRIGGER_DISTANCE),
-        y: gesture.y,
-        bounds: gesture.bounds,
-        tracking: true,
-      });
+      if (!gesture.sidebar)
+        setSwipe({
+          direction: gesture.direction,
+          progress: Math.min(1, gesture.distance / SWIPE_TRIGGER_DISTANCE),
+          y: gesture.y,
+          bounds: gesture.bounds,
+          tracking: true,
+        });
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     return () => {

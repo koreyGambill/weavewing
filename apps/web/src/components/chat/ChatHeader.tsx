@@ -52,9 +52,9 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
-import { useWorkspaceVisit } from "../reviews/WorkspaceHistoryButton";
 
 interface ChatHeaderProps {
+  compact?: boolean;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -89,6 +89,7 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  compact = false,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -120,7 +121,6 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
-  useWorkspaceVisit(isServerThread ? activeThreadRef : null, activeThreadTitle);
   const activeThread = useThreadShell(activeThreadRef);
   const glyphSeed = activeThread?.glyphSeed;
   const glyphWorking = activeThread ? isThreadGlyphWorking(activeThread) : false;
@@ -289,7 +289,10 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10 min-[480px]:pr-18" : "pr-10 min-[480px]:pr-18 min-[981px]:pr-32",
+        !compact &&
+          (rightPanelOpen
+            ? "pr-10 min-[480px]:pr-18"
+            : "pr-10 min-[480px]:pr-18 min-[981px]:pr-32"),
       )}
       onContextMenu={handleHeaderContextMenu}
     >

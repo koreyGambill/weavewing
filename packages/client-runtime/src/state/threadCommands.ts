@@ -53,6 +53,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadSidebarGroup,
+  setThreadTag,
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
@@ -251,6 +252,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
       execute: reorderActiveThread,
+      scheduler,
+      concurrency,
+    }),
+    setTag: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-tag",
+      execute: setThreadTag,
       scheduler,
       concurrency,
     }),

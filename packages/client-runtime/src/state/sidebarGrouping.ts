@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { ACCENT_COLORS, hashAccentKey } from "../accentColors.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 /** How the sidebar sections its active threads. Pinned, Snoozed and Settled never change. */
@@ -9,6 +10,7 @@ export const SidebarGroupBy = Schema.Literals([
   "computer",
   "provider",
   "model",
+  "label",
 ]);
 export type SidebarGroupBy = typeof SidebarGroupBy.Type;
 
@@ -19,6 +21,7 @@ export const SIDEBAR_GROUP_BY_LABEL: Record<SidebarGroupBy, string> = {
   computer: "Computer",
   provider: "Provider",
   model: "Model",
+  label: "Label",
 };
 
 /** How Active orders its threads: latest send first, or fixed in the order they arrived. */
@@ -103,4 +106,40 @@ export function groupSidebarThreadFamilies<
     append(root, 0);
   }
   return rows;
+}
+
+/** Stable light and dark accents for an exact label name across clients and environments. */
+export function threadLabelAccent(label: string) {
+  return ACCENT_COLORS[hashAccentKey(`thread-label:${label}`) % ACCENT_COLORS.length]!;
+}
+
+/** Lists the distinct labels in the thread catalog for a filter picker. */
+export function sidebarThreadLabels(threads: readonly Pick<EnvironmentThreadShell, "tags">[]) {
+  return [...new Set(threads.flatMap((thread) => thread.tags ?? []))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
+/** Sections each thread under all of its own labels, preserving the incoming order in each. */
+export function sectionSidebarThreadLabels<T>(
+  items: readonly T[],
+  tagsOf: (item: T) => readonly string[] | undefined,
+): SidebarDerivedSection<T>[] {
+  const sections = new Map<string, SidebarDerivedSection<T>>();
+  for (const item of items) {
+    const tags = tagsOf(item);
+    for (const label of tags?.length ? new Set(tags) : [null]) {
+      const key = label === null ? "unlabeled" : `label:${label}`;
+      let section = sections.get(key);
+      if (section === undefined) {
+        section = { key, label: label ?? "Unlabeled", items: [] };
+        sections.set(key, section);
+      }
+      section.items.push(item);
+    }
+  }
+  const unlabeled = sections.get("unlabeled");
+  sections.delete("unlabeled");
+  const labeled = [...sections.values()].sort((a, b) => a.label.localeCompare(b.label));
+  return unlabeled === undefined ? labeled : [...labeled, unlabeled];
 }

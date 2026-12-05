@@ -13,6 +13,7 @@ import {
   type XwingEnvironmentPullRepository,
   type XwingEnvironmentPullResult,
   XwingEnvironmentId,
+  XwingEnvironmentTransferReceipt,
   repositoryGroupingKeyOf,
   repositoryGroupingRemoteOf,
   type XwingEnvironmentSummary,
@@ -41,6 +42,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
+import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import { requireForkAwarePeer, updateFirst } from "./linkedProjects.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -84,6 +86,8 @@ const PullRecord = Schema.Struct({
   complete: Schema.Boolean,
   environmentId: Schema.NullOr(XwingEnvironmentId),
   repositories: Schema.Record(Schema.String, PlannedRepository),
+  evidence: Schema.optionalKey(XwingEnvironmentTransferReceipt),
+  scratch: Schema.optionalKey(XwingEnvironmentTransferReceipt),
 });
 const PullRecordJson = Schema.fromJsonString(PullRecord);
 const decodePullRecord = Schema.decodeUnknownOption(PullRecordJson);
@@ -115,20 +119,37 @@ const messageOf = (error: unknown, fallback: string) =>
     ? String(error.message)
     : fallback;
 
-/** The active environment a person named by its number, id or exact name. */
+type EnvironmentMatch =
+  | { readonly kind: "active"; readonly environment: XwingEnvironmentSummary }
+  | { readonly kind: "archived"; readonly environment: XwingEnvironmentSummary }
+  | { readonly kind: "ambiguous" }
+  | { readonly kind: "ambiguous-archived" }
+  | { readonly kind: "missing" };
+
+/** The environment a person named by its number, id or exact name, preferring active over archived. */
 function findEnvironment(
   environments: ReadonlyArray<XwingEnvironmentSummary>,
   selector: string,
-): XwingEnvironmentSummary | "ambiguous" | undefined {
-  const active = environments.filter((environment) => environment.status === "active");
-  const exact = active.find(
-    (environment) =>
-      environment.id === selector ||
-      (environment.number !== undefined && String(environment.number) === selector),
-  );
-  if (exact !== undefined) return exact;
-  const named = active.filter((environment) => environment.name === selector);
-  return named.length > 1 ? "ambiguous" : named[0];
+): EnvironmentMatch {
+  const matchIn = (
+    list: ReadonlyArray<XwingEnvironmentSummary>,
+  ): XwingEnvironmentSummary | "ambiguous" | undefined => {
+    const exact = list.find(
+      (environment) =>
+        environment.id === selector ||
+        (environment.number !== undefined && String(environment.number) === selector),
+    );
+    if (exact !== undefined) return exact;
+    const named = list.filter((environment) => environment.name === selector);
+    return named.length > 1 ? "ambiguous" : named[0];
+  };
+  const active = matchIn(environments.filter((environment) => environment.status === "active"));
+  if (active === "ambiguous") return { kind: "ambiguous" };
+  if (active !== undefined) return { kind: "active", environment: active };
+  const archived = matchIn(environments.filter((environment) => environment.status === "archived"));
+  if (archived === "ambiguous") return { kind: "ambiguous-archived" };
+  if (archived !== undefined) return { kind: "archived", environment: archived };
+  return { kind: "missing" };
 }
 
 /**
@@ -203,11 +224,28 @@ export interface CollectedRepository {
   readonly problem?: string;
 }
 
+export interface CollectedExtra {
+  readonly packed: HandoffBlobs.PackedBlob;
+  readonly filtered: ReadonlyArray<string>;
+}
+
 export interface CollectedEnvironment {
   readonly xwingEnvironmentId: XwingEnvironmentId;
   readonly number?: number;
   readonly name: string;
   readonly repositories: ReadonlyArray<CollectedRepository>;
+  readonly evidence?: CollectedExtra;
+  readonly scratch?: CollectedExtra;
+}
+
+/** An archive of env-owned `.evidence` or `.scratch/` files ready to download/take and publish. */
+interface IncomingExtra {
+  readonly filtered: ReadonlyArray<string>;
+  readonly archive: Effect.Effect<
+    string,
+    OrchestratorMcpFailure | PlatformError.PlatformError,
+    Scope.Scope
+  >;
 }
 
 /** A repository a rebuild may import, with the effect that yields its bundle when it does. */
@@ -238,6 +276,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
+  const evidence = yield* EvidenceTransfer.EvidenceTransfer;
   const blobs = yield* HandoffBlobs.HandoffBlobs;
   const xwing = yield* XwingEnvironments.XwingEnvironments;
   const lifecycle = yield* DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle;
@@ -354,6 +393,33 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const packEnvironmentExtras = Effect.fn("XwingEnvironmentPull.packEnvironmentExtras")(function* (
+    found: Pick<XwingEnvironmentSummary, "id" | "rootPath">,
+  ) {
+    const compress = (packed: EvidenceTransfer.PackedEvidence | null) =>
+      packed === null || packed.path === null
+        ? Effect.undefined
+        : blobs.pack(fileSystem.stream(packed.path)).pipe(
+            Effect.map((compressed): CollectedExtra => ({
+              packed: compressed,
+              filtered: EvidenceTransfer.listedPaths(packed.filtered),
+            })),
+            Effect.orElseSucceed(() => undefined),
+          );
+    const packedEvidence = yield* evidence
+      .pack([`xwing/envs/${found.id}`])
+      .pipe(Effect.orElseSucceed(() => null));
+    const packedScratch = yield* evidence
+      .packScratch(found.rootPath)
+      .pipe(Effect.orElseSucceed(() => null));
+    const envEvidence = yield* compress(packedEvidence);
+    const envScratch = yield* compress(packedScratch);
+    return {
+      ...(envEvidence === undefined ? {} : { evidence: envEvidence }),
+      ...(envScratch === undefined ? {} : { scratch: envScratch }),
+    };
+  });
+
   const capture: XwingEnvironmentPull["Service"]["capture"] = Effect.fn(
     "XwingEnvironmentPull.capture",
   )(function* (input, origin) {
@@ -371,27 +437,72 @@ const make = Effect.gen(function* () {
     const environments = yield* xwing
       .list()
       .pipe(Effect.mapError(() => refused(`Xwing on ${here} could not list its environments.`)));
-    const found = findEnvironment(environments, input.xwingEnvironment);
-    if (found === "ambiguous") {
+    const match = findEnvironment(environments, input.xwingEnvironment);
+    if (match.kind === "ambiguous") {
       return yield* refused(
         `Several Xwing environments on ${here} are named '${input.xwingEnvironment}'. Name one by its number.`,
       );
     }
-    if (found === undefined) {
+    if (match.kind === "ambiguous-archived") {
+      return yield* refused(
+        `Several archived Xwing environments on ${here} are named '${input.xwingEnvironment}'. Restore one on ${here} first, then pull it by number.`,
+      );
+    }
+    if (match.kind === "archived") {
+      const archived = match.environment;
+      return yield* refused(
+        `Xwing environment ${archived.number ?? archived.id} (${peerText(archived.name)}) on ${here} is archived, so its worktrees are dehydrated and cannot be pulled directly. Restore it on ${here} first, then pull again.`,
+      );
+    }
+    if (match.kind === "missing") {
       return yield* refused(
         `${here} has no active Xwing environment '${input.xwingEnvironment}'. List them with t3_xwing_environment_list and this environmentId.`,
       );
     }
+    const found = match.environment;
     const wanted = new Set(input.repositoryKeys);
     const taken = new Set<string>();
     const repositories = yield* Effect.forEach(found.repositories, (repository) =>
       captureRepository(found, repository, wanted, taken, origin.sessionId),
+    );
+    const offerExtra = (extra: CollectedExtra | undefined) =>
+      extra === undefined
+        ? Effect.undefined
+        : blobs
+            .offer({
+              file: extra.packed.path,
+              sizeBytes: extra.packed.sizeBytes,
+              sha256: extra.packed.sha256,
+              owner: origin.sessionId,
+            })
+            .pipe(
+              Effect.map((offered) => ({
+                download: {
+                  relativeUrl: offered.relativeUrl,
+                  sizeBytes: extra.packed.sizeBytes,
+                  sha256: extra.packed.sha256,
+                },
+                filtered: [...extra.filtered],
+              })),
+              Effect.orElseSucceed(() => undefined),
+            );
+    const extras = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const packed = yield* packEnvironmentExtras(found);
+        const offeredEvidence = yield* offerExtra(packed.evidence);
+        const offeredScratch = yield* offerExtra(packed.scratch);
+        return {
+          ...(offeredEvidence === undefined ? {} : { evidence: offeredEvidence }),
+          ...(offeredScratch === undefined ? {} : { scratch: offeredScratch }),
+        };
+      }),
     );
     return {
       xwingEnvironmentId: found.id,
       ...(found.number === undefined ? {} : { number: found.number }),
       name: found.name,
       repositories,
+      ...extras,
     };
   });
 
@@ -455,11 +566,13 @@ const make = Effect.gen(function* () {
         } satisfies CollectedRepository;
       }),
     );
+    const extras = yield* packEnvironmentExtras({ id: environment.id, rootPath: folder });
     return {
       xwingEnvironmentId: environment.id,
       ...(environment.number === undefined ? {} : { number: environment.number }),
       name: environment.name,
       repositories,
+      ...extras,
     } satisfies CollectedEnvironment;
   });
 
@@ -471,9 +584,10 @@ const make = Effect.gen(function* () {
     peerUrl: string,
     offered: NonNullable<XwingEnvironmentCapturedRepository["workspace"]>["download"],
     label: string,
+    what = "this repository",
   ) {
     const failed = (detail: string) =>
-      refused(`Could not download this repository from ${label} (${detail}). Try again.`);
+      refused(`Could not download ${what} from ${label} (${detail}). Try again.`);
     const url = URL.parse(offered.relativeUrl, peerUrl);
     if (
       url === null ||
@@ -596,8 +710,10 @@ const make = Effect.gen(function* () {
     readonly source: EnvironmentId;
     readonly label: string;
     readonly local: ReadonlyMap<string, LocalRepository | "ambiguous">;
-    readonly captured: Omit<XwingEnvironmentCapture, "repositories"> & {
+    readonly captured: Omit<XwingEnvironmentCapture, "repositories" | "evidence" | "scratch"> & {
       readonly repositories: ReadonlyArray<IncomingRepository>;
+      readonly evidence?: IncomingExtra;
+      readonly scratch?: IncomingExtra;
     };
   }) {
     const { captured, label } = input;
@@ -610,6 +726,8 @@ const make = Effect.gen(function* () {
       resuming ? Object.entries(earlier.repositories) : [],
     );
     let environmentId = resuming ? earlier.environmentId : null;
+    let savedEvidence = resuming ? earlier.evidence : undefined;
+    let savedScratch = resuming ? earlier.scratch : undefined;
     const save = (complete: boolean) =>
       writeRecord(recordKey, {
         version: 2,
@@ -617,6 +735,8 @@ const make = Effect.gen(function* () {
         complete,
         environmentId,
         repositories: Object.fromEntries(planned),
+        ...(savedEvidence === undefined ? {} : { evidence: savedEvidence }),
+        ...(savedScratch === undefined ? {} : { scratch: savedScratch }),
       });
     const launchKey = `xwing-pull:${input.source}:${captured.xwingEnvironmentId}:${generation}`;
     const sourceName = peerText(captured.name);
@@ -854,6 +974,75 @@ const make = Effect.gen(function* () {
         }
       }
     }
+    if (environmentId !== null && unusable === null) {
+      const targetEnvId = environmentId;
+      if (captured.evidence !== undefined && savedEvidence === undefined) {
+        const incomingEvidence = captured.evidence;
+        const published = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const archive = yield* incomingEvidence.archive;
+            const staged = yield* evidence.stage(archive, {
+              envIdRemap: new Map([[captured.xwingEnvironmentId, targetEnvId]]),
+            });
+            const merged = yield* evidence.publish(staged);
+            return {
+              merged: merged.merged,
+              skipped: [...EvidenceTransfer.listedPaths(merged.skipped)],
+              filtered: [
+                ...EvidenceTransfer.listedPaths([...incomingEvidence.filtered, ...staged.filtered]),
+              ],
+            } satisfies XwingEnvironmentTransferReceipt;
+          }),
+        ).pipe(Effect.result);
+        if (published._tag === "Success") {
+          savedEvidence = published.success;
+        } else {
+          complete = false;
+          yield* Effect.logWarning("xwing-environment-pull.evidence-failed", {
+            source: input.source,
+            sourceEnvironmentId: captured.xwingEnvironmentId,
+            destinationEnvironmentId: targetEnvId,
+          });
+        }
+      }
+      if (captured.scratch !== undefined && savedScratch === undefined) {
+        const incomingScratch = captured.scratch;
+        const destEnv = (yield* xwing.list().pipe(Effect.orElseSucceed(() => []))).find(
+          (entry) => entry.id === targetEnvId && entry.status === "active",
+        );
+        if (destEnv === undefined) {
+          complete = false;
+        } else {
+          const published = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const archive = yield* incomingScratch.archive;
+              const staged = yield* evidence.stageScratch(archive, destEnv.rootPath);
+              const merged = yield* evidence.publishScratch(staged);
+              return {
+                merged: merged.merged,
+                skipped: [...EvidenceTransfer.listedPaths(merged.skipped)],
+                filtered: [
+                  ...EvidenceTransfer.listedPaths([
+                    ...incomingScratch.filtered,
+                    ...staged.filtered,
+                  ]),
+                ],
+              } satisfies XwingEnvironmentTransferReceipt;
+            }),
+          ).pipe(Effect.result);
+          if (published._tag === "Success") {
+            savedScratch = published.success;
+          } else {
+            complete = false;
+            yield* Effect.logWarning("xwing-environment-pull.scratch-failed", {
+              source: input.source,
+              sourceEnvironmentId: captured.xwingEnvironmentId,
+              destinationEnvironmentId: targetEnvId,
+            });
+          }
+        }
+      }
+    }
     yield* save(complete);
     return {
       source: {
@@ -863,6 +1052,8 @@ const make = Effect.gen(function* () {
       },
       ...(result.environment === undefined ? {} : { environment: result.environment }),
       repositories,
+      ...(savedEvidence === undefined ? {} : { evidence: savedEvidence }),
+      ...(savedScratch === undefined ? {} : { scratch: savedScratch }),
     } satisfies XwingEnvironmentPullResult;
   });
 
@@ -914,7 +1105,9 @@ const make = Effect.gen(function* () {
           label,
           local,
           captured: {
-            ...captured,
+            xwingEnvironmentId: captured.xwingEnvironmentId,
+            ...(captured.number === undefined ? {} : { number: captured.number }),
+            name: captured.name,
             repositories: captured.repositories.map(({ workspace, ...repository }) =>
               workspace === undefined
                 ? repository
@@ -928,6 +1121,32 @@ const make = Effect.gen(function* () {
                     },
                   },
             ),
+            ...(captured.evidence === undefined
+              ? {}
+              : {
+                  evidence: {
+                    filtered: captured.evidence.filtered,
+                    archive: download(
+                      resolved.url,
+                      captured.evidence.download,
+                      label,
+                      "the environment's evidence",
+                    ),
+                  },
+                }),
+            ...(captured.scratch === undefined
+              ? {}
+              : {
+                  scratch: {
+                    filtered: captured.scratch.filtered,
+                    archive: download(
+                      resolved.url,
+                      captured.scratch.download,
+                      label,
+                      "the environment's scratch folder",
+                    ),
+                  },
+                }),
           },
         }),
       );
@@ -974,7 +1193,27 @@ const make = Effect.gen(function* () {
             source: input.source,
             label,
             local,
-            captured: { ...source, name: sibling.name, repositories },
+            captured: {
+              ...source,
+              name: sibling.name,
+              repositories,
+              ...(sibling.evidence === undefined
+                ? {}
+                : {
+                    evidence: {
+                      filtered: sibling.evidence.filtered,
+                      archive: input.bundleOf(sibling.evidence.archive),
+                    },
+                  }),
+              ...(sibling.scratch === undefined
+                ? {}
+                : {
+                    scratch: {
+                      filtered: sibling.scratch.filtered,
+                      archive: input.bundleOf(sibling.scratch.archive),
+                    },
+                  }),
+            },
           }),
         );
       }).pipe(Effect.catch((error) => Effect.succeed(failedAll(error))));

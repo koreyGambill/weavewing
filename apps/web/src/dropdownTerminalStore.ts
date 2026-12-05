@@ -2,7 +2,11 @@ import { DROPDOWN_TERMINAL_THREAD_ID, type EnvironmentId } from "@t3tools/contra
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { newDropdownTerminalTabId, restoreDropdownTerminalTabs } from "./dropdownTerminal.logic";
+import {
+  newDropdownTerminalTabId,
+  nextDropdownTerminalSessionName,
+  restoreDropdownTerminalTabs,
+} from "./dropdownTerminal.logic";
 import { resolveStorage } from "./lib/storage";
 
 export interface DropdownTerminalTarget {
@@ -18,6 +22,7 @@ export interface DropdownTerminalTarget {
 export interface DropdownTerminalTab {
   readonly id: string;
   readonly name: string | null;
+  readonly themeId?: string | undefined;
   /**
    * The machine as last seen, so a tab still names it while disconnected or after a restart.
    * Null until the first tab is shown on the default machine.
@@ -28,7 +33,7 @@ export interface DropdownTerminalTab {
 // The first tab keeps the id the drop-down used before tabs, so its shells and layout carry over.
 const FIRST_TAB: DropdownTerminalTab = {
   id: DROPDOWN_TERMINAL_THREAD_ID,
-  name: null,
+  name: nextDropdownTerminalSessionName([]),
   target: null,
 };
 
@@ -38,9 +43,10 @@ interface DropdownTerminalState {
   tabs: readonly DropdownTerminalTab[];
   activeTabId: string;
   /** Opens a tab on `target` after the active one and shows it. */
-  addTab: (target: DropdownTerminalTarget | null, tabId?: string) => string;
+  addTab: (target: DropdownTerminalTarget | null, tabId?: string, name?: string) => string;
   selectTab: (tabId: string) => void;
   renameTab: (tabId: string, name: string) => void;
+  setTabTheme: (tabId: string, themeId: string | undefined) => void;
   setTabTarget: (tabId: string, target: DropdownTerminalTarget) => void;
   /** Forgets a tab whose terminals are gone; the only tab stays and hides the drop-down. */
   removeTab: (tabId: string) => void;
@@ -65,15 +71,19 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
       expanded: false,
       tabs: [FIRST_TAB],
       activeTabId: FIRST_TAB.id,
-      addTab: (target, tabId = newDropdownTerminalTabId()) => {
-        const tab: DropdownTerminalTab = { id: tabId, name: null, target };
+      addTab: (target, tabId = newDropdownTerminalTabId(), name) => {
         set((state) => {
+          const tab: DropdownTerminalTab = {
+            id: tabId,
+            name: name?.trim() || nextDropdownTerminalSessionName(state.tabs),
+            target,
+          };
           const index = state.tabs.findIndex((entry) => entry.id === state.activeTabId);
           const tabs = [...state.tabs];
           tabs.splice(index < 0 ? tabs.length : index + 1, 0, tab);
           return { tabs, activeTabId: tab.id };
         });
-        return tab.id;
+        return tabId;
       },
       selectTab: (activeTabId) => {
         if (get().tabs.some((tab) => tab.id === activeTabId)) set({ activeTabId });
@@ -81,8 +91,12 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
       renameTab: (tabId, name) =>
         set((state) => ({
           tabs: state.tabs.map((tab) =>
-            tab.id === tabId ? { ...tab, name: name.trim() === "" ? null : name.trim() } : tab,
+            tab.id === tabId ? { ...tab, name: name.trim() || tab.name } : tab,
           ),
+        })),
+      setTabTheme: (tabId, themeId) =>
+        set((state) => ({
+          tabs: state.tabs.map((tab) => (tab.id === tabId ? { ...tab, themeId } : tab)),
         })),
       setTabTarget: (tabId, target) =>
         set((state) => ({

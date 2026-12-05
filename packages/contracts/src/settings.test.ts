@@ -544,11 +544,17 @@ describe("ServerSettings tile layouts", () => {
   it("rejects out-of-range splits, empty tiles and oversized layouts", () => {
     const group = { kind: "group", areas: ["chat"] };
     const layout = (root: unknown) => ({ tileLayouts: [{ id: "x", name: "X", root }] });
-    expect(() =>
-      decodeServerSettingsPatch(
-        layout({ kind: "split", axis: "horizontal", ratio: 0.95, first: group, second: group }),
-      ),
-    ).toThrow();
+    const split = (ratio: number) => ({
+      kind: "split",
+      axis: "horizontal",
+      ratio,
+      first: group,
+      second: group,
+    });
+    expect(decodeServerSettingsPatch(layout(split(0.02))).tileLayouts?.[0]?.root).toEqual(
+      split(0.02),
+    );
+    expect(() => decodeServerSettingsPatch(layout(split(1)))).toThrow();
     expect(() => decodeServerSettingsPatch(layout({ kind: "group", areas: [] }))).toThrow();
     expect(() =>
       decodeServerSettingsPatch(layout({ kind: "group", areas: ["unknown"] })),

@@ -79,6 +79,7 @@ export class WorktreeMcpService extends Context.Service<
         readonly worktreePath: string;
         readonly branch: string;
         readonly xwingEnvironmentId: string;
+        readonly environmentRootPath?: string;
         readonly dispatched: Orchestrator.OrchestratorV2DispatchResult;
       },
       WorktreeMcpFailure
@@ -470,6 +471,9 @@ const make = Effect.gen(function* () {
           worktreePath,
           branch: bound.workspace.workspaceStrategy.branch ?? input.branch,
           xwingEnvironmentId: prepared.xwingEnvironmentId,
+          ...(bound.workspace.rootPath === undefined
+            ? {}
+            : { environmentRootPath: bound.workspace.rootPath }),
           dispatched: bound.dispatched,
         };
       }),

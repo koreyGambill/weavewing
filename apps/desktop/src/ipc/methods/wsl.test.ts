@@ -33,6 +33,7 @@ function layerWslBackend(input: { readonly onReconcile?: Effect.Effect<void> } =
     DesktopWslBackend.DesktopWslBackend,
     DesktopWslBackend.DesktopWslBackend.of({
       reconcile: input.onReconcile ?? Effect.void,
+      retry: Effect.die("unexpected WSL backend retry"),
       lastPreflightError: Effect.succeedNone,
     }),
   );

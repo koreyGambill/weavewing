@@ -86,6 +86,7 @@ export function PullRequestsColumn({
   titlebarControls,
   rightPanelOpen,
   maximizedAway,
+  embedded = false,
   listBody,
   scrollRef,
 }: {
@@ -106,6 +107,7 @@ export function PullRequestsColumn({
   titlebarControls: ReactNode;
   rightPanelOpen: boolean;
   maximizedAway: boolean;
+  embedded?: boolean;
   listBody: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -115,14 +117,14 @@ export function PullRequestsColumn({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver on the scroll marker condenses the topbar
   useEffect(() => {
     const marker = markerRef.current;
-    if (!marker) return;
+    if (!marker || embedded) return;
     const observer = new IntersectionObserver(
       ([entry]) => setCondensed(entry ? !entry.isIntersecting : false),
       { root: scrollRef.current },
     );
     observer.observe(marker);
     return () => observer.disconnect();
-  }, [scrollRef]);
+  }, [embedded, scrollRef]);
   // Typing into the topbar search narrows the list, and a short enough list un-scrolls the
   // page — which dissolves the condensed topbar and unmounts the very input being typed in.
   const topbarSearchFocusedRef = useRef(false);
@@ -134,6 +136,8 @@ export function PullRequestsColumn({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (embedded && !(event.target instanceof Node && scrollRef.current?.contains(event.target)))
+        return;
       if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
       if (event.altKey || event.shiftKey) return;
       event.preventDefault();
@@ -145,7 +149,7 @@ export function PullRequestsColumn({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [condensed]);
+  }, [condensed, embedded, scrollRef]);
   if (!condensed && searchOpen) setSearchOpen(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the in-flow search when the topbar search it was typed in unmounts
   useEffect(() => {
@@ -167,72 +171,77 @@ export function PullRequestsColumn({
         maximizedAway ? "w-0 flex-none" : "flex-1",
       )}
     >
-      <WorkspacePageHeader
-        electron={isElectron}
-        reserveNativeControls={!rightPanelOpen}
-        className="relative bg-background"
-      >
-        {titlebarControls}
-        {condensed ? (
-          <WorkspaceBreadcrumb ariaLabel="Pull request scope" className="overflow-hidden">
-            <WorkspaceBreadcrumbItem current className={cn(searchExpanded && "sr-only")}>
-              <h1 className="truncate">Pull requests</h1>
-            </WorkspaceBreadcrumbItem>
-            {searchExpanded ? null : <WorkspaceBreadcrumbSeparator />}
-            <WorkspaceBreadcrumbItem className="shrink gap-1.5">
-              <PullRequestCompactFilterMenu
-                label="Filter by state"
-                value={state}
-                options={STATE_TABS}
-                onChange={onState}
-                className="shrink-0"
-              />
-              <PullRequestCompactFilterMenu
-                label="Filter by involvement"
-                value={involvement}
-                options={INVOLVEMENT_TABS}
-                onChange={onInvolvement}
-              />
-              {hostMenuOptions.length > 2 ? (
+      {!embedded && (
+        <WorkspacePageHeader
+          electron={isElectron}
+          reserveNativeControls={!rightPanelOpen}
+          className="relative bg-background"
+        >
+          {titlebarControls}
+          {condensed ? (
+            <WorkspaceBreadcrumb ariaLabel="Pull request scope" className="overflow-hidden">
+              <WorkspaceBreadcrumbItem current className={cn(searchExpanded && "sr-only")}>
+                <h1 className="truncate">Pull requests</h1>
+              </WorkspaceBreadcrumbItem>
+              {searchExpanded ? null : <WorkspaceBreadcrumbSeparator />}
+              <WorkspaceBreadcrumbItem className="shrink gap-1.5">
                 <PullRequestCompactFilterMenu
-                  label="Filter by host"
-                  value={host ?? ""}
-                  options={hostMenuOptions}
-                  onChange={(next) => onHost(next === "" ? undefined : next)}
+                  label="Filter by state"
+                  value={state}
+                  options={STATE_TABS}
+                  onChange={onState}
+                  className="shrink-0"
                 />
-              ) : null}
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-        ) : (
-          <WorkspaceBreadcrumb ariaLabel="Pull requests breadcrumb">
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">Pull requests</h1>
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-        )}
-        <div className="min-w-0 flex-1" />
-        {condensed ? (
-          <div ref={topbarSearchRef} className="flex shrink items-center gap-1.5">
-            <ExpandableSearch
-              searchInput={searchInput}
-              searchValue={searchValue}
-              open={searchOpen}
-              onOpenChange={setSearchOpen}
-              onFocusWithin={(focused) => {
-                topbarSearchFocusedRef.current = focused;
-              }}
-            />
-            <PullRequestRefreshControl compact refreshing={refreshing} onRefresh={onRefresh} />
-          </div>
-        ) : null}
-        {rightPanelControl}
-      </WorkspacePageHeader>
+                <PullRequestCompactFilterMenu
+                  label="Filter by involvement"
+                  value={involvement}
+                  options={INVOLVEMENT_TABS}
+                  onChange={onInvolvement}
+                />
+                {hostMenuOptions.length > 2 ? (
+                  <PullRequestCompactFilterMenu
+                    label="Filter by host"
+                    value={host ?? ""}
+                    options={hostMenuOptions}
+                    onChange={(next) => onHost(next === "" ? undefined : next)}
+                  />
+                ) : null}
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+          ) : (
+            <WorkspaceBreadcrumb ariaLabel="Pull requests breadcrumb">
+              <WorkspaceBreadcrumbItem current>
+                <h1 className="truncate">Pull requests</h1>
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+          )}
+          <div className="min-w-0 flex-1" />
+          {condensed ? (
+            <div ref={topbarSearchRef} className="flex shrink items-center gap-1.5">
+              <ExpandableSearch
+                searchInput={searchInput}
+                searchValue={searchValue}
+                open={searchOpen}
+                onOpenChange={setSearchOpen}
+                onFocusWithin={(focused) => {
+                  topbarSearchFocusedRef.current = focused;
+                }}
+              />
+              <PullRequestRefreshControl compact refreshing={refreshing} onRefresh={onRefresh} />
+            </div>
+          ) : null}
+          {rightPanelControl}
+        </WorkspacePageHeader>
+      )}
 
       <div
         ref={scrollRef}
         className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
       >
-        <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+        <WorkspacePageContainer
+          width="expanded"
+          className={cn("min-h-full gap-4", embedded && "px-3 pt-3")}
+        >
           <div className="flex flex-col gap-3">
             <div ref={inFlowSearchRef} className="flex flex-wrap items-center gap-2">
               <div className="min-w-0 basis-full @lg/pr-list:basis-0 @lg/pr-list:flex-1">

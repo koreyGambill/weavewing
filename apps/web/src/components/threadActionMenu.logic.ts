@@ -28,6 +28,7 @@ export type ThreadActionMenuId =
   | "move-up"
   | "move-down"
   | "reroll-glyph"
+  | "edit-labels"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -252,6 +253,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     { id: "rename", label: "Rename thread", icon: "pencil", separatorBefore: true },
+    { id: "edit-labels", label: "Edit labels…" },
     { id: "reroll-glyph", label: "Reroll glyph", icon: "refresh-cw" },
     ...(state.supports.titleRegeneration
       ? [

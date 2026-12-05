@@ -1201,6 +1201,54 @@ it.layer(
     }),
   );
 
+  it.effect("starts a drop-down split in the live source shell directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "terminal-split-" });
+      const changedCwd = join(cwd, "changed directory");
+      yield* fs.makeDirectory(changedCwd);
+      const inspectedPids: Array<string> = [];
+      const { manager, ptyAdapter } = yield* createManager().pipe(
+        Effect.provide(layerWithHostPlatform("darwin")),
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            if (input.command !== "/usr/sbin/lsof") return runner.run(input);
+            const pid = input.args[2]!;
+            inspectedPids.push(pid);
+            return Effect.succeed({
+              stdout: `p${pid}\0\nfcwd\0n${changedCwd}\0\n`,
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+          },
+        }),
+      );
+      const input = openInput({ threadId: "dropdown-terminal", cwd });
+      const source = yield* manager.open(input);
+      const split = { ...input, terminalId: "split", inheritCwdFromTerminalId: source.terminalId };
+
+      const stopFirst = yield* manager.attachStream(split, () => Effect.void);
+      yield* Effect.addFinalizer(() => Effect.sync(stopFirst));
+      const stopAgain = yield* manager.attachStream(split, () => Effect.void);
+      yield* Effect.addFinalizer(() => Effect.sync(stopAgain));
+      const stopMissing = yield* manager.attachStream(
+        { ...split, terminalId: "fallback", inheritCwdFromTerminalId: "missing" },
+        () => Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopMissing));
+
+      expect(inspectedPids).toEqual([String(source.pid)]);
+      expect(ptyAdapter.spawnInputs.map((launch) => launch.cwd)).toEqual([cwd, changedCwd, cwd]);
+    }),
+  );
+
   it.effect("resumed attaches after close never respawn until the terminal is reopened", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();

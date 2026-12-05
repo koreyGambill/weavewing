@@ -14,6 +14,40 @@ import {
 } from "./threadTileLayout";
 
 describe("thread tile layout", () => {
+  it("persists the minimized stack and restores docked positions and floating bounds", () => {
+    const original = applyTileAction(syncTileLayout(undefined, [], ["a"], "a", true), {
+      type: "new-group",
+      targetGroupId: "panels-group",
+      axis: "vertical",
+      side: "after",
+      groupId: "float",
+      splitId: "split-float",
+    });
+    const layout = applyTileAction(original, {
+      type: "float-group",
+      groupId: "float",
+      rect: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+    });
+    const one = applyTileAction(layout, { type: "minimize-group", groupId: "panels-group" });
+    const two = applyTileAction(one, { type: "minimize-group", groupId: "float" });
+    expect(
+      getTileGroups(two)
+        .filter((group) => group.minimized)
+        .map((group) => group.id),
+    ).toEqual(["panels-group", "float"]);
+    expect(applyTileAction(two, { type: "minimize-group", groupId: "conversation-group" })).toBe(
+      two,
+    );
+    expect(parseTileLayout(JSON.parse(JSON.stringify(two)))).toEqual(two);
+    const restored = applyTileAction(two, { type: "restore-minimized", groupId: "float" });
+    expect(getTileGroups(restored).find((group) => group.id === "float")).toEqual(
+      getTileGroups(layout).find((group) => group.id === "float"),
+    );
+    expect(applyTileAction(restored, { type: "restore-minimized", groupId: null }).root).toEqual(
+      layout.root,
+    );
+  });
+
   it("keeps an unavailable area in its tile until its surface arrives", () => {
     const initial = syncTileLayout(undefined, [], [], null, true);
     const group = getTileGroups(initial)[0]!;
@@ -79,8 +113,8 @@ describe("thread tile layout", () => {
     expect(resize(rect, { left: true, bottom: true }, { x: 0.5, y: -0.5 })).toEqual([
       0.4, 0.2, 0.2, 0.2,
     ]);
-    expect(resize(rect, { left: true }, { x: 0.5, y: 0 }, 500)).toEqual([0.26, 0.2, 0.34, 0.4]);
-    expect(resize(rect, { right: true }, { x: -1, y: 0 }, 500)).toEqual([0.2, 0.2, 0.34, 0.4]);
+    expect(resize(rect, { left: true }, { x: 0.5, y: 0 }, 500)).toEqual([0.4, 0.2, 0.2, 0.4]);
+    expect(resize(rect, { right: true }, { x: -1, y: 0 }, 500)).toEqual([0.2, 0.2, 0.2, 0.4]);
     const firstFloat = (...args: Parameters<typeof firstFloatingTile>) =>
       Object.fromEntries(
         Object.entries(firstFloatingTile(...args)).map(([key, value]) => [
@@ -669,7 +703,7 @@ describe("thread tile layout", () => {
     );
     expect(newArea.besideGroupId).toBe("panels-group");
     expect(parseTileLayout({ ...paired, maximizedGroupId: null })?.besideGroupId).toBeUndefined();
-    expect(parseTileLayout({ ...paired, focusPairRatio: 12 })?.focusPairRatio).toBe(0.9);
+    expect(parseTileLayout({ ...paired, focusPairRatio: 12 })?.focusPairRatio).toBe(0.999);
     expect(applyTileAction(paired, { type: "resize-focus-pair", ratio: NaN })).toBe(paired);
   });
 
@@ -723,10 +757,10 @@ describe("thread tile layout", () => {
     layout = applyTileAction(layout, { type: "resize", splitId: "initial-split", ratio: 0.7 });
     expect(layout.root.kind === "split" && layout.root.ratio).toBe(0.7);
     for (const [width, ratio, expected] of [
-      [1000, 0.01, 0.168],
-      [1000, 0.99, 0.832],
-      [500, 0.7, 0.664],
-      [300, 0.7, 0.5],
+      [1000, 0.01, TILE_MIN_WIDTH_PX / 1000],
+      [1000, 0.99, 1 - TILE_MIN_WIDTH_PX / 1000],
+      [500, 0.7, 0.7],
+      [300, 0.7, 0.7],
     ] as const) {
       const resized = applyTileAction(layout, {
         type: "resize",
@@ -753,7 +787,12 @@ describe("thread tile layout", () => {
     });
     const root = clampTileWidths(nested.root, 400);
     expect(tileMinimumWidth(root)).toBe(3 * TILE_MIN_WIDTH_PX);
-    expect(root.kind === "split" && root.ratio).toBeCloseTo(1 / 3);
+    expect(root.kind === "split" && root.ratio).toBeCloseTo(0.7);
+
+    const headerInsets = new Map([["third", 64]]);
+    const withWindowControls = clampTileWidths(nested.root, 400, headerInsets);
+    expect(tileMinimumWidth(withWindowControls, headerInsets)).toBe(3 * TILE_MIN_WIDTH_PX + 64);
+    expect(withWindowControls.kind === "split" && withWindowControls.ratio).toBeCloseTo(0.7);
 
     layout = syncTileLayout(layout, ["a"], [], null, false);
     expect(getTileGroups(layout).map((group) => group.tabs)).toEqual([[CONVERSATION_TAB_ID]]);

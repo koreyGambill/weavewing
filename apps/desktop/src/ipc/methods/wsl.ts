@@ -44,6 +44,17 @@ export const getWslState = makeIpcMethod({
   }),
 });
 
+export const retryWslBackend = makeIpcMethod({
+  channel: IpcChannels.RETRY_WSL_BACKEND_CHANNEL,
+  payload: Schema.Void,
+  result: DesktopWslStateSchema,
+  handler: Effect.fn("desktop.ipc.wsl.retry")(function* () {
+    const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
+    yield* wslBackend.retry;
+    return yield* readWslState;
+  }),
+});
+
 export const setWslBackendEnabled = makeIpcMethod({
   channel: IpcChannels.SET_WSL_BACKEND_ENABLED_CHANNEL,
   payload: Schema.Boolean,

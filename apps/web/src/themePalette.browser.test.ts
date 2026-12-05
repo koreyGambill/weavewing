@@ -2,6 +2,7 @@ import { converter } from "culori/fn";
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
+import { refreshTheme, setMainViewThemeOverride } from "./hooks/useTheme";
 import { getStandardPaintedThemeColors } from "./themePalette";
 
 const toRgb = converter("rgb");
@@ -48,4 +49,20 @@ describe("standard painted theme colors", () => {
       root.classList.remove("dark");
     }
   });
+});
+
+it("restores the app palette after leaving a computer with its own theme", () => {
+  const root = document.documentElement;
+  refreshTheme();
+  const appPalette = root.dataset.themeId;
+  try {
+    setMainViewThemeOverride("ocean");
+    expect(root.dataset.themeId).toBe("ocean");
+    setMainViewThemeOverride("grove");
+    expect(root.dataset.themeId).toBe("grove");
+    setMainViewThemeOverride(undefined);
+    expect(root.dataset.themeId).toBe(appPalette);
+  } finally {
+    setMainViewThemeOverride(undefined);
+  }
 });

@@ -67,10 +67,12 @@ export function useSidebarThreadGrouping(input: {
     );
     return {
       collapsed,
+      byLabel: groupBy === "label",
       namedOrder: groupBy === "named" ? namedOrder : undefined,
       emptyNamedGroups: groupBy === "named" && showEmptyGroups ? localGroups : undefined,
       sectionOf: (thread: EnvironmentThreadShell) => {
         switch (groupBy) {
+          case "label":
           case "none":
             return { key: "none", label: null };
           case "named":

@@ -1,8 +1,17 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { type PanelAnimationDurationMs } from "@t3tools/contracts/settings";
 
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useClientSettings } from "./hooks/useSettings";
+import { observeResize } from "./lib/observeResize";
 
 const PanelAnimationSuppressionContext = createContext(false);
 
@@ -36,4 +45,61 @@ export function usePanelAnimationSettings(): {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const suppressed = useContext(PanelAnimationSuppressionContext);
   return { active: durationMs > 0 && !prefersReducedMotion && !suppressed, durationMs };
+}
+
+export function usePanelExpansionMotion(
+  ref: RefObject<HTMLElement | null>,
+  expanded: boolean,
+  origin: "top right" | "top left",
+) {
+  const { active, durationMs } = usePanelAnimationSettings();
+  const previous = useRef<{ expanded: boolean; width: number; height: number } | null>(null);
+  const animation = useRef<Animation | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sample layout size before a maximize or restore changes it
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (!panel) return;
+    const last = previous.current;
+    const measure = () => ({
+      expanded,
+      width: panel.offsetWidth,
+      height: panel.offsetHeight,
+    });
+    const next = measure();
+    previous.current = next;
+    if (
+      active &&
+      last &&
+      last.expanded !== expanded &&
+      last.width &&
+      last.height &&
+      next.width &&
+      next.height
+    ) {
+      animation.current = panel.animate(
+        [
+          {
+            transformOrigin: origin,
+            scale: `${last.width / next.width} ${last.height / next.height}`,
+          },
+          { transformOrigin: origin, scale: "1 1" },
+        ],
+        {
+          duration: durationMs,
+          easing: getComputedStyle(panel).getPropertyValue("--ease-drawer").trim() || "ease-out",
+        },
+      );
+    }
+    const stop = observeResize(panel, () => {
+      previous.current = measure();
+    });
+    return () => {
+      stop();
+      animation.current?.cancel();
+      animation.current = null;
+    };
+  }, [active, durationMs, expanded, origin, ref]);
+
+  return { animation, active, durationMs };
 }

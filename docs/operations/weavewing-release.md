@@ -69,7 +69,7 @@ Use `--force-ci` on a test plan or draft to run full CI as well. On either chann
 this flag bypasses passing evidence. A failed forced run invalidates the earlier
 full pass. It cannot be combined with `--build-only` or promote.
 
-Full CI receipts live in `~/evidence/t3code/sparkwing/full-ci/`. Each release
+Full CI receipts live in `~/.xwing/evidence/projects/weavewing/sparkwing/full-ci/`. Each release
 retains its CI evidence in `ci-result.json` and `release.json`. These are local
 maintainer evidence, not a remote CI attestation. Full CI runs all configured
 suites and jobs mapped in `.sparkwing/workflows.json`. Rust tests and native
@@ -98,7 +98,7 @@ Edit the draft notes before promoting if needed, but leave the section between t
 at most 40 first-parent merge subjects since the fork point and link to the full comparison.
 
 Artifacts, checksums, notes, commit and tree IDs, signing records and command logs live below
-`~/evidence/t3code/sparkwing/runs/release/<run id>/`. `--evidence` selects another
+`~/.xwing/evidence/projects/weavewing/sparkwing/runs/release/<run id>/`. `--evidence` selects another
 absolute directory. Keep the generated `release.json` and `artifacts.json` with
 the release evidence, including `assets/SHA256SUMS` and the original assets needed
 for promotion. Choose a fresh evidence directory for each run so its files describe

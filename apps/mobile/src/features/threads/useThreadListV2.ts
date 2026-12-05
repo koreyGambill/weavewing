@@ -34,6 +34,7 @@ type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
+  readonly labelFilter?: string | null;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -116,7 +117,11 @@ export function useThreadListV2(input: {
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
         order: input.order,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads: threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            (input.labelFilter == null || thread.tags?.includes(input.labelFilter) === true),
+        ),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
@@ -134,6 +139,7 @@ export function useThreadListV2(input: {
           threads.filter(
             (thread) =>
               thread.archivedAt === null &&
+              (input.labelFilter == null || thread.tags?.includes(input.labelFilter) === true) &&
               scopes.some(
                 (scope) =>
                   scope.environmentId === thread.environmentId &&
@@ -150,6 +156,7 @@ export function useThreadListV2(input: {
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
+      input.labelFilter,
       input.settlementEnvironmentIds,
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
@@ -173,6 +180,7 @@ export function useThreadListV2(input: {
             input.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
           );
     const searchQuery = input.searchQuery.trim().toLocaleLowerCase();
+    if (input.labelFilter != null) return [];
     return input.pendingTasks.filter(
       (pendingTask) =>
         (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
@@ -182,7 +190,13 @@ export function useThreadListV2(input: {
           )) &&
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
-  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
+  }, [
+    input.projectRefs,
+    input.searchQuery,
+    input.pendingTasks,
+    input.environmentId,
+    input.labelFilter,
+  ]);
   const items = useMemo(
     () =>
       buildThreadListV2ListItems({

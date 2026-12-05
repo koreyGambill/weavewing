@@ -161,7 +161,7 @@ const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export function receiptsDir(): string {
   const home = NodeOS.homedir();
   if (!NodePath.isAbsolute(home)) throw new Error(`The home directory must be absolute, got "${home}"`);
-  return NodePath.join(home, "evidence/t3code/sparkwing/full-suites");
+  return NodePath.join(home, ".xwing/evidence/projects/weavewing/sparkwing/full-suites");
 }
 
 /** The full commit and tree ids of a checkout with no uncommitted or untracked files, else undefined. */

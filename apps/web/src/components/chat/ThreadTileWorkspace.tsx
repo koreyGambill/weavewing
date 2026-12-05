@@ -1,5 +1,7 @@
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useTileResizeGesture } from "./useTileResizeGesture";
+import { useTileLayoutMotion } from "./useTileLayoutMotion";
+import { bindTilePinch } from "./tilePinch";
 import {
   registerCommands,
   registerMenuAction,
@@ -23,17 +25,28 @@ import {
   ChevronLeft,
   ChevronRight,
   Ellipsis,
+  FileDiff,
+  Files,
+  Globe2,
+  List,
+  MessageSquarePlus,
+  NotebookPen,
+  Smartphone,
+  SquareTerminal,
   Rows2,
+  Layers,
   Maximize2,
+  Minus,
   Minimize2,
   MessagesSquare,
   PictureInPicture2,
   Plus,
-  SquareDashed,
-  GripVertical,
+  PanelTop,
+  Move,
   PanelRight,
   X,
 } from "lucide-react";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type {
   KeybindingCommand,
   ProjectId,
@@ -56,8 +69,11 @@ import {
   boundFloatingTile,
   resizeFloatingTile,
   clampTileWidths,
+  separateTileDivider,
   tileMinimumWidth,
   TILE_MIN_WIDTH_PX,
+  clampTileSplitRatio,
+  TILE_GUTTER_PX,
   type FloatingTileEdges,
   type FloatingTileRect,
   type ThreadTileLayout,
@@ -66,18 +82,26 @@ import {
   type TileGroup,
 } from "../../threadTileLayout";
 import {
+  alignedTileDividers,
   directionalTile,
+  rejoinTileDividers,
+  resizeTileRatio,
+  snapTileResizeRatio,
+  tileResizeJunctions,
+  type TileResizeSplit,
   tileGeometry,
   tileDropOrder,
   type TileRect,
 } from "../../threadTileGeometry";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { useTheme } from "../../hooks/useTheme";
 import { useThreadRelationshipShells, useThreadTitles } from "../../state/entities";
 import { observeResize } from "../../lib/observeResize";
 import { SurfaceIcon, surfaceTitle, type TileSurfaceActions } from "../SurfaceTabContent";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import type { TerminalMoveMenu } from "../terminal/useTerminalMoveMenus";
 import { Button } from "../ui/button";
 import {
@@ -104,9 +128,10 @@ import {
 } from "../ui/alert-dialog";
 import { Kbd } from "../ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { PanelTabCloseButton } from "../ui/panel-tab-close-button";
 import { cn, randomUUID } from "../../lib/utils";
 import { ThreadPaneAttention } from "../ThreadAttentionOverlay";
+import { ThreadGlyph } from "../ThreadGlyph";
+import { isElectron } from "../../env";
 import {
   dockedTiles,
   fitTileTabs,
@@ -131,7 +156,9 @@ import {
 } from "../../savedTileLayouts";
 import { SaveTileLayoutDialog } from "./TileLayoutDialog";
 import { WorkspaceMenu } from "./WorkspaceMenu";
+import { observeSideAreaComposerClearance } from "../sideAreaComposerClearance";
 import { WorkspaceStripControls } from "../WorkspaceTitlebar";
+import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
 import { useViewDragStore } from "../../views/viewDragStore";
 import { isViewArea, viewIdFromArea, viewSurface } from "../../views/viewTiles.logic";
@@ -157,6 +184,13 @@ const edgeDropAction = (
     : { type: "split", tabId: drag.id, targetGroupId, axis, side, ...ids };
 };
 type PanelActions = TileSurfaceActions;
+const tileFrameStyle = (rect: TileRect): CSSProperties => ({
+  left: `calc(${rect.x * 100}% + var(--tile-inset))`,
+  top: `calc(${rect.y * 100}% + var(--tile-inset))`,
+  width: `calc(${rect.width * 100}% - 2 * var(--tile-inset))`,
+  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset))`,
+});
+
 const rectStyle = (rect: TileRect): CSSProperties => ({
   left: `${rect.x * 100}%`,
   top: `${rect.y * 100}%`,
@@ -164,6 +198,31 @@ const rectStyle = (rect: TileRect): CSSProperties => ({
   height: `${rect.height * 100}%`,
 });
 const pct = (value: number) => `${value * 100}%`;
+const WINDOW_OVERFLOW_WIDTH = 24;
+
+function isTopRightTile(rect: TileRect): boolean {
+  return rect.y === 0 && rect.x + rect.width >= 1 - Number.EPSILON;
+}
+const TILE_AREA_ICONS = {
+  "Main chat": MessagesSquare,
+  Browser: Globe2,
+  Terminal: SquareTerminal,
+  Files,
+  Notes: NotebookPen,
+  Diff: FileDiff,
+  "Pull request": PullRequestGlyph.pullRequest,
+  "Pull requests": List,
+  Device: Smartphone,
+  "Side chat": MessageSquarePlus,
+} satisfies Record<TileAreaLabel, typeof MessagesSquare>;
+
+const DOCKED_RESIZE_CORNERS = [
+  { name: "bottom-right", column: 1, row: 1, cursor: "cursor-nwse-resize", dx: 1, dy: 1 },
+  { name: "bottom-left", column: 2, row: 1, cursor: "cursor-nesw-resize", dx: 0, dy: 1 },
+  { name: "top-right", column: 1, row: 2, cursor: "cursor-nesw-resize", dx: 1, dy: 0 },
+  { name: "top-left", column: 2, row: 2, cursor: "cursor-nwse-resize", dx: 0, dy: 0 },
+] as const;
+
 const FLOAT_HANDLES: ReadonlyArray<{
   edges: FloatingTileEdges;
   cursor: string;
@@ -257,6 +316,7 @@ export function ThreadTileWorkspace(props: {
   /** Started by the user on this client and still without messages; takes the default layout once. */
   newThread: boolean;
   header: ReactNode;
+  sharedTitlebar?: { title: string; glyphSeed: number | undefined; details: ReactNode } | undefined;
   conversation: ReactNode;
   panels: PanelActions;
   runningTerminalIds: readonly string[];
@@ -276,6 +336,7 @@ export function ThreadTileWorkspace(props: {
   overlay?: boolean;
 }) {
   const compact = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const sharedTitlebarEnabled = props.sharedTitlebar !== undefined && !compact;
   const savedLayout = useRightPanelStore((state) =>
     selectThreadTileLayout(state.byThreadKey, props.threadRef),
   );
@@ -293,6 +354,18 @@ export function ThreadTileWorkspace(props: {
   }, [savedLayout, workspaceKey]);
   const rootRef = useRef<HTMLDivElement>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
+  const [titlebarBounds, setTitlebarBounds] = useState({
+    left: 0,
+    right: 0,
+    width: 0,
+    height: 0,
+    floatingTop: 0,
+    navigationStart: 0,
+    sidebarRoom: 0,
+    controlWidth: 0,
+    terminalSlots: 0,
+  });
+  const [threadDetailsOpen, setThreadDetailsOpen] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas so split minimums also hold after window resizing; measured before paint so saved ratios never flash at the minimum
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -300,6 +373,66 @@ export function ThreadTileWorkspace(props: {
     setWorkspaceWidth(root.clientWidth);
     return observeResize(root, () => setWorkspaceWidth(root.clientWidth));
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the fixed chrome that overlaps the tile canvas
+  useLayoutEffect(() => {
+    const viewport = rootRef.current?.parentElement;
+    const shell = viewport?.closest("[data-sidebar-state]");
+    const navigation = shell?.querySelector("[data-sidebar-control]");
+    const controls = viewport
+      ?.closest("[data-tool-sidebar-layout]")
+      ?.querySelector("[data-workspace-global-controls]");
+    if (!sharedTitlebarEnabled || !viewport || !navigation || !controls) return;
+    const update = () => {
+      const canvas = viewport.getBoundingClientRect();
+      const navigationBounds = navigation.getBoundingClientRect();
+      const left = Math.max(0, Math.ceil(navigationBounds.right - canvas.left));
+      const navigationStart = Math.max(0, Math.ceil(navigationBounds.left - canvas.left));
+      const controlWidth =
+        navigation.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.offsetWidth ?? 0;
+      const sidebarRoom =
+        shell?.getAttribute("data-sidebar-state") === "expanded"
+          ? Math.max(0, Math.floor(canvas.left - navigationBounds.left))
+          : 0;
+      const terminalSlots = navigation.querySelector("[data-dropdown-terminal-toggle]") ? 1 : 0;
+      const right = Math.max(0, Math.ceil(canvas.right - controls.getBoundingClientRect().left));
+      const width = viewport.clientWidth;
+      const height = controls.clientHeight;
+      const floatingTop = Math.min(0.8, height / Math.max(1, viewport.clientHeight));
+      setTitlebarBounds((current) =>
+        current.left === left &&
+        current.right === right &&
+        current.width === width &&
+        current.height === height &&
+        current.floatingTop === floatingTop &&
+        current.navigationStart === navigationStart &&
+        current.sidebarRoom === sidebarRoom &&
+        current.controlWidth === controlWidth &&
+        current.terminalSlots === terminalSlots
+          ? current
+          : {
+              left,
+              right,
+              width,
+              height,
+              floatingTop,
+              navigationStart,
+              sidebarRoom,
+              controlWidth,
+              terminalSlots,
+            },
+      );
+    };
+    update();
+    let frame = 0;
+    const stop = observeResize([viewport, navigation, controls], () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
+  }, [sharedTitlebarEnabled]);
   const tileLayouts = useSavedTileLayouts(props.threadRef.environmentId, props.projectId);
   const [saveLayout, setSaveLayout] = useState<
     (ReturnType<typeof toSavedTileNode> & { replaceId: string | null }) | null
@@ -323,11 +456,40 @@ export function ThreadTileWorkspace(props: {
   const [dropTarget, setDropTarget] = useState<TileDrop | null>(null);
   const headerDragBlocked = useRef(false);
   const [resizing, setResizing] = useState(false);
-  const [resizeOverride, setResizeOverride] = useState<{ splitId: string; ratio: number } | null>(
-    null,
-  );
+  const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
+  const [hoveredEdges, setHoveredEdges] = useState<{ ids: string[]; shift: boolean } | null>(null);
+  const [draggedEdgeIds, setDraggedEdgeIds] = useState<string[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks a modifier pressed while the pointer rests over a divider
+  useEffect(() => {
+    const update = (event: KeyboardEvent) => {
+      if (event.key === "Shift") {
+        setHoveredEdges((current) =>
+          current && current.shift !== event.shiftKey
+            ? { ...current, shift: event.shiftKey }
+            : current,
+        );
+      }
+    };
+    const clear = () => setHoveredEdges(null);
+    window.addEventListener("keydown", update, true);
+    window.addEventListener("keyup", update, true);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("keydown", update, true);
+      window.removeEventListener("keyup", update, true);
+      window.removeEventListener("blur", clear);
+    };
+  }, []);
+  const [resizeOverride, setResizeOverride] = useState<Extract<
+    TileAction,
+    { type: "resize" | "resize-focus-pair" | "resize-splits" }
+  > | null>(null);
   const [swapGroupId, setSwapGroupId] = useState<string | null>(null);
-  const [openMenu, setOpenMenu] = useState<{ kind: "actions"; groupId: string } | null>(null);
+  const [openMenu, setOpenMenu] = useState<{
+    kind: "actions";
+    groupId: string;
+    full?: boolean;
+  } | null>(null);
   const [closeConfirm, setCloseConfirm] = useState<{
     groupId: string;
     title: string;
@@ -352,18 +514,54 @@ export function ThreadTileWorkspace(props: {
         savedLayout,
       )
     : resizeOverride
-      ? reduceTileAction(
-          savedLayout,
-          resizeOverride.splitId === "focus-pair-split"
-            ? { type: "resize-focus-pair", ratio: resizeOverride.ratio }
-            : { type: "resize", ...resizeOverride },
-        )
+      ? reduceTileAction(savedLayout, resizeOverride)
       : savedLayout;
   const { resolvedTheme } = useTheme();
   const groups = getTileGroups(layout);
+  const shownGroups = groups.filter((group) => !group.minimized);
+  const minimizedGroups = groups.filter((group) => group.minimized);
+  const minimizedStackRef = useRef<HTMLButtonElement>(null);
+  const [measureStackClearance] = useState(
+    () => (node: HTMLDivElement | null) =>
+      node ? observeSideAreaComposerClearance(node) : undefined,
+  );
   const maximized = layout.maximizedGroupId;
   const zoomedIds = new Set([maximized, layout.besideGroupId]);
   const displayRoot = shownDockedRoot(layout);
+  const headerInsets = new Map<string, number>();
+  const topRow =
+    sharedTitlebarEnabled && displayRoot
+      ? tileGeometry(displayRoot).groups.filter(({ rect }) => rect.y === 0)
+      : [];
+  const leadingTile = topRow.find(({ rect }) => rect.x === 0);
+  const leadingWidth = leadingTile ? leadingTile.rect.width * titlebarBounds.width : Infinity;
+  const navigationBudget =
+    titlebarBounds.sidebarRoom >= titlebarBounds.controlWidth
+      ? titlebarBounds.sidebarRoom
+      : leadingWidth - titlebarBounds.navigationStart - TILE_MIN_WIDTH_PX;
+  const windowNavigation =
+    titlebarBounds.controlWidth > 0
+      ? fitOverflowCount(
+          navigationBudget - titlebarBounds.controlWidth,
+          Array.from(
+            { length: 4 + titlebarBounds.terminalSlots },
+            () => titlebarBounds.controlWidth,
+          ),
+          WINDOW_OVERFLOW_WIDTH,
+        )
+      : 0;
+  for (const { id, rect } of topRow) {
+    const left = rect.x === 0 ? titlebarBounds.left : 0;
+    const right = isTopRightTile(rect) ? titlebarBounds.right : 0;
+    headerInsets.set(id, left + right);
+  }
+  const sharedTitlebar =
+    sharedTitlebarEnabled &&
+    displayRoot !== null &&
+    topRow.every(
+      ({ id, rect }) =>
+        rect.width * titlebarBounds.width >= (headerInsets.get(id) ?? 0) + TILE_MIN_WIDTH_PX,
+    );
   const minimumWidth = compact
     ? 0
     : displayRoot
@@ -376,8 +574,9 @@ export function ThreadTileWorkspace(props: {
     : null;
   const floatingGroups = compact
     ? []
-    : groups.filter((group) => group.floating && !zoomedIds.has(group.id));
-  const compactGroup = groups.find((group) => group.id === layout.focusedGroupId) ?? groups[0]!;
+    : shownGroups.filter((group) => group.floating && !zoomedIds.has(group.id));
+  const compactGroup =
+    shownGroups.find((group) => group.id === layout.focusedGroupId) ?? shownGroups[0]!;
   const displayGroups = compact
     ? [compactGroup]
     : [...(dockedRoot ? getTileGroups(dockedRoot) : []), ...floatingGroups];
@@ -386,13 +585,25 @@ export function ThreadTileWorkspace(props: {
     groupId: string;
     rect: FloatingTileRect;
   } | null>(null);
+  const floatingTop = sharedTitlebar ? titlebarBounds.floatingTop : 0;
+  const keepBelowTitlebar = (rect: FloatingTileRect) =>
+    boundFloatingTile({
+      ...rect,
+      y: Math.max(floatingTop, rect.y),
+      height: Math.min(1 - floatingTop, rect.height),
+    });
+  const topEdgeTiles = new Set(
+    sharedTitlebar
+      ? dockedGeometry.groups.filter(({ rect }) => rect.y === 0).map(({ id }) => id)
+      : [],
+  );
   const visibleGroups = compact
     ? [{ id: compactGroup.id, rect: { x: 0, y: 0, width: 1, height: 1 } }]
     : [
         ...dockedGeometry.groups,
         ...floatingGroups.map((group) => ({
           id: group.id,
-          rect: boundFloatingTile({
+          rect: keepBelowTitlebar({
             ...(floatingOverride?.groupId === group.id ? floatingOverride.rect : group.floating!),
             width: Math.max(
               (floatingOverride?.groupId === group.id ? floatingOverride.rect : group.floating!)
@@ -403,9 +614,22 @@ export function ThreadTileWorkspace(props: {
         })),
       ];
   const geometry = { groups: visibleGroups, splits: compact ? [] : dockedGeometry.splits };
-  const dockedCount = groups.filter((group) => !group.floating).length;
-  // A lone tile has nothing to be distinguished from.
-  const focusedGroupId = visibleGroups.length > 1 ? layout.focusedGroupId : null;
+  const highlightedEdgeIds = resizing
+    ? draggedEdgeIds
+    : hoveredEdges?.shift
+      ? alignedTileDividers(
+          geometry.splits,
+          geometry.splits.filter((line) => hoveredEdges.ids.includes(line.id)),
+        ).map((line) => line.id)
+      : [];
+  const hoverEdges = (event: ReactPointerEvent<HTMLElement>, edges: readonly TileResizeSplit[]) =>
+    setHoveredEdges({ ids: edges.map((line) => line.id), shift: event.shiftKey });
+  const dockedCount = shownGroups.filter((group) => !group.floating).length;
+  const coveredByTerminal = useDropdownTerminalStore((state) => state.open && !props.overlay);
+  const focusedGroupId =
+    !coveredByTerminal && (props.terminalsOnly || visibleGroups.length > 1)
+      ? layout.focusedGroupId
+      : null;
   const visibleTabIds = displayGroups.map((group) => group.activeTabId);
   const [mountedTabIds, setMountedTabIds] = useState<string[]>([]);
   const validIds = new Set<string>(props.panels.surfaces.map((surface) => surface.id));
@@ -421,6 +645,13 @@ export function ThreadTileWorkspace(props: {
   )
     setMountedTabIds(mounted);
   const layoutVersion = JSON.stringify(layout);
+  const captureTileLayout = useTileLayoutMotion(
+    rootRef,
+    minimizedStackRef,
+    savedLayout,
+    !compact,
+    dragging !== null || resizing || gestureResize !== null,
+  );
   const currentLayout = () =>
     selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, props.threadRef);
   // Compact shows one tile at a time, so there is no pane width to keep.
@@ -449,6 +680,21 @@ export function ThreadTileWorkspace(props: {
     action: Parameters<ReturnType<typeof useRightPanelStore.getState>["applyTileAction"]>[1],
   ) => {
     if (tooNarrow(currentLayout(), action)) return false;
+    if (
+      action.type !== "focus" &&
+      action.type !== "activate" &&
+      action.type !== "resize" &&
+      action.type !== "resize-splits" &&
+      action.type !== "resize-focus-pair" &&
+      action.type !== "new-tab" &&
+      action.type !== "pending-area"
+    ) {
+      captureTileLayout(
+        action.type === "minimize-group" || action.type === "restore-minimized"
+          ? action
+          : undefined,
+      );
+    }
     useRightPanelStore
       .getState()
       .applyTileAction(
@@ -459,6 +705,27 @@ export function ThreadTileWorkspace(props: {
       );
     return true;
   };
+  const pinchLayout = useEffectEvent(
+    (groupId: string, direction: "in" | "out", commit: boolean) => {
+      const current = currentLayout();
+      if (compact || resizing || dragging || gestureResize) return false;
+      const visibleCount = getTileGroups(current).filter((group) => !group.minimized).length;
+      if (visibleCount < 2) return false;
+      if (commit) {
+        if (direction === "in" && current.maximizedGroupId !== groupId)
+          apply({ type: "maximize", groupId });
+        else if (direction === "out" && current.maximizedGroupId)
+          apply({ type: "maximize", groupId: null });
+      }
+      return true;
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Electron's trackpad pinch arrives as a modified wheel event, which must be canceled at its target
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !isElectron || !isMacPlatform(navigator.platform)) return;
+    return bindTilePinch(root, pinchLayout);
+  }, []);
   const shortcut = (command: KeybindingCommand) =>
     shortcutLabelForCommand(props.panels.keybindings, command);
   const withShortcut = (label: string, command: KeybindingCommand) => {
@@ -474,7 +741,8 @@ export function ThreadTileWorkspace(props: {
     ),
   );
   const title = (id: string) => {
-    if (id === CONVERSATION_TAB_ID) return "Main chat";
+    if (id === CONVERSATION_TAB_ID)
+      return (sharedTitlebar && props.sharedTitlebar?.title) || "Main chat";
     if (isNewTab(id))
       return savedLayout.pendingAreas?.[id]
         ? (tileLayoutAreaLabel(savedLayout.pendingAreas[id]!) ?? "New tab")
@@ -533,7 +801,8 @@ export function ThreadTileWorkspace(props: {
     });
   const canFloat = (group: TileGroup) =>
     Boolean(group.floating) ||
-    getTileGroups(currentLayout()).filter((entry) => !entry.floating).length > 1;
+    getTileGroups(currentLayout()).filter((entry) => !entry.floating && !entry.minimized).length >
+      1;
   const anchoredFloat = (groupId: string) => {
     const root = dockedTiles(currentLayout().root);
     const docked = root && tileGeometry(root).groups.find((entry) => entry.id === groupId)?.rect;
@@ -599,9 +868,8 @@ export function ThreadTileWorkspace(props: {
     );
   };
   const openNewTab = (groupId: string) => {
-    const source = getTileGroups(currentLayout()).find((group) => group.id === groupId);
     apply({ type: "new-tab", groupId, tabId: newTabId(randomUUID()) });
-    fillNewTab(groupId, source?.activeTabId);
+    fillNewTab(groupId);
   };
   // A chooser unmounts once its area arrives or it closes. Focus left on it would drop to the
   // page, and workspace focus recovery would hand it to the composer, in another tile.
@@ -634,6 +902,14 @@ export function ThreadTileWorkspace(props: {
       target.focus({ preventScroll: true });
     });
   };
+  const minimize = (groupId: string) => {
+    apply({ type: "minimize-group", groupId });
+    focus(currentLayout().focusedGroupId);
+  };
+  const restoreMinimized = (groupId: string | null) => {
+    apply({ type: "restore-minimized", groupId });
+    if (groupId) focus(groupId);
+  };
   const tabMenuItems = (group: TileGroup, tabIds: readonly string[]) =>
     tabIds.map((tabId) => {
       const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
@@ -649,7 +925,7 @@ export function ThreadTileWorkspace(props: {
               pullRequestStatusSeed={undefined}
             />
           ) : isNewTab(tabId) ? (
-            <SquareDashed />
+            <PanelTop />
           ) : (
             <MessagesSquare />
           )}
@@ -754,6 +1030,7 @@ export function ThreadTileWorkspace(props: {
     setSaveLayout({ ...toSavedTileNode(currentLayout()), replaceId });
   };
   const applySavedLayout = (layout: SavedTileLayout) => {
+    captureTileLayout();
     useRightPanelStore.getState().applySavedTileLayout(props.threadRef, savedLayoutTree(layout));
     focus(currentLayout().focusedGroupId);
   };
@@ -772,6 +1049,7 @@ export function ThreadTileWorkspace(props: {
           .filter(
             (group) =>
               group.floating &&
+              !group.minimized &&
               (restored ||
                 (group.id !== current.maximizedGroupId && group.id !== current.besideGroupId)),
           )
@@ -839,7 +1117,7 @@ export function ThreadTileWorkspace(props: {
         const current = currentLayout();
         if (current.besideGroupId) apply({ type: "maximize", groupId: null });
         else if (current.maximizedGroupId)
-          setOpenMenu({ kind: "actions", groupId: current.maximizedGroupId });
+          setOpenMenu({ kind: "actions", groupId: current.maximizedGroupId, full: true });
         else apply({ type: "maximize", groupId: current.focusedGroupId });
       },
       "workspace.tile.rotate": () => apply({ type: "rotate" }),
@@ -882,7 +1160,7 @@ export function ThreadTileWorkspace(props: {
       },
       "workspace.tile.actions": () => {
         const group = currentGroup();
-        if (group) setOpenMenu({ kind: "actions", groupId: group.id });
+        if (group) setOpenMenu({ kind: "actions", groupId: group.id, full: true });
       },
       "workspace.tile.focusLeft": () => moveFocus("left"),
       "workspace.tile.focusRight": () => moveFocus("right"),
@@ -1068,39 +1346,144 @@ export function ThreadTileWorkspace(props: {
     };
   }, [layoutIds, props.terminalsOnly]);
 
-  const resize = (
-    event: ReactPointerEvent<HTMLDivElement>,
-    line: (typeof geometry.splits)[number],
-  ) => {
-    if (event.button !== 0) return;
+  const resize = (event: ReactPointerEvent<HTMLElement>, edges: readonly TileResizeSplit[]) => {
+    if (event.button !== 0 || !edges.length) return;
+    const handle = rootRef.current;
+    const bounds = handle?.getBoundingClientRect();
+    if (!handle || !bounds?.width || !bounds.height) return;
     event.preventDefault();
-    const handle = event.currentTarget;
-    const bounds = rootRef.current?.getBoundingClientRect();
-    if (!bounds) return;
+    // The junction can merge with a nearby one while snapping, so the canvas holds capture.
     handle.setPointerCapture(event.pointerId);
+    handle.style.cursor = getComputedStyle(event.currentTarget).cursor;
     setResizing(true);
-    let latestRatio = line.ratio;
-    const move = (next: PointerEvent) => {
-      const coordinate =
-        line.axis === "horizontal"
-          ? (next.clientX - bounds.left) / bounds.width
-          : (next.clientY - bounds.top) / bounds.height;
-      const start = line.axis === "horizontal" ? line.rect.x : line.rect.y;
-      const size = line.axis === "horizontal" ? line.rect.width : line.rect.height;
-      latestRatio = Math.max(0.12, Math.min(0.88, (coordinate - start) / size));
-      setResizeOverride({ splitId: line.id, ratio: latestRatio });
+    const shared = edges.length === 1 && !layout.maximizedGroupId ? edges[0] : undefined;
+    const displayedGrid = shared && dockedRoot ? separateTileDivider(dockedRoot, shared.id) : null;
+    const savedGrid = displayedGrid && shared ? separateTileDivider(layout.root, shared.id) : null;
+    const grid =
+      displayedGrid &&
+      savedGrid &&
+      displayedGrid.segments.every((id, index) => id === savedGrid.segments[index])
+        ? displayedGrid
+        : null;
+    const splits = grid ? tileGeometry(grid.root).splits : geometry.splits;
+    const pointer =
+      shared?.axis === "horizontal"
+        ? (event.clientY - bounds.top) / bounds.height
+        : (event.clientX - bounds.left) / bounds.width;
+    const segment =
+      grid &&
+      splits.find(
+        (line) =>
+          line.id === grid.segments[1] &&
+          pointer >= (line.axis === "horizontal" ? line.rect.y : line.rect.x),
+      )
+        ? grid.segments[1]
+        : grid?.segments[0];
+    const startingEdges = segment ? splits.filter((line) => line.id === segment) : edges;
+    const selected = new Set(startingEdges.map(({ id }) => id));
+    const changes = new Map<string, number>();
+    const currentSplits = () =>
+      splits.map((line) => ({ ...line, ratio: changes.get(line.id) ?? line.ratio }));
+    let linked = false;
+    let lines = startingEdges;
+    let lastPoint = { x: event.clientX, y: event.clientY };
+    let anchor = lastPoint;
+    let latest: typeof resizeOverride = null;
+
+    const update = (shift: boolean) => {
+      if (linked !== shift) {
+        linked = shift;
+        anchor = lastPoint;
+        lines = linked
+          ? rejoinTileDividers(splits, currentSplits(), startingEdges)
+          : currentSplits().filter(({ id }) => selected.has(id));
+        setDraggedEdgeIds(linked ? lines.map(({ id }) => id) : []);
+      }
+      const delta = {
+        x: (lastPoint.x - anchor.x) / bounds.width,
+        y: (lastPoint.y - anchor.y) / bounds.height,
+      };
+      if (linked) {
+        for (const line of lines) {
+          const axis = line.axis === "horizontal" ? "x" : "y";
+          const size = axis === "x" ? line.rect.width : line.rect.height;
+          delta[axis] = Math.max(
+            (clampTileSplitRatio(0) - line.ratio) * size,
+            Math.min((clampTileSplitRatio(1) - line.ratio) * size, delta[axis]),
+          );
+        }
+      }
+      const moving = new Set(lines.map(({ id }) => id));
+      const neighbors = linked ? [] : currentSplits().filter(({ id }) => !moving.has(id));
+      for (const line of lines) {
+        const ratio = resizeTileRatio(line, delta);
+        changes.set(
+          line.id,
+          linked
+            ? ratio
+            : snapTileResizeRatio(
+                line,
+                ratio,
+                neighbors,
+                line.axis === "horizontal" ? bounds.width : bounds.height,
+              ),
+        );
+      }
+      const updates = [...changes].map(([splitId, ratio]) => ({ splitId, ratio }));
+      const first = updates[0]!;
+      latest =
+        grid && shared
+          ? { type: "resize-splits", changes: updates, separate: shared.id }
+          : updates.length > 1
+            ? { type: "resize-splits", changes: updates }
+            : first.splitId === "focus-pair-split"
+              ? { type: "resize-focus-pair", ratio: first.ratio }
+              : { type: "resize", ...first };
+      setResizeOverride(latest);
     };
-    const stop = () => {
+    if (event.shiftKey) update(true);
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      lastPoint = { x: next.clientX, y: next.clientY };
+      update(next.shiftKey);
+    };
+    const modifier = (next: KeyboardEvent) => {
+      if (next.key === "Shift" && linked !== next.shiftKey) update(next.shiftKey);
+    };
+    const stop = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
       handle.removeEventListener("lostpointercapture", stop);
-      apply({ type: "resize", splitId: line.id, ratio: latestRatio });
+      window.removeEventListener("keydown", modifier, true);
+      window.removeEventListener("keyup", modifier, true);
+      handle.style.removeProperty("cursor");
+      if (next.type === "pointerup" && latest) {
+        if (grid && shared && latest.type === "resize-splits") {
+          const first = changes.get(grid.segments[0]) ?? shared.ratio;
+          const second = changes.get(grid.segments[1]) ?? shared.ratio;
+          if (Math.abs(first - second) < 1e-9) {
+            apply({
+              type: "resize-splits",
+              changes: [
+                ...latest.changes.filter((change) => !grid.segments.includes(change.splitId)),
+                { splitId: shared.id, ratio: first },
+              ],
+            });
+          } else apply(latest);
+        } else apply(latest);
+      }
+      setDraggedEdgeIds([]);
       setResizeOverride(null);
       setResizing(false);
     };
     handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop, { once: true });
-    handle.addEventListener("lostpointercapture", stop, { once: true });
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+    handle.addEventListener("lostpointercapture", stop);
+    window.addEventListener("keydown", modifier, true);
+    window.addEventListener("keyup", modifier, true);
   };
   const locateDrop = (
     event: { clientX: number; clientY: number },
@@ -1130,7 +1513,10 @@ export function ThreadTileWorkspace(props: {
       Number.parseFloat(
         getComputedStyle(rootRef.current!).getPropertyValue("--tile-titlebar-height"),
       ) || 26;
-    if ((y - hovered.rect.y) * bounds.height <= titlebarHeight)
+    const hoveredTitlebarHeight = topEdgeTiles.has(hovered.id)
+      ? titlebarBounds.height
+      : titlebarHeight;
+    if ((y - hovered.rect.y) * bounds.height <= hoveredTitlebarHeight)
       return { groupId: hovered.id, zone: "tabs" };
     const zone = tileDropZone(localX, localY, (edge) => {
       if (dragging === null) return false;
@@ -1153,6 +1539,7 @@ export function ThreadTileWorkspace(props: {
     if (
       !edges &&
       event.target instanceof Element &&
+      !event.target.closest("[data-tile-move-handle]") &&
       event.target.closest("button, a, input, [role=tab]")
     )
       return;
@@ -1170,9 +1557,11 @@ export function ThreadTileWorkspace(props: {
         x: (next.clientX - event.clientX) / bounds.width,
         y: (next.clientY - event.clientY) / bounds.height,
       };
-      rect = edges
-        ? resizeFloatingTile(initial, edges, delta, bounds.width)
-        : boundFloatingTile({ ...initial, x: initial.x + delta.x, y: initial.y + delta.y });
+      rect = keepBelowTitlebar(
+        edges
+          ? resizeFloatingTile(initial, edges, delta, bounds.width)
+          : { ...initial, x: initial.x + delta.x, y: initial.y + delta.y },
+      );
       setFloatingOverride({ groupId: group.id, rect });
     };
     const stop = (next: PointerEvent) => {
@@ -1209,11 +1598,66 @@ export function ThreadTileWorkspace(props: {
               dropRect.height *
               (dropTarget.zone === "top" || dropTarget.zone === "bottom" ? 0.5 : 1),
           }),
-          ...(dropTarget.zone === "tabs" ? { height: "var(--tile-titlebar-height)" } : {}),
+          ...(dropTarget.zone === "tabs"
+            ? {
+                height: topEdgeTiles.has(dropTarget.groupId)
+                  ? "var(--workspace-topbar-height)"
+                  : "var(--tile-titlebar-height)",
+              }
+            : {}),
         }
       : undefined;
+  const minimizedStack = minimizedGroups.length > 0 && (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="pointer-events-auto"
+                  ref={minimizedStackRef}
+                  data-minimized-tiles
+                  aria-label={`Minimized tiles (${minimizedGroups.length})`}
+                />
+              }
+            />
+          }
+        >
+          <Layers />
+          <span aria-hidden="true">{minimizedGroups.length}</span>
+        </TooltipTrigger>
+        <TooltipPopup side="left">Minimized tiles</TooltipPopup>
+      </Tooltip>
+      <MenuPopup side="top" align="end">
+        <MenuGroup>
+          <MenuGroupLabel>Minimized tiles</MenuGroupLabel>
+          {minimizedGroups.map((group) => (
+            <MenuItem key={group.id} onClick={() => restoreMinimized(group.id)}>
+              <span className="max-w-56 truncate">Restore tile: {title(group.activeTabId)}</span>
+            </MenuItem>
+          ))}
+        </MenuGroup>
+        {minimizedGroups.length > 1 && (
+          <>
+            <MenuSeparator />
+            <MenuItem onClick={() => restoreMinimized(null)}>Restore all tiles</MenuItem>
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-thread-tiling>
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-thread-tiling
+      data-tile-titlebar-enabled={sharedTitlebarEnabled || undefined}
+      data-window-navigation={windowNavigation || undefined}
+      data-shared-tile-titlebar={sharedTitlebar || undefined}
+      data-dimmed-behind-terminal={coveredByTerminal || undefined}
+    >
       {props.terminalsOnly ? null : (
         <WorkspaceStripControls>
           <WorkspaceMenu
@@ -1224,12 +1668,30 @@ export function ThreadTileWorkspace(props: {
           />
         </WorkspaceStripControls>
       )}
-      <div className="relative shrink-0">{props.header}</div>
+      {sharedTitlebar ? null : <div className="relative shrink-0">{props.header}</div>}
       <div className="min-h-0 min-w-0 flex-1 overflow-x-auto">
         <div
           ref={rootRef}
-          style={{ minWidth: minimumWidth }}
-          className="relative isolate h-full min-h-0 min-w-0 overflow-hidden bg-border/40"
+          style={
+            {
+              minWidth: minimumWidth,
+              "--tile-inset": `${TILE_GUTTER_PX / 2}px`,
+            } as CSSProperties
+          }
+          className="workspace-tile-canvas relative isolate h-full min-h-0 min-w-0 overflow-hidden"
+          onPointerOver={(event) => {
+            if (
+              event.pointerType === "touch" ||
+              !(event.target instanceof Element) ||
+              !event.currentTarget.contains(event.target)
+            )
+              return;
+            setHoveredTileId(
+              event.target.closest<HTMLElement>("[data-tile-hover-id]")?.dataset.tileHoverId ??
+                null,
+            );
+          }}
+          onPointerLeave={() => setHoveredTileId(null)}
           onDragOverCapture={(event) => {
             if (!dragging) return;
             event.preventDefault();
@@ -1298,8 +1760,11 @@ export function ThreadTileWorkspace(props: {
         >
           {visibleGroups.map(({ id, rect }) => {
             const group = displayGroups.find((entry) => entry.id === id)!;
+            const topEdgeTile = topEdgeTiles.has(id);
+            const leftEdge = topEdgeTile && rect.x === 0;
             const groupNumber = groups.findIndex((entry) => entry.id === id) + 1;
-            const others = groups.filter((entry) => entry.id !== id);
+            const others = shownGroups.filter((entry) => entry.id !== id);
+            const minimizeDisabled = !group.floating && dockedCount < 2;
             const chooserSelection =
               chooserIndex?.groupId === id ? chooserIndex.index : firstOpenable;
             const chooserActive = focusedGroupId === id || visibleGroups.length === 1;
@@ -1318,9 +1783,12 @@ export function ThreadTileWorkspace(props: {
                 key={id}
                 style={
                   {
-                    ...rectStyle(rect),
+                    ...tileFrameStyle(rect),
                     zIndex: group.floating ? (layout.focusedGroupId === id ? 52 : 50) : undefined,
                     "--tile-group-accent": `var(--tile-accent-${group.colorIndex ?? 0})`,
+                    "--tile-titlebar-leading": leftEdge
+                      ? `${titlebarBounds.left + 4}px`
+                      : undefined,
                   } as CSSProperties
                 }
                 className={cn(
@@ -1328,9 +1796,22 @@ export function ThreadTileWorkspace(props: {
                   group.floating && "shadow-2xl",
                 )}
                 data-focused={focusedGroupId === id}
+                data-tile-controls-hidden={
+                  (visibleGroups.length > 1 && hoveredTileId !== id && openMenu?.groupId !== id) ||
+                  undefined
+                }
+                data-tile-hover-id={id}
                 aria-label={`Tile: ${title(group.activeTabId)}`}
                 data-tile-group={id}
+                data-tile-drag-source={
+                  (dragging?.kind === "group" && dragging.id === id) || undefined
+                }
+                data-top-edge-tile={topEdgeTile || undefined}
+                data-overlapping-window-chrome={(leftEdge && titlebarBounds.left > 0) || undefined}
                 tabIndex={-1}
+                onFocusCapture={() => {
+                  if (layout.focusedGroupId !== id) apply({ type: "focus", groupId: id });
+                }}
               >
                 <FittedTileBar
                   tabIds={group.tabs}
@@ -1339,11 +1820,30 @@ export function ThreadTileWorkspace(props: {
                 >
                   {(fit, tabAreaRef) => {
                     const foldedTabs = group.tabs.filter((tabId) => !fit.shown.has(tabId));
+                    const actionsOpen = openMenu?.kind === "actions" && openMenu.groupId === id;
+                    const showActions = compact || fit.overflow || actionsOpen;
+                    const fullActions = actionsOpen && openMenu.full;
+                    const showMenuControl = (key: TileControlKey) =>
+                      fullActions || fit.hiddenControls.has(key);
                     return (
                       <div
-                        className="workspace-tile-titlebar flex min-w-0 shrink-0 cursor-grab items-center justify-end gap-0.5 px-1 active:cursor-grabbing"
+                        className="workspace-tile-titlebar flex min-w-0 shrink-0 cursor-grab items-center justify-end gap-0.5 px-0.5 active:cursor-grabbing"
+                        style={
+                          topEdgeTile
+                            ? {
+                                paddingLeft: leftEdge ? "var(--tile-titlebar-leading)" : undefined,
+                                paddingRight: isTopRightTile(rect)
+                                  ? titlebarBounds.right + 4
+                                  : undefined,
+                              }
+                            : undefined
+                        }
                         role="toolbar"
                         aria-label={`Move tile: ${title(group.activeTabId)}`}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setOpenMenu({ kind: "actions", groupId: id, full: true });
+                        }}
                         draggable={!maximized && !group.floating}
                         onClickCapture={(event) => {
                           const button =
@@ -1355,6 +1855,7 @@ export function ThreadTileWorkspace(props: {
                         onPointerDownCapture={(event) => {
                           headerDragBlocked.current =
                             event.target instanceof Element &&
+                            !event.target.closest("[data-tile-move-handle]") &&
                             Boolean(event.target.closest("button, a, input, [role=tab]"));
                         }}
                         onPointerDown={(event) => {
@@ -1380,19 +1881,44 @@ export function ThreadTileWorkspace(props: {
                           setDropTarget(null);
                         }}
                       >
-                        <GripVertical
-                          aria-hidden
-                          className="workspace-tile-grip size-3 shrink-0 max-[501px]:hidden"
-                        />
-                        <span
-                          className="workspace-tile-grip shrink-0 text-2xs tabular-nums max-[501px]:hidden"
-                          aria-label={`Group ${groupNumber}`}
-                        >
-                          {groupNumber}
-                        </span>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                data-tile-move-handle=""
+                                data-fit-hidden={!fit.showGrip || undefined}
+                                aria-label={`Move tile ${groupNumber}: ${title(group.activeTabId)}`}
+                                className={cn(
+                                  "workspace-tile-grip grid h-full shrink-0 cursor-grab place-items-center rounded-sm px-0.5 text-2xs tabular-nums outline-none enabled:hover:bg-foreground/10 enabled:hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring enabled:active:cursor-grabbing disabled:cursor-default max-[501px]:hidden",
+                                  !fit.showGrip && "invisible absolute",
+                                )}
+                                disabled={compact || Boolean(maximized) || groups.length < 2}
+                                draggable={!maximized && !group.floating && !compact}
+                                onClick={(event) => {
+                                  if (event.detail === 0) setSwapGroupId(id);
+                                }}
+                              />
+                            }
+                          >
+                            <Move
+                              aria-hidden
+                              className="workspace-tile-grip-icon invisible col-start-1 row-start-1 size-3"
+                            />
+                            <span className="workspace-tile-grip-number col-start-1 row-start-1">
+                              {groupNumber}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipPopup>Drag to move tile</TooltipPopup>
+                        </Tooltip>
                         <div
                           ref={tabAreaRef}
-                          className="flex min-w-0 flex-1 items-center overflow-hidden"
+                          className={cn(
+                            "flex h-full min-w-0 flex-1 items-center overflow-hidden",
+                            fit.shown.size === 0 &&
+                              fit.hiddenControls.has("new-tab") &&
+                              "invisible absolute",
+                          )}
                         >
                           <div
                             className="flex min-w-0 items-center px-1"
@@ -1420,7 +1946,7 @@ export function ThreadTileWorkspace(props: {
                                 <div
                                   key={tabId}
                                   className={cn(
-                                    "workspace-tile-tab flex max-w-44 items-center rounded-sm",
+                                    "workspace-tile-tab relative flex max-w-44 items-center rounded-sm",
                                     tabFit === "folded"
                                       ? "pointer-events-none invisible absolute w-max"
                                       : tabFit === "truncated"
@@ -1469,20 +1995,34 @@ export function ThreadTileWorkspace(props: {
                                         />
                                       }
                                     >
-                                      {surface ? (
-                                        <SurfaceIcon
-                                          surface={surface}
-                                          previewUrl={previewUrl}
-                                          previewCapturedUrl={null}
-                                          theme={resolvedTheme}
-                                          environmentId={props.threadRef.environmentId}
-                                          pullRequestStatusSeed={undefined}
-                                        />
-                                      ) : isNewTab(tabId) ? (
-                                        <SquareDashed className="size-3 shrink-0" />
-                                      ) : (
-                                        <MessagesSquare className="size-3 shrink-0" />
-                                      )}
+                                      <span
+                                        data-tile-tab-glyph
+                                        className="flex shrink-0 items-center"
+                                      >
+                                        {surface ? (
+                                          <SurfaceIcon
+                                            surface={surface}
+                                            previewUrl={previewUrl}
+                                            previewCapturedUrl={null}
+                                            theme={resolvedTheme}
+                                            environmentId={props.threadRef.environmentId}
+                                            pullRequestStatusSeed={undefined}
+                                          />
+                                        ) : isNewTab(tabId) ? (
+                                          <PanelTop className="size-3 shrink-0" />
+                                        ) : tabId === CONVERSATION_TAB_ID &&
+                                          props.sharedTitlebar ? (
+                                          <span aria-hidden="true" className="flex shrink-0">
+                                            <ThreadGlyph
+                                              threadId={props.threadRef.threadId}
+                                              seed={props.sharedTitlebar.glyphSeed}
+                                              className="size-3"
+                                            />
+                                          </span>
+                                        ) : (
+                                          <MessagesSquare className="size-3 shrink-0" />
+                                        )}
+                                      </span>
                                       <span
                                         data-fit-label
                                         className={cn(
@@ -1502,67 +2042,57 @@ export function ThreadTileWorkspace(props: {
                                     </TooltipTrigger>
                                     <TooltipPopup>{title(tabId)}</TooltipPopup>
                                   </Tooltip>
-                                  {!lastBlankTab && (
-                                    <PanelTabCloseButton
-                                      label={`Close ${title(tabId)}`}
+                                  {!lastBlankTab && tabFit !== "icon" && tabFit !== "folded" && (
+                                    <button
+                                      type="button"
+                                      data-tile-tab-close
+                                      aria-label={`Close ${title(tabId)}`}
+                                      className="absolute left-1.5 flex size-3 items-center justify-center rounded-sm outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
                                       onClick={() => closeTab(tabId)}
                                     >
                                       <X className="size-3" />
-                                    </PanelTabCloseButton>
+                                    </button>
                                   )}
                                 </div>
                               );
                             })}
                           </div>
-                          <span
-                            data-fit-chip
+                          <div
+                            data-fit-control="new-tab"
+                            data-fit-hidden={fit.hiddenControls.has("new-tab")}
                             className={cn(
                               "shrink-0",
-                              foldedTabs.length === 0 && "invisible absolute",
+                              fit.hiddenControls.has("new-tab") && "invisible absolute",
                             )}
                           >
-                            <Menu>
-                              <MenuTrigger
+                            <Tooltip>
+                              <TooltipTrigger
                                 render={
                                   <Button
-                                    size="micro"
+                                    size="icon-micro"
                                     variant="ghost"
-                                    aria-label={`${foldedTabs.length} more ${foldedTabs.length === 1 ? "tab" : "tabs"}`}
+                                    aria-label="New tab"
+                                    onClick={() => openNewTab(id)}
                                   />
                                 }
                               >
-                                {/* As wide as +99 whatever the count, so the fold count depends on width alone. */}
-                                <span className="grid tabular-nums">
-                                  <span className="invisible col-start-1 row-start-1">+99</span>
-                                  <span className="col-start-1 row-start-1 text-center">
-                                    +{Math.max(1, foldedTabs.length)}
-                                  </span>
-                                </span>
-                              </MenuTrigger>
-                              <MenuPopup align="start">{tabMenuItems(group, foldedTabs)}</MenuPopup>
-                            </Menu>
-                          </span>
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <Button
-                                  size="icon-micro"
-                                  variant="ghost"
-                                  aria-label="New tab"
-                                  data-fit-new-tab
-                                  onClick={() => openNewTab(id)}
-                                />
-                              }
-                            >
-                              <Plus className="size-3" />
-                            </TooltipTrigger>
-                            <TooltipPopup>
-                              {withShortcut("New tab", "workspace.tile.newTab")}
-                            </TooltipPopup>
-                          </Tooltip>
+                                <Plus className="size-3" />
+                              </TooltipTrigger>
+                              <TooltipPopup>
+                                {withShortcut("New tab", "workspace.tile.newTab")}
+                              </TooltipPopup>
+                            </Tooltip>
+                          </div>
+                          {isElectron && topEdgeTile && (
+                            <div
+                              aria-hidden="true"
+                              className="drag-region min-w-0 flex-1 self-stretch cursor-default"
+                              draggable={false}
+                            />
+                          )}
                         </div>
                         {compact && groups.length > 1 ? (
-                          <div className="flex shrink-0 items-center">
+                          <div data-fit-fixed className="flex shrink-0 items-center">
                             <span className="max-[501px]:hidden">
                               <TileControl
                                 label="Previous tile"
@@ -1603,8 +2133,8 @@ export function ThreadTileWorkspace(props: {
                         ) : null}
                         <TileControl
                           menuOnly={compact}
-                          fit="split"
-                          hidden={fit.hiddenControls.has("split")}
+                          fit="split-right"
+                          hidden={fit.hiddenControls.has("split-right")}
                           label="New tile to the right"
                           disabled={newTileTooNarrow(layout, id, "horizontal")}
                           shortcut={shortcut("workspace.tile.splitRight")}
@@ -1614,8 +2144,8 @@ export function ThreadTileWorkspace(props: {
                         </TileControl>
                         <TileControl
                           menuOnly={compact}
-                          fit="split"
-                          hidden={fit.hiddenControls.has("split")}
+                          fit="split-down"
+                          hidden={fit.hiddenControls.has("split-down")}
                           label="New tile below"
                           disabled={newTileTooNarrow(layout, id, "vertical")}
                           shortcut={shortcut("workspace.tile.splitDown")}
@@ -1651,87 +2181,125 @@ export function ThreadTileWorkspace(props: {
                           </>
                         ) : null}
                         <Menu
-                          open={openMenu?.kind === "actions" && openMenu.groupId === id}
+                          open={actionsOpen}
                           onOpenChange={(open) =>
                             setOpenMenu(open ? { kind: "actions", groupId: id } : null)
                           }
                         >
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <MenuTrigger
-                                  render={
-                                    <Button
-                                      size="icon-micro"
-                                      variant="ghost"
-                                      aria-label="Tile actions"
-                                      data-fit-menu
-                                    />
-                                  }
-                                />
-                              }
+                          {!compact && (
+                            <TileControl
+                              fit="minimize"
+                              hidden={fit.hiddenControls.has("minimize")}
+                              label="Minimize tile"
+                              disabled={minimizeDisabled}
+                              onClick={() => minimize(id)}
                             >
-                              <Ellipsis className="size-3" />
-                            </TooltipTrigger>
-                            <TooltipPopup>
-                              {withShortcut("Tile actions", "workspace.tile.actions")}
-                            </TooltipPopup>
-                          </Tooltip>
+                              <Minus />
+                            </TileControl>
+                          )}
+                          <div
+                            className={cn(
+                              "workspace-tile-overflow flex shrink-0",
+                              !showActions && "invisible absolute",
+                            )}
+                            data-fit-auxiliary
+                          >
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <MenuTrigger
+                                    render={
+                                      <Button
+                                        size="icon-micro"
+                                        variant="ghost"
+                                        aria-label="Tile actions"
+                                        data-fit-menu
+                                      />
+                                    }
+                                  />
+                                }
+                              >
+                                <Ellipsis className="size-3" />
+                              </TooltipTrigger>
+                              <TooltipPopup>
+                                {withShortcut("Tile actions", "workspace.tile.actions")}
+                              </TooltipPopup>
+                            </Tooltip>
+                          </div>
                           <MenuPopup align="end">
-                            {!compact ? (
+                            <MenuItem disabled={minimizeDisabled} onClick={() => minimize(id)}>
+                              <Minus />
+                              Minimize tile
+                            </MenuItem>
+                            {sharedTitlebar ? (
                               <>
-                                <MenuItem
-                                  onClick={() =>
-                                    apply({
-                                      type: "maximize",
-                                      groupId: zoomedIds.has(id) ? null : id,
-                                    })
-                                  }
-                                >
-                                  {zoomedIds.has(id) ? <Minimize2 /> : <Maximize2 />}
-                                  {zoomedIds.has(id) ? "Restore tiles" : "Maximize tile"}
-                                  <TileMenuShortcut keys={shortcut("workspace.tile.maximize")} />
+                                <MenuItem onClick={() => setThreadDetailsOpen(true)}>
+                                  <MessagesSquare />
+                                  Thread details
                                 </MenuItem>
-                                <MenuItem
-                                  disabled={
-                                    (!group.floating && dockedCount < 2) || zoomedIds.has(id)
-                                  }
-                                  onClick={() => toggleFloat(group)}
-                                >
-                                  <PictureInPicture2 />
-                                  {group.floating ? "Dock tile" : "Float tile"}
-                                  <TileMenuShortcut keys={shortcut("workspace.tile.float")} />
-                                </MenuItem>
+                                <MenuSeparator />
                               </>
                             ) : null}
-                            <MenuItem
-                              disabled={newTileTooNarrow(layout, id, "vertical")}
-                              onClick={() => split(group, "vertical")}
-                            >
-                              <Rows2 />
-                              New tile below
-                              <TileMenuShortcut keys={shortcut("workspace.tile.splitDown")} />
-                            </MenuItem>
-                            <MenuItem
-                              disabled={newTileTooNarrow(layout, id, "horizontal")}
-                              onClick={() => split(group, "horizontal")}
-                            >
-                              <Columns2 />
-                              New tile to the right
-                              <TileMenuShortcut keys={shortcut("workspace.tile.splitRight")} />
-                            </MenuItem>
-                            <MenuItem onClick={() => openNewTab(id)}>
-                              <Plus />
-                              New tab
-                              <TileMenuShortcut keys={shortcut("workspace.tile.newTab")} />
-                            </MenuItem>
-                            {group.tabs.length > 1 && (
+                            {!compact && showMenuControl("maximize") && (
+                              <MenuItem
+                                onClick={() =>
+                                  apply({
+                                    type: "maximize",
+                                    groupId: zoomedIds.has(id) ? null : id,
+                                  })
+                                }
+                              >
+                                {zoomedIds.has(id) ? <Minimize2 /> : <Maximize2 />}
+                                {zoomedIds.has(id) ? "Restore tiles" : "Maximize tile"}
+                                <TileMenuShortcut keys={shortcut("workspace.tile.maximize")} />
+                              </MenuItem>
+                            )}
+                            {!compact && showMenuControl("float") && (
+                              <MenuItem
+                                disabled={(!group.floating && dockedCount < 2) || zoomedIds.has(id)}
+                                onClick={() => toggleFloat(group)}
+                              >
+                                <PictureInPicture2 />
+                                {group.floating ? "Dock tile" : "Float tile"}
+                                <TileMenuShortcut keys={shortcut("workspace.tile.float")} />
+                              </MenuItem>
+                            )}
+                            {(compact || showMenuControl("split-down")) && (
+                              <MenuItem
+                                disabled={newTileTooNarrow(layout, id, "vertical")}
+                                onClick={() => split(group, "vertical")}
+                              >
+                                <Rows2 />
+                                New tile below
+                                <TileMenuShortcut keys={shortcut("workspace.tile.splitDown")} />
+                              </MenuItem>
+                            )}
+                            {(compact || showMenuControl("split-right")) && (
+                              <MenuItem
+                                disabled={newTileTooNarrow(layout, id, "horizontal")}
+                                onClick={() => split(group, "horizontal")}
+                              >
+                                <Columns2 />
+                                New tile to the right
+                                <TileMenuShortcut keys={shortcut("workspace.tile.splitRight")} />
+                              </MenuItem>
+                            )}
+                            {(compact || showMenuControl("new-tab")) && (
+                              <MenuItem onClick={() => openNewTab(id)}>
+                                <Plus />
+                                New tab
+                                <TileMenuShortcut keys={shortcut("workspace.tile.newTab")} />
+                              </MenuItem>
+                            )}
+                            {(foldedTabs.length > 0 || (fullActions && group.tabs.length > 1)) && (
                               <MenuSub>
                                 <MenuSubTrigger>
                                   <MessagesSquare />
                                   Switch tab
                                 </MenuSubTrigger>
-                                <MenuSubPopup>{tabMenuItems(group, group.tabs)}</MenuSubPopup>
+                                <MenuSubPopup>
+                                  {tabMenuItems(group, fullActions ? group.tabs : foldedTabs)}
+                                </MenuSubPopup>
                               </MenuSub>
                             )}
                             {maximized === id && others.length > 0 && (
@@ -1831,14 +2399,16 @@ export function ThreadTileWorkspace(props: {
                               Close tab
                               <TileMenuShortcut keys={shortcut("workspace.tile.closeTab")} />
                             </MenuItem>
-                            <MenuItem
-                              disabled={groups.length === 1 && blank}
-                              onClick={() => closeTile(id)}
-                            >
-                              <X />
-                              Close all tabs in tile
-                              <TileMenuShortcut keys={shortcut("workspace.tile.closeAllTabs")} />
-                            </MenuItem>
+                            {showMenuControl("close") && (
+                              <MenuItem
+                                disabled={groups.length === 1 && blank}
+                                onClick={() => closeTile(id)}
+                              >
+                                <X />
+                                Close all tabs in tile
+                                <TileMenuShortcut keys={shortcut("workspace.tile.closeAllTabs")} />
+                              </MenuItem>
+                            )}
                           </MenuPopup>
                         </Menu>
                         <TileControl
@@ -1856,7 +2426,7 @@ export function ThreadTileWorkspace(props: {
                 </FittedTileBar>
                 {isNewTab(group.activeTabId) && (
                   <div
-                    className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-3 outline-none @max-[20rem]/tile:px-2"
+                    className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-3 outline-none @max-[20rem]/tile:px-2"
                     data-tile-chooser={id}
                     aria-keyshortcuts={areaChoices
                       .map((choice) => choice.key.toUpperCase())
@@ -1869,25 +2439,27 @@ export function ThreadTileWorkspace(props: {
                       floatGesture(event, group);
                     }}
                   >
-                    <div className="my-auto flex shrink-0 flex-col items-center gap-3">
-                      <p className="text-sm font-medium">
+                    <div className="mx-auto my-auto flex w-full max-w-sm shrink-0 flex-col gap-2">
+                      <p className="px-2 text-sm font-medium">
                         {savedLayout.pendingAreas?.[group.activeTabId]
                           ? tileLayoutAreaLabel(savedLayout.pendingAreas[group.activeTabId]!)
                           : "Choose an area"}
                       </p>
                       {savedLayout.pendingAreas?.[group.activeTabId] && (
-                        <p className="-mt-2 text-xs text-muted-foreground">
+                        <p className="px-2 text-xs text-muted-foreground">
                           {savedLayout.pendingAreas[group.activeTabId] === "diff"
                             ? "No changes to diff yet. This tile will update when changes are available."
                             : `${tileLayoutAreaLabel(savedLayout.pendingAreas[group.activeTabId]!)} will open automatically when this thread is ready.`}
                         </p>
                       )}
                       <div
-                        className="flex w-full max-w-md flex-wrap justify-center gap-2 @max-[20rem]/tile:grid @max-[20rem]/tile:grid-cols-1 @max-[20rem]/tile:gap-1"
+                        className="grid w-full grid-cols-1 gap-x-3 gap-y-0.5 @min-[22rem]/tile:grid-cols-2"
                         role="group"
                         aria-label="Areas"
                       >
                         {areaChoices.map((choice, index) => {
+                          const Icon = TILE_AREA_ICONS[choice.label];
+                          const selected = chooserActive && index === chooserSelection;
                           const openNote =
                             choice.openElsewhere && chatGroup?.id === id
                               ? "Main chat is open in this tile"
@@ -1895,27 +2467,19 @@ export function ThreadTileWorkspace(props: {
                           const button = (
                             <Button
                               key={choice.label}
-                              variant={
-                                chooserActive && index === chooserSelection ? "default" : "outline"
-                              }
+                              variant={selected ? "secondary" : "ghost"}
                               size="sm"
-                              className="@max-[20rem]/tile:justify-between"
+                              className="w-full min-w-0 justify-start"
                               aria-keyshortcuts={choice.key.toUpperCase()}
                               aria-disabled={choice.openElsewhere ? true : undefined}
                               aria-description={openNote ?? undefined}
                               onClick={() => choice.run(id)}
                             >
-                              {choice.label}
-                              <Kbd
-                                aria-hidden
-                                variant={
-                                  chooserActive && index === chooserSelection
-                                    ? "primary"
-                                    : "default"
-                                }
-                              >
-                                {choice.key.toUpperCase()}
-                              </Kbd>
+                              <Icon aria-hidden />
+                              <span className="min-w-0 flex-1 truncate text-start">
+                                {choice.label}
+                              </span>
+                              <Kbd aria-hidden>{choice.key.toUpperCase()}</Kbd>
                             </Button>
                           );
                           return choice.openElsewhere ? (
@@ -1928,14 +2492,16 @@ export function ThreadTileWorkspace(props: {
                           );
                         })}
                       </div>
-                      <p className="text-center text-xs text-muted-foreground @max-[20rem]/tile:hidden">
-                        Press a letter, or use the arrows and Enter.
-                        {lastBlankTab
-                          ? ""
-                          : group.tabs.length > 1
-                            ? " Esc closes this tab."
-                            : " Esc closes this tile."}
-                      </p>
+                      {!lastBlankTab && (
+                        <p
+                          className={cn(
+                            "px-2 text-xs text-muted-foreground",
+                            !chooserActive && "invisible",
+                          )}
+                        >
+                          <Kbd>Esc</Kbd> closes {group.tabs.length > 1 ? "this tab" : "this tile"}
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1943,8 +2509,7 @@ export function ThreadTileWorkspace(props: {
             );
           })}
           {floatingGroups.flatMap((group) => {
-            const rect =
-              floatingOverride?.groupId === group.id ? floatingOverride.rect : group.floating!;
+            const rect = visibleGroups.find(({ id }) => id === group.id)!.rect;
             const z = layout.focusedGroupId === group.id ? 54 : 52;
             return FLOAT_HANDLES.map((handle) => {
               const corner = handle.edges.bottom && handle.edges.right;
@@ -1988,22 +2553,27 @@ export function ThreadTileWorkspace(props: {
               <div
                 key={tabId}
                 data-tile-content={tabId}
+                data-tile-hover-id={group?.id}
+                data-tile-native-preview={(isElectron && surface?.kind === "preview") || undefined}
+                data-tile-drag-source={
+                  (dragging?.kind === "group" && dragging.id === group?.id) || undefined
+                }
+                data-top-edge-tile={(group && topEdgeTiles.has(group.id)) || undefined}
                 data-focused={focusedGroupId === group?.id}
                 tabIndex={-1}
                 inert={!visible}
                 className="workspace-tile-content absolute z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background outline-none"
                 hidden={!visible}
                 style={{
-                  ...rectStyle(rect),
                   zIndex: group?.floating
                     ? layout.focusedGroupId === group.id
                       ? 53
                       : 51
                     : undefined,
-                  left: `calc(${rect.x * 100}% + var(--tile-border-width))`,
-                  width: `calc(${rect.width * 100}% - 2 * var(--tile-border-width))`,
-                  top: `calc(${rect.y * 100}% + var(--tile-titlebar-height))`,
-                  height: `calc(${rect.height * 100}% - var(--tile-titlebar-height) - var(--tile-border-width))`,
+                  left: `calc(${rect.x * 100}% + var(--tile-inset) + var(--tile-border-width))`,
+                  width: `calc(${rect.width * 100}% - 2 * (var(--tile-inset) + var(--tile-border-width)))`,
+                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height))`,
+                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-border-width))`,
                   display: visible ? undefined : "none",
                 }}
                 onFocusCapture={() => {
@@ -2035,52 +2605,126 @@ export function ThreadTileWorkspace(props: {
               </div>
             );
           })}
-          {geometry.splits.map((line) => (
-            <div
-              key={line.id}
-              role="separator"
-              tabIndex={0}
-              aria-label={`Resize ${line.axis === "horizontal" ? "columns" : "rows"}`}
-              aria-orientation={line.axis === "horizontal" ? "vertical" : "horizontal"}
-              aria-valuenow={Math.round(line.ratio * 100)}
-              className={cn(
-                "absolute z-40 touch-none bg-transparent hover:bg-ring/40 focus-visible:bg-ring/40",
-                line.axis === "horizontal"
-                  ? "w-1 -translate-x-1/2 cursor-col-resize"
-                  : "h-1 -translate-y-1/2 cursor-row-resize",
-                gestureResize?.some((change) => change.splitId === line.id) && "bg-ring",
-              )}
-              style={
-                line.axis === "horizontal"
-                  ? {
-                      left: `${(line.rect.x + line.rect.width * line.ratio) * 100}%`,
-                      top: `${line.rect.y * 100}%`,
-                      height: `${line.rect.height * 100}%`,
-                    }
-                  : {
-                      top: `${(line.rect.y + line.rect.height * line.ratio) * 100}%`,
-                      left: `${line.rect.x * 100}%`,
-                      width: `${line.rect.width * 100}%`,
-                    }
-              }
-              onPointerDown={(event) => resize(event, line)}
-              onKeyDown={(event) => {
-                const offset =
-                  event.key === "ArrowLeft" || event.key === "ArrowUp"
-                    ? -0.05
-                    : event.key === "ArrowRight" || event.key === "ArrowDown"
-                      ? 0.05
-                      : 0;
-                if (offset) {
-                  event.preventDefault();
-                  apply({
-                    type: "resize",
-                    splitId: line.id,
-                    ratio: Math.max(0.12, Math.min(0.88, line.ratio + offset)),
-                  });
+          {geometry.splits.map((line) => {
+            const aligned = alignedTileDividers(geometry.splits, [line]).length > 1;
+            const highlighted = highlightedEdgeIds.includes(line.id);
+            const adjusting = gestureResize?.some((change) => change.splitId === line.id);
+            return (
+              <div
+                key={line.id}
+                role="separator"
+                tabIndex={0}
+                aria-label={`Resize ${line.axis === "horizontal" ? "columns" : "rows"}`}
+                aria-orientation={line.axis === "horizontal" ? "vertical" : "horizontal"}
+                aria-valuenow={Math.round(line.ratio * 100)}
+                data-resize-highlighted={highlighted || undefined}
+                aria-description={
+                  aligned
+                    ? "Hold Shift while dragging to resize the whole aligned edge."
+                    : undefined
                 }
-              }}
-            />
+                className={cn(
+                  "group/divider absolute z-40 touch-none",
+                  line.axis === "horizontal"
+                    ? "w-2 -translate-x-1/2 cursor-col-resize"
+                    : "h-2 -translate-y-1/2 cursor-row-resize",
+                )}
+                style={
+                  line.axis === "horizontal"
+                    ? {
+                        left: `${(line.rect.x + line.rect.width * line.ratio) * 100}%`,
+                        top: `${line.rect.y * 100}%`,
+                        height: `${line.rect.height * 100}%`,
+                      }
+                    : {
+                        top: `${(line.rect.y + line.rect.height * line.ratio) * 100}%`,
+                        left: `${line.rect.x * 100}%`,
+                        width: `${line.rect.width * 100}%`,
+                      }
+                }
+                onPointerEnter={(event) => hoverEdges(event, [line])}
+                onPointerLeave={() => setHoveredEdges(null)}
+                onPointerDown={(event) => resize(event, [line])}
+                onKeyDown={(event) => {
+                  const offset =
+                    event.key === "ArrowLeft" || event.key === "ArrowUp"
+                      ? -0.05
+                      : event.key === "ArrowRight" || event.key === "ArrowDown"
+                        ? 0.05
+                        : 0;
+                  if (offset) {
+                    event.preventDefault();
+                    apply({
+                      type: "resize",
+                      splitId: line.id,
+                      ratio: clampTileSplitRatio(line.ratio + offset),
+                    });
+                  }
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "pointer-events-none absolute bg-ring",
+                    line.axis === "horizontal"
+                      ? "inset-y-0 left-1/2 w-0.5 -translate-x-1/2"
+                      : "inset-x-0 top-1/2 h-0.5 -translate-y-1/2",
+                    highlighted || adjusting
+                      ? "opacity-100"
+                      : "opacity-0 group-hover/divider:opacity-40 group-focus-visible/divider:opacity-40",
+                  )}
+                />
+                {aligned && !resizing && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "pointer-events-none absolute flex items-center gap-1 whitespace-nowrap rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground opacity-0 shadow-md transition-opacity group-hover/divider:opacity-100 group-hover/divider:delay-300 group-focus-visible/divider:opacity-100 group-focus-visible/divider:delay-300",
+                      line.axis === "horizontal"
+                        ? "top-1/2 right-3 -translate-y-1/2"
+                        : "bottom-3 left-1/2 -translate-x-1/2",
+                    )}
+                  >
+                    <Kbd>Shift</Kbd> + drag the whole edge
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          {tileResizeJunctions(geometry.splits).map(({ x, y, splits }) => (
+            <div
+              key={[...splits].map((split) => split.id).join(":")}
+              data-tile-resize-junction
+              aria-hidden="true"
+              className="pointer-events-none absolute z-[41] grid size-6 -translate-1/2 grid-cols-2 grid-rows-2 touch-none"
+              style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+            >
+              {DOCKED_RESIZE_CORNERS.map(({ name, column, row, cursor, dx, dy }) => {
+                const group = dockedGeometry.groups.find(
+                  ({ rect }) =>
+                    Math.abs(rect.x + rect.width * dx - x) < 1e-9 &&
+                    Math.abs(rect.y + rect.height * dy - y) < 1e-9,
+                );
+                if (!group) return null;
+                const centerX = group.rect.x + group.rect.width / 2;
+                const centerY = group.rect.y + group.rect.height / 2;
+                const lines = [...splits].filter(({ axis, rect }) =>
+                  axis === "horizontal"
+                    ? centerY > rect.y && centerY < rect.y + rect.height
+                    : centerX > rect.x && centerX < rect.x + rect.width,
+                );
+                return (
+                  <span
+                    key={name}
+                    data-resize-corner={name}
+                    className={cn("pointer-events-auto relative", cursor)}
+                    style={{ gridColumn: column, gridRow: row }}
+                    onPointerEnter={(event) => hoverEdges(event, lines)}
+                    onPointerLeave={() => setHoveredEdges(null)}
+                    onPointerDown={(event) => resize(event, lines)}
+                  />
+                );
+              })}
+            </div>
           ))}
           {gestureResize && (
             <div
@@ -2101,8 +2745,29 @@ export function ThreadTileWorkspace(props: {
               aria-hidden="true"
             />
           )}
+          {minimizedStack && (
+            <div
+              ref={measureStackClearance}
+              data-minimized-tile-stack
+              className="pointer-events-none absolute inset-y-0 right-3 z-[55] flex items-end"
+            >
+              <div className="minimized-tile-button mb-[max(0.75rem,var(--side-area-composer-clearance,0px))]">
+                {minimizedStack}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+      {sharedTitlebar ? (
+        <Dialog open={threadDetailsOpen} onOpenChange={setThreadDetailsOpen}>
+          <DialogPopup className="sm:max-w-xl">
+            <DialogHeader>
+              <DialogTitle>Thread details</DialogTitle>
+            </DialogHeader>
+            {props.sharedTitlebar?.details}
+          </DialogPopup>
+        </Dialog>
+      ) : null}
       <Dialog
         open={swapGroupId !== null}
         onOpenChange={(open) => {
@@ -2114,7 +2779,7 @@ export function ThreadTileWorkspace(props: {
             <DialogTitle>Swap tile with…</DialogTitle>
           </DialogHeader>
           <div className="flex flex-col gap-2">
-            {groups
+            {shownGroups
               .filter((group) => group.id !== swapGroupId)
               .map((group) => (
                 <Button
@@ -2184,14 +2849,14 @@ export function ThreadTileWorkspace(props: {
   );
 }
 
-const COMPACT_TILE_CONTROLS: readonly TileControlKey[] = ["close"];
-// The lone active tab keeps its title down to this width before it shows its icon alone.
-const TRUNCATED_TAB_PX = 96;
+const COMPACT_TILE_CONTROLS: readonly TileControlKey[] = ["close", "new-tab"];
 
 type TileBarFit = {
   shown: ReadonlySet<string>;
   mode: TileTabFit["mode"];
   hiddenControls: ReadonlySet<TileControlKey>;
+  showGrip: boolean;
+  overflow: boolean;
 };
 
 /**
@@ -2205,12 +2870,12 @@ function FittedTileBar(props: {
   children: (fit: TileBarFit, tabAreaRef: (element: HTMLDivElement | null) => void) => ReactNode;
 }) {
   const [area, setArea] = useState<HTMLDivElement | null>(null);
-  // Width of a tab around its title, kept from when the title last showed.
-  const chrome = useRef(new Map<string, number>());
   const [fit, setFit] = useState<TileBarFit>(() => ({
     shown: new Set(props.tabIds),
     mode: "full",
     hiddenControls: new Set(),
+    showGrip: true,
+    overflow: false,
   }));
   const tabKey = props.tabIds.join("\n");
   const controlKey = props.controls.join(" ");
@@ -2222,56 +2887,87 @@ function FittedTileBar(props: {
     if (!area || !list || !bar) return;
     const tabIds = tabKey ? tabKey.split("\n") : [];
     const controls = (controlKey ? controlKey.split(" ") : []) as TileControlKey[];
-    const gap = Number.parseFloat(getComputedStyle(bar).columnGap) || 0;
-    const listStyle = getComputedStyle(list);
-    const listPadding =
-      (Number.parseFloat(listStyle.paddingLeft) || 0) +
-      (Number.parseFloat(listStyle.paddingRight) || 0);
     const tabs = [...list.querySelectorAll<HTMLElement>(":scope > [data-fit-tab]")];
     const titles = tabs.map((tab) => tab.querySelector<HTMLElement>("[data-fit-title]")!);
-    const maxTab = tabs[0] ? Number.parseFloat(getComputedStyle(tabs[0]).maxWidth) : Infinity;
-    const chip = area.querySelector<HTMLElement>("[data-fit-chip]");
-    const newTab = area.querySelector<HTMLElement>("[data-fit-new-tab]");
-    const width = (element: Element) => element.getBoundingClientRect().width;
-    const naturalWidth = (tab: HTMLElement, index: number) => {
-      const label = tab.querySelector<HTMLElement>("[data-fit-label]");
-      if (tab.dataset.fit !== "icon" && label)
-        chrome.current.set(tab.dataset.fitTab!, width(tab) - width(label));
-      return Math.min(
-        maxTab,
-        (chrome.current.get(tab.dataset.fitTab!) ?? 0) + width(titles[index]!),
-      );
-    };
+    const maxTab = tabs[0]
+      ? Number.parseFloat(getComputedStyle(tabs[0]).maxWidth) || Infinity
+      : Infinity;
+    const grip = bar.querySelector<HTMLElement>("[data-tile-move-handle]");
+    const overflow = bar.querySelector<HTMLElement>("[data-fit-auxiliary]");
+    const fixed = bar.querySelector<HTMLElement>("[data-fit-fixed]");
+    const activeIndex = tabIds.indexOf(activeTabId);
+    const activeButton = tabs[activeIndex]?.querySelector("[role=tab]");
+    const activeGlyph = activeButton?.querySelector("[data-tile-tab-glyph]");
     const update = () => {
+      const width = (element: Element | null | undefined) =>
+        element instanceof HTMLElement ? element.offsetWidth : 0;
+      const barStyle = getComputedStyle(bar);
+      const gap = Number.parseFloat(barStyle.columnGap) || 0;
+      const room =
+        bar.clientWidth +
+        gap -
+        (Number.parseFloat(barStyle.paddingLeft) || 0) -
+        (Number.parseFloat(barStyle.paddingRight) || 0) -
+        (fixed ? width(fixed) + gap : 0);
       const controlElements = [...bar.querySelectorAll<HTMLElement>("[data-fit-control]")];
-      const widthOf = (elements: readonly HTMLElement[]) =>
-        elements.reduce((total, element) => total + width(element) + gap, 0);
-      const next = fitTileTabs({
-        // The tab area takes what the bar leaves, so adding back the shown controls gives the
-        // room with every control hidden.
-        room:
-          width(area) +
-          widthOf(controlElements.filter((element) => element.dataset.fitHidden !== "true")) -
-          listPadding -
-          (newTab?.offsetWidth ?? 0),
-        controls: controls.map((key) =>
-          widthOf(controlElements.filter((element) => element.dataset.fitControl === key)),
+      const activeStyle = activeButton ? getComputedStyle(activeButton) : null;
+      const activePadding =
+        (Number.parseFloat(activeStyle?.paddingLeft ?? "") || 0) +
+        (Number.parseFloat(activeStyle?.paddingRight ?? "") || 0);
+      const activeIcon = activePadding + width(activeGlyph);
+      const tabGap = Number.parseFloat(activeStyle?.columnGap ?? "") || 0;
+      const listStyle = getComputedStyle(list);
+      const tabChrome =
+        (Number.parseFloat(listStyle.paddingLeft) || 0) +
+        (Number.parseFloat(listStyle.paddingRight) || 0);
+      const minTab = 2.5 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const tabWidths = tabs.map((tab, index) =>
+        Math.min(
+          maxTab,
+          Math.max(
+            minTab,
+            activePadding +
+              width(tab.querySelector("[data-tile-tab-glyph]")) +
+              tabGap +
+              width(titles[index]),
+          ),
         ),
-        tabs: tabs.map(naturalWidth),
-        activeIndex: tabIds.indexOf(activeTabId),
-        chip: chip ? width(chip) : 0,
-        truncatedTab: TRUNCATED_TAB_PX,
-      });
+      );
+      const input = {
+        room,
+        controls: controls.map((key) =>
+          controlElements
+            .filter((element) => element.dataset.fitControl === key)
+            .reduce((total, element) => total + width(element) + gap, 0),
+        ),
+        tabs: tabWidths,
+        tabChrome,
+        tabAreaGap: gap,
+        activeIndex,
+        overflow: width(overflow) + gap,
+        grip: grip?.offsetWidth ? width(grip) + gap : 0,
+        activeIcon,
+        activeLabel: Math.min(tabWidths[activeIndex] ?? 0, activeIcon + tabGap + 8),
+      };
+      const next = fitTileTabs(input);
       const shown = next.shown.map((index) => tabIds[index]!);
       const hidden = controls.slice(0, next.hiddenControls);
       setFit((current) =>
         current.mode === next.mode &&
+        current.showGrip === next.showGrip &&
+        current.overflow === next.overflow &&
         current.shown.size === shown.length &&
         shown.every((tabId) => current.shown.has(tabId)) &&
         current.hiddenControls.size === hidden.length &&
         hidden.every((key) => current.hiddenControls.has(key))
           ? current
-          : { shown: new Set(shown), mode: next.mode, hiddenControls: new Set(hidden) },
+          : {
+              shown: new Set(shown),
+              mode: next.mode,
+              hiddenControls: new Set(hidden),
+              showGrip: next.showGrip,
+              overflow: next.overflow,
+            },
       );
     };
     update();
@@ -2286,12 +2982,7 @@ function FittedTileBar(props: {
     if (!area || !bar || !focused || !bar.contains(focused)) return;
     const folded = focused.closest('[data-fit="folded"]');
     if (!folded && !focused.closest('[data-fit-hidden="true"]')) return;
-    const chip = area.querySelector<HTMLElement>("[data-fit-chip] button");
-    const target = folded
-      ? chip?.checkVisibility({ visibilityProperty: true })
-        ? chip
-        : area.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      : bar.querySelector<HTMLElement>("[data-fit-menu]");
+    const target = bar.querySelector<HTMLElement>("[data-fit-menu]");
     target?.focus({ preventScroll: true });
   });
   return props.children(fit, setArea);

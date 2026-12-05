@@ -1,3 +1,5 @@
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { sidebarThreadLabels } from "@t3tools/client-runtime/state/sidebar-grouping";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -126,7 +128,9 @@ export function HomeRouteScreen() {
     options: listOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
+    setSelectedLabel,
   } = useHomeListOptions(availableEnvironmentIds);
+  const { themeAppearance } = useAppearancePreferences();
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
@@ -179,10 +183,17 @@ export function HomeRouteScreen() {
             accessibilityLabel: "Search threads",
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              selectedEnvironmentId !== null ||
+              selectedProjectKey !== null ||
+              listOptions.selectedLabel !== null,
             items: buildHomeListFilterMenuItems({
               environments,
               projects: projectFilterOptions,
+              labels: sidebarThreadLabels(threads),
+              selectedLabel: listOptions.selectedLabel,
+              onLabelChange: setSelectedLabel,
+              labelAppearance: themeAppearance,
               selectedEnvironmentId,
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
@@ -214,6 +225,8 @@ export function HomeRouteScreen() {
             onSetThreadAutoSettle={setThreadAutoSettle}
             onMoveThread={moveThread}
             onRenameThread={renameThread}
+            selectedLabel={listOptions.selectedLabel}
+            onLabelChange={setSelectedLabel}
             onRegenerateThreadTitle={regenerateThreadTitle}
             onEnvironmentChange={setSelectedEnvironmentId}
             onProjectChange={setSelectedProjectKey}

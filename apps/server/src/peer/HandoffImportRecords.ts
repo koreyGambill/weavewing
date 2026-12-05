@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   ThreadHandoffEvidenceReceipt,
   ThreadHandoffRecordsReceipt,
+  ThreadHandoffScratchReceipt,
   ThreadHandoffWorkspaceReceipt,
   type ThreadId,
   XwingEnvironmentPullResult,
@@ -29,6 +30,10 @@ const HandoffPayload = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   snapshot: Schema.Boolean,
   evidenceSha256: Schema.NullOr(Schema.String),
+  /** Digest of the sent `.scratch/` archive, or null when none was sent. */
+  scratchSha256: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   /** A digest of the provider session sent, or null when none was. */
   nativeSessionSha256: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
@@ -64,7 +69,10 @@ const HandoffImportRecord = Schema.Struct({
    */
   stage: Schema.Literals(["imported", "bound", "complete"]),
   receipt: Schema.optionalKey(ThreadHandoffWorkspaceReceipt),
+  /** Root directory of the destination Xwing environment, when known, for `.scratch/` and notices. */
+  environmentRootPath: Schema.optionalKey(Schema.String),
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  scratch: Schema.optionalKey(ThreadHandoffScratchReceipt),
   /**
    * The provider session's one import attempt: the driver the next turn resumes, or null and why
    * the thread continues from text. Absent until the checkout is bound and the attempt ran.

@@ -3492,6 +3492,43 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return session.shell;
   });
 
+  const readSplitSourceCwd = Effect.fn("terminal.readSplitSourceCwd")(function* (
+    threadId: string,
+    sourceTerminalId: string | undefined,
+  ) {
+    if (!sourceTerminalId || !isDropdownTerminalThreadId(threadId)) return undefined;
+    if (platform !== "darwin" && platform !== "linux") return undefined;
+    const source = yield* getSession(threadId, sourceTerminalId);
+    if (Option.isNone(source) || source.value.status !== "running" || source.value.pid === null) {
+      return undefined;
+    }
+    const pid = source.value.pid;
+    const cwd =
+      platform === "linux"
+        ? yield* fileSystem.readLink(`/proc/${pid}/cwd`).pipe(Effect.orElseSucceed(() => undefined))
+        : yield* processRunner
+            .run({
+              command: "/usr/sbin/lsof",
+              args: ["-a", "-p", String(pid), "-d", "cwd", "-Fn0"],
+              timeout: "500 millis",
+              maxOutputBytes: 16_384,
+            })
+            .pipe(
+              Effect.map((output) =>
+                output.code === 0
+                  ? output.stdout
+                      .split("\u0000")
+                      .find((field) => field.startsWith("n/"))
+                      ?.slice(1)
+                  : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
+    if (!cwd || !path.isAbsolute(cwd) || source.value.pid !== pid) return undefined;
+    const stats = yield* fileSystem.stat(cwd).pipe(Effect.option);
+    return Option.isSome(stats) && stats.value.type === "Directory" ? cwd : undefined;
+  });
+
   const openOrAttachForStream = Effect.fnUntraced(function* (
     requestedInput: TerminalAttachInput,
     guard: TerminalLaunchGuard | undefined,
@@ -3512,10 +3549,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
 
       if (guard !== undefined) yield* guard(input);
+      const cwd = input.resume
+        ? input.cwd
+        : ((yield* readSplitSourceCwd(input.threadId, input.inheritCwdFromTerminalId)) ??
+          input.cwd);
       const resolvedInput = yield* resolveLaunchInputEnvironment({
         ...input,
         terminalId,
-        cwd: input.cwd,
+        cwd,
       });
       return yield* Effect.uninterruptible(openLocked(resolvedInput));
     }

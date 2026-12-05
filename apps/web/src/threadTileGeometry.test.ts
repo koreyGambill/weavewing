@@ -5,11 +5,45 @@ import {
   tileGeometry,
   resizeTileSplits,
   resizeTileRatio,
+  snapTileResizeRatio,
+  alignedTileDividers,
+  type TileResizeSplit,
   tileDropOrder,
 } from "./threadTileGeometry";
 import { syncTileLayout, applyTileAction, getTileGroups, type TileNode } from "./threadTileLayout";
 
 describe("tile geometry", () => {
+  it("snaps a divider to an adjacent panel within eight pixels", () => {
+    const left: TileResizeSplit = {
+      axis: "vertical",
+      id: "left",
+      ratio: 0.45,
+      rect: { x: 0, y: 0, width: 0.5, height: 1 },
+    };
+    const right: TileResizeSplit = {
+      ...left,
+      id: "right",
+      ratio: 0.5,
+      rect: { x: 0.5, y: 0, width: 0.5, height: 1 },
+    };
+    const unrelated = { ...right, rect: { ...right.rect, x: 0.6, width: 0.4 } };
+    expect(snapTileResizeRatio(left, 0.49, [right], 500)).toBe(0.5);
+    expect(snapTileResizeRatio(left, 0.52, [right], 500)).toBe(0.52);
+    expect(snapTileResizeRatio(left, 0.49, [unrelated], 500)).toBe(0.49);
+  });
+  it("links touching aligned dividers without linking disjoint or staggered ones", () => {
+    const line = (id: string, x: number, ratio: number): TileResizeSplit => ({
+      id,
+      ratio,
+      axis: "vertical",
+      rect: { x, y: 0, width: 0.25, height: 1 },
+    });
+    const aligned = [line("a", 0, 0.5), line("b", 0.25, 0.5), line("c", 0.5, 0.5)];
+    const staggered = line("d", 0.75, 0.55);
+    expect(alignedTileDividers([...aligned, staggered], [aligned[0]!])).toEqual(aligned);
+    expect(alignedTileDividers([aligned[0]!, aligned[2]!], [aligned[0]!])).toEqual([aligned[0]]);
+  });
+
   it("hit-tests the focused floating tile above later overlapping tiles", () => {
     const groups = [{ id: "docked" }, { id: "front" }, { id: "back" }];
     expect(tileDropOrder(groups, "front").map((group) => group.id)).toEqual([
@@ -173,8 +207,8 @@ describe("tile geometry", () => {
     expect(resizeTileSplits(group("only"), "only", { x: 0, y: 0 })).toEqual([]);
     expect(resizeTileRatio(leftEdges[0]!, { x: 0.04, y: 0 })).toBeCloseTo(0.6);
     expect(resizeTileRatio(leftEdges[1]!, { x: 0, y: -0.1 })).toBeCloseTo(0.6);
-    expect(resizeTileRatio(leftEdges[0]!, { x: 1, y: 0 })).toBe(0.9);
-    expect(resizeTileRatio(leftEdges[0]!, { x: -1, y: 0 })).toBe(0.1);
+    expect(resizeTileRatio(leftEdges[0]!, { x: 1, y: 0 })).toBe(0.999);
+    expect(resizeTileRatio(leftEdges[0]!, { x: -1, y: 0 })).toBe(0.001);
     expect(resizeTileRatio(leftEdges[0]!, { x: NaN, y: 0 })).toBe(0.5);
   });
   it("projects a maximized tile beside its pair, docked, without touching the real root", () => {

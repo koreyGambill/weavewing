@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -10,6 +10,7 @@ import {
   dropdownTerminalTabAt,
   dropdownTerminalTarget,
   dropdownTerminalToFocus,
+  nextDropdownTerminalSessionName,
   restoreDropdownTerminalTabs,
 } from "./dropdownTerminal.logic";
 import { desktopLocalConnectionId } from "./connection/desktopLocal";
@@ -143,6 +144,7 @@ describe("drop-down tabs", () => {
   const remote = { environmentId: "remote", label: "Build machine", external: true };
 
   it("restores saved tabs that still key a drop-down, once each", () => {
+    using _random = vi.spyOn(Math, "random").mockReturnValue(0);
     expect(
       restoreDropdownTerminalTabs([
         { id: "dropdown-terminal", name: "main", target: remote },
@@ -153,10 +155,25 @@ describe("drop-down tabs", () => {
       ]),
     ).toEqual([
       { id: "dropdown-terminal", name: "main", target: remote },
-      { id: "dropdown-terminal-2", name: null, target: null },
+      { id: "dropdown-terminal-2", name: "amber-arch", target: null },
     ]);
     expect(restoreDropdownTerminalTabs([{ id: "thread-1" }])).toBeNull();
     expect(restoreDropdownTerminalTabs(undefined)).toBeNull();
+  });
+
+  it("generates an unused two-word name and preserves names on restore", () => {
+    using _random = vi.spyOn(Math, "random").mockReturnValue(0);
+    const saved = [
+      { id: "dropdown-terminal", name: null, target: remote },
+      { id: "dropdown-terminal-2", name: "amber-arch", target: null },
+    ];
+    const restored = restoreDropdownTerminalTabs(saved)!;
+    expect(restored.map(({ name }) => name)).toEqual(["amber-basin", "amber-arch"]);
+    expect(nextDropdownTerminalSessionName(restored)).toBe("amber-brook");
+    expect(restoreDropdownTerminalTabs(restored.toReversed())?.map(({ name }) => name)).toEqual([
+      "amber-arch",
+      "amber-basin",
+    ]);
   });
 
   it("jumps by position, with 9 always the last tab", () => {

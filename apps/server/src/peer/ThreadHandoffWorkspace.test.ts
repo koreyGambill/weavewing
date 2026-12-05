@@ -180,7 +180,7 @@ const makeMachines = Effect.gen(function* () {
 
   const laptopHome = path.join(root, "laptop", "home");
   const boxHome = path.join(root, "box", "home");
-  const laptopEvidence = path.join(laptopHome, "evidence", "weavewing", "pc");
+  const laptopEvidence = path.join(laptopHome, ".xwing", "evidence", "projects", "weavewing", "pc");
   yield* write(path.join(laptopEvidence, "lead-verification.md"), "verified on the laptop\n");
   yield* write(path.join(laptopEvidence, "README.md"), "the laptop's notes\n");
   yield* write(path.join(laptopEvidence, "statev2.sqlite"), "real user data\n");
@@ -190,7 +190,10 @@ const makeMachines = Effect.gen(function* () {
     path.join(laptopEvidence, "recording.mov"),
     EvidenceTransfer.EVIDENCE_FILE_MAX_BYTES + 1,
   );
-  yield* write(path.join(boxHome, "evidence", "weavewing", "pc", "README.md"), "the box's notes\n");
+  yield* write(
+    path.join(boxHome, ".xwing", "evidence", "projects", "weavewing", "pc", "README.md"),
+    "the box's notes\n",
+  );
   // Each machine's provider homes as its provider processes see them. Its settings name other
   // folders, as an inherited CODEX_HOME or a managed home would leave them.
   const providerHomes = (machine: string) => ({
@@ -738,6 +741,8 @@ const sourceThreadEvents = (
     readonly commands: ReadonlyArray<string>;
     readonly pullRequests: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    readonly worktreePath?: string;
+    readonly developmentEnvironment?: OrchestrationV2AppThread["developmentEnvironment"];
   } = { commands: [], pullRequests: undefined },
 ) => {
   const at = DateTime.makeUnsafe(now);
@@ -784,7 +789,10 @@ const sourceThreadEvents = (
     runtimeMode: extra.runtimeMode ?? "approval-required",
     interactionMode: "default",
     branch: "feature",
-    worktreePath: machines.laptopRepo,
+    worktreePath: extra.worktreePath ?? machines.laptopRepo,
+    ...(extra.developmentEnvironment !== undefined && {
+      developmentEnvironment: extra.developmentEnvironment,
+    }),
     linkedPullRequest: null,
     ...(extra.pullRequests !== undefined && { pullRequests: extra.pullRequests }),
     branchPullRequest: null,
@@ -844,7 +852,7 @@ const sourceThreadEvents = (
       payload: {
         ...toolItem(2),
         type: "command_execution" as const,
-        input: "tee ~/evidence/weavewing/pc/lead-verification.md < results.txt",
+        input: "tee ~/.xwing/evidence/projects/weavewing/pc/lead-verification.md < results.txt",
       },
     },
     {
@@ -966,6 +974,11 @@ const laptopHandoff = (
     /** Pull requests linked to the thread. */
     readonly pullRequests?: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    /** Overrides the source thread's checkout path and bound Xwing environment. */
+    readonly ownEnvironment?: {
+      readonly worktreePath: string;
+      readonly developmentEnvironment?: OrchestrationV2AppThread["developmentEnvironment"];
+    };
     /** Custom FileSystem used only by EvidenceTransfer on the source machine. */
     readonly evidenceFileSystem?: (real: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
@@ -1112,6 +1125,10 @@ const laptopHandoff = (
             commands: options.xwing?.commands ?? [],
             pullRequests: options.pullRequests,
             ...(options.runtimeMode !== undefined && { runtimeMode: options.runtimeMode }),
+            ...(options.ownEnvironment !== undefined && {
+              worktreePath: options.ownEnvironment.worktreePath,
+              developmentEnvironment: options.ownEnvironment.developmentEnvironment,
+            }),
           }),
           ...(options.laterMessages ?? []).flatMap((message, index) =>
             importedMessageEvents({
@@ -1191,8 +1208,10 @@ const rebind = (box: Context.Context<EventSink.EventSinkV2>, thread: Orchestrati
     })
     .pipe(Effect.orDie);
 
-const laptopEvidenceOf = (machines: Machines) => `${machines.laptopHome}/evidence/weavewing/pc`;
-const boxEvidenceOf = (machines: Machines) => `${machines.boxHome}/evidence/weavewing/pc`;
+const laptopEvidenceOf = (machines: Machines) =>
+  `${machines.laptopHome}/.xwing/evidence/projects/weavewing/pc`;
+const boxEvidenceOf = (machines: Machines) =>
+  `${machines.boxHome}/.xwing/evidence/projects/weavewing/pc`;
 
 const checkoutState = (cwd: string) =>
   Effect.gen(function* () {
@@ -1631,7 +1650,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         );
 
         // Evidence merged without replacing the box's own file; filtered files stayed behind.
-        const boxEvidence = path.join(machines.boxHome, "evidence", "weavewing", "pc");
+        const boxEvidence = path.join(
+          machines.boxHome,
+          ".xwing",
+          "evidence",
+          "projects",
+          "weavewing",
+          "pc",
+        );
         assert.strictEqual(
           yield* read(path.join(boxEvidence, "lead-verification.md")),
           "verified on the laptop\n",
@@ -1650,11 +1676,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           xwingEnvironmentId: "1",
         });
         assert.strictEqual(continuation.evidence?.merged, 1);
-        assert.deepStrictEqual(continuation.evidence?.skipped, ["weavewing/pc/README.md"]);
+        assert.deepStrictEqual(continuation.evidence?.skipped, ["projects/weavewing/pc/README.md"]);
         assert.deepStrictEqual(continuation.evidence?.filtered, [
-          "weavewing/pc/Weavewing.app/ (app build)",
-          "weavewing/pc/recording.mov (over 25 MiB)",
-          "weavewing/pc/statev2.sqlite (database copy or app build)",
+          "projects/weavewing/pc/Weavewing.app/ (app build)",
+          "projects/weavewing/pc/recording.mov (over 25 MiB)",
+          "projects/weavewing/pc/statev2.sqlite (database copy or app build)",
         ]);
         assert.deepStrictEqual(
           dispatched.map(({ type }) => type),
@@ -1689,7 +1715,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           evidenceFileSystem: (real) => ({
             ...real,
             lstat: (file) =>
-              file.endsWith("/evidence/weavewing/pc")
+              file.endsWith("/.xwing/evidence/projects/weavewing/pc")
                 ? Effect.fail(
                     PlatformError.systemError({
                       _tag: "PermissionDenied",
@@ -1708,7 +1734,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.isTrue(continuation.sourceArchived);
         assert.isUndefined(continuation.evidence);
         assert.include(continuation.notice ?? "", "1 evidence folder");
-        assert.include(continuation.notice ?? "", "weavewing/pc/ (permission denied)");
+        assert.include(
+          continuation.notice ?? "",
+          "xwing/projects/weavewing/pc/ (permission denied)",
+        );
 
         const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
         const notice = target.visibleTurnItems
@@ -1718,7 +1747,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         if (notice?.type === "system_notice") {
           assert.strictEqual(notice.level, "warning");
           assert.include(notice.message, "1 evidence folder");
-          assert.include(notice.message, "weavewing/pc/ (permission denied)");
+          assert.include(notice.message, "xwing/projects/weavewing/pc/ (permission denied)");
           assert.notInclude(notice.message, "evidence file");
         }
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
@@ -1732,20 +1761,23 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         yield* write(path.join(laptopEvidenceOf(machines), ".env"), "SECRET=1\n");
-        yield* fileSystem.makeDirectory(path.join(machines.laptopHome, "evidence", "locked"), {
-          recursive: true,
-        });
+        yield* fileSystem.makeDirectory(
+          path.join(machines.laptopHome, ".xwing", "evidence", "projects", "locked"),
+          {
+            recursive: true,
+          },
+        );
         const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
         const dispatched: Array<OrchestrationV2ServerCommand> = [];
         const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
           xwing: {
             catalog: [],
-            commands: ["mkdir -p ~/evidence/locked/unreadable"],
+            commands: ["mkdir -p ~/.xwing/evidence/projects/locked/unreadable"],
           },
           evidenceFileSystem: (real) => ({
             ...real,
             lstat: (file) =>
-              file.endsWith("/evidence/locked/unreadable")
+              file.endsWith("/.xwing/evidence/projects/locked/unreadable")
                 ? Effect.fail(
                     PlatformError.systemError({
                       _tag: "PermissionDenied",
@@ -1763,10 +1795,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const continuation = moved.continuation!;
         assert.strictEqual(continuation.evidence?.merged, 1);
         assert.deepStrictEqual(continuation.evidence?.filtered, [
-          "weavewing/pc/.env (secret-like file)",
-          "weavewing/pc/Weavewing.app/ (app build)",
-          "weavewing/pc/recording.mov (over 25 MiB)",
-          "weavewing/pc/statev2.sqlite (database copy or app build)",
+          "projects/weavewing/pc/.env (secret-like file)",
+          "projects/weavewing/pc/Weavewing.app/ (app build)",
+          "projects/weavewing/pc/recording.mov (over 25 MiB)",
+          "projects/weavewing/pc/statev2.sqlite (database copy or app build)",
         ]);
 
         const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
@@ -1778,7 +1810,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           assert.strictEqual(notice.level, "warning");
           assert.include(notice.message, "4 evidence files stayed on ");
           assert.include(notice.message, "1 evidence folder");
-          assert.include(notice.message, "locked/unreadable/ (permission denied)");
+          assert.include(notice.message, "xwing/projects/locked/unreadable/ (permission denied)");
         }
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1790,7 +1822,15 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const machines = yield* makeMachines;
         const path = yield* Path.Path;
         yield* write(
-          path.join(machines.laptopHome, "evidence", "weavewing", "back\\slash", "notes.md"),
+          path.join(
+            machines.laptopHome,
+            ".xwing",
+            "evidence",
+            "projects",
+            "weavewing",
+            "back\\slash",
+            "notes.md",
+          ),
           "invalid folder\n",
         );
         const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
@@ -1798,7 +1838,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
           xwing: {
             catalog: [],
-            commands: ["mkdir -p '$HOME/evidence/weavewing/back\\slash'"],
+            commands: ["mkdir -p '$HOME/.xwing/evidence/projects/weavewing/back\\slash'"],
           },
         });
 
@@ -1807,7 +1847,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const continuation = moved.continuation!;
         assert.isTrue(continuation.sourceArchived);
         assert.strictEqual(continuation.evidence?.merged, 1);
-        assert.include(continuation.notice ?? "", "weavewing/back\\slash/");
+        assert.include(continuation.notice ?? "", "xwing/projects/weavewing/back\\slash/");
 
         const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
         const notice = target.visibleTurnItems
@@ -1817,7 +1857,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         if (notice?.type === "system_notice") {
           assert.strictEqual(notice.level, "warning");
           assert.include(notice.message, "1 evidence folder");
-          assert.include(notice.message, "weavewing/back\\slash/ (path contains backslash)");
+          assert.include(
+            notice.message,
+            "xwing/projects/weavewing/back\\slash/ (path contains backslash)",
+          );
         }
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -3553,5 +3596,209 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         refused: "The provider session is larger than this machine takes.",
       });
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "remaps own Xwing env .evidence to the destination env, carries .scratch/, and names both in the notice",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const machines = yield* makeMachines;
+        const sourceSessionId = "5afaefd687a0ce54";
+        const sourceEnvDir = path.join(machines.laptopHome, ".xwing", "envs", "2247");
+        const sourceWorktree = path.join(sourceEnvDir, "repo");
+        yield* git(
+          machines.laptopRepo,
+          "worktree",
+          "add",
+          "--quiet",
+          "-b",
+          "xwing-env-feature",
+          sourceWorktree,
+          "feature",
+        );
+        yield* write(path.join(sourceWorktree, "env-edit.txt"), "edited in xwing env\n");
+
+        // Own env evidence (via symlinked <env>/.evidence -> ~/.xwing/evidence/envs/<sourceSessionId>)
+        const sourceEnvEvidence = path.join(
+          machines.laptopHome,
+          ".xwing",
+          "evidence",
+          "envs",
+          sourceSessionId,
+        );
+        yield* write(path.join(sourceEnvEvidence, "env-report.md"), "own env report\n");
+        yield* fileSystem.symlink(sourceEnvEvidence, path.join(sourceEnvDir, ".evidence"));
+
+        // Unowned env evidence referenced by command stays under its source session id
+        yield* write(
+          path.join(machines.laptopHome, ".xwing", "evidence", "envs", "9999unowned", "other.md"),
+          "unowned env report\n",
+        );
+
+        // Real env-local .scratch/ with a valid script plus filtered secret & db
+        yield* write(path.join(sourceEnvDir, ".scratch", "repro.sh"), "echo ok\n");
+        yield* write(path.join(sourceEnvDir, ".scratch", ".env"), "API_KEY=secret\n");
+        yield* write(path.join(sourceEnvDir, ".scratch", "temp.sqlite"), "db\n");
+
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+          ownEnvironment: {
+            worktreePath: sourceWorktree,
+            developmentEnvironment: {
+              xwingEnvironmentId: sourceSessionId,
+              repositorySource: machines.laptopRepo,
+              checkoutPath: sourceWorktree,
+              number: 2247,
+              name: "own-env",
+              selectedAt: DateTime.makeUnsafe(now),
+            },
+          },
+          xwing: {
+            catalog: [],
+            commands: ["tee ~/.xwing/evidence/envs/9999unowned/other.md < /dev/null"],
+          },
+        });
+
+        const moved = yield* laptopSide.move();
+
+        assert.isTrue(moved.continuation!.sourceArchived);
+        // Destination fakeXwing creates environment id "1" at <root>/box/envs/1
+        const destEnvRoot = path.join(machines.root, "box", "envs", "1");
+        assert.strictEqual(
+          yield* read(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", "1", "env-report.md"),
+          ),
+          "own env report\n",
+        );
+        assert.isFalse(
+          yield* fileSystem.exists(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", sourceSessionId),
+          ),
+        );
+        assert.strictEqual(
+          yield* read(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", "9999unowned", "other.md"),
+          ),
+          "unowned env report\n",
+        );
+        assert.strictEqual(
+          yield* read(path.join(destEnvRoot, ".scratch", "repro.sh")),
+          "echo ok\n",
+        );
+        assert.isFalse(yield* fileSystem.exists(path.join(destEnvRoot, ".scratch", ".env")));
+        assert.isFalse(yield* fileSystem.exists(path.join(destEnvRoot, ".scratch", "temp.sqlite")));
+        assert.deepStrictEqual(moved.continuation!.scratch, {
+          merged: 1,
+          skipped: [],
+          filtered: [".env (secret-like file)", "temp.sqlite (database copy or app build)"],
+        });
+
+        const notice = yield* noticeOn(box, moved.targetThreadId);
+        assert.include(notice, `(environment evidence at ${path.join(destEnvRoot, ".evidence")})`);
+        assert.include(notice, `- 1 scratch file at ${path.join(destEnvRoot, ".scratch")}.`);
+        assert.include(notice, "2 scratch files stayed on ");
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "carries sibling .evidence (remapped) and .scratch/, and leaves in-place archived siblings listed",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const machines = yield* makeMachines;
+        const siblings = yield* siblingEnvironments(machines);
+        const busyEnvId = "0970abcd";
+        const busyEnvDir = path.join(machines.laptopHome, ".xwing", "envs", "970");
+        const busyEvidence = path.join(
+          machines.laptopHome,
+          ".xwing",
+          "evidence",
+          "envs",
+          busyEnvId,
+        );
+        yield* write(path.join(busyEvidence, "sib-notes.md"), "sibling evidence\n");
+        yield* fileSystem.symlink(busyEvidence, path.join(busyEnvDir, ".evidence"));
+        yield* write(path.join(busyEnvDir, ".scratch", "helper.py"), "print('sib')\n");
+
+        // In-place archived sibling stays under ~/.xwing/envs/972 with dehydrated worktrees.
+        const archivedDir = path.join(machines.laptopHome, ".xwing", "envs", "972");
+        yield* fileSystem.makeDirectory(path.join(archivedDir, ".snapshots"), { recursive: true });
+        const archivedEntry: XwingEnvironmentSummary = {
+          id: XwingEnvironmentId.make("0972abcd"),
+          number: 972,
+          name: "archived sibling",
+          status: "archived",
+          rootPath: archivedDir,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: now,
+          repositories: [
+            {
+              name: "weavewing",
+              sourcePath: machines.laptopRepo,
+              path: path.join(archivedDir, "weavewing"),
+              branch: "old-work",
+              present: false,
+            },
+          ],
+        };
+
+        const made: Array<XwingEnvironmentSummary> = [];
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+          linkedBackTo: laptop.environmentId,
+          siblingEnvironments: made,
+        });
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+          xwing: {
+            catalog: [...siblings.xwing.catalog, archivedEntry],
+            commands: [
+              ...siblings.xwing.commands,
+              `tee ${busyEnvDir}/.evidence/sib-notes.md < /dev/null`,
+              `ls ${archivedDir}/weavewing`,
+            ],
+          },
+        });
+
+        const moved = yield* laptopSide.move();
+
+        assert.isTrue(moved.continuation!.sourceArchived);
+        assert.strictEqual(made.length, 1);
+        const destSib = made[0]!;
+        assert.strictEqual(
+          yield* read(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", destSib.id, "sib-notes.md"),
+          ),
+          "sibling evidence\n",
+        );
+        assert.isFalse(
+          yield* fileSystem.exists(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", busyEnvId),
+          ),
+        );
+        assert.strictEqual(
+          yield* read(path.join(destSib.rootPath, ".scratch", "helper.py")),
+          "print('sib')\n",
+        );
+        assert.deepStrictEqual(moved.continuation!.siblings?.[0]?.evidence, {
+          merged: 1,
+          skipped: [],
+          filtered: [],
+        });
+        assert.deepStrictEqual(moved.continuation!.siblings?.[0]?.scratch, {
+          merged: 1,
+          skipped: [],
+          filtered: [],
+        });
+
+        const notice = yield* noticeOn(box, moved.targetThreadId);
+        assert.include(
+          notice,
+          `- Xwing environment 970 (fold interim text) files: 1 evidence file at ${destSib.rootPath}/.evidence, 1 scratch file at ${destSib.rootPath}/.scratch.`,
+        );
+        assert.include(notice, "972");
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 });

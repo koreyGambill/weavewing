@@ -202,7 +202,7 @@ function savedTileTree<Area extends string>(
     Schema.Struct({
       kind: Schema.Literal("split"),
       axis: Schema.Literals(["horizontal", "vertical"]),
-      ratio: Schema.Number.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 })),
+      ratio: Schema.Number.check(Schema.isBetween({ minimum: 0.001, maximum: 0.999 })),
       first: Schema.suspend(() => node),
       second: Schema.suspend(() => node),
     }),

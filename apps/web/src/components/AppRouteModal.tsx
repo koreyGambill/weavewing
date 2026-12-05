@@ -1,8 +1,9 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { XIcon } from "lucide-react";
+import { GripHorizontalIcon, XIcon } from "lucide-react";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
+import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import { cn } from "../lib/utils";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
@@ -12,16 +13,15 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 /**
  * Large modal for the Settings and Usage routes. Esc, the close button, or a press on the
  * backdrop returns to the page that opened it. Keyboard guards that skip dialogs exempt
- * `[data-app-modal]`, because these pages own their shortcuts. `docked` makes it a non-modal
- * pane on the right edge, so the app beside it stays usable.
+ * `[data-app-modal]`, because these pages own their shortcuts.
  */
 export function AppRouteModal({
   label,
-  docked = false,
+  floating = false,
   children,
 }: {
   label: string;
-  docked?: boolean;
+  floating?: boolean;
   children: ReactNode;
 }) {
   const closeAppModal = useCloseAppModal();
@@ -35,11 +35,12 @@ export function AppRouteModal({
   // buttons). Below sm the modal fills the window and leaves that strip empty; up to lg its
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+  const { floatingStyle, moveHandle } = useFloatingWindow(popupRef, nativeTitlebarHeight);
 
   return (
     <DialogPrimitive.Root
       open={open}
-      modal={!docked}
+      modal={!floating}
       // Portaled layers outside this tree (toasts, Clerk, confirm dialogs) are not backdrop presses.
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
@@ -65,7 +66,7 @@ export function AppRouteModal({
       }}
     >
       <DialogPrimitive.Portal>
-        {docked ? null : <DialogBackdrop />}
+        {floating ? null : <DialogBackdrop />}
         <DialogPrimitive.Viewport
           style={
             {
@@ -77,25 +78,17 @@ export function AppRouteModal({
           // Electron hit-tests drag regions under the backdrop regardless of z-index; without
           // this, presses above the modal move the window instead of dismissing it.
           className={cn(
-            "fixed z-50 flex [-webkit-app-region:no-drag]",
-            docked
-              ? "inset-y-0 right-0 w-(--settings-dock-width) border-s pt-(--app-modal-titlebar-height)"
-              : "inset-0 items-center justify-center sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10",
+            "fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10",
+            floating && "pointer-events-none items-start justify-end",
           )}
           onPointerDown={(event) => {
-            backdropPressRef.current = !docked && event.target === event.currentTarget;
+            backdropPressRef.current = !floating && event.target === event.currentTarget;
           }}
           onClick={(event) => {
             if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
             backdropPressRef.current = false;
           }}
         >
-          {docked ? (
-            <div
-              aria-hidden
-              className="absolute inset-x-0 top-0 h-(--app-modal-titlebar-height) [-webkit-app-region:drag]"
-            />
-          ) : null}
           <DialogPrimitive.Popup
             ref={popupRef}
             initialFocus={popupRef}
@@ -103,9 +96,12 @@ export function AppRouteModal({
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""
+            style={floating ? floatingStyle : undefined}
             className={cn(
               "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground outline-none transition-[opacity,scale] duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0",
-              !docked &&
+              floating &&
+                "pointer-events-auto max-h-[80dvh] max-w-[min(48rem,84vw)] rounded-2xl border pt-4 shadow-2xl/40",
+              !floating &&
                 "max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40",
             )}
           >
@@ -114,6 +110,15 @@ export function AppRouteModal({
               aria-hidden
               className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
             />
+            {floating && (
+              <button
+                aria-label="Move Settings window"
+                className="absolute inset-x-0 top-0 mx-auto flex h-4 w-16 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing"
+                {...moveHandle}
+              >
+                <GripHorizontalIcon className="size-4" />
+              </button>
+            )}
             {children}
           </DialogPrimitive.Popup>
         </DialogPrimitive.Viewport>

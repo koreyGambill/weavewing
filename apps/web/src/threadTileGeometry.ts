@@ -1,4 +1,6 @@
 import {
+  clampTileSplitRatio,
+  filterTileTree,
   getTileGroups,
   type TileGroup,
   type TileNode,
@@ -25,13 +27,13 @@ export function tileDropOrder<T extends { id: string }>(
 export function displayTileRoot(layout: ThreadTileLayout): TileNode {
   const groups = getTileGroups(layout);
   const docked = (id: string | null | undefined): TileGroup | undefined => {
-    const group = groups.find((entry) => entry.id === id);
+    const group = groups.find((entry) => entry.id === id && !entry.minimized);
     if (!group) return undefined;
     const { floating: _floating, ...rest } = group;
     return rest;
   };
   const maximized = docked(layout.maximizedGroupId);
-  if (!maximized) return layout.root;
+  if (!maximized) return filterTileTree(layout.root, (group) => !group.minimized) ?? layout.root;
   const beside = docked(layout.besideGroupId);
   return beside
     ? {
@@ -47,12 +49,15 @@ export function displayTileRoot(layout: ThreadTileLayout): TileNode {
 
 /** Every tile on screen: the displayed tree plus floating tiles that hover above a zoomed view. */
 export function visibleTileGroups(layout: ThreadTileLayout): TileGroup[] {
-  if (!layout.maximizedGroupId) return getTileGroups(layout);
+  if (!layout.maximizedGroupId) return getTileGroups(layout).filter((group) => !group.minimized);
   return [
     ...getTileGroups(displayTileRoot(layout)),
     ...getTileGroups(layout).filter(
       (group) =>
-        group.floating && group.id !== layout.maximizedGroupId && group.id !== layout.besideGroupId,
+        group.floating &&
+        !group.minimized &&
+        group.id !== layout.maximizedGroupId &&
+        group.id !== layout.besideGroupId,
     ),
   ];
 }
@@ -142,6 +147,32 @@ export function directionalTile(
 
 export type TileResizeSplit = ReturnType<typeof tileGeometry>["splits"][number];
 
+export function tileResizeJunctions(splits: readonly TileResizeSplit[]) {
+  const junctions = new Map<string, { x: number; y: number; splits: Set<TileResizeSplit> }>();
+  const columns = splits.filter((split) => split.axis === "horizontal");
+  const rows = splits.filter((split) => split.axis === "vertical");
+  for (const column of columns) {
+    const x = column.rect.x + column.rect.width * column.ratio;
+    for (const row of rows) {
+      const y = row.rect.y + row.rect.height * row.ratio;
+      const epsilon = 1e-9;
+      if (
+        x < row.rect.x - epsilon ||
+        x > row.rect.x + row.rect.width + epsilon ||
+        y < column.rect.y - epsilon ||
+        y > column.rect.y + column.rect.height + epsilon
+      )
+        continue;
+      const key = `${x.toFixed(9)}:${y.toFixed(9)}`;
+      const junction = junctions.get(key) ?? { x, y, splits: new Set<TileResizeSplit>() };
+      junction.splits.add(column);
+      junction.splits.add(row);
+      junctions.set(key, junction);
+    }
+  }
+  return [...junctions.values()];
+}
+
 export function resizeTileSplits(
   root: TileNode,
   groupId: string,
@@ -190,10 +221,95 @@ export function resizeTileSplits(
   });
 }
 
+const tileDividerPosition = (line: TileResizeSplit) =>
+  line.axis === "horizontal"
+    ? line.rect.x + line.rect.width * line.ratio
+    : line.rect.y + line.rect.height * line.ratio;
+
+const tileDividerSpan = (line: TileResizeSplit) =>
+  line.axis === "horizontal"
+    ? ([line.rect.y, line.rect.y + line.rect.height] as const)
+    : ([line.rect.x, line.rect.x + line.rect.width] as const);
+
+function dividersMeet(first: TileResizeSplit, second: TileResizeSplit) {
+  if (first.axis !== second.axis) return false;
+  const [firstStart, firstEnd] = tileDividerSpan(first);
+  const [secondStart, secondEnd] = tileDividerSpan(second);
+  return Math.abs(firstEnd - secondStart) < 1e-9 || Math.abs(secondEnd - firstStart) < 1e-9;
+}
+
+export function alignedTileDividers(
+  splits: readonly TileResizeSplit[],
+  selected: readonly TileResizeSplit[],
+) {
+  const aligned = new Set(selected);
+  for (const line of aligned) {
+    for (const other of splits) {
+      if (
+        !aligned.has(other) &&
+        dividersMeet(line, other) &&
+        Math.abs(tileDividerPosition(line) - tileDividerPosition(other)) < 1e-9
+      )
+        aligned.add(other);
+    }
+  }
+  return [...aligned];
+}
+
+export function rejoinTileDividers(
+  initial: readonly TileResizeSplit[],
+  current: readonly TileResizeSplit[],
+  edges: readonly TileResizeSplit[],
+) {
+  const ids = new Set(edges.map((line) => line.id));
+  const selected = current.filter((line) => ids.has(line.id));
+  const linked = new Set(
+    [...alignedTileDividers(initial, edges), ...alignedTileDividers(current, selected)].map(
+      (line) => line.id,
+    ),
+  );
+  return current
+    .filter((line) => linked.has(line.id))
+    .map((line) => {
+      if (ids.has(line.id)) return line;
+      const leader = selected.find((edge) => edge.axis === line.axis)!;
+      const distance = tileDividerPosition(leader) - tileDividerPosition(line);
+      return {
+        ...line,
+        ratio: resizeTileRatio(line, { x: distance, y: distance }),
+      };
+    });
+}
+
+export function snapTileResizeRatio(
+  split: TileResizeSplit,
+  ratio: number,
+  neighbors: readonly TileResizeSplit[],
+  extent: number,
+) {
+  const columns = split.axis === "horizontal";
+  const start = columns ? split.rect.x : split.rect.y;
+  const size = columns ? split.rect.width : split.rect.height;
+  const divider = start + size * ratio;
+  let nearest = 8 / extent;
+  let snapped = ratio;
+  for (const other of neighbors) {
+    if (!dividersMeet(split, other)) continue;
+    const line = tileDividerPosition(other);
+    const distance = Math.abs(line - divider);
+    const aligned = (line - start) / size;
+    if (distance <= nearest && aligned === clampTileSplitRatio(aligned)) {
+      nearest = distance;
+      snapped = aligned;
+    }
+  }
+  return snapped;
+}
+
 export function resizeTileRatio(split: TileResizeSplit, delta: { x: number; y: number }) {
   const distance = split.axis === "horizontal" ? delta.x : delta.y;
   const size = split.axis === "horizontal" ? split.rect.width : split.rect.height;
   return Number.isFinite(distance) && size > 0
-    ? Math.max(0.1, Math.min(0.9, split.ratio + distance / size))
+    ? clampTileSplitRatio(split.ratio + distance / size)
     : split.ratio;
 }

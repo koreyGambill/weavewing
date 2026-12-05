@@ -203,7 +203,7 @@ export function lastFocusedTerminalFind(threadRef: ScopedThreadRef): (() => void
   return null;
 }
 
-function cancelTerminalFocus(threadRef: ScopedThreadRef): void {
+export function cancelTerminalFocus(threadRef: ScopedThreadRef): void {
   if (pendingFocus?.threadKey === scopedThreadKey(threadRef)) pendingFocus = null;
 }
 

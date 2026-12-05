@@ -62,7 +62,7 @@ const environments = [
     archivedAt: "2026-11-07T17:58:06Z",
     repositories: [
       repository({
-        path: "/x/archives/c6f0/t3code",
+        path: "/x/envs/1001/t3code",
         branch: "old",
         present: false,
       }),

@@ -49,7 +49,8 @@ export function WslBackendSettings({
   const desktopWsl = useEnvironmentQuery(
     canManageLocalBackend && desktopBridge ? desktopWslStateAtom : null,
   );
-  const [isUpdatingWslBackend, setIsUpdatingWslBackend] = useState(false);
+  const [wslUpdate, setWslUpdate] = useState<"change" | "retry" | null>(null);
+  const isUpdatingWslBackend = wslUpdate !== null;
   const [desktopWslMutationError, setDesktopWslMutationError] = useState<string | null>(null);
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
@@ -57,14 +58,18 @@ export function WslBackendSettings({
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
 
-  const applyWslSettingChange = async (apply: () => Promise<DesktopWslState>) => {
+  const applyWslSettingChange = async (
+    apply: () => Promise<DesktopWslState>,
+    update: "change" | "retry" = "change",
+  ) => {
     if (
       !desktopBridge ||
+      isUpdatingWslBackend ||
       primaryEnvironmentId === null ||
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
       return;
-    setIsUpdatingWslBackend(true);
+    setWslUpdate(update);
     setDesktopWslMutationError(null);
     const settled = await settlePromise(async () => {
       await apply();
@@ -77,13 +82,14 @@ export function WslBackendSettings({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not change WSL backend",
+          title:
+            update === "retry" ? "Could not retry WSL backend" : "Could not change WSL backend",
           description: message,
         }),
       );
       refreshDesktopWslState();
     }
-    setIsUpdatingWslBackend(false);
+    setWslUpdate(null);
   };
 
   const loadWslState = () => {
@@ -236,12 +242,29 @@ export function WslBackendSettings({
           {...searchableSetting("wsl-backend")}
           description="Run the selected WSL distro alongside Windows. Projects remain on their current filesystem."
           status={
-            desktopWslError ? (
-              <span className="block text-destructive">{desktopWslError}</span>
-            ) : desktopWslState.preflightError ? (
-              <span className="block text-destructive">
-                WSL backend couldn't start: {desktopWslState.preflightError}
-              </span>
+            desktopWslError || desktopWslState.preflightError ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-destructive">
+                  {desktopWslError ??
+                    `WSL backend couldn't start: ${desktopWslState.preflightError}`}
+                </span>
+                {canManageLocalBackend &&
+                desktopBridge &&
+                desktopWslState.enabled &&
+                !desktopWslState.wslOnly &&
+                desktopWslState.preflightError ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isUpdatingWslBackend}
+                    onClick={() =>
+                      void applyWslSettingChange(() => desktopBridge.retryWslBackend(), "retry")
+                    }
+                  >
+                    {wslUpdate === "retry" ? "Retrying…" : "Retry WSL backend"}
+                  </Button>
+                ) : null}
+              </div>
             ) : null
           }
           control={

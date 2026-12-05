@@ -210,7 +210,7 @@ const makeXwing = (initial: { readonly dirty?: boolean; readonly holds?: Array<X
         return Effect.succeed({
           environmentId: ID,
           outcome: "archived" as const,
-          archivePath: "/home/dev/.xwing/archives/7",
+          archivePath: ROOT,
         });
       }),
     delete: () =>
@@ -854,8 +854,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
           outcome: action === "delete" ? "deleted" : "archived",
           releasedHolds: assessment.ownHolds.map((own) => own.key),
           stoppedApplications: action === "delete" ? ["web"] : [],
-          retainedPaths:
-            action === "delete" ? [`/home/dev/.xwing/runs/${ID}`] : ["/home/dev/.xwing/archives/7"],
+          retainedPaths: action === "delete" ? [`/home/dev/.xwing/runs/${ID}`] : [ROOT],
         });
         assert.equal(xwing.state.deleted, action === "delete");
         assert.equal(xwing.state.archived, action === "archive");

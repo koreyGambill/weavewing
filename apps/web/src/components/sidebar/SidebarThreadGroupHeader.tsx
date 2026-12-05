@@ -18,6 +18,7 @@ import type {
   SidebarGroupHitRow,
   SidebarShelfHit,
 } from "./sidebarThreadGroups.logic";
+import { ThreadLabelDot } from "./threadLabelAccent";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 
 const GROUP_DOT_CLASS_NAME = {
@@ -94,6 +95,7 @@ function GroupNameInput(props: {
 export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(props: {
   groupId: string | null;
   name: string;
+  labelAccent?: boolean;
   count: number;
   collapsed: boolean;
   renaming: boolean;
@@ -128,10 +130,10 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
     <li
       data-sidebar-group-header={groupId ?? ""}
       data-testid="sidebar-thread-group"
-      className="group/thread-group relative mt-2 list-none first:mt-0"
+      className="group/thread-group relative mt-2 list-none first:mt-0 @max-[15rem]/thread-list:mt-1 @max-[15rem]/thread-list:first:mt-0"
     >
       {props.renaming ? (
-        <div className="flex h-8 items-center px-2">
+        <div className="flex h-8 items-center px-2 @max-[15rem]/thread-list:h-7">
           <GroupNameInput
             name={props.name}
             onCommit={(name) => props.onCommitRename?.(groupId, name)}
@@ -152,12 +154,13 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
                   openMenu({ x: event.clientX, y: event.clientY });
                 }
           }
-          className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-2 text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <ChevronDownIcon
             aria-hidden
             className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
           />
+          {props.labelAccent ? <ThreadLabelDot label={props.name} /> : null}
           <span
             className={cn(
               "min-w-0 flex-1 truncate",

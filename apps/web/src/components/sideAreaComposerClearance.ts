@@ -15,7 +15,11 @@ export function observeSideAreaComposerClearance(panel: HTMLElement): () => void
     const composers = [...workspace.querySelectorAll(COMPOSER)];
     const measure = () => {
       const { bottom } = workspace.getBoundingClientRect();
-      const { left, top, right } = panel.getBoundingClientRect();
+      const origin =
+        panel.offsetParent?.getBoundingClientRect() ?? workspace.getBoundingClientRect();
+      const top = origin.top + panel.offsetTop;
+      const left = origin.left + panel.offsetLeft;
+      const right = left + panel.offsetWidth;
       let clearance = 0;
       for (const composer of composers) {
         if (!composer.checkVisibility({ checkVisibilityCSS: true })) continue;

@@ -1017,7 +1017,11 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   // t3_xwing_environment_pull here, and the capture it asks a linked machine for.
-  Layer.provide(XwingEnvironmentPull.layer.pipe(Layer.provide(WorkspaceTransfer.layer))),
+  Layer.provide(
+    XwingEnvironmentPull.layer.pipe(
+      Layer.provide(Layer.merge(WorkspaceTransfer.layer, EvidenceTransfer.layer)),
+    ),
+  ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.

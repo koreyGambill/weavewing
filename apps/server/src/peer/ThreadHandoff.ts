@@ -29,6 +29,7 @@ import {
   type ThreadHandoffNativeSession,
   ThreadHandoffRecords,
   type ThreadHandoffRecordsReceipt,
+  type ThreadHandoffScratchReceipt,
   type ThreadHandoffSibling,
   THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX,
   THREAD_HANDOFF_SIBLINGS_MAX,
@@ -480,9 +481,24 @@ const hasValidTimestamps = (messages: HandoffMessages) =>
 /** The Xwing environments a thread's own checkout belongs to, which its other edits exclude. */
 function ownEnvironments(thread: OrchestrationV2AppThread) {
   const fromPath = thread.worktreePath?.match(/\/\.xwing\/envs\/([A-Za-z0-9_-]+)\//)?.[1];
-  return [thread.developmentEnvironment?.xwingEnvironmentId, fromPath].filter(
-    (id): id is string => id !== undefined,
-  );
+  const fromNumber =
+    thread.developmentEnvironment?.number != null
+      ? String(thread.developmentEnvironment.number)
+      : undefined;
+  return [
+    ...new Set(
+      [thread.developmentEnvironment?.xwingEnvironmentId, fromNumber, fromPath].filter(
+        (id): id is string => id !== undefined,
+      ),
+    ),
+  ];
+}
+
+/** Extracts `<home>/.xwing/envs/<envRef>` from a checkout path inside an Xwing environment, or null. */
+function xwingEnvRootFromPath(checkoutPath: string | null | undefined): string | null {
+  if (checkoutPath == null) return null;
+  const match = /^(.+\/\.xwing\/envs\/[A-Za-z0-9_-]+)(?:\/|$)/.exec(checkoutPath);
+  return match?.[1] ?? null;
 }
 
 /** Why a destination's receipt does not cover the workspace sent, or null when it does. */
@@ -499,6 +515,9 @@ function uncovered(
   }
   if (sent.evidence !== undefined && landed.evidence === undefined) {
     return `${label} did not confirm it received the evidence folders, so this thread stays here.`;
+  }
+  if (sent.scratch !== undefined && landed.scratch === undefined) {
+    return `${label} did not confirm it received the scratch folder, so this thread stays here.`;
   }
   const notLanded = siblingsNotLanded(sent.siblings ?? [], landed.siblings ?? []);
   if (notLanded.length > 0) {
@@ -571,12 +590,14 @@ const siblingKey = (sibling: ThreadHandoffSibling) =>
     ]),
   ]);
 
-const landedWhole = (result: XwingEnvironmentPullResult) =>
-  result.repositories.every((repository) => repository.status === "pulled");
+const landedWholeFor = (sibling: ThreadHandoffSibling, result: XwingEnvironmentPullResult) =>
+  result.repositories.every((repository) => repository.status === "pulled") &&
+  (sibling.evidence === undefined || result.evidence !== undefined) &&
+  (sibling.scratch === undefined || result.scratch !== undefined);
 
 /**
- * The sent sibling repositories a destination's receipt does not report as landed, each matched
- * by its repository, branch and commits, never by its display name.
+ * The sent sibling repositories (and any sibling `.evidence` / `.scratch`) a destination's receipt
+ * does not report as landed, each matched by its repository, branch and commits, never by display name.
  */
 export function siblingsNotLanded(
   sent: ReadonlyArray<ThreadHandoffSibling>,
@@ -586,7 +607,8 @@ export function siblingsNotLanded(
     const result = landed.find(
       (entry) => entry.source.xwingEnvironmentId === sibling.xwingEnvironmentId,
     );
-    return sibling.repositories.flatMap((repository) =>
+    const label = sibling.number ?? sibling.xwingEnvironmentId;
+    const missingRepos = sibling.repositories.flatMap((repository) =>
       result?.repositories.some(
         (entry) =>
           entry.status === "pulled" &&
@@ -596,8 +618,17 @@ export function siblingsNotLanded(
           entry.uncommittedEdits === repository.snapshot,
       ) === true
         ? []
-        : [`${sibling.number ?? sibling.xwingEnvironmentId}/${peerText(repository.name)}`],
+        : [`${label}/${peerText(repository.name)}`],
     );
+    const missingExtras = [
+      ...(sibling.evidence !== undefined && result?.evidence === undefined
+        ? [`${label}/.evidence`]
+        : []),
+      ...(sibling.scratch !== undefined && result?.scratch === undefined
+        ? [`${label}/.scratch`]
+        : []),
+    ];
+    return [...missingRepos, ...missingExtras];
   });
 }
 
@@ -630,10 +661,15 @@ function workspaceNotice(input: {
   readonly sourceEnvironmentId: string | null;
   readonly repositoryPath: string;
   readonly receipt: ThreadHandoffWorkspaceReceipt;
+  readonly environmentRootPath: string | null;
   readonly plan: { readonly commit: string; readonly restoreSnapshot: string | null };
   readonly evidence: ThreadHandoffEvidenceReceipt | undefined;
+  readonly envEvidencePath: string | null;
   readonly evidenceProblem: string | null;
   readonly skippedEvidenceFolders: ReadonlyArray<string>;
+  readonly scratch: ThreadHandoffScratchReceipt | undefined;
+  readonly scratchProblem: string | null;
+  readonly skippedScratchFolders: ReadonlyArray<string>;
   readonly records: ThreadHandoffRecordsReceipt | undefined;
   readonly siblings: ReadonlyArray<XwingEnvironmentPullResult>;
   readonly otherEnvironments: ReadonlyArray<string>;
@@ -649,6 +685,9 @@ function workspaceNotice(input: {
   const filtered = input.evidence?.filtered ?? [];
   const filteredCount = listedCount(filtered);
   const skippedFolderCount = listedCount(input.skippedEvidenceFolders);
+  const scratchFiltered = input.scratch?.filtered ?? [];
+  const scratchFilteredCount = listedCount(scratchFiltered);
+  const skippedScratchCount = listedCount(input.skippedScratchFolders);
   const siblingFailures = input.siblings.flatMap((sibling) =>
     sibling.repositories.flatMap((repository) =>
       repository.status === "pulled"
@@ -656,6 +695,23 @@ function workspaceNotice(input: {
         : [`${siblingName(sibling)}, ${repository.name}: ${repository.reason}`],
     ),
   );
+  const siblingExtrasLines = input.siblings.flatMap((sibling) => {
+    const pulled = sibling.repositories.find((repository) => repository.status === "pulled");
+    const siblingRoot =
+      pulled === undefined
+        ? null
+        : (xwingEnvRootFromPath(pulled.worktreePath) ??
+          pulled.worktreePath.slice(0, pulled.worktreePath.lastIndexOf("/")));
+    const parts = [
+      sibling.evidence === undefined
+        ? null
+        : `${counted(sibling.evidence.merged, "evidence file")}${siblingRoot === null ? "" : ` at ${siblingRoot}/.evidence`}`,
+      sibling.scratch === undefined
+        ? null
+        : `${counted(sibling.scratch.merged, "scratch file")}${siblingRoot === null ? "" : ` at ${siblingRoot}/.scratch`}`,
+    ].filter((part): part is string => part !== null);
+    return parts.length === 0 ? [] : [`- ${siblingName(sibling)} files: ${parts.join(", ")}.`];
+  });
   const carried = [
     receipt.worktreePath === null
       ? null
@@ -669,7 +725,13 @@ function workspaceNotice(input: {
             ],
       ),
     ),
-    input.evidence === undefined ? null : `- ${counted(input.evidence.merged, "evidence file")}.`,
+    ...siblingExtrasLines,
+    input.evidence === undefined
+      ? null
+      : `- ${counted(input.evidence.merged, "evidence file")}${input.envEvidencePath === null ? "" : ` (environment evidence at ${input.envEvidencePath})`}.`,
+    input.scratch === undefined
+      ? null
+      : `- ${counted(input.scratch.merged, "scratch file")}${input.environmentRootPath === null ? "" : ` at ${input.environmentRootPath}/.scratch`}.`,
     recordsLine(input.records),
     input.nativeRestored === null
       ? null
@@ -697,6 +759,20 @@ function workspaceNotice(input: {
     skippedFolderCount === 0
       ? null
       : `${counted(skippedFolderCount, "evidence folder")} could not be carried in full and stayed on ${source}: ${listedCapped(input.skippedEvidenceFolders)}.`,
+    input.scratchProblem,
+    input.scratch === undefined || input.scratch.skipped.length === 0
+      ? null
+      : `These scratch files were already present when this attempt ran and were kept as they were: ${listed(input.scratch.skipped)}.`,
+    scratchFilteredCount === 0
+      ? null
+      : `${counted(scratchFilteredCount, "scratch file")} stayed on ${source}, such as ${scratchFiltered
+          .filter((entry) => !CLOSING_COUNT.test(entry))
+          .slice(0, REPORTED_FILTERED_PATHS)
+          .map(peerText)
+          .join(", ")}.`,
+    skippedScratchCount === 0
+      ? null
+      : `${counted(skippedScratchCount, "scratch path")} could not be carried in full and stayed on ${source}: ${listedCapped(input.skippedScratchFolders)}.`,
     siblingFailures.length === 0
       ? null
       : `Some work from other Xwing environments did not land here, and stays on ${source}: ${siblingFailures.join("; ")}`,
@@ -714,6 +790,8 @@ function workspaceNotice(input: {
       receipt.worktreePath === null ||
       input.evidenceProblem !== null ||
       skippedFolderCount > 0 ||
+      input.scratchProblem !== null ||
+      skippedScratchCount > 0 ||
       siblingFailures.length > 0
         ? ("warning" as const)
         : ("info" as const),
@@ -1390,9 +1468,47 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Captures the checkout and evidence, and uploads them and the conversation's packed messages
-   * compressed through links the destination issues. Returns the descriptor the handoff carries,
-   * and the conversation's blob. The bundle stays in this call's scope.
+   * Resolves the thread's own Xwing environment folder under `~/.xwing/envs/` and its canonical
+   * session ID when the thread runs inside an Xwing environment.
+   */
+  const resolveOwnEnvironment = Effect.fn("ThreadHandoff.resolveOwnEnvironment")(function* (
+    thread: OrchestrationV2AppThread,
+    checkout: string,
+  ) {
+    const realHome = yield* fileSystem.realPath(home).pipe(Effect.orElseSucceed(() => home));
+    const envsRoot = path.join(realHome, ".xwing", "envs");
+    const checkoutEnvRoot = xwingEnvRootFromPath(checkout);
+    const fromCheckout = checkoutEnvRoot === null ? undefined : path.basename(checkoutEnvRoot);
+    const fromNumber =
+      thread.developmentEnvironment?.number != null
+        ? String(thread.developmentEnvironment.number)
+        : undefined;
+    const candidateRef = fromCheckout ?? fromNumber;
+    let envRef: string | undefined;
+    let envRoot: string | undefined;
+    if (candidateRef !== undefined && /^[A-Za-z0-9_-]+$/.test(candidateRef)) {
+      const candidatePath = path.join(envsRoot, candidateRef);
+      const realCandidate = yield* fileSystem
+        .realPath(candidatePath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (realCandidate !== null && realCandidate.startsWith(`${envsRoot}${path.sep}`)) {
+        envRef = candidateRef;
+        envRoot = realCandidate;
+      }
+    }
+    const resolvedSessionId =
+      envRef === undefined
+        ? null
+        : yield* evidence.resolveEnvSessionId(envRef).pipe(Effect.orElseSucceed(() => null));
+    const sourceXwingEnvironmentId =
+      resolvedSessionId ?? thread.developmentEnvironment?.xwingEnvironmentId;
+    return { envRef, envRoot, sourceXwingEnvironmentId };
+  });
+
+  /**
+   * Captures the checkout, evidence and `.scratch/`, and uploads them and the conversation's
+   * packed messages compressed through links the destination issues. Returns the descriptor the
+   * handoff carries, and the conversation's blob. The bundle stays in this call's scope.
    */
   const sendWorkspace = Effect.fn("ThreadHandoff.sendWorkspace")(function* (
     plan: Effect.Success<ReturnType<typeof planWorkspace>>,
@@ -1413,8 +1529,30 @@ const make = Effect.gen(function* () {
       .capture({ cwd: plan.checkout, remote: plan.remote, sourceThreadId: thread.id })
       .pipe(Effect.mapError(fromCaptureError));
     const outside = outsideWritesOf(projection);
+    const ownEnv = yield* resolveOwnEnvironment(thread, plan.checkout);
+    const siblings = yield* collectSiblings(outside.otherEnvironments);
+    const carriedSiblingEvidenceFolders = new Set(
+      siblings.live.flatMap(({ environment }) =>
+        environment.evidence === undefined
+          ? []
+          : [
+              `xwing/envs/${environment.xwingEnvironmentId}`,
+              `xwing/env-link/${environment.xwingEnvironmentId}`,
+              ...(environment.number === undefined ? [] : [`xwing/env-link/${environment.number}`]),
+            ],
+      ),
+    );
+    const evidenceFolders = [
+      ...new Set([
+        ...outside.evidenceFolders.filter((folder) => !carriedSiblingEvidenceFolders.has(folder)),
+        ...(ownEnv.envRef === undefined ? [] : [`xwing/env-link/${ownEnv.envRef}`]),
+        ...(ownEnv.sourceXwingEnvironmentId === undefined
+          ? []
+          : [`xwing/envs/${ownEnv.sourceXwingEnvironmentId}`]),
+      ]),
+    ];
     const packed = yield* evidence
-      .pack(outside.evidenceFolders)
+      .pack(evidenceFolders)
       .pipe(
         Effect.mapError(() =>
           refused("This thread's evidence folders could not be read for the handoff."),
@@ -1426,14 +1564,40 @@ const make = Effect.gen(function* () {
         skipped: EvidenceTransfer.listedPaths(packed.skipped),
       });
     }
+    const packedScratch =
+      ownEnv.envRoot === undefined
+        ? ({
+            path: null,
+            files: 0,
+            filtered: [],
+            skipped: [],
+          } satisfies EvidenceTransfer.PackedEvidence)
+        : yield* evidence
+            .packScratch(ownEnv.envRoot)
+            .pipe(
+              Effect.mapError(() =>
+                refused("This thread's scratch folder could not be read for the handoff."),
+              ),
+            );
+    if (packedScratch.skipped.length > 0) {
+      yield* Effect.logInfo("thread-handoff.scratch-skipped", {
+        threadId: thread.id,
+        skipped: EvidenceTransfer.listedPaths(packedScratch.skipped),
+      });
+    }
     const files = yield* Effect.forEach(
       [captured.bundlePath, ...(packed.path === null ? [] : [packed.path])],
       packFile,
     );
-    const siblings = yield* collectSiblings(outside.otherEnvironments);
+    const packedScratchBlob =
+      packedScratch.path === null ? null : yield* packFile(packedScratch.path);
     const siblingFiles = siblings.live.flatMap(({ repositories }) =>
       repositories.map((repository) => repository.captured.packed),
     );
+    const siblingExtraFiles = siblings.live.flatMap(({ environment }) => [
+      ...(environment.evidence === undefined ? [] : [environment.evidence.packed]),
+      ...(environment.scratch === undefined ? [] : [environment.scratch.packed]),
+    ]);
     const collected =
       candidate === null ? null : yield* collectNativeSession(candidate, projection, plan.checkout);
     const native = collected === null || "skipped" in collected ? null : collected;
@@ -1442,6 +1606,9 @@ const make = Effect.gen(function* () {
       native === null ? [] : yield* Effect.forEach(native.files, (file) => packFile(file.path));
     const answer = yield* ask({
       blobs: files.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
+      ...(packedScratchBlob !== null && {
+        scratch: { sizeBytes: packedScratchBlob.sizeBytes, sha256: packedScratchBlob.sha256 },
+      }),
       ...(native !== null && {
         nativeSession: {
           driver: ProviderDriverKind.make(native.driver),
@@ -1450,6 +1617,9 @@ const make = Effect.gen(function* () {
       }),
       ...(siblingFiles.length > 0 && {
         siblings: siblingFiles.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
+      }),
+      ...(siblingExtraFiles.length > 0 && {
+        siblingExtras: siblingExtraFiles.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
       }),
     });
     if (answer.workspace === undefined) {
@@ -1465,8 +1635,34 @@ const make = Effect.gen(function* () {
     }
     // Before the session's and siblings' files, which may fail without failing the handoff.
     const conversation = yield* sendConversation(answer, packedConversation, peerUrl, label);
+    let sentScratch: ThreadHandoffWorkspace["scratch"] | undefined;
+    let scratchStayProblem: string | null = null;
+    if (packedScratchBlob !== null) {
+      const scratchAnswer = answer.workspace.scratch;
+      if (scratchAnswer !== undefined && "upload" in scratchAnswer) {
+        yield* upload(peerUrl, scratchAnswer.upload.relativeUrl, packedScratchBlob.path, label);
+        sentScratch = {
+          archive: {
+            blobId: scratchAnswer.upload.blobId,
+            sizeBytes: packedScratchBlob.sizeBytes,
+            sha256: packedScratchBlob.sha256,
+          },
+          filtered: EvidenceTransfer.listedPaths(packedScratch.filtered),
+        };
+      } else {
+        scratchStayProblem =
+          scratchAnswer !== undefined && "refused" in scratchAnswer
+            ? `The scratch folder stayed here: ${peerText(scratchAnswer.refused)}`
+            : `The scratch folder stayed here because ${label} runs an older version that does not import .scratch/.`;
+        yield* Effect.logInfo("thread-handoff.scratch-stays", {
+          threadId: thread.id,
+          reason: scratchStayProblem,
+        });
+      }
+    }
     // Sibling environments travel whole or not at all; any that do not are listed instead.
     const siblingUploads = answer.workspace.siblings;
+    const siblingExtraUploads = answer.workspace.siblingExtras;
     let siblingProblem: string | null = null;
     let sentSiblings: Array<ThreadHandoffSibling> = [];
     if (siblingFiles.length > 0) {
@@ -1485,24 +1681,70 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         );
         if (!sent) siblingProblem = "their files could not be sent.";
+        let extrasSent = false;
+        if (
+          sent &&
+          siblingExtraFiles.length > 0 &&
+          siblingExtraUploads !== undefined &&
+          "uploads" in siblingExtraUploads &&
+          siblingExtraUploads.uploads.length === siblingExtraFiles.length
+        ) {
+          extrasSent = yield* Effect.forEach(siblingExtraFiles, (file, index) =>
+            upload(peerUrl, siblingExtraUploads.uploads[index]!.relativeUrl, file.path, label),
+          ).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+        }
         let index = 0;
-        sentSiblings = siblings.live.map(({ environment, repositories }) => ({
-          xwingEnvironmentId: environment.xwingEnvironmentId,
-          ...(environment.number !== undefined && { number: environment.number }),
-          name: environment.name,
-          repositories: repositories.map((repository) => {
-            const upload = siblingUploads.uploads[index]!;
-            const file = siblingFiles[index++]!;
-            return {
-              name: repository.name,
-              repositoryKey: repository.repositoryKey,
-              tip: repository.captured.tip,
-              branch: repository.captured.branch,
-              snapshot: repository.captured.snapshot,
-              bundle: { blobId: upload.blobId, sizeBytes: file.sizeBytes, sha256: file.sha256 },
-            };
-          }),
-        }));
+        let extraIndex = 0;
+        sentSiblings = siblings.live.map(({ environment, repositories }) => {
+          const siblingEvidence =
+            environment.evidence === undefined
+              ? undefined
+              : extrasSent && siblingExtraUploads !== undefined && "uploads" in siblingExtraUploads
+                ? {
+                    archive: {
+                      blobId: siblingExtraUploads.uploads[extraIndex]!.blobId,
+                      sizeBytes: siblingExtraFiles[extraIndex]!.sizeBytes,
+                      sha256: siblingExtraFiles[extraIndex++]!.sha256,
+                    },
+                    filtered: environment.evidence.filtered,
+                  }
+                : (extraIndex++, undefined);
+          const siblingScratch =
+            environment.scratch === undefined
+              ? undefined
+              : extrasSent && siblingExtraUploads !== undefined && "uploads" in siblingExtraUploads
+                ? {
+                    archive: {
+                      blobId: siblingExtraUploads.uploads[extraIndex]!.blobId,
+                      sizeBytes: siblingExtraFiles[extraIndex]!.sizeBytes,
+                      sha256: siblingExtraFiles[extraIndex++]!.sha256,
+                    },
+                    filtered: environment.scratch.filtered,
+                  }
+                : (extraIndex++, undefined);
+          return {
+            xwingEnvironmentId: environment.xwingEnvironmentId,
+            ...(environment.number !== undefined && { number: environment.number }),
+            name: environment.name,
+            repositories: repositories.map((repository) => {
+              const upload = siblingUploads.uploads[index]!;
+              const file = siblingFiles[index++]!;
+              return {
+                name: repository.name,
+                repositoryKey: repository.repositoryKey,
+                tip: repository.captured.tip,
+                branch: repository.captured.branch,
+                snapshot: repository.captured.snapshot,
+                bundle: { blobId: upload.blobId, sizeBytes: file.sizeBytes, sha256: file.sha256 },
+              };
+            }),
+            ...(siblingEvidence !== undefined && { evidence: siblingEvidence }),
+            ...(siblingScratch !== undefined && { scratch: siblingScratch }),
+          };
+        });
       }
     }
     const listedEnvironments =
@@ -1585,6 +1827,9 @@ const make = Effect.gen(function* () {
       tip: captured.tip,
       branch,
       snapshot: captured.snapshot,
+      ...(ownEnv.sourceXwingEnvironmentId !== undefined && {
+        sourceXwingEnvironmentId: ownEnv.sourceXwingEnvironmentId,
+      }),
       ...(packed.path !== null && {
         evidence: {
           archive: blobOf(1),
@@ -1593,6 +1838,10 @@ const make = Effect.gen(function* () {
       }),
       ...(packed.skipped.length > 0 && {
         skippedEvidenceFolders: EvidenceTransfer.listedPaths(packed.skipped),
+      }),
+      ...(sentScratch !== undefined && { scratch: sentScratch }),
+      ...(packedScratch.skipped.length > 0 && {
+        skippedScratchFolders: EvidenceTransfer.listedPaths(packedScratch.skipped),
       }),
       ...(listedEnvironments.length > 0 && {
         otherEnvironments: [...new Set(listedEnvironments)].sort().slice(0, 50),
@@ -1604,6 +1853,7 @@ const make = Effect.gen(function* () {
       workspace,
       native: candidate === null ? null : { driver: candidate.driver, problem: nativeProblem },
       siblingProblem,
+      scratchStayProblem,
       ...conversation,
     };
   });
@@ -1939,11 +2189,17 @@ const make = Effect.gen(function* () {
             sent?.skippedEvidenceFolders === undefined || sent.skippedEvidenceFolders.length === 0
               ? null
               : `${counted(listedCount(sent.skippedEvidenceFolders), "evidence folder")} could not be carried in full and stayed here: ${listedCapped(sent.skippedEvidenceFolders)}.`;
+          const skippedScratchNotice =
+            sent?.skippedScratchFolders === undefined || sent.skippedScratchFolders.length === 0
+              ? null
+              : `${counted(listedCount(sent.skippedScratchFolders), "scratch path")} could not be carried in full and stayed here: ${listedCapped(sent.skippedScratchFolders)}.`;
           const extraNotices = [
             native?.problem != null && nativeOutcome === null
               ? `The ${driverLabel(native.driver)} session stayed here: ${native.problem} ${label} continues from the conversation.`
               : null,
+            sending?.scratchStayProblem ?? null,
             skippedEvidenceNotice,
+            skippedScratchNotice,
           ].filter((part) => part !== null);
           const notice =
             problem ??
@@ -1962,6 +2218,7 @@ const make = Effect.gen(function* () {
               environmentLabel: target.environmentLabel,
               workspace: sent === null ? null : (landed.workspace ?? null),
               ...(landed.evidence !== undefined && { evidence: landed.evidence }),
+              ...(landed.scratch !== undefined && { scratch: landed.scratch }),
               ...(landed.records !== undefined && { records: landed.records }),
               ...(landed.siblings !== undefined && { siblings: landed.siblings }),
               ...(nativeOutcome !== undefined && { nativeSession: nativeOutcome }),
@@ -2489,6 +2746,13 @@ const make = Effect.gen(function* () {
         Effect.map((issued) => ({ uploads: issued })),
         Effect.catch((error) => Effect.succeed({ refused: error.message })),
       );
+    const scratch =
+      workspace.scratch === undefined
+        ? undefined
+        : yield* issue(workspace.scratch).pipe(
+            Effect.map((issued) => ({ upload: issued })),
+            Effect.catch((error) => Effect.succeed({ refused: error.message })),
+          );
     const nativeRefusal =
       workspace.nativeSession === undefined ? null : nativeSessionRefusal(workspace.nativeSession);
     const nativeSession =
@@ -2501,14 +2765,20 @@ const make = Effect.gen(function* () {
       workspace.siblings === undefined || workspace.siblings.length === 0
         ? undefined
         : yield* optionalLinks(workspace.siblings);
+    const siblingExtras =
+      workspace.siblingExtras === undefined || workspace.siblingExtras.length === 0
+        ? undefined
+        : yield* optionalLinks(workspace.siblingExtras);
     return {
       accepted: true,
       ...named,
       ...conversationLinks,
       workspace: {
         uploads,
+        ...(scratch !== undefined && { scratch }),
         ...(nativeSession !== undefined && { nativeSession }),
         ...(siblings !== undefined && { siblings }),
+        ...(siblingExtras !== undefined && { siblingExtras }),
       },
     } as const;
   });
@@ -2545,20 +2815,67 @@ const make = Effect.gen(function* () {
       );
   });
 
-  /** Writes staged evidence; a failure partway is reported, never hidden. */
+  /** Checks the scratch archive without writing it; a bad archive refuses the whole handoff. */
+  const stageScratch = Effect.fn("ThreadHandoff.stageScratch")(function* (
+    workspace: ThreadHandoffWorkspace,
+  ) {
+    if (workspace.scratch === undefined) return undefined;
+    const archive = yield* takeBlob(
+      workspace.scratch.archive,
+      "scratch archive",
+      EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_BYTES,
+    );
+    return yield* evidence
+      .stageScratch(archive)
+      .pipe(
+        Effect.mapError((error) =>
+          refused(
+            error._tag === "EvidenceArchiveError"
+              ? error.message
+              : "The scratch folder could not be checked on the destination, so nothing was imported.",
+          ),
+        ),
+      );
+  });
+
+  /** Writes staged evidence (remapping owned env IDs when provided); a failure partway is reported. */
   const publishEvidence = Effect.fn("ThreadHandoff.publishEvidence")(function* (
     workspace: ThreadHandoffWorkspace,
     staged: EvidenceTransfer.StagedEvidence | undefined,
+    envIdRemap: ReadonlyMap<string, string>,
+    destEnvId: string | undefined,
   ) {
     if (staged === undefined || workspace.evidence === undefined) {
-      return { receipt: undefined, problem: null };
+      return { receipt: undefined, problem: null, envEvidenceRemapped: false };
     }
-    const published = yield* evidence.publish(staged).pipe(Effect.result);
+    const effective =
+      envIdRemap.size === 0
+        ? staged
+        : yield* evidence.stage(staged.archivePath, { envIdRemap }).pipe(Effect.result);
+    if ("_tag" in effective && effective._tag === "Failure") {
+      return {
+        receipt: undefined,
+        problem:
+          "Copying the evidence folders stopped partway. Files copied before that are complete, and no existing file was replaced.",
+        envEvidenceRemapped: false,
+      };
+    }
+    const targetStaged = "_tag" in effective ? effective.success : effective;
+    const envEvidenceRemapped =
+      destEnvId !== undefined &&
+      workspace.sourceXwingEnvironmentId !== undefined &&
+      envIdRemap.get(workspace.sourceXwingEnvironmentId) === destEnvId &&
+      (targetStaged.entries.some(
+        (entry) => entry.segments[0] === "envs" && entry.segments[1] === destEnvId,
+      ) ||
+        targetStaged.skipped.some((entry) => entry.startsWith(`envs/${destEnvId}/`)));
+    const published = yield* evidence.publish(targetStaged).pipe(Effect.result);
     if (published._tag === "Failure") {
       return {
         receipt: undefined,
         problem:
           "Copying the evidence folders stopped partway. Files copied before that are complete, and no existing file was replaced.",
+        envEvidenceRemapped: false,
       };
     }
     return {
@@ -2567,9 +2884,57 @@ const make = Effect.gen(function* () {
         skipped: EvidenceTransfer.listedPaths(published.success.skipped),
         filtered: EvidenceTransfer.listedPaths([
           ...workspace.evidence.filtered,
-          ...staged.filtered,
+          ...targetStaged.filtered,
         ]),
       } satisfies ThreadHandoffEvidenceReceipt,
+      problem: null,
+      envEvidenceRemapped,
+    };
+  });
+
+  /** Writes staged `.scratch/` into `<destEnvRoot>/.scratch/`; a failure partway is reported. */
+  const publishScratch = Effect.fn("ThreadHandoff.publishScratch")(function* (
+    workspace: ThreadHandoffWorkspace,
+    staged: EvidenceTransfer.StagedEvidence | undefined,
+    destEnvRoot: string | null,
+  ) {
+    if (staged === undefined || workspace.scratch === undefined) {
+      return { receipt: undefined, problem: null };
+    }
+    if (destEnvRoot === null) {
+      return {
+        receipt: undefined,
+        problem:
+          "The destination Xwing environment folder could not be found, so the scratch folder was not copied.",
+      };
+    }
+    const targetStaged = yield* evidence
+      .stageScratch(staged.archivePath, destEnvRoot)
+      .pipe(Effect.result);
+    if (targetStaged._tag === "Failure") {
+      return {
+        receipt: undefined,
+        problem:
+          "Copying the scratch folder stopped partway. Files copied before that are complete, and no existing file was replaced.",
+      };
+    }
+    const published = yield* evidence.publishScratch(targetStaged.success).pipe(Effect.result);
+    if (published._tag === "Failure") {
+      return {
+        receipt: undefined,
+        problem:
+          "Copying the scratch folder stopped partway. Files copied before that are complete, and no existing file was replaced.",
+      };
+    }
+    return {
+      receipt: {
+        merged: published.success.merged,
+        skipped: EvidenceTransfer.listedPaths(published.success.skipped),
+        filtered: EvidenceTransfer.listedPaths([
+          ...workspace.scratch.filtered,
+          ...targetStaged.success.filtered,
+        ]),
+      } satisfies ThreadHandoffScratchReceipt,
       problem: null,
     };
   });
@@ -2888,6 +3253,7 @@ const make = Effect.gen(function* () {
       branch: workspace.branch,
       snapshot: workspace.snapshot,
       evidenceSha256: workspace.evidence?.archive.sha256 ?? null,
+      scratchSha256: workspace.scratch?.archive.sha256 ?? null,
       nativeSessionSha256:
         sentNative === undefined
           ? null
@@ -2905,6 +3271,7 @@ const make = Effect.gen(function* () {
       record.payload.branch === payload.branch &&
       record.payload.snapshot === payload.snapshot &&
       record.payload.evidenceSha256 === payload.evidenceSha256 &&
+      record.payload.scratchSha256 === payload.scratchSha256 &&
       // The session is optional: a retry that could not send it again still asks for the rest.
       (record.payload.nativeSessionSha256 === payload.nativeSessionSha256 ||
         payload.nativeSessionSha256 === null) &&
@@ -2938,6 +3305,7 @@ const make = Effect.gen(function* () {
     const receiptOf = (next: HandoffImportRecords.HandoffImportRecord) => ({
       ...(next.receipt !== undefined && { workspace: next.receipt }),
       ...(next.evidence !== undefined && { evidence: next.evidence }),
+      ...(next.scratch !== undefined && { scratch: next.scratch }),
       ...(recordsReceipt !== null && { records: recordsReceipt }),
       ...(next.siblings !== undefined && {
         siblings: next.siblings.map((entry) => entry.result),
@@ -2958,7 +3326,9 @@ const make = Effect.gen(function* () {
       const saved = bound.siblings ?? [];
       if (
         sent.every((sibling) =>
-          saved.some((entry) => entry.key === siblingKey(sibling) && landedWhole(entry.result)),
+          saved.some(
+            (entry) => entry.key === siblingKey(sibling) && landedWholeFor(sibling, entry.result),
+          ),
         )
       ) {
         return bound;
@@ -2967,7 +3337,7 @@ const make = Effect.gen(function* () {
         const key = siblingKey(sibling);
         const earlier = saved.find((entry) => entry.key === key);
         // A rebuild cut short resumes in the environment it recorded.
-        return earlier !== undefined && landedWhole(earlier.result)
+        return earlier !== undefined && landedWholeFor(sibling, earlier.result)
           ? Effect.succeed(earlier)
           : pulls
               .land({
@@ -3021,23 +3391,55 @@ const make = Effect.gen(function* () {
       if (notice !== null) yield* writeNotice(threadId, noticeOrdinal, notice);
       return receiptOf(next);
     });
+    const environmentRootOf = (
+      next: Pick<HandoffImportRecords.HandoffImportRecord, "environmentRootPath" | "receipt">,
+    ) =>
+      next.environmentRootPath ??
+      xwingEnvRootFromPath(next.receipt?.worktreePath) ??
+      (next.receipt?.worktreePath != null ? path.dirname(next.receipt.worktreePath) : null);
+
+    const buildEnvIdRemap = (
+      next: Pick<HandoffImportRecords.HandoffImportRecord, "receipt" | "siblings">,
+    ) => {
+      const remap = new Map<string, string>();
+      if (
+        workspace.sourceXwingEnvironmentId !== undefined &&
+        next.receipt?.xwingEnvironmentId !== undefined
+      ) {
+        remap.set(workspace.sourceXwingEnvironmentId, next.receipt.xwingEnvironmentId);
+      }
+      for (const entry of next.siblings ?? []) {
+        const destId = entry.result.environment?.xwingEnvironmentId;
+        if (destId !== undefined) remap.set(entry.result.source.xwingEnvironmentId, destId);
+      }
+      return remap;
+    };
+
     const noticeFor = (
       next: Pick<
         HandoffImportRecords.HandoffImportRecord,
-        "plan" | "receipt" | "nativeSession" | "siblings"
+        "plan" | "receipt" | "environmentRootPath" | "nativeSession" | "siblings"
       >,
-      evidence: ThreadHandoffEvidenceReceipt | undefined,
+      evidenceReceipt: ThreadHandoffEvidenceReceipt | undefined,
       evidenceProblem: string | null,
+      envEvidencePath: string | null,
+      scratchReceipt: ThreadHandoffScratchReceipt | undefined,
+      scratchProblem: string | null,
     ) =>
       workspaceNotice({
         sourceLabel: origin.label,
         sourceEnvironmentId: linkBack,
         repositoryPath: target.repositoryPath,
         receipt: next.receipt!,
+        environmentRootPath: environmentRootOf(next),
         plan: next.plan,
-        evidence,
+        evidence: evidenceReceipt,
+        envEvidencePath,
         evidenceProblem,
         skippedEvidenceFolders: workspace.skippedEvidenceFolders ?? [],
+        scratch: scratchReceipt,
+        scratchProblem,
+        skippedScratchFolders: workspace.skippedScratchFolders ?? [],
         records: recordsReceipt ?? undefined,
         siblings: (next.siblings ?? []).map((entry) => entry.result),
         otherEnvironments: workspace.otherEnvironments ?? [],
@@ -3048,25 +3450,62 @@ const make = Effect.gen(function* () {
             ? null
             : { here: modeHere, source: conversation.runtimeMode },
       });
-    /** Publishes the evidence of a bound import, and records the import complete when it lands. */
+
+    /** Publishes evidence and `.scratch/` into a bound import, and completes it when both land. */
+    const publishBoundFiles = Effect.fn("ThreadHandoff.publishBoundFiles")(function* (
+      bound: HandoffImportRecords.HandoffImportRecord,
+      stagedEvidenceArg: EvidenceTransfer.StagedEvidence | undefined,
+      stagedScratchArg: EvidenceTransfer.StagedEvidence | undefined,
+    ) {
+      const destEnvRoot = environmentRootOf(bound);
+      const destEnvId = bound.receipt?.xwingEnvironmentId;
+      const envIdRemap = buildEnvIdRemap(bound);
+      const publishedEvidence =
+        bound.evidence !== undefined
+          ? { receipt: bound.evidence, problem: null, envEvidenceRemapped: false }
+          : yield* publishEvidence(workspace, stagedEvidenceArg, envIdRemap, destEnvId);
+      const publishedScratch =
+        bound.scratch !== undefined
+          ? { receipt: bound.scratch, problem: null }
+          : yield* publishScratch(workspace, stagedScratchArg, destEnvRoot);
+      const envEvidencePath = publishedEvidence.envEvidenceRemapped
+        ? destEnvRoot !== null
+          ? path.join(destEnvRoot, ".evidence")
+          : destEnvId !== undefined
+            ? path.join(home, ".xwing", "evidence", "envs", destEnvId)
+            : null
+        : null;
+      const notice = noticeFor(
+        bound,
+        publishedEvidence.receipt,
+        publishedEvidence.problem,
+        envEvidencePath,
+        publishedScratch.receipt,
+        publishedScratch.problem,
+      );
+      const next: HandoffImportRecords.HandoffImportRecord = {
+        ...bound,
+        stage:
+          publishedEvidence.problem === null && publishedScratch.problem === null
+            ? "complete"
+            : "bound",
+        ...(publishedEvidence.receipt !== undefined && { evidence: publishedEvidence.receipt }),
+        ...(publishedScratch.receipt !== undefined && { scratch: publishedScratch.receipt }),
+        notice,
+      };
+      return yield* finish(next);
+    });
+
+    /** Publishes the evidence and scratch of a bound import, and records it complete when they land. */
     const publishBound = Effect.fn("ThreadHandoff.publishBound")(function* (
       boundCheckout: HandoffImportRecords.HandoffImportRecord,
     ) {
       yield* withRecords();
       const bound = yield* withSiblings(yield* withNativeSession(boundCheckout));
-      const staged = yield* stageEvidence(workspace);
-      const published = yield* publishEvidence(workspace, staged);
-      const notice = noticeFor(bound, published.receipt, published.problem);
-      return yield* finish(
-        published.problem === null
-          ? {
-              ...bound,
-              stage: "complete",
-              ...(published.receipt !== undefined && { evidence: published.receipt }),
-              notice,
-            }
-          : { ...bound, stage: "bound", notice },
-      );
+      const staged = bound.evidence !== undefined ? undefined : yield* stageEvidence(workspace);
+      const stagedScratch =
+        bound.scratch !== undefined ? undefined : yield* stageScratch(workspace);
+      return yield* publishBoundFiles(bound, staged, stagedScratch);
     });
 
     if (record !== null && samePayload && record.stage === "complete") {
@@ -3076,14 +3515,14 @@ const make = Effect.gen(function* () {
       if (finished !== record) {
         return yield* finish({
           ...finished,
-          notice: noticeFor(finished, finished.evidence, null),
+          notice: noticeFor(finished, finished.evidence, null, null, finished.scratch, null),
         });
       }
       if (record.notice !== null) yield* writeNotice(threadId, noticeOrdinal, record.notice);
       return receiptOf(record);
     }
     if (record !== null && samePayload && record.stage === "bound") {
-      // The checkout is bound; only its evidence is left to publish.
+      // The checkout is bound; only its evidence and/or scratch are left to publish.
       return yield* publishBound(record);
     }
     if (shell?.worktreePath != null) {
@@ -3136,7 +3575,14 @@ const make = Effect.gen(function* () {
         }),
         ...(record.plan.renamedFrom !== null && { renamedFrom: record.plan.renamedFrom }),
       };
-      const bound = { ...record, stage: "bound" as const, receipt };
+      const recoveredRoot =
+        xwingEnvRootFromPath(shell.worktreePath) ?? path.dirname(shell.worktreePath);
+      const bound = {
+        ...record,
+        stage: "bound" as const,
+        receipt,
+        environmentRootPath: recoveredRoot,
+      };
       yield* records.write(threadId, bound).pipe(Effect.mapError(unavailable));
       return yield* publishBound(bound);
     }
@@ -3166,8 +3612,9 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    // A bad evidence archive refuses the handoff before anything is created.
+    // A bad evidence or scratch archive refuses the handoff before anything is created.
     const staged = yield* stageEvidence(workspace);
+    const stagedScratch = yield* stageScratch(workspace);
     const imported: HandoffImportRecords.HandoffImportRecord = {
       version: 1,
       payload,
@@ -3212,8 +3659,15 @@ const make = Effect.gen(function* () {
           problem: launched.failure.message,
         },
       };
-      return yield* finish({ ...failed, notice: noticeFor(failed, undefined, null) });
+      return yield* finish({
+        ...failed,
+        notice: noticeFor(failed, undefined, null, null, undefined, null),
+      });
     }
+    const launchedRoot =
+      launched.success.environmentRootPath ??
+      xwingEnvRootFromPath(launched.success.worktreePath) ??
+      path.dirname(launched.success.worktreePath);
     const checkout: HandoffImportRecords.HandoffImportRecord = {
       ...imported,
       stage: "bound",
@@ -3223,21 +3677,11 @@ const make = Effect.gen(function* () {
         xwingEnvironmentId: launched.success.xwingEnvironmentId,
         ...renamed,
       },
+      environmentRootPath: launchedRoot,
     };
     yield* records.write(threadId, checkout).pipe(Effect.mapError(unavailable));
     const bound = yield* withSiblings(yield* withNativeSession(checkout));
-    const published = yield* publishEvidence(workspace, staged);
-    const notice = noticeFor(bound, published.receipt, published.problem);
-    return yield* finish(
-      published.problem === null
-        ? {
-            ...bound,
-            stage: "complete",
-            ...(published.receipt !== undefined && { evidence: published.receipt }),
-            notice,
-          }
-        : { ...bound, notice },
-    );
+    return yield* publishBoundFiles(bound, staged, stagedScratch);
   });
 
   const receive = Effect.fn("ThreadHandoff.receive")(function* (

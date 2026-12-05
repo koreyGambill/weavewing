@@ -22,7 +22,7 @@ definePipeline({
     {
       name: "known-failures",
       type: "string",
-      description: "Absolute file that collects failing files (default ~/evidence/weavewing/main-green/known-main-failures.md)",
+      description: "Absolute file that collects failing files (default ~/.xwing/evidence/projects/weavewing/main-green/known-main-failures.md)",
     },
     { name: "evidence", type: "string", description: "Absolute directory for logs" },
   ],
@@ -32,7 +32,10 @@ definePipeline({
     p.job("confirm", async (ctx) => {
       const file =
         ctx.args["known-failures"] ||
-        NodePath.join(NodeOS.homedir(), "evidence/weavewing/main-green/known-main-failures.md");
+        NodePath.join(
+          NodeOS.homedir(),
+          ".xwing/evidence/projects/weavewing/main-green/known-main-failures.md",
+        );
       if (!NodePath.isAbsolute(file)) throw new Error(`--known-failures must be absolute, got "${file}"`);
       // The remote's own configuration and credential helper reach it; no URL passes through here.
       await ctx.exec(["git", "-C", workDir(), "fetch", "--quiet", "--no-tags", "origin", BRANCH]).run();

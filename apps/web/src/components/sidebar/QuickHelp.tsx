@@ -1,6 +1,6 @@
 import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
 
-import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import { ScrollArea } from "../ui/scroll-area";
 import { Button } from "../ui/button";
 
 const sections = [
@@ -35,59 +35,41 @@ const sections = [
 
 const guides = ["composer", "portable-handoffs", "thread-sidebar", "keybindings", "faq"] as const;
 
-export default function QuickHelp({
-  onClose,
-  onShortcuts,
-}: {
-  onClose: () => void;
-  onShortcuts: () => void;
-}) {
+export default function QuickHelp({ onShortcuts }: { onShortcuts: () => void }) {
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogPopup>
-        <DialogHeader>
-          <DialogTitle>Quick help</DialogTitle>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="space-y-4">
-            <Button variant="outline" onClick={onShortcuts}>
-              Shortcut reference
-            </Button>
-            {sections.map(([title, paragraphs]) => (
-              <details key={title}>
-                <summary className="cursor-pointer font-medium">{title}</summary>
-                <div className="space-y-3 pt-3 text-sm text-muted-foreground">
-                  {paragraphs.map((paragraph) => (
-                    <p key={paragraph}>{paragraph}</p>
-                  ))}
-                </div>
-              </details>
+    <ScrollArea>
+      <div className="space-y-4 p-4">
+        <Button variant="outline" onClick={onShortcuts}>
+          Shortcut reference
+        </Button>
+        {sections.map(([title, paragraphs]) => (
+          <details key={title}>
+            <summary className="cursor-pointer font-medium">{title}</summary>
+            <div className="space-y-3 pt-3 text-sm text-muted-foreground">
+              {paragraphs.map((paragraph) => (
+                <p key={paragraph}>{paragraph}</p>
+              ))}
+            </div>
+          </details>
+        ))}
+        <details>
+          <summary className="cursor-pointer font-medium">Learn more</summary>
+          <ul className="space-y-2 pt-3 text-sm">
+            {guides.map((guide) => (
+              <li key={guide}>
+                <a
+                  className="underline"
+                  href={`https://github.com/${RELEASE_REPOSITORY}/blob/main/docs/user/${guide}.md`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {guide.replaceAll("-", " ")}
+                </a>
+              </li>
             ))}
-            <details>
-              <summary className="cursor-pointer font-medium">Learn more</summary>
-              <ul className="space-y-2 pt-3 text-sm">
-                {guides.map((guide) => (
-                  <li key={guide}>
-                    <a
-                      className="underline"
-                      href={`https://github.com/${RELEASE_REPOSITORY}/blob/main/docs/user/${guide}.md`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {guide.replaceAll("-", " ")}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          </div>
-        </DialogPanel>
-      </DialogPopup>
-    </Dialog>
+          </ul>
+        </details>
+      </div>
+    </ScrollArea>
   );
 }

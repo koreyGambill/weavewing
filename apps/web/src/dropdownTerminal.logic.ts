@@ -60,7 +60,7 @@ export function restoreDropdownTerminalTabs(saved: unknown): DropdownTerminalTab
   const seen = new Set<string>();
   const tabs = saved.flatMap((entry: unknown): DropdownTerminalTab[] => {
     if (typeof entry !== "object" || entry === null) return [];
-    const { id, name, target } = entry as Record<string, unknown>;
+    const { id, name, target, themeId } = entry as Record<string, unknown>;
     if (typeof id !== "string" || !isDropdownTerminalThreadId(id) || seen.has(id)) return [];
     seen.add(id);
     return [
@@ -68,10 +68,69 @@ export function restoreDropdownTerminalTabs(saved: unknown): DropdownTerminalTab
         id,
         name: typeof name === "string" && name.trim() !== "" ? name : null,
         target: restoreTarget(target),
+        ...(typeof themeId === "string" && themeId ? { themeId } : {}),
       },
     ];
   });
+  for (const [index, tab] of tabs.entries()) {
+    if (!tab.name) tabs[index] = { ...tab, name: nextDropdownTerminalSessionName(tabs) };
+  }
   return tabs.length > 0 ? tabs : null;
+}
+
+const SESSION_ADJECTIVES = [
+  "amber",
+  "brisk",
+  "cloudy",
+  "copper",
+  "drifting",
+  "fern",
+  "glowing",
+  "lunar",
+  "misty",
+  "pebble",
+  "quiet",
+  "silver",
+  "soft",
+  "spring",
+  "sunlit",
+  "wandering",
+];
+const SESSION_NOUNS = [
+  "arch",
+  "basin",
+  "brook",
+  "canyon",
+  "cove",
+  "dune",
+  "grove",
+  "harbor",
+  "hill",
+  "island",
+  "meadow",
+  "orchard",
+  "ridge",
+  "shore",
+  "trail",
+  "vale",
+];
+
+export function nextDropdownTerminalSessionName(
+  tabs: readonly Pick<DropdownTerminalTab, "name">[],
+) {
+  const names = new Set(tabs.map((tab) => tab.name));
+  const total = SESSION_ADJECTIVES.length * SESSION_NOUNS.length;
+  const start = Math.floor(Math.random() * total);
+  const pair = (index: number) =>
+    `${SESSION_ADJECTIVES[Math.floor(index / SESSION_NOUNS.length)]}-${SESSION_NOUNS[index % SESSION_NOUNS.length]}`;
+  for (let offset = 0; offset < total; offset += 1) {
+    const name = pair((start + offset) % total);
+    if (!names.has(name)) return name;
+  }
+  const base = pair(start);
+  let suffix = 2;
+  while (names.has(`${base}-${suffix}`)) suffix += 1;
+  return `${base}-${suffix}`;
 }
 
 export function newDropdownTerminalTabId(): string {

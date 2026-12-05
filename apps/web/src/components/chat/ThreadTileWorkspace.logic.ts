@@ -3,6 +3,7 @@ import { displayTileRoot, tileGeometry } from "../../threadTileGeometry";
 import {
   applyTileAction,
   clampTileWidths,
+  filterTileTree,
   getTileGroups,
   isNewTab,
   TILE_MIN_WIDTH_PX,
@@ -80,67 +81,97 @@ export function ownsTileInput(
   return owner ? workspace !== null && owner.contains(workspace) : !overlay;
 }
 
-/** Header controls in the order they give way, before any tab folds, as a tile narrows. */
-export const TILE_CONTROL_PRIORITY = ["split", "float", "maximize", "close"] as const;
+/** Controls give way one at a time before the tab list starts folding. */
+export const TILE_CONTROL_PRIORITY = [
+  "minimize",
+  "split-right",
+  "split-down",
+  "float",
+  "maximize",
+  "close",
+  "new-tab",
+] as const;
 export type TileControlKey = (typeof TILE_CONTROL_PRIORITY)[number];
 
 export type TileTabFit = {
-  /** Indices of the tabs shown in full, in tile order; the rest fold into the +N chip. */
   shown: readonly number[];
-  /** "truncated" and "icon" apply to the active tab when it is the only one shown. */
   mode: "full" | "truncated" | "icon";
-  /** How many controls, from the front of the priority list, are hidden. */
   hiddenControls: number;
+  showGrip: boolean;
+  overflow: boolean;
 };
 
-// Sub-pixel slack, so a tab that measures exactly the room left still shows.
 const FIT_EPSILON = 0.5;
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-/**
- * Which tabs and controls a tile header shows. Controls hide in priority order before any tab
- * folds; then tabs show left to right with the rest behind a +N chip, the active tab taking the
- * last place when it falls past the cutoff. A lone active tab truncates, then shows its icon.
- */
 export function fitTileTabs(input: {
-  /** Width for tabs and the chip once every control is hidden. */
   room: number;
-  /** Control widths, gap included, in the order they hide. */
   controls: readonly number[];
   tabs: readonly number[];
+  tabChrome: number;
+  tabAreaGap: number;
   activeIndex: number;
-  chip: number;
-  /** The narrowest the lone active tab may be while it keeps its title. */
-  truncatedTab: number;
+  overflow: number;
+  grip: number;
+  activeIcon: number;
+  activeLabel: number;
 }): TileTabFit {
-  const { room, controls, tabs, activeIndex } = input;
-  const all = tabs.map((_, index) => index);
-  let controlsWidth = sum(controls);
-  for (let hidden = 0; hidden <= controls.length; hidden += 1) {
-    if (sum(tabs) <= room - controlsWidth + FIT_EPSILON)
-      return { shown: all, mode: "full", hiddenControls: hidden };
-    controlsWidth -= controls[hidden] ?? 0;
+  const {
+    room,
+    controls,
+    tabs,
+    tabChrome,
+    tabAreaGap,
+    activeIndex,
+    overflow,
+    grip,
+    activeIcon,
+    activeLabel,
+  } = input;
+  const shown = tabs.map((_, index) => index);
+  const fits = (width: number) => width <= room + FIT_EPSILON;
+  let used = sum(controls) + sum(tabs) + tabChrome + grip;
+  if (fits(used)) {
+    return { shown, mode: "full", hiddenControls: 0, showGrip: true, overflow: false };
   }
+
+  const tabChromeWithoutNewTab = tabChrome + tabAreaGap;
+  used += overflow;
+  for (let index = 0; index < controls.length; index += 1) {
+    used -= controls[index]!;
+    if (index === controls.length - 1) used += tabAreaGap;
+    if (fits(used)) {
+      return { shown, mode: "full", hiddenControls: index + 1, showGrip: true, overflow: true };
+    }
+  }
+
   const hiddenControls = controls.length;
-  if (activeIndex < 0) return { shown: [], mode: "full", hiddenControls };
-  for (let count = tabs.length - 1; count >= 1; count -= 1) {
-    const shown =
-      activeIndex < count ? all.slice(0, count) : [...all.slice(0, count - 1), activeIndex];
-    if (sum(shown.map((index) => tabs[index]!)) + input.chip <= room + FIT_EPSILON)
-      return { shown, mode: "full", hiddenControls };
+  for (let index = tabs.length - 1; index >= 0; index -= 1) {
+    if (index === activeIndex) continue;
+    shown.splice(index, 1);
+    used -= tabs[index]!;
+    if (fits(used)) {
+      return { shown, mode: "full", hiddenControls, showGrip: true, overflow: true };
+    }
   }
-  const chip = tabs.length > 1 ? input.chip : 0;
-  const truncates =
-    input.truncatedTab < tabs[activeIndex]! && input.truncatedTab + chip <= room + FIT_EPSILON;
-  return { shown: [activeIndex], mode: truncates ? "truncated" : "icon", hiddenControls };
+
+  if (activeIndex >= 0 && fits(overflow + grip + tabChromeWithoutNewTab + activeLabel)) {
+    return { shown, mode: "truncated", hiddenControls, showGrip: true, overflow: true };
+  }
+  if (activeIndex >= 0 && fits(overflow + grip + tabChromeWithoutNewTab + activeIcon)) {
+    return { shown, mode: "icon", hiddenControls, showGrip: true, overflow: true };
+  }
+  return {
+    shown: activeIndex >= 0 && fits(overflow + tabChromeWithoutNewTab + activeIcon) ? shown : [],
+    mode: "icon",
+    hiddenControls,
+    showGrip: false,
+    overflow: true,
+  };
 }
 
-/** The tree without its floating tiles, or null when every tile floats. */
 export function dockedTiles(node: TileNode): TileNode | null {
-  if (node.kind === "group") return node.floating ? null : node;
-  const first = dockedTiles(node.first);
-  const second = dockedTiles(node.second);
-  return first && second ? { ...node, first, second } : (first ?? second);
+  return filterTileTree(node, (group) => !group.floating && !group.minimized);
 }
 
 /** The docked tiles on screen: the maximized tile and its pair, or every docked tile. */

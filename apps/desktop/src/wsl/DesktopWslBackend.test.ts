@@ -1,9 +1,11 @@
+import { DesktopWslStateSchema } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as NetService from "@t3tools/shared/Net";
@@ -15,6 +17,7 @@ import type {
   DesktopBackendStartConfig,
 } from "../backend/DesktopBackendManager.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
+import * as WslIpc from "../ipc/methods/wsl.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "./DesktopWslEnvironment.ts";
 import * as DesktopWslBackend from "./DesktopWslBackend.ts";
@@ -120,26 +123,35 @@ function layerLauncher(input: {
     label: "Windows",
     snapshot: primarySnapshot,
   });
+  const instances = [primary];
   const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
     get: () => Effect.succeedSome(primary),
-    list: Effect.succeed([primary]),
+    list: Effect.sync(() => [...instances]),
     primary: Effect.succeed(primary),
     register: (spec) =>
       Effect.sync(() => {
         input.registered.push(spec);
-        return makeStubInstance({ id: spec.id, label: "WSL", snapshot: idleSnapshot });
+        const instance = makeStubInstance({
+          id: spec.id,
+          label: "WSL",
+          snapshot: primarySnapshot,
+          start: spec.configResolve.pipe(Effect.orDie, Effect.asVoid),
+        });
+        instances.push(instance);
+        return instance;
       }),
-    unregister: () => Effect.void,
+    unregister: () => Effect.die("unexpected backend removal"),
   } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
   const layerConfiguration = Layer.succeed(
     DesktopBackendConfiguration.DesktopBackendConfiguration,
     {
       resolvePrimary: Effect.die("unexpected resolvePrimary"),
       resolvePrimaryLabel: Effect.succeed("Windows"),
-      resolveWsl: ({ port }) => {
-        input.launchedPorts.push(port);
-        return Effect.die("unexpected WSL config resolve");
-      },
+      resolveWsl: ({ port }) =>
+        Effect.sync(() => {
+          input.launchedPorts.push(port);
+          return wslStartConfig;
+        }),
       currentBootstrapToken: Effect.die("unexpected currentBootstrapToken"),
     } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
   );
@@ -263,24 +275,52 @@ describe("DesktopWslBackend", () => {
     }),
   );
 
-  it.effect("reports an occupied saved WSL port instead of moving to another one", () =>
-    Effect.gen(function* () {
-      const launchedPorts: Array<number> = [];
-      const result = yield* launchWslOnce.pipe(
-        Effect.provide(
-          layerLauncher({
-            settings: { ...wslEnabledSettings, wslBackendPort: 3775 },
-            canListenOnHost: (port) => port !== 3775,
-            launchedPorts,
-            registered: [],
-          }),
-        ),
-      );
+  it.effect("retries the saved WSL port in place and leaves the running backend alone", () => {
+    let savedPortBusy = true;
+    const launchedPorts: Array<number> = [];
+    const registered: Array<DesktopBackendPool.BackendInstanceSpec> = [];
+    return Effect.gen(function* () {
+      const result = yield* launchWslOnce;
       assert.deepEqual(launchedPorts, []);
       assert.equal(result.settings.wslBackendPort, 3775);
-      assert.include(Option.getOrThrow(result.preflightError), "3775");
-    }),
-  );
+      assert.include(Option.getOrThrow(result.preflightError), "select Retry WSL backend");
+
+      const decodeState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
+      const retryBackend = WslIpc.retryWslBackend
+        .handler(undefined)
+        .pipe(Effect.flatMap(decodeState));
+      const retry = yield* retryBackend.pipe(Effect.forkChild);
+      yield* TestClock.adjust("60 seconds");
+      assert.include((yield* Fiber.join(retry)).preflightError ?? "", "Port 3775 is in use");
+      assert.deepEqual(launchedPorts, []);
+
+      savedPortBusy = false;
+      const before = yield* WslIpc.getWslState.handler(undefined).pipe(Effect.flatMap(decodeState));
+      assert.include(before.preflightError ?? "", "Port 3775 is in use");
+      const [recovered, concurrentRetry] = yield* Effect.all([retryBackend, retryBackend], {
+        concurrency: "unbounded",
+      });
+      assert.isNull(recovered.preflightError);
+      assert.isNull(concurrentRetry.preflightError);
+      assert.deepEqual(launchedPorts, [3775]);
+      assert.equal(registered.length, 1);
+
+      yield* retryBackend;
+      assert.deepEqual(launchedPorts, [3775]);
+      assert.equal(registered.length, 1);
+      const settings = yield* DesktopAppSettings.DesktopAppSettings;
+      assert.deepEqual(yield* settings.get, result.settings);
+    }).pipe(
+      Effect.provide(
+        layerLauncher({
+          settings: { ...wslEnabledSettings, wslBackendPort: 3775 },
+          canListenOnHost: (port) => port !== 3775 || !savedPortBusy,
+          launchedPorts,
+          registered,
+        }),
+      ),
+    );
+  });
 
   it.effect("clears the stored preflight error when a registered WSL backend becomes ready", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;

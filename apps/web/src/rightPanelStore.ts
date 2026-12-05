@@ -72,6 +72,7 @@ export interface DeviceTabTarget {
 
 type TerminalSurfaceLaunchContext = {
   readonly cwd: string;
+  readonly inheritCwdFromTerminalId?: string;
   readonly worktreePath: string | null;
 };
 
@@ -805,6 +806,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         context === null ||
                         typeof context !== "object" ||
                         typeof context.cwd !== "string" ||
+                        (context.inheritCwdFromTerminalId !== undefined &&
+                          typeof context.inheritCwdFromTerminalId !== "string") ||
                         (context.worktreePath !== null && typeof context.worktreePath !== "string")
                       ) {
                         const { launchContext: _invalid, ...rest } = surface;

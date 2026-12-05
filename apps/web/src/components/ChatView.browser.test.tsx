@@ -494,7 +494,9 @@ it("overlays the side panel on a narrow tile and dismisses it after closing the 
   document.body.dispatchEvent(handled);
   expect(useToolSidebarStore.getState().open).toBe(true);
   await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
-  await userEvent.click(screen.getByRole("button", { name: "Tile actions", exact: true }));
+  await userEvent.click(screen.getByRole("toolbar", { name: /^Move tile:/ }).first(), {
+    button: "right",
+  });
   await expect.element(page.getByRole("menu")).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();

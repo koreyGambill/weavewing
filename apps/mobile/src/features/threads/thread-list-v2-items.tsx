@@ -1,3 +1,7 @@
+import { threadLabelAccent } from "@t3tools/client-runtime/state/sidebar-grouping";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { ThreadTag } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -155,8 +159,13 @@ const LEGACY_MENU_ACTIONS: MenuAction[] = [
   { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
 ];
 
+function ThreadLabelDot({ color }: { readonly color: string }) {
+  return <View className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />;
+}
+
 function ThreadListV2Section(props: {
   readonly label: string;
+  readonly labelColor?: string | undefined;
   readonly pane?: "screen" | "sidebar";
   readonly tone?: "default" | "snoozed";
   readonly disclosure?: {
@@ -175,6 +184,7 @@ function ThreadListV2Section(props: {
   );
   const content = (
     <>
+      {props.labelColor ? <ThreadLabelDot color={props.labelColor} /> : null}
       <Text
         className={cn(
           "text-xs font-t3-medium",
@@ -269,6 +279,8 @@ function ThreadListV2ShelfHeader(
   );
 }
 
+const isThreadLabel = Schema.is(ThreadTag);
+
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(
   props: ThreadListV2ShelfHeaderProps,
 ) {
@@ -277,16 +289,19 @@ export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedS
 
 export function ThreadListV2GroupHeader(props: {
   readonly label: string;
+  readonly labelAccent?: boolean;
   readonly count: number;
   readonly expanded: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: () => void;
   readonly actions: readonly AppBarMenuItem[];
 }) {
+  const { themeAppearance } = useAppearancePreferences();
   const header = (
     <ThreadListV2Section
       label={props.expanded ? props.label : `${props.label} (${props.count})`}
       pane={props.pane}
+      labelColor={props.labelAccent ? threadLabelAccent(props.label)[themeAppearance] : undefined}
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
@@ -714,7 +729,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (pr) onOpenThreadPullRequests(thread, pr);
   }, [onOpenThreadPullRequests, pr, thread]);
 
-  const theme = useUniwindTheme();
+  const { themeAppearance, themeVariables: theme } = useAppearancePreferences();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
@@ -732,7 +747,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const recede = shouldRecedeThreadRow({ status, selected, working: glyphWorking });
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const timeLabel = props.timeLabel;
-  const rowAccessibilityLabel = threadListV2RowAccessibilityLabel({
+  const baseAccessibilityLabel = threadListV2RowAccessibilityLabel({
     title: thread.title,
     variant,
     woke: showsWoke,
@@ -749,6 +764,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     regeneratingTitle: isRegeneratingTitle,
     waitingLabel: waitingBadgeLabel(thread.waitingCounts),
   });
+
+  const rowAccessibilityLabel = thread.tags?.length
+    ? `${baseAccessibilityLabel}, Labels: ${thread.tags.join(", ")}`
+    : baseAccessibilityLabel;
+  const setTag = useAtomCommand(threadEnvironment.setTag);
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -956,6 +976,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           ]
         : []),
+      ...(canOperateThread
+        ? [
+            {
+              id: "thread-labels",
+              title: "Labels",
+              image: "tag",
+              subactions: [
+                { id: "thread-label:add", title: "Add label", image: "plus" },
+                ...(thread.tags ?? []).map((label) => ({
+                  id: `thread-label:remove:${label}`,
+                  title: `Remove ${label}`,
+                  image: "minus",
+                })),
+              ],
+            },
+          ]
+        : []),
       { id: "copy-thread", title: "Copy thread", image: "text.bubble" },
       { id: "copy-thread-id", title: "Copy thread ID", image: "doc.on.doc" },
     ];
@@ -1019,6 +1056,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     });
   }, [
     autoSettleMenuItems,
+    canOperateThread,
     groupMenuItems,
     canUnsettle,
     pinMenuItems,
@@ -1028,10 +1066,37 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozedRow,
     swipeActions.secondary,
     thread.branch,
+    thread.tags,
     titleMenuItems,
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+      if (canOperateThread && nativeEvent.event.startsWith("thread-label:")) {
+        const change = (tag: string, tagged: boolean) =>
+          void setTag({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, tag, tagged },
+          });
+        if (nativeEvent.event === "thread-label:add") {
+          Dialog.prompt({
+            title: "Add label",
+            initialValue: "",
+            confirmText: "Add",
+            onConfirm: (value) => {
+              const tag = value.trim();
+              if (!isThreadLabel(tag)) {
+                Dialog.alert("Invalid label", "Use one line of text with 1 to 64 characters.");
+              } else if (!thread.tags?.includes(tag)) {
+                change(tag, true);
+              }
+            },
+          });
+        } else {
+          const tag = nativeEvent.event.slice("thread-label:remove:".length);
+          if (thread.tags?.includes(tag)) change(tag, false);
+        }
+        return;
+      }
       if (
         props.groupNames !== undefined &&
         canOperateThread &&
@@ -1131,6 +1196,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       props.groupNames,
       onRememberGroup,
       setSidebarGroup,
+      setTag,
       thread,
       handleArchive,
       handleDelete,
@@ -1272,6 +1338,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <ThreadRowMetadata {...metadataProps} items={rowLayout.title} line="title" />
   );
 
+  const labelsLine = thread.tags?.length ? (
+    <View className="mt-1 flex-row flex-wrap gap-1">
+      {thread.tags.map((label) => (
+        <View
+          key={label}
+          className="max-w-full flex-row items-center gap-1.5 rounded-sm bg-secondary px-1.5 py-0.5"
+        >
+          <ThreadLabelDot color={threadLabelAccent(label)[themeAppearance]} />
+          <Text className="shrink text-xs text-secondary-foreground">{label}</Text>
+        </View>
+      ))}
+    </View>
+  ) : null;
+
   const cardContent = (
     <View className="flex-row items-start gap-1.5" style={{ paddingLeft: familyInset }}>
       {glyph}
@@ -1406,6 +1486,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </View>
         </View>
         {failureText}
+        {labelsLine}
       </View>
     </View>
   );
@@ -1529,6 +1610,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               </View>
             </View>
             {failureText}
+            {labelsLine}
             {props.searchMatch ? (
               <ThreadSearchMatchExcerpt
                 sidebar={sidebarPane}

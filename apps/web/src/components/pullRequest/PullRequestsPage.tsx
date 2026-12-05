@@ -8,9 +8,12 @@ import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullReques
 import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { resolveSidebarSweepKeys } from "~/components/Sidebar.logic";
 import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
-import type {
+import {
   EnvironmentId,
+  resolveEnvironmentMachineKind,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import type {
   ProjectId,
   PullRequestAction,
   PullRequestInvolvement,
@@ -23,7 +26,7 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon, X } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps } from "react";
 
 import {
   collectPullRequestListFacets,
@@ -51,6 +54,7 @@ import {
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
+  readPullRequestListPreferences,
   type PullRequestListPreferencePatch,
   writePullRequestListPreferences,
 } from "./pullRequestListPreferences";
@@ -175,10 +179,47 @@ function usePendingListEntries(
 
 export function PullRequestsPage() {
   const search = useSearch({ from: "/_chat/pull-requests" });
+  const navigate = useNavigate({ from: "/pull-requests" });
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <PullRequestsWorkspace
+        search={search}
+        replaceSearch={(update) => void navigate({ search: update, replace: true })}
+        panelRef={PULL_REQUESTS_PANEL_REF}
+      />
+    </SidebarInset>
+  );
+}
+
+export function PullRequestsTool() {
+  const id = useId();
+  const [search, setSearch] = useState<PullRequestsSearch>(readPullRequestListPreferences);
+  const [panelRef] = useState(() => ({
+    ...PULL_REQUESTS_PANEL_REF,
+    environmentId: EnvironmentId.make(`pull-requests-tool-${id.replaceAll(":", "")}`),
+  }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the embedded board owns its temporary detail tabs
+  useEffect(() => () => useRightPanelStore.getState().closeAllSurfaces(panelRef), [panelRef]);
+  return (
+    <PullRequestsWorkspace search={search} replaceSearch={setSearch} panelRef={panelRef} embedded />
+  );
+}
+
+function PullRequestsWorkspace({
+  search,
+  replaceSearch,
+  panelRef,
+  embedded = false,
+}: {
+  search: PullRequestsSearch;
+  replaceSearch: (update: (previous: PullRequestsSearch) => PullRequestsSearch) => void;
+  panelRef: ScopedThreadRef;
+  embedded?: boolean;
+}) {
   const sort = search.sort ?? "ready";
   const statsPolicy: PullRequestStatsPolicy =
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
-  const navigate = useNavigate({ from: "/pull-requests" });
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
@@ -203,7 +244,7 @@ export function PullRequestsPage() {
     expectedHosts,
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
-  const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
+  const rightPanelRef = capableEnvironments.length === 0 ? null : panelRef;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(rightPanelRef);
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
@@ -233,32 +274,29 @@ export function PullRequestsPage() {
   const updateSearch = (patch: {
     [Key in keyof PullRequestsSearch]?: PullRequestsSearch[Key] | undefined;
   }) =>
-    void navigate({
-      search: (previous: PullRequestsSearch): PullRequestsSearch => {
-        const next = { ...previous, ...patch };
-        return {
-          involvement: next.involvement ?? previous.involvement,
-          state: next.state ?? previous.state,
-          ...(next.sort && next.sort !== "ready" ? { sort: next.sort } : {}),
-          ...(next.repository ? { repository: next.repository } : {}),
-          ...(next.number ? { number: next.number } : {}),
-          ...(next.projectId ? { projectId: next.projectId } : {}),
-          ...(next.environmentId ? { environmentId: next.environmentId } : {}),
-          ...(next.host ? { host: next.host } : {}),
-          ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
-          ...(next.selectedProjectId ? { selectedProjectId: next.selectedProjectId } : {}),
-          ...(next.selectedEnvironmentId
-            ? { selectedEnvironmentId: next.selectedEnvironmentId }
-            : {}),
-          ...(next.q ? { q: next.q } : {}),
-          ...(next.draft ? { draft: next.draft } : {}),
-          ...(next.review ? { review: next.review } : {}),
-          ...(next.checks ? { checks: next.checks } : {}),
-          ...(next.author ? { author: next.author } : {}),
-          ...(next.labels && next.labels.length > 0 ? { labels: next.labels } : {}),
-        };
-      },
-      replace: true,
+    replaceSearch((previous) => {
+      const next = { ...previous, ...patch };
+      return {
+        involvement: next.involvement ?? previous.involvement,
+        state: next.state ?? previous.state,
+        ...(next.sort && next.sort !== "ready" ? { sort: next.sort } : {}),
+        ...(next.repository ? { repository: next.repository } : {}),
+        ...(next.number ? { number: next.number } : {}),
+        ...(next.projectId ? { projectId: next.projectId } : {}),
+        ...(next.environmentId ? { environmentId: next.environmentId } : {}),
+        ...(next.host ? { host: next.host } : {}),
+        ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
+        ...(next.selectedProjectId ? { selectedProjectId: next.selectedProjectId } : {}),
+        ...(next.selectedEnvironmentId
+          ? { selectedEnvironmentId: next.selectedEnvironmentId }
+          : {}),
+        ...(next.q ? { q: next.q } : {}),
+        ...(next.draft ? { draft: next.draft } : {}),
+        ...(next.review ? { review: next.review } : {}),
+        ...(next.checks ? { checks: next.checks } : {}),
+        ...(next.author ? { author: next.author } : {}),
+        ...(next.labels && next.labels.length > 0 ? { labels: next.labels } : {}),
+      };
     });
 
   const clearedSelection = {
@@ -1347,7 +1385,8 @@ export function PullRequestsPage() {
     rightPanelControl: null,
     titlebarControls: null,
     rightPanelOpen: rightPanelState.isOpen,
-    maximizedAway: false,
+    maximizedAway: embedded && rightPanelPresent,
+    embedded,
     listBody,
     scrollRef,
   };
@@ -1393,140 +1432,146 @@ export function PullRequestsPage() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (
+        embedded &&
+        !(event.target instanceof Node && workspaceRef.current?.contains(event.target))
+      )
+        return;
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
       if (command === "thread.copyReference") copyPullRequestFromShortcut(event);
-      if (command === "workspace.tile.closeTab") closeActiveTileFromShortcut(event);
+      if (!embedded && command === "workspace.tile.closeTab") closeActiveTileFromShortcut(event);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [keybindings]);
+  }, [embedded, keybindings]);
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
-        <PullRequestsColumn {...columnProps} />
+    <div ref={workspaceRef} className="relative flex min-h-0 flex-1 flex-col md:flex-row">
+      <PullRequestsColumn {...columnProps} />
 
-        {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
-          <section
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-border"
-            aria-label="Pull request tile"
+      {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
+        <section
+          className={
+            embedded
+              ? "absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+              : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-border"
+          }
+          aria-label="Pull request tile"
+        >
+          <div
+            role="tablist"
+            aria-label="Pull requests"
+            className="flex shrink-0 overflow-x-auto border-b border-border"
           >
-            <div
-              role="tablist"
-              aria-label="Pull requests"
-              className="flex shrink-0 overflow-x-auto border-b border-border"
-            >
-              {renderedRightPanelSurfaces.map((surface) =>
-                surface.kind === "pull-request" ? (
-                  <div key={surface.id} className="flex shrink-0 items-center">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={surface.id === renderedPullRequestSurface.id}
-                      className="flex items-center gap-2 px-3 py-2 text-xs"
-                      onClick={() => activateSurface(surface)}
-                    >
-                      <SurfaceIcon
-                        surface={surface}
-                        previewUrl={null}
-                        previewCapturedUrl={null}
-                        theme="dark"
-                        environmentId={panelEnvironmentId}
-                        pullRequestStatusSeed={listedPullRequestTabStatuses[surface.id]}
-                      />
-                      #{surface.number}
-                    </button>
-                    <PanelTabCloseButton
-                      label={`Close #${surface.number}`}
-                      onClick={() => closeSurface(surface)}
-                    >
-                      <X className="size-3" />
-                    </PanelTabCloseButton>
-                  </div>
-                ) : null,
-              )}
-            </div>
-            <PullRequestDetailPanel
-              getShortcutContext={getShortcutContext}
-              shortcutsEnabled={activePullRequestSurface?.id === renderedPullRequestSurface.id}
-              key={renderedPullRequestSurface.id}
-              revealUrl={renderedPullRequestSurface.revealUrl}
-              onRevealSettled={(revealUrl) => {
-                if (rightPanelRef === null) return;
-                useRightPanelStore
-                  .getState()
-                  .settlePullRequestReveal(rightPanelRef, renderedPullRequestSurface.id, revealUrl);
-              }}
-              environmentId={panelEnvironmentId}
-              onSelectPullRequest={(reference) => {
-                if (rightPanelRef === null) return;
-                useRightPanelStore.getState().openPullRequest(rightPanelRef, {
-                  projectId: reference.projectId,
-                  repository: reference.repository,
-                  number: reference.number,
-                  ...(reference.host ? { host: reference.host } : {}),
-                  environmentId: panelEnvironmentId,
-                });
-                updateSearch({
-                  repository: reference.repository,
-                  number: reference.number,
-                  selectedHost: reference.host,
-                  selectedProjectId: reference.projectId,
-                  selectedEnvironmentId: panelEnvironmentId,
-                });
-              }}
-              reference={pullRequestPanelReference({
-                ...renderedPullRequestSurface,
-                projectId: renderedPullRequestSurface.projectId as ProjectId,
-              })}
-              listEntry={
-                listedPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
-                ) ?? null
+            {renderedRightPanelSurfaces.map((surface) =>
+              surface.kind === "pull-request" ? (
+                <div key={surface.id} className="flex shrink-0 items-center">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={surface.id === renderedPullRequestSurface.id}
+                    className="flex items-center gap-2 px-3 py-2 text-xs"
+                    onClick={() => activateSurface(surface)}
+                  >
+                    <SurfaceIcon
+                      surface={surface}
+                      previewUrl={null}
+                      previewCapturedUrl={null}
+                      theme="dark"
+                      environmentId={panelEnvironmentId}
+                      pullRequestStatusSeed={listedPullRequestTabStatuses[surface.id]}
+                    />
+                    #{surface.number}
+                  </button>
+                  <PanelTabCloseButton
+                    label={`Close #${surface.number}`}
+                    onClick={() => closeSurface(surface)}
+                  >
+                    <X className="size-3" />
+                  </PanelTabCloseButton>
+                </div>
+              ) : null,
+            )}
+          </div>
+          <PullRequestDetailPanel
+            getShortcutContext={getShortcutContext}
+            shortcutsEnabled={activePullRequestSurface?.id === renderedPullRequestSurface.id}
+            key={renderedPullRequestSurface.id}
+            revealUrl={renderedPullRequestSurface.revealUrl}
+            onRevealSettled={(revealUrl) => {
+              if (rightPanelRef === null) return;
+              useRightPanelStore
+                .getState()
+                .settlePullRequestReveal(rightPanelRef, renderedPullRequestSurface.id, revealUrl);
+            }}
+            environmentId={panelEnvironmentId}
+            onSelectPullRequest={(reference) => {
+              if (rightPanelRef === null) return;
+              useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                ...(reference.host ? { host: reference.host } : {}),
+                environmentId: panelEnvironmentId,
+              });
+              updateSearch({
+                repository: reference.repository,
+                number: reference.number,
+                selectedHost: reference.host,
+                selectedProjectId: reference.projectId,
+                selectedEnvironmentId: panelEnvironmentId,
+              });
+            }}
+            reference={pullRequestPanelReference({
+              ...renderedPullRequestSurface,
+              projectId: renderedPullRequestSurface.projectId as ProjectId,
+            })}
+            listEntry={
+              listedPullRequestsBySurface.get(pullRequestListEntryId(renderedPullRequestSurface)) ??
+              null
+            }
+            refreshToken={detailRefreshToken}
+            tabOnPage
+            onActed={(action, phase = "done", reply) => {
+              // From every row held, not the ones on screen: a pull request closed from an open
+              // list has left the screen, and reopening it has to find it anyway.
+              const acted = heldPullRequestsBySurface.get(
+                pullRequestListEntryId(renderedPullRequestSurface),
+              );
+              if (reply !== undefined) {
+                if (acted !== undefined) {
+                  if (action !== undefined) overrideEntry(acted, action, reply);
+                  detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
+                }
+                return;
               }
-              refreshToken={detailRefreshToken}
-              tabOnPage
-              onActed={(action, phase = "done", reply) => {
-                // From every row held, not the ones on screen: a pull request closed from an open
-                // list has left the screen, and reopening it has to find it anyway.
-                const acted = heldPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
-                );
-                if (reply !== undefined) {
-                  if (acted !== undefined) {
-                    if (action !== undefined) overrideEntry(acted, action, reply);
-                    detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
-                  }
-                  return;
+              const stateOnly =
+                action !== undefined &&
+                acted !== undefined &&
+                pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
+              if (stateOnly) {
+                const key = pullRequestEntryKey(acted);
+                if (phase === "sent" && action !== "merge") {
+                  detailOverrideTokens.current.set(key, overrideEntry(acted, action));
                 }
-                const stateOnly =
-                  action !== undefined &&
-                  acted !== undefined &&
-                  pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
-                if (stateOnly) {
-                  const key = pullRequestEntryKey(acted);
-                  if (phase === "sent" && action !== "merge") {
-                    detailOverrideTokens.current.set(key, overrideEntry(acted, action));
-                  }
-                  if (phase === "failed" && action !== "merge") {
-                    revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
-                  }
-                  if (phase !== "sent") detailOverrideTokens.current.delete(key);
-                  if (phase === "done" && action === "merge") {
-                    overrideEntry(acted, action);
-                    refreshListAndStats(undefined, panelEnvironmentId);
-                  }
-                  return;
+                if (phase === "failed" && action !== "merge") {
+                  revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
                 }
-                if (phase === "done") refreshListAndStats(undefined, panelEnvironmentId);
-              }}
-            />
-          </section>
-        ) : null}
-      </div>
-    </SidebarInset>
+                if (phase !== "sent") detailOverrideTokens.current.delete(key);
+                if (phase === "done" && action === "merge") {
+                  overrideEntry(acted, action);
+                  refreshListAndStats(undefined, panelEnvironmentId);
+                }
+                return;
+              }
+              if (phase === "done") refreshListAndStats(undefined, panelEnvironmentId);
+            }}
+          />
+        </section>
+      ) : null}
+    </div>
   );
 }
 

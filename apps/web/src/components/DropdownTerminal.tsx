@@ -1,22 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
 import {
-  availableScratchWorkspaceRoot,
-  scratchWorkspaceLabel,
-} from "@t3tools/client-runtime/operations/projects";
-import {
   AuthTerminalOperateScope,
   type EnvironmentId,
   type KeybindingCommand,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
 import * as Schema from "effect/Schema";
 import {
   Check,
   ChevronDown,
+  Layers,
+  Pencil,
   Maximize2,
   Minimize2,
+  Palette,
   Pin,
   PinOff,
   Plus,
@@ -27,8 +27,11 @@ import {
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -54,11 +57,14 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
+import { useTheme } from "../hooks/useTheme";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
-import { focusTerminal, isTerminalFocused } from "../lib/terminalFocus";
+import { cancelTerminalFocus, focusTerminal, isTerminalFocused } from "../lib/terminalFocus";
+import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
+import { usePanelExpansionMotion } from "../panelAnimations";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -70,6 +76,14 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments"
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { useKnownTerminalSessions } from "../state/terminalSessions";
+import {
+  BUILT_IN_THEMES,
+  environmentThemeDefinitionsAtom,
+  getCustomThemes,
+  getThemeColorsForMode,
+  subscribeToCustomThemes,
+  type ThemeDefinition,
+} from "../themePalette";
 import { CONVERSATION_TAB_ID } from "../threadTileLayout";
 import { makeRoomForDropdownTerminal, useToolSidebarStore } from "../toolSidebarStore";
 import { ThreadTileWorkspace } from "./chat/ThreadTileWorkspace";
@@ -79,7 +93,22 @@ import { useMoveToThreadMenu } from "./terminal/useTerminalMoveMenus";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import ThreadTerminalTile from "./ThreadTerminalTile";
 import { Button } from "./ui/button";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuShortcut,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const HEIGHT_STORAGE_KEY = "t3code:dropdown-terminal-height";
@@ -125,7 +154,6 @@ export function DropdownTerminalHost() {
   return open ? createPortal(<DropdownTerminalPanel />, document.body) : null;
 }
 
-/** The titlebar button beside Layouts. */
 export function DropdownTerminalButton() {
   const open = useDropdownTerminalStore((state) => state.open);
   const shortcut = shortcutLabelForCommand(
@@ -152,6 +180,22 @@ export function DropdownTerminalButton() {
         Drop-down terminal{shortcut ? ` (${shortcut})` : ""}
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+export function DropdownTerminalOverflowItem() {
+  const shortcut = shortcutLabelForCommand(
+    useAtomValue(primaryServerKeybindingsAtom),
+    "terminal.dropdown",
+  );
+  return (
+    <MenuItem
+      onClick={() => requestAnimationFrame(() => useDropdownTerminalStore.getState().toggle())}
+    >
+      <SquareTerminal />
+      Drop-down terminal
+      {shortcut && <MenuShortcut>{shortcut}</MenuShortcut>}
+    </MenuItem>
   );
 }
 
@@ -185,131 +229,280 @@ function HeaderControl(props: {
   );
 }
 
-function DropdownTerminalTabStrip(props: {
-  tabs: readonly DropdownTerminalTab[];
-  activeTabId: string;
-  targetFor: (tab: DropdownTerminalTab) => DropdownTerminalTarget | null;
-  keybindings: ResolvedKeybindingsConfig;
-  onAdd: () => void;
+function DropdownTerminalThemePicker({
+  activeTab,
+  theme,
+  themes,
+}: {
+  activeTab: DropdownTerminalTab;
+  theme: ThemeDefinition | undefined;
+  themes: ReadonlyArray<ThemeDefinition>;
 }) {
-  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const selectedLabel = theme?.label ?? "Use app theme";
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
-      <div
-        role="tablist"
-        aria-label="Drop-down terminal tabs"
-        className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
-      >
-        {props.tabs.map((tab, index) => {
-          const target = props.targetFor(tab);
-          const label = tab.name ?? target?.label ?? "Choose machine";
-          const active = tab.id === props.activeTabId;
-          const jumpKeys =
-            index < 9
-              ? shortcutLabelForCommand(
-                  props.keybindings,
-                  `terminal.dropdownTab.${index === props.tabs.length - 1 ? 9 : index + 1}` as KeybindingCommand,
-                )
-              : null;
-          return (
-            <div
-              key={tab.id}
-              data-external={target?.external ? "" : undefined}
-              className={cn(
-                "group/tab flex h-7 max-w-48 min-w-0 shrink-0 items-center rounded-md border text-xs",
-                target?.external
-                  ? "border-external/50 bg-external/10 text-external-foreground"
-                  : "border-transparent text-muted-foreground",
-                active &&
-                  (target?.external
-                    ? "border-external bg-external/25"
-                    : "border-border bg-accent text-foreground"),
-              )}
-            >
-              {renamingId === tab.id ? (
-                <input
-                  aria-label="Tab name"
-                  autoFocus
-                  defaultValue={tab.name ?? ""}
-                  placeholder={target?.label ?? "Tab name"}
-                  className="h-full w-32 min-w-0 bg-transparent px-2 outline-none"
-                  onFocus={(event) => event.currentTarget.select()}
-                  onBlur={(event) => {
-                    useDropdownTerminalStore
-                      .getState()
-                      .renameTab(tab.id, event.currentTarget.value);
-                    setRenamingId(null);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      setRenamingId(null);
-                    }
-                  }}
-                />
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        className="flex h-full min-w-0 items-center px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                        onClick={() => useDropdownTerminalStore.getState().selectTab(tab.id)}
-                        onDoubleClick={() => setRenamingId(tab.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === "F2") setRenamingId(tab.id);
-                        }}
-                      />
-                    }
-                  >
-                    <span className="truncate">{label}</span>
-                  </TooltipTrigger>
-                  <TooltipPopup side="bottom">
-                    {target ? `${label} · ${target.label}` : label}
-                    {target?.external ? " (external)" : ""}
-                    {jumpKeys ? ` (${jumpKeys})` : ""}. Double-click to rename.
-                  </TooltipPopup>
-                </Tooltip>
-              )}
-              {active && renamingId !== tab.id && target && (
-                <CloseDropdownTabButton
-                  tab={tab}
-                  environmentId={target.environmentId}
-                  label={label}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
+    <Menu>
       <Tooltip>
         <TooltipTrigger
           render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="New drop-down tab"
-              onClick={props.onAdd}
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Session theme"
+                  aria-description={selectedLabel}
+                />
+              }
             />
           }
         >
-          <Plus />
+          <Palette />
         </TooltipTrigger>
-        <TooltipPopup side="bottom">New drop-down tab</TooltipPopup>
+        <TooltipPopup>Session theme ({selectedLabel})</TooltipPopup>
       </Tooltip>
-    </div>
+      <MenuPopup align="start" aria-label="Session theme">
+        <MenuRadioGroup
+          value={theme?.id ?? ""}
+          onValueChange={(id) =>
+            useDropdownTerminalStore.getState().setTabTheme(activeTab.id, id || undefined)
+          }
+        >
+          <MenuRadioItem value="" closeOnClick>
+            <span className="flex items-center justify-between gap-3">
+              Use app theme
+              <MenuRadioItemIndicator />
+            </span>
+          </MenuRadioItem>
+          {themes.map((entry) => (
+            <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden
+                  className="size-3 shrink-0 rounded-full border border-current"
+                  style={{ backgroundColor: entry.colors.terminalBackground }}
+                />
+                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                <MenuRadioItemIndicator />
+              </span>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function DropdownTerminalSessionPicker(props: {
+  tabs: readonly DropdownTerminalTab[];
+  activeTab: DropdownTerminalTab;
+  targetFor: (tab: DropdownTerminalTab) => DropdownTerminalTarget | null;
+  keybindings: ResolvedKeybindingsConfig;
+  machines: readonly { target: DropdownTerminalTarget; unavailable: string | null }[];
+  threadMachine: DropdownTerminalTarget | undefined;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const skipTriggerFocus = useRef(false);
+  const target = props.targetFor(props.activeTab);
+  const machineLabel = target?.label ?? "Choose machine";
+  const label = props.activeTab.name ?? "Unnamed session";
+  const rename = () => {
+    skipTriggerFocus.current = true;
+    setRenamingId(props.activeTab.id);
+  };
+  const search = query.trim().toLocaleLowerCase();
+  const sessions = props.tabs
+    .map((tab, index) => {
+      const machine = props.targetFor(tab)?.label ?? "Choose machine";
+      const label = tab.name ?? "Unnamed session";
+      const shortcut = index < 8 ? index + 1 : index === props.tabs.length - 1 ? 9 : null;
+      return { tab, machine, label, shortcut };
+    })
+    .filter(({ label, machine }) => `${machine} | ${label}`.toLocaleLowerCase().includes(search));
+  const selectSession = (id: string) => {
+    skipTriggerFocus.current = id !== props.activeTab.id;
+    useDropdownTerminalStore.getState().selectTab(id);
+  };
+  const addSession = () => {
+    skipTriggerFocus.current = true;
+    useDropdownTerminalStore.getState().addTab(target, undefined, query);
+  };
+  const selectMachine = (choice: DropdownTerminalTarget) => {
+    skipTriggerFocus.current = choice.environmentId !== target?.environmentId;
+    useDropdownTerminalStore.getState().setTabTarget(props.activeTab.id, choice);
+  };
+  if (renamingId === props.activeTab.id)
+    return (
+      <input
+        aria-label="Session name"
+        autoFocus
+        defaultValue={props.activeTab.name ?? ""}
+        placeholder="Session name"
+        className="h-7 w-36 min-w-0 rounded-md border bg-background px-2 text-sm"
+        onFocus={(event) => event.currentTarget.select()}
+        onBlur={(event) => {
+          useDropdownTerminalStore.getState().renameTab(renamingId, event.currentTarget.value);
+          setRenamingId(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.value = props.activeTab.name ?? "";
+            event.currentTarget.blur();
+          }
+        }}
+      />
+    );
+
+  return (
+    <Menu
+      open={open}
+      onOpenChange={(open) => {
+        setOpen(open);
+        if (open) {
+          if (target)
+            cancelTerminalFocus(dropdownTerminalRef(target.environmentId, props.activeTab.id));
+          setQuery("");
+          skipTriggerFocus.current = false;
+        }
+      }}
+      onOpenChangeComplete={(open) => {
+        if (open || !skipTriggerFocus.current || renamingId !== null || !target) return;
+        const ref = dropdownTerminalRef(target.environmentId, props.activeTab.id);
+        const { byThreadKey } = useRightPanelStore.getState();
+        const terminalId = dropdownTerminalToFocus(
+          selectThreadTileLayout(byThreadKey, ref),
+          selectThreadRightPanelState(byThreadKey, ref).surfaces,
+        );
+        if (terminalId !== null) focusTerminal(ref, terminalId);
+      }}
+    >
+      <MenuTrigger
+        aria-label={`Terminal session: ${machineLabel} | ${label}`}
+        render={
+          <Button
+            variant={target?.external ? "warning-outline" : "secondary"}
+            size="compact"
+            className="max-w-72 min-w-0"
+            onKeyDown={(event) => {
+              if (event.key === "F2") {
+                event.preventDefault();
+                rename();
+              }
+            }}
+          />
+        }
+      >
+        <Layers />
+        <span className="min-w-0 truncate">
+          {machineLabel} <span className="text-muted-foreground">|</span> {label}
+        </span>
+        <ChevronDown />
+      </MenuTrigger>
+      <MenuPopup
+        aria-label="Terminal sessions"
+        data-dropdown-session-menu
+        align="start"
+        className="w-64"
+        finalFocus={() => !skipTriggerFocus.current}
+      >
+        <MenuSearchInput
+          autoFocus
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          placeholder="Filter sessions"
+          aria-label="Filter sessions"
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            if (sessions.length) {
+              const next = search
+                ? sessions[0]
+                : sessions.find(({ tab }) => tab.id === props.activeTab.id);
+              if (next) selectSession(next.tab.id);
+            } else if (search) addSession();
+            setOpen(false);
+          }}
+        />
+        <MenuRadioGroup value={props.activeTab.id} onValueChange={selectSession}>
+          {sessions.map(({ tab, machine, label, shortcut }) => {
+            const keys = shortcut
+              ? shortcutLabelForCommand(
+                  props.keybindings,
+                  `terminal.dropdownTab.${shortcut}` as KeybindingCommand,
+                )
+              : null;
+            return (
+              <MenuRadioItem
+                key={tab.id}
+                value={tab.id}
+                closeOnClick
+                aria-label={`${machine} | ${label}`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  {tab.id === props.activeTab.id ? <Check /> : <Layers />}
+                  <span className="min-w-0 flex-1 truncate">
+                    {machine} <span className="text-muted-foreground">|</span> {label}
+                  </span>
+                  {keys && <MenuShortcut>{keys}</MenuShortcut>}
+                </span>
+              </MenuRadioItem>
+            );
+          })}
+          {sessions.length === 0 && <MenuItem disabled>No matching sessions</MenuItem>}
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuItem onClick={addSession}>
+          <Plus />
+          {query.trim() ? `Create “${query.trim()}”` : "New session"}
+        </MenuItem>
+        <MenuSub>
+          <MenuSubTrigger>
+            <SquareTerminal />
+            Run on machine
+          </MenuSubTrigger>
+          <MenuSubPopup finalFocus={() => !skipTriggerFocus.current}>
+            {props.threadMachine && (
+              <>
+                <MenuItem onClick={() => selectMachine(props.threadMachine!)}>
+                  Use current thread’s machine
+                </MenuItem>
+                <MenuSeparator />
+              </>
+            )}
+            {props.machines.map(({ target: machine, unavailable }) => (
+              <MenuItem
+                key={machine.environmentId}
+                disabled={unavailable !== null}
+                onClick={() => selectMachine(machine)}
+              >
+                <span className="min-w-0 wrap-anywhere">{machine.label}</span>
+                {unavailable && <MenuItemDetail>{unavailable}</MenuItemDetail>}
+                {machine.environmentId === target?.environmentId && <Check aria-label="Selected" />}
+              </MenuItem>
+            ))}
+            {props.machines.length === 0 && <MenuItem disabled>No connected machines</MenuItem>}
+          </MenuSubPopup>
+        </MenuSub>
+        <MenuItem onClick={rename}>
+          <Pencil />
+          Rename session
+        </MenuItem>
+        {target && (
+          <CloseDropdownSessionItem tab={props.activeTab} environmentId={target.environmentId} />
+        )}
+      </MenuPopup>
+    </Menu>
   );
 }
 
 /** Closes every terminal in the tab, asking first when one is running a command. */
-function CloseDropdownTabButton(props: {
+function CloseDropdownSessionItem(props: {
   tab: DropdownTerminalTab;
   environmentId: EnvironmentId;
-  label: string;
 }) {
   const ref = dropdownTerminalRef(props.environmentId, props.tab.id);
   const knownSessions = useKnownTerminalSessions({
@@ -343,14 +536,10 @@ function CloseDropdownTabButton(props: {
     useDropdownTerminalStore.getState().removeTab(props.tab.id);
   };
   return (
-    <button
-      type="button"
-      aria-label={`Close ${props.label}`}
-      className="mr-1 flex size-5 shrink-0 items-center justify-center rounded-sm opacity-70 outline-none hover:bg-foreground/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&_svg]:size-3.5"
-      onClick={() => void closeTab()}
-    >
+    <MenuItem variant="destructive" onClick={() => void closeTab()}>
       <X />
-    </button>
+      Close session
+    </MenuItem>
   );
 }
 
@@ -383,6 +572,35 @@ function DropdownTerminalPanel() {
   );
   const tabs = useDropdownTerminalStore((state) => state.tabs);
   const activeTab = useDropdownTerminalStore(activeDropdownTerminalTab);
+  const customThemes = useSyncExternalStore(
+    subscribeToCustomThemes,
+    getCustomThemes,
+    getCustomThemes,
+  );
+  const environmentThemes = useAtomValue(environmentThemeDefinitionsAtom);
+  const { resolvedTheme } = useTheme();
+  const themes = [...BUILT_IN_THEMES, ...customThemes, ...environmentThemes];
+  const sessionTheme = themes.find((entry) => entry.id === activeTab.themeId);
+  const colors = sessionTheme
+    ? (getThemeColorsForMode(sessionTheme, resolvedTheme) ?? sessionTheme.colors)
+    : undefined;
+  const sessionAppearance =
+    sessionTheme && colors === sessionTheme.colors ? sessionTheme.appearance : resolvedTheme;
+  const sessionStyle = colors
+    ? ({
+        color: colors.terminalForeground,
+        colorScheme: sessionAppearance,
+        "--workspace-overlay-surface": colors.terminalBackground,
+        "--terminal-foreground": colors.terminalForeground,
+        "--terminal-cursor": colors.terminalCursor,
+        "--terminal-selection-background": colors.terminalSelection,
+        "--foreground": colors.terminalForeground,
+        "--secondary": colors.toolbarControl,
+        "--secondary-foreground": colors.toolbarControlForeground,
+        "--ring": colors.focus,
+        "--muted-foreground": `color-mix(in srgb, ${colors.terminalForeground} 72%, ${colors.terminalBackground})`,
+      } as CSSProperties)
+    : undefined;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -413,15 +631,15 @@ function DropdownTerminalPanel() {
   }, [activeTab.id, activeTab.target, target]);
   const disconnected =
     targetEnvironmentId !== null && environment?.connection.phase !== "connected";
-  const root = availableScratchWorkspaceRoot(
-    environment?.connection.phase,
-    environment?.serverConfig,
-  );
-  const folderLabel = root && (scratchWorkspaceLabel(environment?.serverConfig) ?? root);
+  const terminalHome = (entry: (typeof environments)[number] | undefined) =>
+    entry?.connection.phase === "connected"
+      ? (entry.serverConfig?.homeDirectory ?? entry.serverConfig?.scratchWorkspaceRoot ?? null)
+      : null;
+  const root = terminalHome(environment);
   const machineChoices = connected.map((entry) => ({
     target: dropdownTerminalTarget(entry, primaryEnvironmentId, isElectron),
-    unavailable: !availableScratchWorkspaceRoot(entry.connection.phase, entry.serverConfig)
-      ? "No default folder"
+    unavailable: !terminalHome(entry)
+      ? "No starting directory"
       : !allowed.has(entry.environmentId)
         ? "Terminal permission required"
         : null,
@@ -430,12 +648,8 @@ function DropdownTerminalPanel() {
     (choice) =>
       choice.target.environmentId === threadRef?.environmentId && choice.unavailable === null,
   );
-  const changedMachine = useRef(false);
-  const select = (choice: DropdownTerminalTarget) => {
-    changedMachine.current = choice.environmentId !== targetEnvironmentId;
-    useDropdownTerminalStore.getState().setTabTarget(activeTab.id, choice);
-  };
   const panelRef = useRef<HTMLElement>(null);
+  const { animation: expansion } = usePanelExpansionMotion(panelRef, expanded, "top left");
   const jumpToTab = useEffectEvent((event: KeyboardEvent) => {
     if (!(event.target instanceof Node) || !panelRef.current?.contains(event.target)) return false;
     const command = resolveShortcutCommand(
@@ -453,6 +667,30 @@ function DropdownTerminalPanel() {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tab jump keys apply while focus is in the open panel
   useEffect(() => registerCommands({}, { capture: true, onKeyDown: jumpToTab }), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the portaled header reserves the space occupied by the fixed window controls
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const navigation = document.querySelector<HTMLElement>("[data-sidebar-control]");
+    const global = document.querySelector<HTMLElement>("[data-workspace-global-controls]");
+    const toggle = global
+      ? null
+      : document.querySelector<HTMLElement>("[data-dropdown-terminal-toggle]");
+    const update = () => {
+      const bounds = panel.getBoundingClientRect();
+      const leading = navigation ?? toggle;
+      const left = leading?.clientWidth ? leading.getBoundingClientRect().right - bounds.left : 0;
+      const right = global?.clientWidth ? bounds.right - global.getBoundingClientRect().left : 0;
+      panel.style.setProperty("--dropdown-terminal-left", `${Math.max(0, left)}px`);
+      panel.style.setProperty("--dropdown-terminal-right", `${Math.max(0, right)}px`);
+    };
+    update();
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    return observeResize(
+      [panel, ...[navigation, global, toggle].filter((node) => node !== null)],
+      update,
+    );
+  }, []);
   const pointerStartedOutside = useRef(false);
   const insideClicks = useRef(new WeakSet<Event>());
 
@@ -467,7 +705,7 @@ function DropdownTerminalPanel() {
           (node instanceof Element &&
             // The side area sits beside the drop-down, or over it as a narrow sheet.
             (node.matches(
-              "[data-dropdown-terminal-toggle], [data-context-menu], [data-side-area], [data-side-area-toggle]",
+              "[data-dropdown-terminal-toggle], [data-window-navigation-menu], [data-context-menu], [data-side-area], [data-side-area-toggle]",
             ) ||
               (isTerminalCloseConfirmPending() &&
                 node.matches(
@@ -514,7 +752,20 @@ function DropdownTerminalPanel() {
     <section
       ref={panelRef}
       aria-label="Drop-down terminal"
+      tabIndex={-1}
       data-dropdown-terminal
+      data-dropdown-session-theme={sessionTheme?.id}
+      data-dropdown-session-palette={
+        colors
+          ? [
+              sessionAppearance,
+              colors.terminalBackground,
+              colors.terminalForeground,
+              colors.terminalCursor,
+              colors.terminalSelection,
+            ].join("|")
+          : undefined
+      }
       onPointerDownCapture={() => {
         pointerStartedOutside.current = false;
         makeRoomForDropdownTerminal();
@@ -524,76 +775,27 @@ function DropdownTerminalPanel() {
       // The side area's full-width sheet hides the drop-down until the sheet closes.
       inert={sideSheetOpen || undefined}
       className={cn(
-        "fixed left-0 right-[var(--side-area-cover-right,0px)] top-[var(--workspace-topbar-height)] z-50 flex max-h-[calc(100dvh-var(--workspace-topbar-height)-2rem)] flex-col border-b bg-background shadow-xl transition-transform duration-150 ease-out starting:-translate-y-full motion-reduce:transition-none [-webkit-app-region:no-drag]",
+        "fixed left-0 right-[var(--side-area-cover-right,0px)] top-0 z-50 flex max-h-[calc(100dvh-2rem)] flex-col border-b isolate outline-none transition-transform duration-150 ease-out starting:-translate-y-full motion-reduce:transition-none [-webkit-app-region:no-drag]",
         expanded && "bottom-0 max-h-none",
         sideSheetOpen && "invisible",
       )}
-      style={
-        expanded ? undefined : { height: clampDropdownTerminalHeight(height, window.innerHeight) }
-      }
+      style={{
+        ...sessionStyle,
+        ...(expanded ? {} : { height: clampDropdownTerminalHeight(height, window.innerHeight) }),
+      }}
     >
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b pr-1 pl-3">
-        <SquareTerminal className="size-4 shrink-0 text-muted-foreground" />
+      <header className="dropdown-terminal-titlebar flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1">
         <h2 className="sr-only">Terminal</h2>
-        <DropdownTerminalTabStrip
+        <DropdownTerminalSessionPicker
           tabs={tabs}
-          activeTabId={activeTab.id}
+          activeTab={activeTab}
           targetFor={tabTarget}
           keybindings={keybindings}
-          onAdd={() => useDropdownTerminalStore.getState().addTab(target)}
+          machines={machineChoices}
+          threadMachine={threadChoice?.target}
         />
-        <div className="min-w-0 shrink-0">
-          <Menu
-            onOpenChange={(open) => {
-              if (open) changedMachine.current = false;
-            }}
-          >
-            <MenuTrigger
-              aria-label={`Run on ${target?.label ?? "Choose machine"}`}
-              render={<Button variant="outline" size="compact" className="max-w-full" />}
-            >
-              <span className="shrink-0">Run on</span>
-              <span className="max-w-40 truncate">{target?.label ?? "Choose machine"}</span>
-              <ChevronDown />
-            </MenuTrigger>
-            <MenuPopup align="start" finalFocus={() => !changedMachine.current}>
-              {threadChoice && (
-                <>
-                  <MenuItem onClick={() => select(threadChoice.target)}>
-                    Use current thread’s machine
-                  </MenuItem>
-                  <MenuSeparator />
-                </>
-              )}
-              {machineChoices.map((choice) => (
-                <MenuItem
-                  key={choice.target.environmentId}
-                  disabled={choice.unavailable !== null}
-                  onClick={() => select(choice.target)}
-                >
-                  <span className="min-w-0 wrap-anywhere">{choice.target.label}</span>
-                  {choice.unavailable && <MenuItemDetail>{choice.unavailable}</MenuItemDetail>}
-                  {choice.target.environmentId === targetEnvironmentId && (
-                    <Check aria-label="Selected" />
-                  )}
-                </MenuItem>
-              ))}
-              {machineChoices.length === 0 && <MenuItem disabled>No connected machines</MenuItem>}
-            </MenuPopup>
-          </Menu>
-        </div>
-        {folderLabel && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span className="hidden max-w-48 min-w-0 truncate text-xs text-muted-foreground lg:block" />
-              }
-            >
-              {folderLabel}
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">{folderLabel}</TooltipPopup>
-          </Tooltip>
-        )}
+        <DropdownTerminalThemePicker activeTab={activeTab} theme={sessionTheme} themes={themes} />
+        {isElectron && <div aria-hidden="true" className="drag-region h-full min-w-3 flex-1" />}
         <div className="ml-auto flex shrink-0 items-center">
           <HeaderControl
             label={expanded ? "Restore drop-down height" : "Fill the window"}
@@ -611,6 +813,18 @@ function DropdownTerminalPanel() {
           >
             {pinned ? <PinOff /> : <Pin />}
           </HeaderControl>
+          {sideAreaOpen && sideAreaBeside && (
+            <HeaderControl
+              label="Close drop-down terminal"
+              keys={shortcutLabelForCommand(keybindings, "terminal.dropdown")}
+              onClick={() => {
+                useDropdownTerminalStore.getState().close();
+                document.querySelector<HTMLElement>("[data-side-area-toggle]")?.focus();
+              }}
+            >
+              <X />
+            </HeaderControl>
+          )}
         </div>
       </header>
       {(disconnected || target?.external) && (
@@ -644,8 +858,8 @@ function DropdownTerminalPanel() {
       ) : disconnected ? null : (
         <p role="status" className="m-auto p-6 text-sm text-muted-foreground">
           {target
-            ? "This machine has no default folder for terminals."
-            : "No connected machine offers a default folder for terminals."}
+            ? "This machine has no starting directory for terminals."
+            : "No connected machine offers a starting directory for terminals."}
         </p>
       )}
       {expanded ? null : (
@@ -656,6 +870,7 @@ function DropdownTerminalPanel() {
           className="absolute inset-x-0 -bottom-1 z-10 h-2 cursor-row-resize touch-none hover:bg-border"
           onPointerDown={(event) => {
             if (event.button !== 0 || !panelRef.current) return;
+            expansion.current?.cancel();
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
             drag.current = {
@@ -675,6 +890,13 @@ function DropdownTerminalPanel() {
             if (panelRef.current) panelRef.current.style.height = `${height}px`;
           }}
           onDoubleClick={() => setHeight(DROPDOWN_TERMINAL_DEFAULT_HEIGHT)}
+        />
+      )}
+      {isElectron && (
+        <div
+          aria-hidden="true"
+          data-window-drag-strip
+          className="drag-region absolute inset-x-0 top-0 z-10 h-1.5"
         />
       )}
     </section>
@@ -724,7 +946,11 @@ function DropdownTerminalWorkspace({
       (source && (summaryFor(source.resourceId)?.cwd ?? source.launchContext?.cwd)) ?? root;
     const terminalId = terminalActions.allocateTerminalId();
     const store = useRightPanelStore.getState();
-    store.openTerminal(ref, terminalId, { cwd, worktreePath: null });
+    store.openTerminal(ref, terminalId, {
+      cwd,
+      worktreePath: null,
+      ...(source ? { inheritCwdFromTerminalId: source.resourceId } : {}),
+    });
     store.applyTileAction(ref, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
     focusTerminal(ref, terminalId);
   };
@@ -736,7 +962,9 @@ function DropdownTerminalWorkspace({
       selectThreadRightPanelState(store.byThreadKey, ref).surfaces,
     );
     if (terminalId === null) addTerminal();
-    else focusTerminal(ref, terminalId);
+    else if (!document.activeElement?.closest("[data-dropdown-session-menu][data-open]")) {
+      focusTerminal(ref, terminalId);
+    }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening or restoring the operate grant focuses or starts the machine's shell
   useEffect(() => {
@@ -837,6 +1065,9 @@ function DropdownTerminalWorkspace({
             terminalId={surface.resourceId}
             cwd={surface.launchContext?.cwd ?? summaryFor(surface.resourceId)?.cwd ?? root}
             worktreePath={null}
+            {...(surface.launchContext?.inheritCwdFromTerminalId
+              ? { inheritCwdFromTerminalId: surface.launchContext.inheritCwdFromTerminalId }
+              : {})}
             terminalLabel={resolveTerminalSessionLabel(
               surface.resourceId,
               summaryFor(surface.resourceId),

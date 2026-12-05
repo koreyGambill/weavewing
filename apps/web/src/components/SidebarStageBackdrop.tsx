@@ -7,7 +7,6 @@ import { resolveServerBackedAppStageLabel } from "../branding.logic";
 import { primaryServerConfigAtom } from "../state/server";
 
 export type SidebarStageBackdropVariant = "nightly" | "dev";
-export type EnvironmentIdentificationPillLabel = "Dev" | "Nightly";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
 
@@ -24,9 +23,9 @@ export function resolveSidebarStageBackdropVariant(
   return null;
 }
 
-export function resolveEnvironmentIdentificationPillLabel(
+export function resolveEnvironmentIdentificationLabel(
   stageLabel: string,
-): EnvironmentIdentificationPillLabel | null {
+): "Dev" | "Nightly" | null {
   const normalized = stageLabel.trim().toLowerCase();
   if (normalized === "dev") return "Dev";
   if (normalized === "nightly") return "Nightly";

@@ -15,19 +15,16 @@ import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import {
   getThemeDefinition,
-  singleAppearanceOf,
   getThemeModes,
   removeCustomThemes,
   serializeThemeFile,
   type ThemeAppearance,
   type ThemeDefinition,
   type ThemeHalves,
-  CYBER_THEME,
-  T3_CHAT_THEME,
-  EMBER_THEME,
-  GROVE_THEME,
-  IRIS_THEME,
-  OCEAN_THEME,
+  BUILT_IN_THEMES,
+  getStandardPaintedThemeColors,
+  getThemeColorsForMode,
+  type ThemeColors,
 } from "../../themePalette";
 import {
   AlertDialog,
@@ -54,15 +51,6 @@ import {
   type ThemeMode,
 } from "./ThemePreviewCircles";
 import { ThemeWireframe } from "./ThemeWireframe";
-
-const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
-  CYBER_THEME,
-  T3_CHAT_THEME,
-  GROVE_THEME,
-  OCEAN_THEME,
-  EMBER_THEME,
-  IRIS_THEME,
-];
 
 function collectionVariantLabels(themes: ReadonlyArray<ThemeDefinition>): ReadonlyArray<string> {
   if (themes.length === 0) return [];
@@ -496,6 +484,70 @@ function CustomThemeCollectionCard({
   );
 }
 
+function ThemePaletteOption({
+  colors,
+  label,
+  selected,
+  onSelect,
+}: {
+  colors: ThemeColors;
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        "group min-w-0 cursor-pointer overflow-hidden rounded-lg border text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected
+          ? "border-ring ring-1 ring-inset ring-ring"
+          : "border-border hover:border-foreground/50",
+      )}
+    >
+      <span
+        aria-hidden
+        className="block space-y-2 p-2.5"
+        style={{ backgroundColor: colors.canvas, color: colors.text }}
+      >
+        <span className="flex items-center gap-1.5">
+          <span className="me-auto text-lg font-semibold">Aa</span>
+          <span
+            className="rounded px-1.5 py-0.5 font-mono text-xs"
+            style={{
+              backgroundColor: colors.codeBackground,
+              color: colors.codeForeground,
+            }}
+          >
+            ~/
+          </span>
+          <span className="h-4 w-2 rounded-sm" style={{ backgroundColor: colors.accent }} />
+        </span>
+        <span className="grid grid-cols-8 overflow-hidden rounded-sm">
+          {Object.entries({
+            sidebar: colors.sidebar,
+            surfaceRaised: colors.surfaceRaised,
+            border: colors.border,
+            textMuted: colors.textMuted,
+            accent: colors.accent,
+            messageAction: colors.messageAction,
+            warning: colors.warning,
+            error: colors.error,
+          }).map(([name, color]) => (
+            <span key={name} className="h-2.5" style={{ backgroundColor: color }} />
+          ))}
+        </span>
+      </span>
+      <span className="flex min-w-0 items-center justify-between gap-1 bg-card px-2.5 py-1.5 text-xs">
+        <span className="truncate">{label}</span>
+        {selected && <CheckIcon aria-hidden className="size-3.5 shrink-0 text-ring" />}
+      </span>
+    </button>
+  );
+}
+
 export function ThemeLibrary({
   theme,
   setTheme,
@@ -718,78 +770,79 @@ export function ThemeLibrary({
       .entries(),
   ];
 
-  const renderPairGrid = () => (
-    <TooltipProvider>
-      <div
-        className="grid w-full gap-2"
-        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))" }}
-      >
-        {STANDARD_THEME_CARDS.map((standardTheme) => (
-          <ThemeLibraryCard
-            activeModes={pickedModesFor(null)}
-            isActive={false}
-            key={standardTheme.id}
-            onDuplicate={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: null,
-                seedName: `${standardTheme.label} copy`,
-                initialAppearance,
-              })
-            }
-            onUse={() => persistTheme(appearanceMode === "system" ? "system" : appearanceMode)}
-            onUseMode={handlePairPick(null)}
-            theme={standardTheme}
-          />
-        ))}
-        {MAINTAINER_THEMES.map((maintainerTheme) => {
-          const card = getThemeCardDefinition(maintainerTheme);
-          return (
-            <ThemeLibraryCard
-              activeModes={pickedModesFor(maintainerTheme.id)}
-              isActive={false}
-              key={maintainerTheme.id}
-              onDuplicate={() =>
+  const offeredThemes = [
+    ...BUILT_IN_THEMES,
+    ...customThemes,
+    ...environmentThemes.filter((entry) => !customThemes.some(({ id }) => id === entry.id)),
+  ];
+  const renderAppearancePicker = (mode: ThemeAppearance) => {
+    const selectedId = mode === "light" ? lightOwner : darkOwner;
+    const selectable = [
+      { id: null, label: "App default", colors: getStandardPaintedThemeColors(mode) },
+      ...offeredThemes.flatMap((entry) => {
+        const colors = getThemeColorsForMode(entry, mode);
+        return colors ? [{ id: entry.id, label: entry.label, colors }] : [];
+      }),
+    ];
+    const label = mode === "light" ? "Light theme" : "Dark theme";
+    return (
+      <section aria-label={label} className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            {mode === "light" ? <SunIcon className="size-4" /> : <MoonIcon className="size-4" />}
+            {label}
+          </h3>
+          <div className="flex items-center gap-1">
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={`Duplicate selected ${mode} theme`}
+              onClick={() =>
                 openThemeEditor({
                   editingThemeId: null,
-                  seedThemeId: maintainerTheme.id,
-                  seedName: `${maintainerTheme.label} copy`,
-                  initialAppearance,
+                  seedThemeId: selectedId,
+                  seedName: `${selectable.find((option) => option.id === selectedId)?.label ?? "App default"} copy`,
+                  initialAppearance: mode,
                 })
               }
-              onUse={() => persistTheme(maintainerTheme.id)}
-              onUseMode={handlePairPick(maintainerTheme.id)}
-              theme={card}
-            />
-          );
-        })}
-        {environmentThemes
-          .filter(
-            // Saved themes win id resolution; show only their card to avoid duplicate keys.
-            (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
-          )
-          .map((environmentTheme) => (
-            <ThemeLibraryCard
-              activeModes={pickedModesFor(environmentTheme.id)}
-              isActive={false}
-              key={environmentTheme.id}
-              onDuplicate={() =>
+            >
+              Duplicate
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
                 openThemeEditor({
                   editingThemeId: null,
-                  seedThemeId: environmentTheme.id,
-                  seedName: `${environmentTheme.label} copy`,
-                  initialAppearance,
+                  seedThemeId: selectedId,
+                  seedName: null,
+                  initialAppearance: mode,
                 })
               }
-              onUse={() => {
-                const half = singleAppearanceOf(environmentTheme);
-                if (half === null) persistTheme(environmentTheme.id);
-                else assignHalf(half, environmentTheme.id);
-              }}
-              onUseMode={handlePairPick(environmentTheme.id)}
-              theme={getThemeCardDefinition(environmentTheme)}
+            >
+              <PlusIcon />
+              Create
+            </Button>
+          </div>
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-2">
+          {selectable.map(({ id, label, colors }) => (
+            <ThemePaletteOption
+              key={id ?? "default"}
+              colors={colors}
+              label={label}
+              selected={id === selectedId}
+              onSelect={() => assignHalf(mode, id)}
             />
           ))}
+        </div>
+      </section>
+    );
+  };
+
+  const renderSavedThemes = () => (
+    <TooltipProvider>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-2">
         {customThemeCollections.map(([collectionId, themes]) => (
           <CustomThemeCollectionCard
             activeModesFor={pickedModesFor}
@@ -859,7 +912,16 @@ export function ThemeLibrary({
           </Button>
         </div>
       </div>
-      {renderPairGrid()}
+      <div className="space-y-5 px-3 sm:px-4">
+        {renderAppearancePicker("light")}
+        {renderAppearancePicker("dark")}
+        {customThemeCollections.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-sm font-medium">Manage saved themes</summary>
+            <div className="mt-3">{renderSavedThemes()}</div>
+          </details>
+        )}
+      </div>
       <ThemeImportDialog
         onImportedMany={(importedThemes, { updated }) => {
           if (updated) refreshTheme();

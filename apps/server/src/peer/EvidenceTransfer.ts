@@ -50,8 +50,15 @@ const EXCLUDED_DIRECTORY = /\.app$/i;
 const NEVER_CARRIED_SEGMENTS = new Set([".git", ".t3"]);
 
 const EVIDENCE_ROOT_NAME = "evidence";
+const SCRATCH_DIR_NAME = ".scratch";
+const XWING_DIR_NAME = ".xwing";
+const EVIDENCE_PROJECTS_SEGMENT = "projects";
+const EVIDENCE_ENVS_SEGMENT = "envs";
+const EVIDENCE_ENV_LINK_SEGMENT = "env-link";
+const XWING_NAMESPACE = "xwing";
 const UTF8_ENCODER = new TextEncoder();
-const ARCHIVE_MAGIC = UTF8_ENCODER.encode("T3EVIDENCE1\n");
+const ARCHIVE_MAGIC = UTF8_ENCODER.encode("T3EVIDENCE2\n");
+const SCRATCH_ARCHIVE_MAGIC = UTF8_ENCODER.encode("T3SCRATCH1\n");
 const ENTRY_PATH_MAX_BYTES = 4096;
 // The longest file or folder name common file systems accept.
 const NAME_MAX_BYTES = 255;
@@ -79,7 +86,11 @@ export class EvidenceArchiveError extends Schema.TaggedError<EvidenceArchiveErro
 
 /** Where a thread wrote outside its checkout, as its own tool calls name it. */
 export interface ThreadOutsideWrites {
-  /** `<project>/<work>` folders under `~/evidence`. */
+  /**
+   * Evidence targets written by the thread under `~/.xwing/evidence`:
+   * `xwing/projects/<project>/<work...>`, `xwing/envs/<session-id>`, or
+   * `xwing/env-link/<env-ref>`.
+   */
   readonly evidenceFolders: ReadonlyArray<string>;
   /** Xwing environments other than the thread's own that its commands or file changes name. */
   readonly otherEnvironments: ReadonlyArray<string>;
@@ -245,6 +256,11 @@ function shellTokens(
   return tokens;
 }
 
+interface CommandWriteTarget {
+  readonly path: string;
+  readonly isDir: boolean;
+}
+
 /**
  * The paths a shell command writes: redirection targets, `tee`, `mkdir`, and `cp` or `mv`
  * destinations. `confident` is false when the command runs a script, substitutes a command, holds
@@ -252,7 +268,7 @@ function shellTokens(
  * far as quoting allows, for a caller to search.
  */
 function commandWriteTargets(command: string): {
-  readonly targets: ReadonlyArray<string>;
+  readonly targets: ReadonlyArray<CommandWriteTarget>;
   readonly confident: boolean;
   readonly words: ReadonlyArray<string>;
 } {
@@ -262,7 +278,7 @@ function commandWriteTargets(command: string): {
     strict !== null &&
     !/\$\(|`/.test(command) &&
     !tokens.some((token) => token.kind === "operator" && token.text === "<<");
-  const targets: Array<string> = [];
+  const targets: Array<CommandWriteTarget> = [];
   const segments: Array<Array<ShellToken>> = [[]];
   for (const token of tokens) {
     if (token.kind === "operator" && COMMAND_SEPARATORS.has(token.text)) segments.push([]);
@@ -279,7 +295,9 @@ function commandWriteTargets(command: string): {
       const operand = segment[index + 1];
       if (operand?.kind !== "word") continue;
       index++;
-      if (token.text === ">" || token.text === ">>") targets.push(operand.text);
+      if (token.text === ">" || token.text === ">>") {
+        targets.push({ path: operand.text, isDir: operand.text.endsWith("/") });
+      }
     }
     let start = 0;
     while (
@@ -291,9 +309,15 @@ function commandWriteTargets(command: string): {
     const [program, ...rest] = words.slice(start);
     if (program !== undefined && SCRIPT_RUNNERS.has(program)) confident = false;
     const operands = rest.filter((word) => !word.startsWith("-"));
-    if (program === "tee" || program === "mkdir") targets.push(...operands);
-    else if ((program === "cp" || program === "mv") && operands.length >= 2) {
-      targets.push(operands.at(-1)!);
+    if (program === "mkdir") {
+      for (const operand of operands) targets.push({ path: operand, isDir: true });
+    } else if (program === "tee") {
+      for (const operand of operands) {
+        targets.push({ path: operand, isDir: operand.endsWith("/") });
+      }
+    } else if ((program === "cp" || program === "mv") && operands.length >= 2) {
+      const dest = operands.at(-1)!;
+      targets.push({ path: dest, isDir: dest.endsWith("/") });
     }
   }
   return {
@@ -314,7 +338,13 @@ export function threadOutsideWrites(input: {
   readonly ownEnvironments: ReadonlyArray<string>;
 }): ThreadOutsideWrites {
   const home = `(?:~|\\$HOME|\\$\\{HOME\\}|${escapeRegExp(input.home.replace(/\/+$/, ""))})`;
-  const evidence = new RegExp(`^${home}/${EVIDENCE_ROOT_NAME}/([^/]+)/([^/]+)`);
+  const xwingProjectPrefix = new RegExp(
+    `^${home}/\\.xwing/${EVIDENCE_ROOT_NAME}/${EVIDENCE_PROJECTS_SEGMENT}/(.+)$`,
+  );
+  const xwingEnvEvidence = new RegExp(
+    `^${home}/\\.xwing/${EVIDENCE_ROOT_NAME}/${EVIDENCE_ENVS_SEGMENT}/([^/]+)`,
+  );
+  const xwingEnvLink = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/\\.evidence(?:/|$)`);
   const environment = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)(?:/|$)`);
   // Anywhere in a command's decoded words, so `--git-dir=<path>` and `bash -c "cd <path> && ..."`
   // count too.
@@ -324,46 +354,82 @@ export function threadOutsideWrites(input: {
   );
   // Every evidence path a command names, for commands no reading can be trusted on, found in its
   // words once quotes and escapes are decoded, so a folder may hold spaces.
-  const namedInWord = new RegExp(
-    `${home}/${EVIDENCE_ROOT_NAME}/([^/'"\\r\\n]+)/([^/'"\\r\\n]+)`,
+  const xwingProjectNamedInWord = new RegExp(
+    `${home}/\\.xwing/${EVIDENCE_ROOT_NAME}/${EVIDENCE_PROJECTS_SEGMENT}/([^'"\\r\\n]+)`,
+    "g",
+  );
+  const xwingEnvNamedInWord = new RegExp(
+    `${home}/\\.xwing/${EVIDENCE_ROOT_NAME}/${EVIDENCE_ENVS_SEGMENT}/([^/'"\\r\\n]+)`,
+    "g",
+  );
+  const xwingEnvLinkNamedInWord = new RegExp(
+    `${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/\\.evidence(?:/|['"\\s]|$)`,
     "g",
   );
   const folders = new Set<string>();
   const environments = new Set<string>();
-  const addFolder = (
-    project: string | undefined,
-    work: string | undefined,
+  const addXwingProjectTarget = (
+    tail: string | undefined,
+    isDir: boolean,
     accept: (segment: string) => boolean,
   ) => {
-    if (project !== undefined && work !== undefined && accept(project) && accept(work)) {
-      folders.add(`${project}/${work}`);
+    if (tail === undefined) return;
+    const trailingSlash = tail.endsWith("/");
+    const parts = tail.replace(/\/+$/, "").split("/").filter(Boolean);
+    if (parts.length < 2) return;
+    // Preserve the actual scope: for a file written inside a nested work dir, carry its parent
+    // work dir (never truncating to the top-level subdir and pulling in sibling runs); for a file
+    // written directly under a project root (parts.length === 2), keep that exact path so pack can
+    // carry just that single file.
+    const scope = !isDir && !trailingSlash && parts.length >= 3 ? parts.slice(0, -1) : parts;
+    if (!scope.every(accept)) return;
+    folders.add(`${XWING_NAMESPACE}/${EVIDENCE_PROJECTS_SEGMENT}/${scope.join("/")}`);
+  };
+  const addEnvFolder = (sessionId: string | undefined, accept: (segment: string) => boolean) => {
+    if (sessionId !== undefined && accept(sessionId)) {
+      folders.add(`${XWING_NAMESPACE}/${EVIDENCE_ENVS_SEGMENT}/${sessionId}`);
     }
   };
-  const addWritten = (path: string) => {
-    const [, project, work] = evidence.exec(path) ?? [];
-    addFolder(project, work, validFolderSegment);
-    const id = environment.exec(path)?.[1];
+  const addEnvLinkFolder = (envRef: string | undefined) => {
+    if (envRef !== undefined && validFolderSegment(envRef)) {
+      folders.add(`${XWING_NAMESPACE}/${EVIDENCE_ENV_LINK_SEGMENT}/${envRef}`);
+    }
+  };
+  const addWritten = (targetPath: string, isDir: boolean) => {
+    const projectTail = xwingProjectPrefix.exec(targetPath)?.[1];
+    addXwingProjectTarget(projectTail, isDir, validFolderSegment);
+    const [, xwingEnv] = xwingEnvEvidence.exec(targetPath) ?? [];
+    addEnvFolder(xwingEnv, validFolderSegment);
+    const envLinkRef = xwingEnvLink.exec(targetPath)?.[1];
+    addEnvLinkFolder(envLinkRef);
+    const id = environment.exec(targetPath)?.[1];
     if (id !== undefined) environments.add(id);
   };
   for (const { item } of input.items) {
     if (item.type === "file_change") {
-      addWritten(item.fileName);
+      addWritten(item.fileName, false);
       for (const change of item.changes ?? []) {
-        addWritten(change.path);
-        if (change.oldPath !== undefined) addWritten(change.oldPath);
+        addWritten(change.path, false);
+        if (change.oldPath !== undefined) addWritten(change.oldPath, false);
       }
     } else if (item.type === "command_execution") {
       const command = item.input.slice(0, COMMAND_TEXT_MAX);
       const read = commandWriteTargets(command);
-      for (const target of read.targets) addWritten(target);
+      for (const target of read.targets) addWritten(target.path, target.isDir);
       for (const word of read.words) {
         for (const [, id] of word.matchAll(environmentInWord)) environments.add(id!);
       }
       // Missing a folder the thread wrote is worse than carrying one it only named.
       if (!read.confident) {
         for (const word of read.words) {
-          for (const [, project, work] of word.matchAll(namedInWord)) {
-            addFolder(project, work, plausibleSegment);
+          for (const [, projectTail] of word.matchAll(xwingProjectNamedInWord)) {
+            addXwingProjectTarget(projectTail, false, plausibleSegment);
+          }
+          for (const [, sessionId] of word.matchAll(xwingEnvNamedInWord)) {
+            addEnvFolder(sessionId, plausibleSegment);
+          }
+          for (const [, envRef] of word.matchAll(xwingEnvLinkNamedInWord)) {
+            addEnvLinkFolder(envRef);
           }
         }
       }
@@ -392,10 +458,11 @@ export interface PackedEvidence {
 
 /**
  * A received archive whose every entry was checked, with every existing folder on each entry's
- * way confirmed to be a real directory inside `~/evidence`. Publishing it writes the files.
+ * way confirmed to be a real directory inside its approved evidence root. Publishing writes the files.
  */
 export interface StagedEvidence {
   readonly archivePath: string;
+  readonly root: string | null;
   readonly entries: ReadonlyArray<{
     readonly segments: ReadonlyArray<string>;
     readonly offset: number;
@@ -408,31 +475,64 @@ export interface StagedEvidence {
 }
 
 /**
- * Carries a thread's evidence folders between machines. The source packs each
- * `~/evidence/<project>/<work>/` folder, leaving out database copies, app builds, secret-like
- * files and large files; the destination stages the archive, then publishes it into its own
- * `~/evidence` without replacing any file.
+ * Carries evidence under `~/.xwing/evidence` and real `<env>/.scratch/` directories between
+ * machines, excluding databases, app builds, secrets, symlinks and hard links, and never
+ * overwriting existing files on the destination.
  */
 export class EvidenceTransfer extends Context.Service<
   EvidenceTransfer,
   {
     /**
-     * Packs `folders` (`<project>/<work>`). Symlinks are never followed, candidate folders whose
-     * lookup fails or whose files exceed the archive limit are skipped with a reason, and a file
-     * that changes while it is read is left out.
+     * Resolves a verified `~/.xwing/envs/<envRef>/.evidence` symlink to its canonical session ID
+     * under `~/.xwing/evidence/envs/<sessionId>`, or null when absent or invalid.
+     */
+    readonly resolveEnvSessionId: (
+      envRef: string,
+    ) => Effect.Effect<string | null, PlatformError.PlatformError>;
+    /**
+     * Packs `folders`. Symlinks are never followed (except verified Xwing `.evidence` aliases),
+     * candidate folders whose lookup fails or whose files exceed the archive limit are skipped
+     * with a reason, and a file that changes while it is read is left out.
      */
     readonly pack: (
       folders: ReadonlyArray<string>,
     ) => Effect.Effect<PackedEvidence, PlatformError.PlatformError, Scope.Scope>;
-    /** Checks every entry of an archive and every folder on its way, without writing anything. */
+    /**
+     * Checks every entry of an evidence archive and every folder on its way, without writing
+     * anything. When `envIdRemap` is given, `xwing/envs/<sourceId>/...` entries are retargeted to
+     * `envs/<destId>/...` and validated against the destination folder.
+     */
     readonly stage: (
       archivePath: string,
+      options?: { readonly envIdRemap?: ReadonlyMap<string, string> },
     ) => Effect.Effect<StagedEvidence, EvidenceArchiveError | PlatformError.PlatformError>;
     /**
      * Writes a staged archive's new files, each fully copied to a private temporary file before it
      * appears under its name, and never over an existing file.
      */
     readonly publish: (
+      staged: StagedEvidence,
+    ) => Effect.Effect<
+      { readonly merged: number; readonly skipped: ReadonlyArray<string> },
+      EvidenceArchiveError | PlatformError.PlatformError
+    >;
+    /**
+     * Packs an Xwing environment's real `<envRoot>/.scratch/` directory under the same safety and
+     * size limits as evidence. Symlinks and hard links are never followed.
+     */
+    readonly packScratch: (
+      envRoot: string,
+    ) => Effect.Effect<PackedEvidence, PlatformError.PlatformError, Scope.Scope>;
+    /**
+     * Checks every entry of a `.scratch/` archive. When `targetEnvRoot` is given, validates
+     * `<targetEnvRoot>/.scratch/` and every existing folder on each entry's way without writing.
+     */
+    readonly stageScratch: (
+      archivePath: string,
+      targetEnvRoot?: string,
+    ) => Effect.Effect<StagedEvidence, EvidenceArchiveError | PlatformError.PlatformError>;
+    /** Writes a staged `.scratch/` archive into `<targetEnvRoot>/.scratch/`, never overwriting. */
+    readonly publishScratch: (
       staged: StagedEvidence,
     ) => Effect.Effect<
       { readonly merged: number; readonly skipped: ReadonlyArray<string> },
@@ -458,11 +558,14 @@ const hardLinked = (info: { readonly nlink: Option.Option<bigint> }) =>
 const sameIno = (left: Option.Option<bigint>, right: Option.Option<bigint>) =>
   Option.isNone(left) || Option.isNone(right) || left.value === right.value;
 
+type ValidatedRoot =
+  | { readonly ok: true; readonly root: string; readonly exists: boolean }
+  | { readonly ok: false };
+
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
-  const evidenceRoot = path.join(home, EVIDENCE_ROOT_NAME);
 
   const lstatOption = (file: string) =>
     fileSystem.lstat(file).pipe(
@@ -473,12 +576,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** `~/evidence` with symlinks resolved, or null when this machine has none yet. */
-  const realEvidenceRoot = Effect.gen(function* () {
-    if (Option.isNone(yield* lstatOption(evidenceRoot))) return null;
-    return yield* fileSystem.realPath(evidenceRoot);
-  });
-
   /** Whether `file` is a directory itself, not a symlink to one. */
   const isRealDirectory = (file: string) =>
     lstatOption(file).pipe(
@@ -486,36 +583,202 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Confirms a candidate `<project>/<work>` folder is a real directory under `root`, distinguishing
-   * missing or non-directory paths from lookup failures such as `ENAMETOOLONG` or `EACCES`.
+   * Validates `<realHome>/.xwing/evidence` without ever following symlinks on `.xwing` or
+   * `evidence`. When `create` is true, creates missing segments one step at a time and re-checks.
+   */
+  const validateXwingRoot = Effect.fnUntraced(function* (realHome: string, create: boolean) {
+    const xwingDir = path.join(realHome, XWING_DIR_NAME);
+    const evidenceDir = path.join(xwingDir, EVIDENCE_ROOT_NAME);
+    for (const dir of [xwingDir, evidenceDir]) {
+      const info = yield* lstatOption(dir);
+      if (Option.isNone(info)) {
+        if (!create) {
+          return { ok: true, root: evidenceDir, exists: false } satisfies ValidatedRoot;
+        }
+        yield* fileSystem.makeDirectory(dir).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.void,
+          ),
+        );
+        if (!(yield* isRealDirectory(dir))) return { ok: false } satisfies ValidatedRoot;
+      } else if (info.value.type !== "Directory") {
+        return { ok: false } satisfies ValidatedRoot;
+      }
+    }
+    if ((yield* fileSystem.realPath(evidenceDir)) !== evidenceDir) {
+      return { ok: false } satisfies ValidatedRoot;
+    }
+    return { ok: true, root: evidenceDir, exists: true } satisfies ValidatedRoot;
+  });
+
+  /**
+   * Validates `<envRoot>/.scratch` as a real directory (never a symlink). When `create` is true,
+   * creates `.scratch` if missing and re-checks that it is a real directory.
+   */
+  const validateScratchRoot = Effect.fnUntraced(function* (envRoot: string, create: boolean) {
+    const realEnvRoot = yield* fileSystem.realPath(envRoot).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeedNone,
+      ),
+    );
+    if (Option.isNone(realEnvRoot)) return { ok: false } satisfies ValidatedRoot;
+    if (!(yield* isRealDirectory(realEnvRoot.value))) return { ok: false } satisfies ValidatedRoot;
+    const scratchDir = path.join(realEnvRoot.value, SCRATCH_DIR_NAME);
+    const info = yield* lstatOption(scratchDir);
+    if (Option.isNone(info)) {
+      if (!create) {
+        return { ok: true, root: scratchDir, exists: false } satisfies ValidatedRoot;
+      }
+      yield* fileSystem.makeDirectory(scratchDir).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+      );
+      if (!(yield* isRealDirectory(scratchDir))) return { ok: false } satisfies ValidatedRoot;
+    } else if (info.value.type !== "Directory") {
+      return { ok: false } satisfies ValidatedRoot;
+    }
+    if ((yield* fileSystem.realPath(scratchDir)) !== scratchDir) {
+      return { ok: false } satisfies ValidatedRoot;
+    }
+    return { ok: true, root: scratchDir, exists: true } satisfies ValidatedRoot;
+  });
+
+  /**
+   * Resolves a verified Xwing environment `.evidence` alias (`~/.xwing/envs/<envRef>/.evidence`)
+   * to its canonical immutable session ID under `<xwingRoot>/envs/<sessionId>`.
+   */
+  const resolveEnvLinkAlias = Effect.fnUntraced(function* (
+    realHome: string,
+    xwingRoot: string,
+    envRef: string,
+  ) {
+    const envsDir = path.join(realHome, XWING_DIR_NAME, EVIDENCE_ENVS_SEGMENT);
+    const envDir = path.join(envsDir, envRef);
+    const aliasPath = path.join(envDir, ".evidence");
+    if (!(yield* isRealDirectory(path.join(realHome, XWING_DIR_NAME)))) return null;
+    if (!(yield* isRealDirectory(envsDir))) return null;
+    if (!(yield* isRealDirectory(envDir))) return null;
+    const aliasInfo = yield* lstatOption(aliasPath);
+    if (Option.isNone(aliasInfo) || aliasInfo.value.type !== "SymbolicLink") return null;
+    const target = yield* fileSystem.realPath(aliasPath).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeedNone,
+      ),
+    );
+    if (Option.isNone(target)) return null;
+    const xwingEnvsRoot = path.join(xwingRoot, EVIDENCE_ENVS_SEGMENT);
+    const prefix = xwingEnvsRoot + path.sep;
+    if (!target.value.startsWith(prefix)) return null;
+    const sessionId = target.value.slice(prefix.length);
+    if (!validSegment(sessionId) || sessionId.includes("/") || sessionId.includes(path.sep)) {
+      return null;
+    }
+    if (!(yield* isRealDirectory(xwingEnvsRoot))) return null;
+    if (!(yield* isRealDirectory(target.value))) return null;
+    return sessionId;
+  });
+
+  /**
+   * Confirms a candidate target under `root` has real directories on every ancestor segment and
+   * returns whether the target itself is a real directory or (when `allowFile`) a real file.
    */
   const inspectCandidate = Effect.fnUntraced(function* (
     root: string,
-    project: string,
-    work: string,
+    segments: ReadonlyArray<string>,
+    allowFile: boolean,
   ) {
-    const projectPath = path.join(root, project);
-    const workPath = path.join(root, project, work);
     return yield* Effect.gen(function* () {
-      const projectInfo = yield* lstatOption(projectPath);
-      if (Option.isNone(projectInfo) || projectInfo.value.type !== "Directory") {
+      let current = root;
+      for (let index = 0; index < segments.length; index++) {
+        current = path.join(current, segments[index]!);
+        const info = yield* lstatOption(current);
+        if (Option.isNone(info)) return "missing" as const;
+        const isLast = index === segments.length - 1;
+        if (info.value.type === "Directory") continue;
+        if (isLast && allowFile && info.value.type === "File") {
+          const parentReal = yield* fileSystem.realPath(path.dirname(current));
+          if (parentReal !== path.dirname(current)) return "missing" as const;
+          return { kind: "file" as const, info: info.value };
+        }
         return "missing" as const;
       }
-      const workInfo = yield* lstatOption(workPath);
-      if (Option.isNone(workInfo) || workInfo.value.type !== "Directory") {
-        return "missing" as const;
-      }
-      const real = yield* fileSystem.realPath(workPath).pipe(
+      const real = yield* fileSystem.realPath(current).pipe(
         Effect.asSome,
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
           () => Effect.succeedNone,
         ),
       );
-      if (Option.isNone(real) || real.value !== workPath) return "missing" as const;
-      return "ready" as const;
+      if (Option.isNone(real) || real.value !== current) return "missing" as const;
+      return { kind: "directory" as const };
     }).pipe(Effect.catch((error) => Effect.succeed({ skipped: lookupFailureReason(error) })));
   });
+
+  type WalkState = {
+    readonly archived: Array<{
+      relative: string;
+      sizeBytes: number;
+      ino: Option.Option<bigint>;
+    }>;
+    readonly seenKeys: Set<string>;
+    readonly filtered: Array<string>;
+    readonly skipped: Array<string>;
+    totalBytes: number;
+  };
+
+  const considerFile = (
+    child: string,
+    name: string,
+    info: FileSystem.File.Info,
+    state: WalkState,
+    wirePrefix: string,
+  ): "added" | "skipped" | "truncated" => {
+    if (state.seenKeys.has(child)) return "skipped";
+    const sizeBytes = Number(info.size);
+    const excluded = excludedFileReason(name);
+    if (excluded !== null) {
+      state.filtered.push(`${child} (${excluded})`);
+      return "skipped";
+    }
+    if (hardLinked(info)) {
+      // A second name for a file can bring one from outside the folder inside it.
+      state.filtered.push(`${child} (hard link)`);
+      return "skipped";
+    }
+    if (sizeBytes > EVIDENCE_FILE_MAX_BYTES) {
+      state.filtered.push(`${child} (over ${EVIDENCE_FILE_MAX_BYTES / (1024 * 1024)} MiB)`);
+      return "skipped";
+    }
+    const wirePath = `${wirePrefix}${child}`;
+    const encoded = UTF8_ENCODER.encode(wirePath);
+    const entryBytes = 4 + encoded.byteLength + 8 + sizeBytes;
+    if (encoded.byteLength > ENTRY_PATH_MAX_BYTES) {
+      state.filtered.push(`${child} (path too long)`);
+      return "skipped";
+    }
+    if (state.totalBytes + entryBytes > EVIDENCE_ARCHIVE_MAX_BYTES) {
+      state.filtered.push(`${child} (over the handoff's total limit)`);
+      return "skipped";
+    }
+    if (state.archived.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
+      return "truncated";
+    }
+    state.seenKeys.add(child);
+    state.totalBytes += entryBytes;
+    state.archived.push({
+      relative: child,
+      sizeBytes,
+      ino: info.ino,
+    });
+    return "added";
+  };
 
   /**
    * Walks `relative`, collecting entries that fit within the archive's path-length, byte and file
@@ -525,16 +788,10 @@ const make = Effect.gen(function* () {
   const walk = Effect.fn("EvidenceTransfer.walk")(function* (
     root: string,
     relative: string,
-    state: {
-      readonly archived: Array<{
-        relative: string;
-        sizeBytes: number;
-        ino: Option.Option<bigint>;
-        path: Uint8Array;
-      }>;
-      readonly filtered: Array<string>;
-      readonly skipped: Array<string>;
-      totalBytes: number;
+    state: WalkState,
+    options: { readonly wirePrefix: string; readonly minSegments: number } = {
+      wirePrefix: `${XWING_NAMESPACE}/`,
+      minSegments: 3,
     },
   ) {
     const startedWith = state.archived.length;
@@ -543,11 +800,12 @@ const make = Effect.gen(function* () {
     const visit: (current: string) => Effect.Effect<void, PlatformError.PlatformError> =
       Effect.fnUntraced(function* (current: string) {
         if (truncated) return;
-        for (const name of (yield* fileSystem.readDirectory(path.join(root, current))).sort()) {
+        const dirPath = current === "" ? root : path.join(root, current);
+        for (const name of (yield* fileSystem.readDirectory(dirPath)).sort()) {
           if (truncated) return;
           if (neverCarried(name)) continue;
-          const child = `${current}/${name}`;
-          const checked = safeEvidencePath(child);
+          const child = current === "" ? name : `${current}/${name}`;
+          const checked = safeEvidencePath(child, options.minSegments);
           if (!checked.ok) {
             const info = yield* lstatOption(path.join(root, child)).pipe(
               Effect.orElseSucceed(() => Option.none()),
@@ -562,34 +820,9 @@ const make = Effect.gen(function* () {
             if (EXCLUDED_DIRECTORY.test(name)) state.filtered.push(`${child}/ (app build)`);
             else yield* visit(child);
           } else if (info.value.type === "File") {
-            const sizeBytes = Number(info.value.size);
-            const excluded = excludedFileReason(name);
-            if (excluded !== null) {
-              state.filtered.push(`${child} (${excluded})`);
-            } else if (hardLinked(info.value)) {
-              // A second name for a file can bring one from outside the folder inside it.
-              state.filtered.push(`${child} (hard link)`);
-            } else if (sizeBytes > EVIDENCE_FILE_MAX_BYTES) {
-              state.filtered.push(`${child} (over ${EVIDENCE_FILE_MAX_BYTES / (1024 * 1024)} MiB)`);
-            } else {
-              const encoded = UTF8_ENCODER.encode(child);
-              const entryBytes = 4 + encoded.byteLength + 8 + sizeBytes;
-              if (encoded.byteLength > ENTRY_PATH_MAX_BYTES) {
-                state.filtered.push(`${child} (path too long)`);
-              } else if (state.totalBytes + entryBytes > EVIDENCE_ARCHIVE_MAX_BYTES) {
-                state.filtered.push(`${child} (over the handoff's total limit)`);
-              } else if (state.archived.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
-                truncated = true;
-                return;
-              } else {
-                state.totalBytes += entryBytes;
-                state.archived.push({
-                  relative: child,
-                  sizeBytes,
-                  ino: info.value.ino,
-                  path: encoded,
-                });
-              }
+            if (considerFile(child, name, info.value, state, options.wirePrefix) === "truncated") {
+              truncated = true;
+              return;
             }
           }
         }
@@ -638,42 +871,135 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const writeArchive = Effect.fnUntraced(function* (
+    root: string,
+    state: WalkState,
+    magic: Uint8Array,
+    wirePrefix: string,
+    tempPrefix: string,
+    fileName: string,
+  ) {
+    const { archived, filtered, skipped } = state;
+    if (archived.length === 0) {
+      return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
+    }
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: tempPrefix });
+    const archivePath = path.join(directory, fileName);
+    let written = 0;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const out = yield* fileSystem.open(archivePath, { flag: "wx", mode: 0o600 });
+        const write = (bytes: Uint8Array) => out.writeAll(bytes);
+        yield* write(magic);
+        for (const file of archived) {
+          const bytes = yield* readListed(path.join(root, file.relative), file);
+          if (bytes === null) {
+            filtered.push(`${file.relative} (changed while it was packed)`);
+            continue;
+          }
+          const encodedPath = UTF8_ENCODER.encode(`${wirePrefix}${file.relative}`);
+          yield* write(u32(encodedPath.byteLength));
+          yield* write(encodedPath);
+          yield* write(u64(bytes.byteLength));
+          yield* write(bytes);
+          written++;
+        }
+      }),
+    );
+    if (written === 0) {
+      return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
+    }
+    return {
+      path: archivePath,
+      files: written,
+      filtered,
+      skipped,
+    } satisfies PackedEvidence;
+  });
+
+  const resolveEnvSessionId: EvidenceTransfer["Service"]["resolveEnvSessionId"] = Effect.fn(
+    "EvidenceTransfer.resolveEnvSessionId",
+  )(function* (envRef) {
+    if (!validSegment(envRef)) return null;
+    const realHome = yield* fileSystem.realPath(home);
+    const xwingRootInfo = yield* validateXwingRoot(realHome, false);
+    if (!xwingRootInfo.ok || !xwingRootInfo.exists) return null;
+    return yield* resolveEnvLinkAlias(realHome, xwingRootInfo.root, envRef);
+  });
+
   const pack: EvidenceTransfer["Service"]["pack"] = Effect.fn("EvidenceTransfer.pack")(
     function* (folders) {
-      const root = yield* realEvidenceRoot;
-      if (root === null) {
+      const realHome = yield* fileSystem.realPath(home);
+      const xwingRootInfo = yield* validateXwingRoot(realHome, false);
+      if (!xwingRootInfo.ok || !xwingRootInfo.exists) {
         return { path: null, files: 0, filtered: [], skipped: [] } satisfies PackedEvidence;
       }
-      const state = {
-        archived: [] as Array<{
-          relative: string;
-          sizeBytes: number;
-          ino: Option.Option<bigint>;
-          path: Uint8Array;
-        }>,
-        filtered: [] as Array<string>,
-        skipped: [] as Array<string>,
+      const root = xwingRootInfo.root;
+      const state: WalkState = {
+        archived: [],
+        seenKeys: new Set<string>(),
+        filtered: [],
+        skipped: [],
         totalBytes: ARCHIVE_MAGIC.byteLength,
       };
       for (const folder of folders) {
         const segments = folder.split("/");
-        if (segments.length !== 2 || !segments.every(validSegment) || segments.some(neverCarried)) {
+        let relSegments: ReadonlyArray<string>;
+        let allowFile = false;
+
+        if (
+          segments[0] === XWING_NAMESPACE &&
+          segments[1] === EVIDENCE_ENV_LINK_SEGMENT &&
+          segments.length === 3
+        ) {
+          const envRef = segments[2]!;
+          if (!validSegment(envRef)) continue;
+          const sessionId = yield* resolveEnvLinkAlias(realHome, root, envRef);
+          if (sessionId === null) continue;
+          relSegments = [EVIDENCE_ENVS_SEGMENT, sessionId];
+        } else if (
+          segments[0] === XWING_NAMESPACE &&
+          segments[1] === EVIDENCE_PROJECTS_SEGMENT &&
+          segments.length >= 4
+        ) {
+          relSegments = segments.slice(1);
+          allowFile = relSegments.length === 3;
+        } else if (
+          segments[0] === XWING_NAMESPACE &&
+          segments[1] === EVIDENCE_ENVS_SEGMENT &&
+          segments.length === 3
+        ) {
+          relSegments = segments.slice(1);
+        } else {
           continue;
         }
-        const checked = safeEvidencePath(folder, 2);
+
+        if (!relSegments.every(validSegment) || relSegments.some(neverCarried)) {
+          continue;
+        }
+        const relative = relSegments.join("/");
+        const checked = safeEvidencePath(relative, relSegments.length);
         if (!checked.ok) {
           state.skipped.push(`${folder}/ (${checked.reason})`);
           continue;
         }
-        const [project, work] = checked.segments as [string, string];
-        // Each folder must be a directory of its own, so the walk never leaves `~/evidence`.
-        const inspected = yield* inspectCandidate(root, project, work);
+        const inspected = yield* inspectCandidate(root, checked.segments, allowFile);
         if (inspected === "missing") continue;
-        if (inspected !== "ready") {
+        if ("skipped" in inspected) {
           state.skipped.push(`${folder}/ (${inspected.skipped})`);
           continue;
         }
-        const walked = yield* walk(root, folder, state);
+        if (inspected.kind === "file") {
+          const name = checked.segments.at(-1)!;
+          if (
+            considerFile(relative, name, inspected.info, state, `${XWING_NAMESPACE}/`) ===
+            "truncated"
+          ) {
+            state.skipped.push(`${folder} (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`);
+          }
+          continue;
+        }
+        const walked = yield* walk(root, relative, state);
         if (walked.truncated) {
           state.skipped.push(
             walked.added > 0
@@ -682,44 +1008,60 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      const { archived, filtered, skipped } = state;
-      if (archived.length === 0) {
-        return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
-      }
-
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-evidence-" });
-      const archivePath = path.join(directory, "evidence.bin");
-      let written = 0;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const out = yield* fileSystem.open(archivePath, { flag: "wx", mode: 0o600 });
-          const write = (bytes: Uint8Array) => out.writeAll(bytes);
-          yield* write(ARCHIVE_MAGIC);
-          for (const file of archived) {
-            const bytes = yield* readListed(path.join(root, file.relative), file);
-            if (bytes === null) {
-              filtered.push(`${file.relative} (changed while it was packed)`);
-              continue;
-            }
-            yield* write(u32(file.path.byteLength));
-            yield* write(file.path);
-            yield* write(u64(bytes.byteLength));
-            yield* write(bytes);
-            written++;
-          }
-        }),
+      return yield* writeArchive(
+        root,
+        state,
+        ARCHIVE_MAGIC,
+        `${XWING_NAMESPACE}/`,
+        "t3-evidence-",
+        "evidence.bin",
       );
-      if (written === 0) {
-        return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
-      }
-      return {
-        path: archivePath,
-        files: written,
-        filtered,
-        skipped,
-      } satisfies PackedEvidence;
     },
   );
+
+  const packScratch: EvidenceTransfer["Service"]["packScratch"] = Effect.fn(
+    "EvidenceTransfer.packScratch",
+  )(function* (envRoot) {
+    const envInfo = yield* lstatOption(envRoot);
+    if (Option.isNone(envInfo)) {
+      return { path: null, files: 0, filtered: [], skipped: [] } satisfies PackedEvidence;
+    }
+    const validated = yield* validateScratchRoot(envRoot, false);
+    if (!validated.ok) {
+      return {
+        path: null,
+        files: 0,
+        filtered: [],
+        skipped: [`${SCRATCH_DIR_NAME}/ (not a real directory)`],
+      } satisfies PackedEvidence;
+    }
+    if (!validated.exists) {
+      return { path: null, files: 0, filtered: [], skipped: [] } satisfies PackedEvidence;
+    }
+    const state: WalkState = {
+      archived: [],
+      seenKeys: new Set<string>(),
+      filtered: [],
+      skipped: [],
+      totalBytes: SCRATCH_ARCHIVE_MAGIC.byteLength,
+    };
+    const walked = yield* walk(validated.root, "", state, { wirePrefix: "", minSegments: 1 });
+    if (walked.truncated) {
+      state.skipped.push(
+        walked.added > 0
+          ? `${SCRATCH_DIR_NAME}/ (remainder over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`
+          : `${SCRATCH_DIR_NAME}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+      );
+    }
+    return yield* writeArchive(
+      validated.root,
+      state,
+      SCRATCH_ARCHIVE_MAGIC,
+      "",
+      "t3-scratch-",
+      "scratch.bin",
+    );
+  });
 
   /** Reads exactly `size` bytes at `position`, or fails as a damaged archive. */
   // Called per header field and per copied chunk, inside stage's or publish's span.
@@ -744,179 +1086,294 @@ const make = Effect.gen(function* () {
     return bytes;
   });
 
-  const stage: EvidenceTransfer["Service"]["stage"] = Effect.fn("EvidenceTransfer.stage")(
-    function* (archivePath) {
-      const malformed = () => new EvidenceArchiveError({ reason: "malformed" });
-      const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
-      const headers = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const archive = yield* fileSystem.open(archivePath, { flag: "r" });
-          const length = Number((yield* archive.stat).size);
-          const magic = yield* readExact(archive, length, ARCHIVE_MAGIC.byteLength, 0);
-          if (!magic.every((byte, index) => byte === ARCHIVE_MAGIC[index])) {
-            return yield* malformed();
+  const readArchiveHeaders = Effect.fnUntraced(function* (
+    archivePath: string,
+    magic: Uint8Array,
+    parseSegments: (raw: string) => ReadonlyArray<string> | null,
+  ) {
+    const malformed = () => new EvidenceArchiveError({ reason: "malformed" });
+    const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const archive = yield* fileSystem.open(archivePath, { flag: "r" });
+        const length = Number((yield* archive.stat).size);
+        const headerMagic = yield* readExact(archive, length, magic.byteLength, 0);
+        if (!headerMagic.every((byte, index) => byte === magic[index])) return yield* malformed();
+        const entries: Array<{
+          segments: ReadonlyArray<string>;
+          offset: number;
+          sizeBytes: number;
+        }> = [];
+        let position = magic.byteLength;
+        while (position < length) {
+          if (entries.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
+            return yield* new EvidenceArchiveError({ reason: "too-many-files" });
           }
-          const entries: Array<{
-            segments: ReadonlyArray<string>;
-            offset: number;
-            sizeBytes: number;
-          }> = [];
-          let position = ARCHIVE_MAGIC.byteLength;
-          while (position < length) {
-            if (entries.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
-              return yield* new EvidenceArchiveError({ reason: "too-many-files" });
-            }
-            const pathLength = new DataView(
-              (yield* readExact(archive, length, 4, position)).buffer,
-            ).getUint32(0);
-            if (pathLength === 0 || pathLength > ENTRY_PATH_MAX_BYTES) return yield* malformed();
-            const rawBytes = yield* readExact(archive, length, pathLength, position + 4);
-            const raw = yield* Effect.try({
-              try: () =>
-                new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(rawBytes),
-              catch: malformed,
-            });
-            const checked = safeEvidencePath(raw);
-            if (!checked.ok) return yield* unsafe();
-            const size = new DataView(
-              (yield* readExact(archive, length, 8, position + 4 + pathLength)).buffer,
-            ).getBigUint64(0);
-            if (size > BigInt(EVIDENCE_FILE_MAX_BYTES)) return yield* malformed();
-            const offset = position + 4 + pathLength + 8;
-            entries.push({ segments: checked.segments, offset, sizeBytes: Number(size) });
-            position = offset + Number(size);
-          }
-          if (position !== length) return yield* malformed();
-          return entries;
-        }),
-      );
+          const pathLength = new DataView(
+            (yield* readExact(archive, length, 4, position)).buffer,
+          ).getUint32(0);
+          if (pathLength === 0 || pathLength > ENTRY_PATH_MAX_BYTES) return yield* malformed();
+          const rawBytes = yield* readExact(archive, length, pathLength, position + 4);
+          const raw = yield* Effect.try({
+            try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(rawBytes),
+            catch: malformed,
+          });
+          const segments = parseSegments(raw);
+          if (segments === null) return yield* unsafe();
+          const size = new DataView(
+            (yield* readExact(archive, length, 8, position + 4 + pathLength)).buffer,
+          ).getBigUint64(0);
+          if (size > BigInt(EVIDENCE_FILE_MAX_BYTES)) return yield* malformed();
+          const offset = position + 4 + pathLength + 8;
+          entries.push({ segments, offset, sizeBytes: Number(size) });
+          position = offset + Number(size);
+        }
+        if (position !== length) return yield* malformed();
+        return entries;
+      }),
+    );
+  });
 
-      // Every folder that already exists on an entry's way must be a real directory under the
-      // evidence folder; a symlink there would lead a later write outside it.
-      const root =
-        (yield* realEvidenceRoot) ??
-        path.join(yield* fileSystem.realPath(home), EVIDENCE_ROOT_NAME);
-      const folders = new Map<string, boolean>();
-      const entries: Array<StagedEvidence["entries"][number]> = [];
-      const skipped: Array<string> = [];
-      const filtered: Array<string> = [];
-      for (const entry of headers) {
-        const relative = entry.segments.join("/");
-        const name = entry.segments.at(-1)!;
-        const excluded =
-          excludedFileReason(name) ??
-          (entry.segments.slice(0, -1).some((segment) => EXCLUDED_DIRECTORY.test(segment))
-            ? "app build"
-            : null);
-        if (excluded !== null) {
-          filtered.push(`${relative} (${excluded})`);
-          continue;
-        }
-        for (let depth = 1; depth < entry.segments.length; depth++) {
-          const folder = path.join(root, ...entry.segments.slice(0, depth));
-          let known = folders.get(folder);
-          if (known === undefined) {
-            const info = yield* lstatOption(folder);
-            if (Option.isSome(info) && info.value.type !== "Directory") return yield* unsafe();
-            known = Option.isSome(info);
-            folders.set(folder, known);
-          }
-          if (!known) break;
-        }
-        if (Option.isSome(yield* lstatOption(path.join(root, ...entry.segments)))) {
-          skipped.push(relative);
-        } else {
-          entries.push(entry);
-        }
+  const stageEntries = Effect.fnUntraced(function* (
+    archivePath: string,
+    headers: ReadonlyArray<{
+      readonly segments: ReadonlyArray<string>;
+      readonly offset: number;
+      readonly sizeBytes: number;
+    }>,
+    approvedRoot: string | null,
+  ) {
+    const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
+    const folders = new Map<string, boolean>();
+    const seenTargets = new Set<string>();
+    const entries: Array<StagedEvidence["entries"][number]> = [];
+    const skipped: Array<string> = [];
+    const filtered: Array<string> = [];
+    for (const entry of headers) {
+      const relative = entry.segments.join("/");
+      const name = entry.segments.at(-1)!;
+      const excluded =
+        excludedFileReason(name) ??
+        (entry.segments.slice(0, -1).some((segment) => EXCLUDED_DIRECTORY.test(segment))
+          ? "app build"
+          : null);
+      if (excluded !== null) {
+        filtered.push(`${relative} (${excluded})`);
+        continue;
       }
-      return { archivePath, entries, skipped, filtered } satisfies StagedEvidence;
+      if (seenTargets.has(relative)) continue;
+      seenTargets.add(relative);
+      if (approvedRoot === null) {
+        entries.push(entry);
+        continue;
+      }
+      for (let depth = 1; depth < entry.segments.length; depth++) {
+        const folder = path.join(approvedRoot, ...entry.segments.slice(0, depth));
+        let known = folders.get(folder);
+        if (known === undefined) {
+          const info = yield* lstatOption(folder);
+          if (Option.isSome(info) && info.value.type !== "Directory") return yield* unsafe();
+          known = Option.isSome(info);
+          folders.set(folder, known);
+        }
+        if (!known) break;
+      }
+      if (Option.isSome(yield* lstatOption(path.join(approvedRoot, ...entry.segments)))) {
+        skipped.push(relative);
+      } else {
+        entries.push(entry);
+      }
+    }
+    return {
+      archivePath,
+      root: approvedRoot,
+      entries,
+      skipped,
+      filtered,
+    } satisfies StagedEvidence;
+  });
+
+  const stage: EvidenceTransfer["Service"]["stage"] = Effect.fn("EvidenceTransfer.stage")(
+    function* (archivePath, options) {
+      const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
+      const envIdRemap = options?.envIdRemap;
+      const headers = yield* readArchiveHeaders(archivePath, ARCHIVE_MAGIC, (raw) => {
+        const checked = safeEvidencePath(raw, 4);
+        if (!checked.ok) return null;
+        const [ns, ...rest] = checked.segments;
+        const sub = rest[0];
+        if (
+          ns !== XWING_NAMESPACE ||
+          (sub !== EVIDENCE_PROJECTS_SEGMENT && sub !== EVIDENCE_ENVS_SEGMENT) ||
+          rest.length < 3
+        ) {
+          return null;
+        }
+        if (sub === EVIDENCE_ENVS_SEGMENT && envIdRemap !== undefined) {
+          const remappedId = envIdRemap.get(rest[1]!);
+          if (remappedId !== undefined) {
+            if (
+              !validFolderSegment(remappedId) ||
+              neverCarried(remappedId) ||
+              remappedId.includes("/") ||
+              remappedId.includes("\\")
+            ) {
+              return null;
+            }
+            const remapped = [EVIDENCE_ENVS_SEGMENT, remappedId, ...rest.slice(2)];
+            const rechecked = safeEvidencePath(remapped.join("/"), 3);
+            if (!rechecked.ok) return null;
+            if (
+              UTF8_ENCODER.encode(`${XWING_NAMESPACE}/${remapped.join("/")}`).byteLength >
+              ENTRY_PATH_MAX_BYTES
+            ) {
+              return null;
+            }
+            return remapped;
+          }
+        }
+        return rest;
+      });
+
+      // Validate ~/.xwing/evidence strictly (no arbitrary root symlinks), and confirm every
+      // existing folder on an entry's way is a real directory under it.
+      const realHome = yield* fileSystem.realPath(home);
+      let approvedRoot: string | null = null;
+      if (headers.length > 0) {
+        const checked = yield* validateXwingRoot(realHome, false);
+        if (!checked.ok) return yield* unsafe();
+        approvedRoot = checked.root;
+      }
+      return yield* stageEntries(archivePath, headers, approvedRoot);
     },
   );
+
+  const stageScratch: EvidenceTransfer["Service"]["stageScratch"] = Effect.fn(
+    "EvidenceTransfer.stageScratch",
+  )(function* (archivePath, targetEnvRoot) {
+    const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
+    const headers = yield* readArchiveHeaders(archivePath, SCRATCH_ARCHIVE_MAGIC, (raw) => {
+      const checked = safeEvidencePath(raw, 1);
+      return checked.ok ? checked.segments : null;
+    });
+    let approvedRoot: string | null = null;
+    if (targetEnvRoot !== undefined && headers.length > 0) {
+      const checked = yield* validateScratchRoot(targetEnvRoot, false);
+      if (!checked.ok) return yield* unsafe();
+      approvedRoot = checked.root;
+    }
+    return yield* stageEntries(archivePath, headers, approvedRoot);
+  });
+
+  const publishEntries = Effect.fnUntraced(function* (root: string, staged: StagedEvidence) {
+    const folderChanged = () => Effect.fail(new EvidenceArchiveError({ reason: "folder-changed" }));
+    const skipped = [...staged.skipped];
+    let merged = 0;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const archive = yield* fileSystem.open(staged.archivePath, { flag: "r" });
+        const length = Number((yield* archive.stat).size);
+        for (const entry of staged.entries) {
+          const relative = entry.segments.join("/");
+          let folder = root;
+          for (const segment of entry.segments.slice(0, -1)) {
+            folder = path.join(folder, segment);
+            yield* fileSystem.makeDirectory(folder).pipe(
+              Effect.catchIf(
+                (error) => error.reason._tag === "AlreadyExists",
+                () => Effect.void,
+              ),
+            );
+            // A folder swapped for a symlink since staging is never written through.
+            if (!(yield* isRealDirectory(folder))) return yield* folderChanged();
+          }
+          const target = path.join(folder, entry.segments.at(-1)!);
+          // A fixed-length name, so any name the archive may carry still fits beside it.
+          const partial = path.join(
+            folder,
+            `.t3-partial-${NodeCrypto.randomBytes(8).toString("hex")}`,
+          );
+          const published = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const out = yield* fileSystem.open(partial, {
+                flag: "wx",
+                mode: 0o600,
+                noFollow: true,
+              });
+              let copied = 0;
+              while (copied < entry.sizeBytes) {
+                const chunk = yield* readExact(
+                  archive,
+                  length,
+                  Math.min(COPY_CHUNK_BYTES, entry.sizeBytes - copied),
+                  entry.offset + copied,
+                ).pipe(Effect.orDie);
+                yield* out.writeAll(chunk);
+                copied += chunk.byteLength;
+              }
+              yield* out.sync;
+            }).pipe(
+              // The folder must still be where it was made, not a symlink swapped in since.
+              Effect.andThen(fileSystem.realPath(folder)),
+              Effect.flatMap(
+                (
+                  real,
+                ): Effect.Effect<boolean, EvidenceArchiveError | PlatformError.PlatformError> =>
+                  real === folder
+                    ? // A hard link appears only complete and never replaces a file that exists.
+                      fileSystem.link(partial, target).pipe(
+                        Effect.as(true),
+                        // Only a file already at the target counts as kept.
+                        Effect.catchIf(
+                          (error) => error.reason._tag === "AlreadyExists",
+                          () => Effect.succeed(false),
+                        ),
+                      )
+                    : folderChanged(),
+              ),
+              Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
+            ),
+          );
+          if (published) merged++;
+          else skipped.push(relative);
+        }
+      }),
+    );
+    return { merged, skipped };
+  });
 
   const publish: EvidenceTransfer["Service"]["publish"] = Effect.fn("EvidenceTransfer.publish")(
     function* (staged) {
       if (staged.entries.length === 0) return { merged: 0, skipped: staged.skipped };
-      yield* fileSystem.makeDirectory(evidenceRoot, { recursive: true });
-      const root = yield* fileSystem.realPath(evidenceRoot);
-      const skipped = [...staged.skipped];
       const folderChanged = () =>
         Effect.fail(new EvidenceArchiveError({ reason: "folder-changed" }));
-      let merged = 0;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const archive = yield* fileSystem.open(staged.archivePath, { flag: "r" });
-          const length = Number((yield* archive.stat).size);
-          for (const entry of staged.entries) {
-            const relative = entry.segments.join("/");
-            let folder = root;
-            for (const segment of entry.segments.slice(0, -1)) {
-              folder = path.join(folder, segment);
-              yield* fileSystem.makeDirectory(folder).pipe(
-                Effect.catchIf(
-                  (error) => error.reason._tag === "AlreadyExists",
-                  () => Effect.void,
-                ),
-              );
-              // A folder swapped for a symlink since staging is never written through.
-              if (!(yield* isRealDirectory(folder))) return yield* folderChanged();
-            }
-            const target = path.join(folder, entry.segments.at(-1)!);
-            // A fixed-length name, so any name the archive may carry still fits beside it.
-            const partial = path.join(
-              folder,
-              `.t3-partial-${NodeCrypto.randomBytes(8).toString("hex")}`,
-            );
-            const published = yield* Effect.scoped(
-              Effect.gen(function* () {
-                const out = yield* fileSystem.open(partial, {
-                  flag: "wx",
-                  mode: 0o600,
-                  noFollow: true,
-                });
-                let copied = 0;
-                while (copied < entry.sizeBytes) {
-                  const chunk = yield* readExact(
-                    archive,
-                    length,
-                    Math.min(COPY_CHUNK_BYTES, entry.sizeBytes - copied),
-                    entry.offset + copied,
-                  ).pipe(Effect.orDie);
-                  yield* out.writeAll(chunk);
-                  copied += chunk.byteLength;
-                }
-                yield* out.sync;
-              }).pipe(
-                // The folder must still be where it was made, not a symlink swapped in since.
-                Effect.andThen(fileSystem.realPath(folder)),
-                Effect.flatMap(
-                  (
-                    real,
-                  ): Effect.Effect<boolean, EvidenceArchiveError | PlatformError.PlatformError> =>
-                    real === folder
-                      ? // A hard link appears only complete and never replaces a file that exists.
-                        fileSystem.link(partial, target).pipe(
-                          Effect.as(true),
-                          // Only a file already at the target counts as kept.
-                          Effect.catchIf(
-                            (error) => error.reason._tag === "AlreadyExists",
-                            () => Effect.succeed(false),
-                          ),
-                        )
-                      : folderChanged(),
-                ),
-                Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
-              ),
-            );
-            if (published) merged++;
-            else skipped.push(relative);
-          }
-        }),
-      );
-      return { merged, skipped };
+      const realHome = yield* fileSystem.realPath(home);
+      const checked = yield* validateXwingRoot(realHome, true);
+      if (!checked.ok || checked.root !== staged.root) return yield* folderChanged();
+      return yield* publishEntries(checked.root, staged);
     },
   );
 
-  return EvidenceTransfer.of({ pack, stage, publish });
+  const publishScratch: EvidenceTransfer["Service"]["publishScratch"] = Effect.fn(
+    "EvidenceTransfer.publishScratch",
+  )(function* (staged) {
+    if (staged.entries.length === 0) return { merged: 0, skipped: staged.skipped };
+    const folderChanged = () => Effect.fail(new EvidenceArchiveError({ reason: "folder-changed" }));
+    if (staged.root === null) return yield* folderChanged();
+    const checked = yield* validateScratchRoot(path.dirname(staged.root), true);
+    if (!checked.ok || checked.root !== staged.root) return yield* folderChanged();
+    return yield* publishEntries(checked.root, staged);
+  });
+
+  return EvidenceTransfer.of({
+    resolveEnvSessionId,
+    pack,
+    stage,
+    publish,
+    packScratch,
+    stageScratch,
+    publishScratch,
+  });
 });
 
 export const layer = Layer.effect(EvidenceTransfer, make);

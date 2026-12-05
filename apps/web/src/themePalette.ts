@@ -7,7 +7,7 @@ import { Atom } from "effect/reactivity";
 import "culori/css";
 import { converter, parse } from "culori/fn";
 import {
-  BUILT_IN_THEMES,
+  BUILT_IN_THEMES as SHARED_BUILT_IN_THEMES,
   CYBER_THEME,
   EMBER_THEME,
   GROVE_THEME,
@@ -184,7 +184,7 @@ function parseStoredThemeVariants(
 
 function parseStoredTheme(value: unknown): ThemeDefinition | null {
   if (!isRecord(value)) return null;
-  if (!isThemeId(value.id) || RESERVED_THEME_IDS.has(value.id)) return null;
+  if (!isThemeId(value.id) || isReservedThemeId(value.id)) return null;
   if (!isThemeLabel(value.label) || !isThemeAppearance(value.appearance)) return null;
   const colors = parseStoredThemeColors(value.colors, value.appearance);
   if (!colors) return null;
@@ -376,7 +376,7 @@ function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
 }
 
 export function isReservedThemeId(themeId: string): boolean {
-  return RESERVED_THEME_IDS.has(themeId);
+  return RESERVED_THEME_IDS.has(themeId) || DESKTOP_THEME_SEEDS.some(([id]) => id === themeId);
 }
 
 export function getStoredCustomThemeCollection(
@@ -1228,12 +1228,27 @@ export function updateThemeColorFamily(
   }
 }
 
-const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
+const DESKTOP_THEME_SEEDS = [
+  ["harbor", "Harbor", "#eaf4f5", "#087d8d", "#101e2a", "#66cfdd"],
+  ["orchard", "Orchard", "#edf4e7", "#43742d", "#171f19", "#a2c982"],
+  ["copperleaf", "Copperleaf", "#f7efdf", "#a84b26", "#251b18", "#e8a76d"],
+] as const;
+
+export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
+  ...SHARED_BUILT_IN_THEMES,
+  ...DESKTOP_THEME_SEEDS.map(([id, label, lightCanvas, lightAccent, darkCanvas, darkAccent]) => ({
+    id,
+    label,
+    appearance: "light" as const,
+    colors: createVividThemeColors("light", lightCanvas, lightAccent),
+    variants: { dark: createVividThemeColors("dark", darkCanvas, darkAccent) },
+  })),
+];
 
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
   return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
+    BUILT_IN_THEMES.find((definition) => definition.id === themeId) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??
     getEnvironmentThemes().find((definition) => definition.id === themeId) ??
     null
@@ -1242,10 +1257,7 @@ export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | nu
 
 export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
   const themeId = themeIdFromPreference(theme);
-  return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId)?.sidebarArtwork ===
-    true
-  );
+  return BUILT_IN_THEMES.find((definition) => definition.id === themeId)?.sidebarArtwork === true;
 }
 
 /** Every selection path must check single-appearance themes to keep mix and appearance tiles in sync. */
@@ -1363,12 +1375,12 @@ function storedThemeHasCollectionId(storedTheme: unknown, collectionId: string):
 }
 
 export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
-  if (RESERVED_THEME_IDS.has(theme.id)) {
+  if (isReservedThemeId(theme.id)) {
     throw new Error(`The theme id "${theme.id}" is reserved.`);
   }
   const library = getWritableCustomThemeLibrary();
   if (
-    BUILT_IN_THEME_DEFINITIONS.some((existing) => existing.id === theme.id) ||
+    BUILT_IN_THEMES.some((existing) => existing.id === theme.id) ||
     library.storedThemes.some((storedTheme) => storedThemeHasId(storedTheme, theme.id))
   ) {
     throw new Error(`A theme named "${theme.label}" is already installed.`);
@@ -1380,7 +1392,7 @@ export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
 }
 
 export function updateCustomTheme(theme: ThemeDefinition): ThemeDefinition {
-  if (RESERVED_THEME_IDS.has(theme.id)) {
+  if (isReservedThemeId(theme.id)) {
     throw new Error(`The theme id "${theme.id}" is reserved.`);
   }
 
@@ -1433,7 +1445,7 @@ export function replaceCustomThemeCollection(
   ) {
     throw new Error("Your installed themes changed while this package was downloading. Try again.");
   }
-  const occupiedIds = new Set(BUILT_IN_THEME_DEFINITIONS.map((theme) => theme.id));
+  const occupiedIds = new Set(BUILT_IN_THEMES.map((theme) => theme.id));
   for (const storedTheme of library.storedThemes) {
     if (
       !storedThemeHasCollectionId(storedTheme, collectionId) &&
@@ -1444,7 +1456,7 @@ export function replaceCustomThemeCollection(
     }
   }
   const conflictingTheme = replacement.find(
-    (theme) => RESERVED_THEME_IDS.has(theme.id) || occupiedIds.has(theme.id),
+    (theme) => isReservedThemeId(theme.id) || occupiedIds.has(theme.id),
   );
   if (conflictingTheme) {
     throw new Error(`A theme named "${conflictingTheme.label}" is already installed.`);
@@ -1530,7 +1542,7 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
   if (!isThemeId(id)) {
     throw new Error("Theme ids may only contain lowercase letters, numbers, and hyphens.");
   }
-  if (RESERVED_THEME_IDS.has(id)) {
+  if (isReservedThemeId(id)) {
     throw new Error(`The theme id "${id}" is reserved.`);
   }
 

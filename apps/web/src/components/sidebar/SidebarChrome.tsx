@@ -1,7 +1,14 @@
 import { WorkspaceHistoryButton } from "../reviews/WorkspaceHistoryButton";
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { lazy, Suspense, memo, useState } from "react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  Clock3Icon,
+  Ellipsis,
+  KeyboardIcon,
+  SettingsIcon,
+} from "lucide-react";
+import type { ReactNode, Ref } from "react";
+import { memo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -14,17 +21,11 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { usePullRequestsSupported } from "../../state/environments";
 import { WeavewingMark } from "../WeavewingMark";
 import { openCommandPalette } from "../../commandPaletteBus";
-import {
-  resolveEnvironmentIdentificationPillLabel,
-  resolveSidebarStageBackdropVariant,
-  SidebarStageBackdrop,
-  useEnvironmentStageLabel,
-} from "../SidebarStageBackdrop";
-import { Badge } from "../ui/badge";
+import { SidebarStageBackdrop, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -34,40 +35,21 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
-import { ShortcutReferenceDialog } from "./ShortcutReferenceDialog";
 import { SidebarUsageLimits } from "./SidebarUsageLimits";
 import { SidebarMachineWarning } from "./SidebarMachineWarning";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { observeResize } from "~/lib/observeResize";
-
-const QuickHelp = lazy(() => import("./QuickHelp"));
-
-function useSidebarChromeStage() {
-  const { isMobile } = useSidebar();
-  const stageLabel = useEnvironmentStageLabel();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const backdropVariant = resolveSidebarStageBackdropVariant(
-    stageLabel,
-    environmentIdentificationMode,
-  );
-  const pillLabel =
-    environmentIdentificationMode === "pill"
-      ? resolveEnvironmentIdentificationPillLabel(stageLabel)
-      : null;
-  return { isMobile, backdropVariant, pillLabel };
-}
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
 }: {
   isElectron: boolean;
 }) {
-  const { backdropVariant, pillLabel } = useSidebarChromeStage();
+  const backdropVariant = useSidebarStageBackdropVariant(useEnvironmentIdentificationMode());
 
   return (
     <div
@@ -81,7 +63,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       {/* Wide layouts draw the cluster fixed in the window; the mobile sheet covers it. */}
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
         <TitlebarControls
-          expanded
           onBackdrop={backdropVariant !== null}
           collapser={
             <SidebarTrigger
@@ -92,13 +73,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           }
         />
       </div>
-      {pillLabel ? (
-        <div className="relative z-10 flex h-7 items-center md:ml-[var(--workspace-titlebar-content-left)]">
-          <Badge data-environment-identification="pill" size="sm" variant="secondary">
-            {pillLabel}
-          </Badge>
-        </div>
-      ) : null}
     </div>
   );
 });
@@ -107,6 +81,7 @@ function TitlebarWordmark({ probe = false }: { probe?: boolean }) {
   return (
     <span
       data-titlebar-wordmark
+      data-titlebar-wordmark-probe={probe || undefined}
       className={cn(
         "drag-region min-w-max shrink-0 px-1.5 text-base leading-7 font-medium tracking-tight",
         !probe && "max-[501px]:hidden",
@@ -147,37 +122,112 @@ export function TitlebarControls({
   collapser,
   onBackdrop,
   compact = false,
-  expanded = false,
+  terminalControl,
+  terminalOverflowControl,
 }: {
   collapser: ReactNode;
   onBackdrop: boolean;
   compact?: boolean;
-  expanded?: boolean;
+  terminalControl?: ReactNode;
+  terminalOverflowControl?: ReactNode;
 }) {
+  const canBack = useCanNavigateHistory("back");
+  const canForward = useCanNavigateHistory("forward");
+  const overflowTrigger = useRef<HTMLButtonElement>(null);
+  const [historyAnchor, setHistoryAnchor] = useState<HTMLElement | null>(null);
   return (
     <div className="pointer-events-none flex items-center">
       <div className="pointer-events-auto flex shrink-0 items-center [-webkit-app-region:no-drag]">
-        <CommandPaletteMarkButton onBackdrop={onBackdrop} />
+        <div data-window-action="palette" className="flex">
+          <CommandPaletteMarkButton onBackdrop={onBackdrop} />
+        </div>
         <TitlebarWordmark />
         {collapser}
       </div>
       <div
         className={cn(
-          "pointer-events-auto flex shrink-0 items-center [-webkit-app-region:no-drag] max-[981px]:hidden",
-          compact && !expanded && "max-md:hidden",
+          "pointer-events-auto flex items-center [-webkit-app-region:no-drag]",
+          !compact && "max-[980px]:hidden",
         )}
       >
-        <HistoryNavigationButton direction="back" onBackdrop={onBackdrop} />
-        <HistoryNavigationButton direction="forward" onBackdrop={onBackdrop} />
-        <WorkspaceHistoryButton />
+        <div data-window-action="back" className="flex">
+          <HistoryNavigationButton direction="back" onBackdrop={onBackdrop} />
+        </div>
+        <div data-window-action="forward" className="flex">
+          <HistoryNavigationButton direction="forward" onBackdrop={onBackdrop} />
+        </div>
+        <div data-window-action="recent" className="flex">
+          <WorkspaceHistoryButton
+            overflowAnchor={historyAnchor}
+            onCloseOverflow={() => setHistoryAnchor(null)}
+          />
+        </div>
       </div>
+      {terminalControl && (
+        <div
+          data-window-action="terminal"
+          className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]"
+        >
+          {terminalControl}
+        </div>
+      )}
+      {compact && (
+        <div className="workspace-window-overflow pointer-events-auto shrink-0 [-webkit-app-region:no-drag]">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  ref={overflowTrigger}
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="Window controls"
+                  data-window-navigation-menu
+                />
+              }
+            >
+              <Ellipsis />
+            </MenuTrigger>
+            <MenuPopup align="start" data-window-navigation-menu>
+              <div data-window-overflow-action="back">
+                <MenuItem disabled={!canBack} onClick={() => navigateHistory("back")}>
+                  <ArrowLeftIcon /> Go back
+                </MenuItem>
+              </div>
+              <div data-window-overflow-action="forward">
+                <MenuItem disabled={!canForward} onClick={() => navigateHistory("forward")}>
+                  <ArrowRightIcon /> Go forward
+                </MenuItem>
+              </div>
+              <div data-window-overflow-action="recent">
+                <MenuItem
+                  onClick={() =>
+                    requestAnimationFrame(() => setHistoryAnchor(overflowTrigger.current))
+                  }
+                >
+                  <Clock3Icon /> Recent Threads
+                </MenuItem>
+              </div>
+              <div data-window-overflow-action="palette">
+                <MenuItem onClick={() => requestAnimationFrame(() => openCommandPalette())}>
+                  <WeavewingMark /> Command palette
+                </MenuItem>
+              </div>
+              {terminalOverflowControl && (
+                <div data-window-overflow-action="terminal">{terminalOverflowControl}</div>
+              )}
+            </MenuPopup>
+          </Menu>
+        </div>
+      )}
     </div>
   );
 }
 
 function CommandPaletteMarkButton({ onBackdrop }: { onBackdrop: boolean }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const shortcutLabel = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "commandPalette.toggle", {
+    preferDirect: true,
+  });
   return (
     <Tooltip>
       <TooltipTrigger
@@ -255,7 +305,7 @@ function SidebarUtilityItem({
   children?: ReactNode;
 }) {
   return (
-    <SidebarMenuItem className={children ? "flex min-w-0 items-center" : "shrink-0"}>
+    <SidebarMenuItem className={children ? "flex min-w-0 flex-1 items-center" : "shrink-0"}>
       <div className="shrink-0">
         <Tooltip>
           <TooltipTrigger
@@ -273,38 +323,25 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  workspaceControlsRef,
+}: {
+  workspaceControlsRef: Ref<HTMLDivElement>;
+}) {
   const navigate = useNavigate();
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
   };
-  const handlePullRequestsClick = () => {
-    closeMobileSidebar();
-    void navigate({
-      to: "/pull-requests",
-      search: readPullRequestListPreferences(),
-    });
-  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
-  };
-
-  const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/usage" });
   };
 
   const handleBackClick = () => {
@@ -313,29 +350,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row flex-wrap items-center">
-      <SidebarUtilityItem
-        icon={<span>/</span>}
-        label="Shortcut reference"
-        onClick={() => setShortcutsOpen(true)}
-      />
-      <SidebarUtilityItem
-        icon={<span>?</span>}
-        label="Quick help"
-        onClick={() => setHelpOpen(true)}
-      />
-      {helpOpen ? (
-        <Suspense fallback={null}>
-          <QuickHelp
-            onClose={() => setHelpOpen(false)}
-            onShortcuts={() => {
-              setHelpOpen(false);
-              setShortcutsOpen(true);
-            }}
-          />
-        </Suspense>
-      ) : null}
-      <ShortcutReferenceDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+    <SidebarMenu className="flex-row items-center">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -350,20 +365,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label="Settings"
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label="Pull requests"
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
+          <SidebarMenuItem className="w-auto shrink-0">
+            <div ref={workspaceControlsRef} className="flex" />
+          </SidebarMenuItem>
           <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label="Usage"
-            onClick={handleUsageClick}
-          >
-            <SidebarUsageLimits />
-          </SidebarUtilityItem>
+            icon={<KeyboardIcon />}
+            label="Shortcut reference"
+            onClick={() => {
+              closeMobileSidebar();
+              useToolSidebarStore
+                .getState()
+                .dispatch({ type: "pressStripView", view: "shortcut-reference" });
+            }}
+          />
+          <SidebarUsageLimits />
         </>
       )}
       <SidebarThreadUndoNotice />
@@ -372,13 +387,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  workspaceControlsRef,
+}: {
+  workspaceControlsRef: Ref<HTMLDivElement>;
+}) {
   return (
     <SidebarFooter>
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       <SidebarMachineWarning />
-      <SidebarUtilityMenu />
+      <SidebarUtilityMenu workspaceControlsRef={workspaceControlsRef} />
     </SidebarFooter>
   );
 });

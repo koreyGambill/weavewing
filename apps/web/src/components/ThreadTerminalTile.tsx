@@ -428,6 +428,7 @@ interface TerminalViewportProps {
   terminalLabel: string;
   cwd: string;
   worktreePath?: string | null;
+  inheritCwdFromTerminalId?: string;
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
   /** `sessionId` is the ended shell's, so a close cannot reach a later one under this key. */
@@ -449,6 +450,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
     props.terminalId,
     props.cwd,
     props.worktreePath ?? null,
+    props.inheritCwdFromTerminalId ?? null,
     runtimeEnvSignature(props.runtimeEnv),
   ]);
   return <TerminalSessionViewport key={sessionKey} {...props} />;
@@ -462,6 +464,7 @@ function TerminalSessionViewport({
   terminalLabel,
   cwd,
   worktreePath,
+  inheritCwdFromTerminalId,
   runtimeEnv,
   providerInstanceId,
   onSessionExited,
@@ -583,6 +586,7 @@ function TerminalSessionViewport({
     terminalId,
     cwd,
     ...(worktreePath !== undefined ? { worktreePath } : {}),
+    ...(inheritCwdFromTerminalId ? { inheritCwdFromTerminalId } : {}),
     ...(runtimeEnv ? { env: runtimeEnv } : {}),
     ...(providerInstanceId ? { providerInstanceId } : {}),
   });
@@ -1123,6 +1127,13 @@ function TerminalSessionViewport({
         attributes: true,
         attributeFilter: ["class", "style"],
       });
+      const dropdown = mount.closest("[data-dropdown-terminal]");
+      if (dropdown) {
+        themeObserver.observe(dropdown, {
+          attributes: true,
+          attributeFilter: ["data-dropdown-session-palette"],
+        });
+      }
       setupCleanups.push(() => themeObserver.disconnect());
 
       const fitTimer = window.setTimeout(() => {
@@ -1244,6 +1255,7 @@ export default function ThreadTerminalTile({
   terminalId,
   cwd,
   worktreePath,
+  inheritCwdFromTerminalId,
   runtimeEnv,
   visible = true,
   onCloseTerminal,
@@ -1257,6 +1269,7 @@ export default function ThreadTerminalTile({
   terminalId: string;
   cwd: string;
   worktreePath?: string | null;
+  inheritCwdFromTerminalId?: string;
   runtimeEnv?: Record<string, string>;
   visible?: boolean;
   onCloseTerminal: (
@@ -1288,6 +1301,7 @@ export default function ThreadTerminalTile({
         terminalLabel={terminalLabel ?? getTerminalLabel(terminalId)}
         cwd={cwd}
         {...(worktreePath !== undefined ? { worktreePath } : {})}
+        {...(inheritCwdFromTerminalId ? { inheritCwdFromTerminalId } : {})}
         {...(runtimeEnv ? { runtimeEnv } : {})}
         onSessionExited={(sessionId) => onCloseTerminal(terminalId, threadRef, sessionId)}
         onSessionMoved={() => dropTerminalTab(threadRef, terminalId)}

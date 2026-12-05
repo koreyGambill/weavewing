@@ -30,12 +30,12 @@ export const XwingRepositorySummary = Schema.Struct({
   name: Schema.String,
   /** The source checkout Xwing recorded when the repository was added. */
   sourcePath: Schema.String,
-  /** The worktree, or for an archived environment the archived copy. */
+  /** The worktree path inside the environment; dehydrated into `.snapshots/` while archived. */
   path: Schema.String,
   branch: Schema.String,
   /**
    * The checkout directory existed when the server listed it. Always false in an
-   * archived environment, whose copy is not a checkout a thread can run in.
+   * archived environment, whose worktrees are dehydrated in place until restored.
    */
   present: Schema.Boolean,
 });
@@ -283,9 +283,30 @@ export const XwingEnvironmentCapturedRepository = Schema.Struct({
 });
 export type XwingEnvironmentCapturedRepository = typeof XwingEnvironmentCapturedRepository.Type;
 
+export const XwingEnvironmentTransferDownload = Schema.Struct({
+  download: Schema.Struct({
+    relativeUrl: Schema.String,
+    sizeBytes: Schema.Number,
+    sha256: Schema.String,
+  }),
+  filtered: Schema.Array(Schema.String),
+});
+export type XwingEnvironmentTransferDownload = typeof XwingEnvironmentTransferDownload.Type;
+
+export const XwingEnvironmentTransferReceipt = Schema.Struct({
+  merged: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  skipped: Schema.Array(Schema.String),
+  filtered: Schema.Array(Schema.String),
+});
+export type XwingEnvironmentTransferReceipt = typeof XwingEnvironmentTransferReceipt.Type;
+
 export const XwingEnvironmentCapture = Schema.Struct({
   ...XwingEnvironmentName.fields,
   repositories: Schema.Array(XwingEnvironmentCapturedRepository),
+  /** Optional env-owned `.evidence` archive (`~/.xwing/evidence/envs/<id>`), remapped on arrival. */
+  evidence: Schema.optionalKey(XwingEnvironmentTransferDownload),
+  /** Optional env-local `.scratch/` archive (`<env>/.scratch/`), published into `<dest-env>/.scratch/`. */
+  scratch: Schema.optionalKey(XwingEnvironmentTransferDownload),
 });
 export type XwingEnvironmentCapture = typeof XwingEnvironmentCapture.Type;
 
@@ -328,5 +349,9 @@ export const XwingEnvironmentPullResult = Schema.Struct({
     }),
   ),
   repositories: Schema.Array(XwingEnvironmentPullRepository),
+  /** Env-owned `.evidence` merged into the destination environment's `~/.xwing/evidence/envs/<dest-id>`. */
+  evidence: Schema.optionalKey(XwingEnvironmentTransferReceipt),
+  /** Env-local `.scratch/` files merged into the destination environment's `<dest-env>/.scratch/`. */
+  scratch: Schema.optionalKey(XwingEnvironmentTransferReceipt),
 });
 export type XwingEnvironmentPullResult = typeof XwingEnvironmentPullResult.Type;

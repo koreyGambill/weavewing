@@ -686,9 +686,9 @@ describe("v2 thread shell lists", () => {
       expect(harness.registry.get(quietAtom)).toBe(first);
       expect(harness.registry.get(harness.threads.threadShellAtom(ref))?.itemCount).toBe(4);
 
-      setThread({ ...running, updatedAt: at(2), itemCount: 5, title: "Renamed" }, 3);
-      const renamed = harness.registry.get(quietAtom);
-      expect(renamed?.title).toBe("Renamed");
+      setThread({ ...running, updatedAt: at(2), itemCount: 5, tags: ["Review", "Urgent"] }, 3);
+      const labeled = harness.registry.get(quietAtom);
+      expect(labeled?.tags).toEqual(["Review", "Urgent"]);
 
       const stopped: OrchestrationV2ThreadShell = {
         ...running,
@@ -697,7 +697,7 @@ describe("v2 thread shell lists", () => {
       };
       setThread({ ...stopped, title: "Renamed", updatedAt: at(3) }, 4);
       const completed = harness.registry.get(quietAtom);
-      expect(completed).not.toBe(renamed);
+      expect(completed).not.toBe(labeled);
       setThread({ ...stopped, title: "Renamed", updatedAt: at(4) }, 5);
       expect(harness.registry.get(quietAtom)?.updatedAt).toBe(DateTime.formatIso(at(4)));
       expect(harness.registry.get(quietAtom)).not.toBe(completed);

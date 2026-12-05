@@ -1,3 +1,5 @@
+import { ThreadLabelDot, threadLabelStyle } from "./threadLabelAccent";
+import { Badge } from "../ui/badge";
 import { scratchThreadFolder } from "@t3tools/client-runtime/state/projects";
 import { fileBasename } from "@t3tools/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -259,6 +261,21 @@ function SidebarProviderStack(props: {
   );
 }
 
+function ThreadLabelChips({ labels }: { readonly labels: readonly string[] }) {
+  return (
+    <span className="mt-1 flex min-w-0 flex-wrap gap-1">
+      {labels.map((label) => (
+        <span key={label} className="min-w-0 max-w-full">
+          <Badge size="sm" variant="label" style={threadLabelStyle(label)}>
+            <ThreadLabelDot label={label} />
+            <span className="max-w-40 truncate">{label}</span>
+          </Badge>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function SidebarThreadTooltip({
   thread,
   project,
@@ -319,6 +336,9 @@ function SidebarThreadTooltip({
               {projectLabel}
             </div>
           </div>
+        ) : null}
+        {thread.tags?.length ? (
+          <div className="min-w-0 wrap-anywhere text-foreground/75">{thread.tags.join(", ")}</div>
         ) : null}
         {environmentLabel ? (
           <div className="flex min-w-0 items-center gap-2">
@@ -514,6 +534,9 @@ export function SortableThreadRow(
   );
   const { listeners, setNodeRef, node, transform, transition, isDragging } = useSortable({
     id: sortableId,
+    data: {
+      threadKey: scopedThreadKey(scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id)),
+    },
     disabled:
       sortableDisabled || !canOperateThread
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
@@ -610,6 +633,7 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 }
 
 type SidebarThreadRowProps = {
+  navigationRowId?: string;
   thread: SidebarThreadSummary;
   // "folder" is a row inside a project folder. "dense" is the folder row outside a folder, for
   // the Dense rows view. Any of them adds a details line when the sidebar row settings call for one.
@@ -1161,6 +1185,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className={cn(
         "min-w-0 flex-1 text-start text-sm transition-opacity motion-reduce:transition-none",
         variant === "card" && "min-w-12",
+        "@max-[15rem]/thread-list:min-w-16",
         shouldRecede ? "font-normal" : "font-medium",
         variant !== "slim"
           ? cn(
@@ -1378,7 +1403,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             aria-hidden
             className={cn(
               "pointer-events-none inline-flex shrink-0 items-center",
-              line === "title" && cardTitleLine?.decoration,
+              line === "title" &&
+                (variant === "card"
+                  ? cardTitleLine?.decoration
+                  : "@max-[15rem]/thread-list:hidden"),
             )}
           >
             <SidebarProviderStack
@@ -1395,7 +1423,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             aria-hidden
             className={cn(
               "pointer-events-none inline-flex shrink-0 items-center",
-              line === "title" && cardTitleLine?.decoration,
+              line === "title" &&
+                (variant === "card"
+                  ? cardTitleLine?.decoration
+                  : "@max-[15rem]/thread-list:hidden"),
             )}
           >
             {machineIcon}
@@ -1408,12 +1439,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
   const rowItems = (line: "title" | "details") =>
     rowLayout[line].map((id) => rowItem(id, line)).filter((node) => node !== null);
-  const titleItems = rowItems("title");
+  const metadataIds =
+    variant === "card" ? rowLayout.title.filter((id) => rowVisibility[id] !== "title") : [];
+  const titleIds = rowLayout.title.filter((id) => !metadataIds.includes(id));
+  const titleItems = titleIds.map((id) => rowItem(id, "title")).filter((node) => node !== null);
+  const metadataItems = metadataIds
+    .map((id) => rowItem(id, "details"))
+    .filter((node) => node !== null);
   const detailsItems = rowItems("details");
-  // Controls with a fixed slot on the title line, so they never move as other items come and go.
-  const titleAutomation = rowLayout.title.includes("automation") ? automationMarker : null;
-  const titleWaiting = rowLayout.title.includes("waiting") ? waitingChip : null;
-  const titleLocality = rowLayout.title.includes("machine") ? computerLocalityIcon : null;
+  const titleAutomation = titleIds.includes("automation") ? automationMarker : null;
+  const titleWaiting = titleIds.includes("waiting") ? waitingChip : null;
+  const titleLocality = titleIds.includes("machine") ? computerLocalityIcon : null;
   const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
   const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
   const detailsLocality = rowLayout.details.includes("machine") ? computerLocalityIcon : null;
@@ -1442,12 +1478,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </div>
     );
 
+  const labelsLine = thread.tags?.length ? <ThreadLabelChips labels={thread.tags} /> : null;
+
   // One cap for every row, so a narrow sidebar flattens deep forks evenly instead of leaving
   // any row too narrow for its title minimum, PR icon and markers.
   const familyIndent = `min(${Math.min(props.familyDepth ?? 0, 4) * 12}px, max(0px, 100% - ${ROW_MIN_WIDTH}px))`;
 
   if (variant !== "card") {
-    const multiline = detailsLine !== null;
+    const multiline = detailsLine !== null || labelsLine !== null;
     const inFolder = variant === "folder" || variant === "dense";
     const hasPositionGutter =
       (inFolder && variant !== "dense") ||
@@ -1460,8 +1498,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         style={{ marginInlineStart: familyIndent }}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)] @max-[15rem]/thread-list:[contain-intrinsic-size:auto_--spacing(8)]",
+          multiline &&
+            "[contain-intrinsic-size:auto_--spacing(13.5)] @max-[15rem]/thread-list:[contain-intrinsic-size:auto_--spacing(12)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1472,7 +1511,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 ref={rowRef}
                 role="button"
                 tabIndex={0}
-                data-sidebar-row={threadKey}
+                data-sidebar-row={props.navigationRowId ?? threadKey}
                 data-sidebar-parent={props.navigationParent}
                 aria-label={accessibility.label}
                 aria-description={scratchFolder ?? undefined}
@@ -1482,11 +1521,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 className={cn(
                   rowSurfaceClassName,
                   multiline || wrapTitle
-                    ? "flex flex-col justify-center px-2.5 py-1.5"
-                    : "flex h-9 items-center gap-2.5 px-2.5",
+                    ? "flex flex-col justify-center px-2.5 py-1.5 @max-[15rem]/thread-list:px-1.5 @max-[15rem]/thread-list:py-1"
+                    : "flex h-9 items-center gap-2.5 px-2.5 @max-[15rem]/thread-list:h-8 @max-[15rem]/thread-list:gap-1.5 @max-[15rem]/thread-list:px-1.5",
                   // Indents folder threads under their project header and holds 1-9 jump
                   // numbers in the same gutter so numbered and unnumbered rows line up.
-                  hasPositionGutter && "ps-6",
+                  hasPositionGutter && "ps-6 @max-[15rem]/thread-list:ps-4",
                 )}
                 onClick={handleClick}
                 {...intentPrefetch}
@@ -1500,9 +1539,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <div
               className={
                 wrapTitle
-                  ? "flex min-h-6 min-w-0 items-start gap-2.5"
+                  ? "flex min-h-6 min-w-0 items-start gap-2.5 @max-[15rem]/thread-list:gap-1.5"
                   : multiline
-                    ? "flex h-6 min-w-0 items-center gap-2.5"
+                    ? "flex h-6 min-w-0 items-center gap-2.5 @max-[15rem]/thread-list:h-5 @max-[15rem]/thread-list:gap-1.5"
                     : "contents"
               }
             >
@@ -1511,8 +1550,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   aria-hidden
                   data-thread-position
                   className={cn(
-                    "pointer-events-none absolute start-0 flex w-6 items-center justify-center font-medium text-muted-foreground text-xs tabular-nums",
-                    multiline || wrapTitle ? "top-1.5 h-6" : "inset-y-0",
+                    "pointer-events-none absolute start-0 flex w-6 items-center justify-center font-medium text-muted-foreground text-xs tabular-nums @max-[15rem]/thread-list:w-4",
+                    multiline || wrapTitle
+                      ? "top-1.5 h-6 @max-[15rem]/thread-list:top-1 @max-[15rem]/thread-list:h-5"
+                      : "inset-y-0",
                   )}
                 >
                   {props.positionLabel}
@@ -1524,7 +1565,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   seed={thread.glyphSeed}
                   working={isThreadGlyphWorking(thread)}
                   attention={needsAttention}
-                  className={cn("size-5 shrink-0", wrapTitle && "mt-0.5")}
+                  className={cn(
+                    "size-5 shrink-0 @max-[15rem]/thread-list:size-4",
+                    wrapTitle && "mt-0.5",
+                  )}
                 />
               ) : null}
               {variant === "dense" &&
@@ -1553,7 +1597,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span
                   className={cn(
-                    "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
+                    "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end @max-[15rem]/thread-list:min-w-0",
                     props.sweepAction !== null && "hidden",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
@@ -1676,6 +1720,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {titleLocality}
             </div>
             {detailsLine}
+            {labelsLine}
           </TooltipTrigger>
           {detailsTooltip}
         </Tooltip>
@@ -1693,9 +1738,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
-        detailsLine === null
-          ? "[contain-intrinsic-size:auto_60px]"
-          : "[contain-intrinsic-size:auto_78px]",
+        detailsLine === null && labelsLine === null
+          ? "[contain-intrinsic-size:auto_60px] @max-[15rem]/thread-list:[contain-intrinsic-size:auto_54px]"
+          : "[contain-intrinsic-size:auto_78px] @max-[15rem]/thread-list:[contain-intrinsic-size:auto_72px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1706,7 +1751,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ref={rowRef}
               role="button"
               tabIndex={0}
-              data-sidebar-row={threadKey}
+              data-sidebar-row={props.navigationRowId ?? threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-description={scratchFolder ?? undefined}
@@ -1722,8 +1767,37 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             />
           }
         >
-          <div className="relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">
-            <div className="flex h-5 min-w-0 items-center gap-1.5">
+          <div className="relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset) @max-[15rem]/thread-list:px-1.5 @max-[15rem]/thread-list:py-1.5">
+            <div
+              className={cn(
+                "@container/title-line flex min-w-0 gap-1.5 @max-[15rem]/thread-list:gap-1",
+                // Wrapped titles keep the glyph and markers beside their first line.
+                wrapTitle ? "items-start" : "items-center",
+              )}
+            >
+              {rowVisibility.glyph !== "hidden" ? (
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isThreadGlyphWorking(thread)}
+                  attention={needsAttention}
+                  className="size-5 shrink-0 @max-[15rem]/thread-list:size-4"
+                />
+              ) : null}
+              {title}
+              {isRegeneratingTitle ? (
+                <span role="status" className="sr-only">
+                  Regenerating title
+                </span>
+              ) : null}
+              {/* The breakpoints only choose what hides first; this group clips whatever they
+                  miss, so the title minimum and the markers after it always fit. */}
+              {titleItems.length > 0 ? clippedIndicators(titleItems) : null}
+              {titleAutomation}
+              {titleWaiting}
+              {titleLocality}
+            </div>
+            <div className="mt-0.5 flex h-5 min-w-0 items-center gap-1.5 @max-[15rem]/thread-list:gap-1">
               {props.positionLabel !== null ? (
                 <span
                   aria-hidden
@@ -1749,6 +1823,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span className="flex-1" />
               )}
+              {metadataItems.length > 0 ? clippedIndicators(metadataItems) : null}
+              {metadataIds.includes("automation") ? automationMarker : null}
+              {metadataIds.includes("machine") ? computerLocalityIcon : null}
               {showsDropVerb ? (
                 dragDestination
               ) : (
@@ -1881,38 +1958,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
-              {showsDropVerb ? null : titleWaiting}
+              {showsDropVerb || !metadataIds.includes("waiting") ? null : waitingChip}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
-            <div
-              className={cn(
-                "@container/title-line mt-1 flex min-w-0 gap-1.5",
-                // Wrapped titles keep the glyph and markers beside their first line.
-                wrapTitle ? "items-start" : "items-center",
-              )}
-            >
-              {rowVisibility.glyph !== "hidden" ? (
-                <ThreadGlyph
-                  threadId={thread.id}
-                  seed={thread.glyphSeed}
-                  working={isThreadGlyphWorking(thread)}
-                  attention={needsAttention}
-                  className="size-5 shrink-0"
-                />
-              ) : null}
-              {title}
-              {isRegeneratingTitle ? (
-                <span role="status" className="sr-only">
-                  Regenerating title
-                </span>
-              ) : null}
-              {/* The breakpoints only choose what hides first; this group clips whatever they
-                  miss, so the title minimum and the markers after it always fit. */}
-              {titleItems.length > 0 ? clippedIndicators(titleItems) : null}
-              {titleAutomation}
-              {titleLocality}
-            </div>
             {detailsLine}
+            {labelsLine}
           </div>
         </TooltipTrigger>
         {detailsTooltip}
@@ -2207,6 +2257,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 }}
               />
             ) : null}
+            {thread.tags?.length ? <ThreadLabelChips labels={thread.tags} /> : null}
           </span>
         </TooltipTrigger>
         <SidebarThreadTooltip

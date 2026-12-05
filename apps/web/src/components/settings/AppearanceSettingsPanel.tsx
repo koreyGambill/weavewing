@@ -1,3 +1,6 @@
+import { BUILT_IN_THEMES } from "../../themePalette";
+
+import { CheckIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import {
@@ -20,6 +23,9 @@ import {
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useMachineThemes } from "../../hooks/useMachineThemes";
+import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
+import { useEnvironments } from "../../state/environments";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -41,7 +47,7 @@ const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, s
   artwork: "Artwork",
   "nightly-artwork": "Nightly artwork",
   "dev-artwork": "Dev artwork",
-  pill: "Version pill",
+  pill: "Version label",
   none: "None",
 };
 
@@ -54,7 +60,7 @@ function environmentIdentificationOptions(
     return [
       ["artwork", "Dev artwork"],
       ["nightly-artwork", "Nightly artwork"],
-      ["pill", "Version pill"],
+      ["pill", "Version label"],
       ["none", "None"],
     ];
   }
@@ -62,7 +68,7 @@ function environmentIdentificationOptions(
     return [
       ["artwork", "Nightly artwork"],
       ["dev-artwork", "Dev artwork"],
-      ["pill", "Version pill"],
+      ["pill", "Version label"],
       ["none", "None"],
     ];
   }
@@ -96,6 +102,16 @@ export function AppearanceSettingsPanel() {
     themeHalves,
   } = useTheme();
   const customThemes = useCustomThemes();
+  const environmentThemes = useEnvironmentThemeDefinitions();
+  const { environments } = useEnvironments();
+  const [machineThemes, setMachineThemes] = useMachineThemes();
+  const machineThemeOptions = [
+    { value: "", label: "Use app theme" },
+    ...[...BUILT_IN_THEMES, ...customThemes, ...environmentThemes].map((entry) => ({
+      value: entry.id,
+      label: entry.label,
+    })),
+  ];
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -116,7 +132,7 @@ export function AppearanceSettingsPanel() {
     ) !== null;
   const environmentIdentificationDescription = themeHidesEnvironmentArtwork
     ? environmentStageVariant
-      ? "Only built-in themes show artwork, so this theme shows the version pill."
+      ? "Only built-in themes show artwork, so this theme shows the version beside Threads."
       : "Only built-in themes show artwork."
     : environmentStageVariant
       ? "Choose how Dev and Nightly environments are identified."
@@ -161,6 +177,44 @@ export function AppearanceSettingsPanel() {
           />
         </div>
       </SettingsSection>
+
+      {environments.length > 0 && (
+        <SettingsSection id="machine-themes" title="Themes by computer">
+          {environments.map((environment) => {
+            const id = environment.environmentId;
+            const selected =
+              machineThemeOptions.find((entry) => entry.value === machineThemes[id]) ??
+              machineThemeOptions[0]!;
+            return (
+              <SettingsRow key={id} title={environment.label}>
+                <Select
+                  items={machineThemeOptions}
+                  value={selected.value}
+                  onValueChange={(value) =>
+                    setMachineThemes((previous) => ({ ...previous, [id]: value ?? "" }))
+                  }
+                >
+                  <SelectTrigger aria-label={`Theme for ${environment.label}`}>
+                    <SelectValue>{selected.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {machineThemeOptions.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        <span className="flex items-center justify-between gap-3">
+                          {label}
+                          {value === selected.value && (
+                            <CheckIcon aria-hidden className="size-3.5" />
+                          )}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </SettingsRow>
+            );
+          })}
+        </SettingsSection>
+      )}
 
       <SettingsSection id="appearance-interface" title="Interface">
         <SettingsRow

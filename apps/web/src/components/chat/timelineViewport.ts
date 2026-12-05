@@ -66,6 +66,7 @@ const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
 const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
+const SCROLLBAR_IDLE_MS = 160;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -80,6 +81,8 @@ export function attachTimelineViewport(
   const listeners = new Set<(navigation: TimelineNavigation) => void>();
   const followReleasedListeners = new Set<() => void>();
   let programmaticHolds = 0;
+  let scrollbarIdleTimer: number | undefined;
+  const hideScrollbar = () => scrollNode.removeAttribute("data-timeline-scrolling");
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
@@ -138,6 +141,9 @@ export function attachTimelineViewport(
     (document.activeElement instanceof HTMLIFrameElement &&
       scrollNode.contains(document.activeElement));
   const handleScroll = () => {
+    scrollNode.toggleAttribute("data-timeline-scrolling", true);
+    window.clearTimeout(scrollbarIdleTimer);
+    scrollbarIdleTimer = window.setTimeout(hideScrollbar, SCROLLBAR_IDLE_MS);
     if (
       scrolledUp({
         top: scrollNode.scrollTop,
@@ -208,6 +214,8 @@ export function attachTimelineViewport(
       scrollNode.removeEventListener("wheel", handleWheel);
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
+      window.clearTimeout(scrollbarIdleTimer);
+      hideScrollbar();
       unregisterKeyDown();
     },
   };

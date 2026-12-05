@@ -67,10 +67,10 @@ const catalogOutput = (checkouts: string) =>
     {
       kind: "environment",
       id: ARCHIVED_ID,
-      number: 0,
+      number: 3,
       name: "to archive",
       status: "archived",
-      path: `/home/dev/.xwing/archives/${ARCHIVED_ID}`,
+      path: "/home/dev/.xwing/envs/3",
       created_at: "2026-11-07T17:58:05Z",
       updated_at: "2026-11-07T17:58:06Z",
       archived_at: "2026-11-07T17:58:06Z",
@@ -279,15 +279,15 @@ it.layer(NodeServices.layer)("XwingEnvironments", (it) => {
           },
           {
             id: ARCHIVED_ID,
-            number: undefined,
+            number: 3,
             name: "to archive",
             ticket: undefined,
             status: "archived",
-            rootPath: `/home/dev/.xwing/archives/${ARCHIVED_ID}`,
+            rootPath: "/home/dev/.xwing/envs/3",
             createdAt: "2026-11-07T17:58:05Z",
             updatedAt: "2026-11-07T17:58:06Z",
             archivedAt: "2026-11-07T17:58:06Z",
-            // The archived copy exists on disk but is never offered as a checkout.
+            // Archived environments keep their in-place folder while worktrees are dehydrated.
             repositories: [
               {
                 name: "my repo",

@@ -18,7 +18,7 @@ export const checkoutArgs: ArgSpec[] = [
     name: "evidence",
     type: "string",
     description:
-      "Absolute directory for command logs (default ~/evidence/t3code/sparkwing/runs/<pipeline>/<run id>)",
+      "Absolute directory for command logs (default ~/.xwing/evidence/projects/weavewing/sparkwing/runs/<pipeline>/<run id>)",
   },
 ];
 
@@ -34,18 +34,23 @@ export function checkout(ctx: Context): Checkout {
   return checkoutAt(ctx, ctx.args.worktree ?? "");
 }
 
-/** --evidence, or ~/evidence/t3code/sparkwing/runs/<pipeline>/<run id>, created. */
+/** --evidence, or ~/.xwing/evidence/projects/weavewing/sparkwing/runs/<pipeline>/<run id>, created. */
 export function evidenceDir(ctx: Context): string {
   const evidence = evidencePath(ctx);
   NodeFS.mkdirSync(evidence, { recursive: true });
   return evidence;
 }
 
-/** --evidence, or ~/evidence/t3code/sparkwing/runs/<pipeline>/<run id>, not yet created. */
+/** --evidence, or ~/.xwing/evidence/projects/weavewing/sparkwing/runs/<pipeline>/<run id>, not yet created. */
 export function evidencePath(ctx: Context): string {
   const evidence =
     ctx.args.evidence ||
-    NodePath.join(NodeOS.homedir(), "evidence/t3code/sparkwing/runs", ctx.run.pipeline, ctx.run.id);
+    NodePath.join(
+      NodeOS.homedir(),
+      ".xwing/evidence/projects/weavewing/sparkwing/runs",
+      ctx.run.pipeline,
+      ctx.run.id,
+    );
   if (!NodePath.isAbsolute(evidence)) throw new Error(`--evidence must be absolute: ${evidence}`);
   return evidence;
 }

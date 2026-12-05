@@ -61,53 +61,84 @@ describe("tileCloseConfirmation", () => {
 });
 
 describe("fitTileTabs", () => {
-  // Four 100px tabs, a 30px chip, and split (44), float (22), maximize (22), close (22).
-  const base = {
-    tabs: [100, 100, 100, 100],
-    controls: [44, 22, 22, 22],
-    chip: 30,
-    truncatedTab: 60,
+  const widths = {
+    tabs: [73, 87, 59, 92],
+    tabChrome: 8,
+    tabAreaGap: 2,
+    controls: [20, 22, 22, 22, 22, 22, 20],
+    activeIndex: 2,
+    overflow: 16,
+    grip: 14,
+    activeIcon: 24,
+    activeLabel: 36,
   };
-  it.each([
-    [
-      "all fit with every control",
-      510,
-      3,
-      { shown: [0, 1, 2, 3], mode: "full", hiddenControls: 0 },
-    ],
-    ["split hides first", 466, 3, { shown: [0, 1, 2, 3], mode: "full", hiddenControls: 1 }],
-    ["then float", 444, 3, { shown: [0, 1, 2, 3], mode: "full", hiddenControls: 2 }],
-    ["then maximize", 422, 3, { shown: [0, 1, 2, 3], mode: "full", hiddenControls: 3 }],
-    [
-      "then close, before any tab folds",
-      400,
-      0,
-      { shown: [0, 1, 2, 3], mode: "full", hiddenControls: 4 },
-    ],
-    ["the tail folds into +N", 399, 0, { shown: [0, 1, 2], mode: "full", hiddenControls: 4 }],
-    [
-      "the active tab takes the last place",
-      399,
-      3,
-      { shown: [0, 1, 3], mode: "full", hiddenControls: 4 },
-    ],
-    ["one tab beside the chip", 130, 2, { shown: [2], mode: "full", hiddenControls: 4 }],
-    ["the lone active tab truncates", 129, 2, { shown: [2], mode: "truncated", hiddenControls: 4 }],
-    ["then shows its icon", 89, 2, { shown: [2], mode: "icon", hiddenControls: 4 }],
-  ] as const)("%s", (_name, room, activeIndex, expected) => {
-    expect(fitTileTabs({ ...base, room, activeIndex })).toEqual(expected);
+  const total = (values: readonly number[]) => values.reduce((sum, width) => sum + width, 0);
+
+  it("keeps every possible action at every pixel width before it starts folding tabs", () => {
+    for (let room = 0; room <= 700; room += 1) {
+      const fit = fitTileTabs({ ...widths, room });
+      const allWidth = total(widths.tabs) + total(widths.controls) + widths.grip + widths.tabChrome;
+      const expectedControls = Array.from(
+        { length: widths.controls.length + 1 },
+        (_, hidden) => hidden,
+      ).find(
+        (hidden) =>
+          total(widths.tabs) +
+            widths.grip +
+            widths.tabChrome +
+            total(widths.controls.slice(hidden)) +
+            (hidden === 0 ? 0 : widths.overflow) +
+            (hidden === widths.controls.length ? widths.tabAreaGap : 0) <=
+          room,
+      );
+      if (expectedControls !== undefined) {
+        expect(fit.hiddenControls, `width ${room}`).toBe(expectedControls);
+        expect(fit.shown, `width ${room}`).toEqual([0, 1, 2, 3]);
+      } else {
+        expect(fit.hiddenControls, `width ${room}`).toBe(widths.controls.length);
+      }
+      expect(fit.overflow, `width ${room}`).toBe(room < allWidth);
+      if (fit.shown.length === 0) {
+        expect(fit.showGrip).toBe(false);
+        expect(room).toBeLessThan(
+          widths.overflow + widths.activeIcon + widths.tabChrome + widths.tabAreaGap,
+        );
+        continue;
+      }
+      expect(fit.shown).toContain(widths.activeIndex);
+      const tabWidth =
+        fit.mode === "icon"
+          ? widths.activeIcon
+          : fit.mode === "truncated"
+            ? widths.activeLabel
+            : total(fit.shown.map((index) => widths.tabs[index]!));
+      expect(
+        tabWidth +
+          widths.tabChrome +
+          (fit.hiddenControls === widths.controls.length ? widths.tabAreaGap : 0) +
+          (fit.showGrip ? widths.grip : 0) +
+          (fit.overflow ? widths.overflow : 0) +
+          total(widths.controls.slice(fit.hiddenControls)),
+        `width ${room}`,
+      ).toBeLessThanOrEqual(room);
+    }
   });
-  it("needs no chip room for a tile's only tab", () => {
-    const single = { ...base, tabs: [100], activeIndex: 0 };
-    expect(fitTileTabs({ ...single, room: 100 }).mode).toBe("full");
-    expect(fitTileTabs({ ...single, room: 60 }).mode).toBe("truncated");
-    expect(fitTileTabs({ ...single, room: 59 }).mode).toBe("icon");
-  });
-  it("shows a short active tab as its icon rather than stretching it to truncate", () => {
-    expect(fitTileTabs({ ...base, tabs: [100, 50], room: 70, activeIndex: 1 })).toEqual({
-      shown: [1],
+
+  it("uses the final space for the menu after folding the grip and active icon", () => {
+    expect(fitTileTabs({ ...widths, room: 64 })).toMatchObject({
+      shown: [2],
       mode: "icon",
-      hiddenControls: 4,
+      showGrip: true,
+    });
+    expect(fitTileTabs({ ...widths, room: 50 })).toMatchObject({
+      shown: [2],
+      mode: "icon",
+      showGrip: false,
+    });
+    expect(fitTileTabs({ ...widths, room: 49 })).toMatchObject({
+      shown: [],
+      showGrip: false,
+      overflow: true,
     });
   });
 });
@@ -141,7 +172,7 @@ describe("splitTooNarrow", () => {
     const lopsided = applyTileAction(pair, {
       type: "resize",
       splitId: "initial-split",
-      ratio: 0.3,
+      ratio: 0.03,
     });
     expect(splitTooNarrow(lopsided, splitRight("conversation-group"), 1000)).toBe(true);
     expect(splitTooNarrow(lopsided, splitRight("panels-group"), 1000)).toBe(false);
@@ -157,14 +188,14 @@ describe("splitTooNarrow", () => {
       groupId: "dropped",
       splitId: "dropped-split",
     } as const;
-    expect(splitTooNarrow(pair, edgeDrop, 400)).toBe(false);
+    expect(splitTooNarrow(pair, edgeDrop, 100)).toBe(false);
     const crowded = applyTileAction(pair, {
       type: "move",
       tabId: "b",
       targetGroupId: "conversation-group",
     });
     // The source keeps a tab, so the target pane stays at half the canvas.
-    expect(splitTooNarrow(crowded, edgeDrop, 400)).toBe(true);
+    expect(splitTooNarrow(crowded, edgeDrop, 100)).toBe(true);
   });
 
   it("measures a floating tile by its own width", () => {
@@ -174,14 +205,14 @@ describe("splitTooNarrow", () => {
         groupId: "panels-group",
         rect: { x: 0.1, y: 0.1, width, height: 0.5 },
       });
-    expect(splitTooNarrow(float(0.256), splitRight("panels-group"), 1000)).toBe(true);
-    expect(splitTooNarrow(float(0.5), splitRight("panels-group"), 1000)).toBe(false);
+    expect(splitTooNarrow(float(0.256), splitRight("panels-group"), 200)).toBe(true);
+    expect(splitTooNarrow(float(0.5), splitRight("panels-group"), 200)).toBe(false);
   });
 
   it("measures a maximized tile where it docks once the split restores the layout", () => {
     const maximized = applyTileAction(pair, { type: "maximize", groupId: "panels-group" });
-    expect(splitTooNarrow(maximized, splitRight("panels-group"), 600)).toBe(true);
-    expect(splitTooNarrow(maximized, splitRight("panels-group"), 700)).toBe(false);
+    expect(splitTooNarrow(maximized, splitRight("panels-group"), 110)).toBe(true);
+    expect(splitTooNarrow(maximized, splitRight("panels-group"), 120)).toBe(false);
     expect(
       splitTooNarrow(maximized, { ...splitRight("panels-group"), axis: "vertical" }, 600),
     ).toBe(false);

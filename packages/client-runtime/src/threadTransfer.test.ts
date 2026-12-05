@@ -79,11 +79,12 @@ describe("handoffResultSummary", () => {
           sourceArchived: true,
           workspace: { branch: "feature", worktreePath: "/envs/1/repo" },
           evidence: { merged: 3, skipped: ["weavewing/pc/README.md"], filtered: [] },
+          scratch: { merged: 2, skipped: [], filtered: [] },
         },
         "Box",
       ),
     ).toBe(
-      "The conversation and branch feature are on Box. 3 evidence files copied, 1 kept as Box had them. The source thread is archived.",
+      "The conversation and branch feature are on Box. 3 evidence files copied, 1 kept as Box had them. 2 scratch files copied. The source thread is archived.",
     );
     expect(
       handoffResultSummary(

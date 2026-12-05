@@ -28,6 +28,7 @@ export class DesktopWslBackend extends Context.Service<
   DesktopWslBackend,
   {
     readonly reconcile: Effect.Effect<void>;
+    readonly retry: Effect.Effect<void>;
     readonly lastPreflightError: Effect.Effect<Option.Option<string>>;
   }
 >()("@t3tools/desktop/wsl/DesktopWslBackend") {}
@@ -68,10 +69,12 @@ const waitForWslPort = Effect.fn("desktop.wslBackend.waitForWslPort")(function* 
 export const claimSavedWslPort = Effect.fn("desktop.wslBackend.claimSavedWslPort")(function* (
   port: number,
   networkingMode: "mirrored" | "nat" | null,
+  mode: "primary" | "secondary" = "primary",
 ): Effect.fn.Return<number, NetService.NetError, NetService.NetService> {
   if (yield* waitForWslPort(port, networkingMode)) return port;
+  const recovery = mode === "secondary" ? "select Retry WSL backend" : `restart ${APP_BASE_NAME}`;
   return yield* new NetService.NetError({
-    message: `Port ${port} is in use, so the WSL environment did not start. Paired devices connect to WSL on this port. Stop whatever is using it, then restart ${APP_BASE_NAME}.`,
+    message: `Port ${port} is in use, so the WSL environment did not start. Paired devices connect to WSL on this port. Stop whatever is using it, then ${recovery}.`,
   });
 });
 
@@ -134,7 +137,7 @@ export const layer = Layer.effect(
       const allocation =
         savedPort === null
           ? scanForWslPort(primaryConfig.port + 1, networkingMode)
-          : claimSavedWslPort(savedPort, networkingMode);
+          : claimSavedWslPort(savedPort, networkingMode, "secondary");
       const port = yield* allocation.pipe(
         Effect.provideService(NetService.NetService, net),
         Effect.asSome,
@@ -199,7 +202,7 @@ export const layer = Layer.effect(
       });
     });
 
-    const reconcileBody = Effect.gen(function* () {
+    const reconcileBody = Effect.fnUntraced(function* (intent: "settings" | "retry") {
       const settings = yield* appSettings.get;
       if (!settings.localEnvironmentEnabled) return;
       const available = yield* wslEnvironment.isAvailable;
@@ -212,6 +215,14 @@ export const layer = Layer.effect(
         ? Option.some(resolveTargetInstanceId(settings.wslDistro))
         : Option.none<DesktopBackendPool.BackendInstanceId>();
 
+      if (
+        intent === "retry" &&
+        (Option.isNone(targetId) ||
+          Option.isNone(yield* Ref.get(preflightErrorRef)) ||
+          (Option.isSome(existingId) && existingId.value !== targetId.value))
+      ) {
+        return;
+      }
       if (Option.isNone(targetId) && Option.isNone(existingId)) {
         return;
       }
@@ -226,7 +237,8 @@ export const layer = Layer.effect(
           !snapshot.ready && Option.isNone(snapshot.activePid) && !snapshot.restartScheduled;
         if (isIdle) {
           const refused = yield* Ref.get(ownershipRefusedRef);
-          if (Option.isSome(refused) && refused.value === existingInstance.id) return;
+          if (intent !== "retry" && Option.isSome(refused) && refused.value === existingInstance.id)
+            return;
           yield* logWslBackendInfo("retrying idle WSL backend", { id: existingInstance.id });
           yield* Ref.set(preflightErrorRef, Option.none());
           yield* existingInstance.start;
@@ -249,17 +261,19 @@ export const layer = Layer.effect(
       }
     });
 
-    const reconcile = reconcileMutex
-      .withPermits(1)(reconcileBody)
-      .pipe(
-        Effect.catchCause((cause) =>
-          logWslBackendWarning("reconcile failed", { cause: Cause.pretty(cause) }),
-        ),
-        Effect.withSpan("desktop.wslBackend.reconcile"),
-      );
+    const reconcile = (intent: "settings" | "retry") =>
+      reconcileMutex
+        .withPermits(1)(reconcileBody(intent))
+        .pipe(
+          Effect.catchCause((cause) =>
+            logWslBackendWarning("reconcile failed", { cause: Cause.pretty(cause) }),
+          ),
+          Effect.withSpan("desktop.wslBackend.reconcile"),
+        );
 
     return DesktopWslBackend.of({
-      reconcile,
+      reconcile: reconcile("settings"),
+      retry: reconcile("retry"),
       lastPreflightError: Ref.get(preflightErrorRef),
     });
   }),

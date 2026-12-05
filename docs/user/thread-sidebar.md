@@ -19,13 +19,19 @@ chat, tap **Thread actions and details** to open Terminal, Git controls, Files,
 or Waiting and history.
 
 Open **View** in Chats, or the filter menu in the sidebar, to group
-active chats by name, project, computer, provider, or model. Choose **Ungrouped**
+active chats by named group, project, computer, provider, model, or label. Choose **Ungrouped**
 to see one list. **Recency** orders
 them by the latest message you sent. **Fixed** keeps their saved order and lets
 you move chats from the row menu. In **Named groups**, choose **New group** to
 create one. Touch and hold a chat to move it to a named
 group, or touch and hold a named group heading to manage it. Tap a heading to
 collapse the group.
+
+To label a thread, open its row menu and choose **Edit labels** on web or desktop,
+or **Labels** on mobile. The labels appear at the bottom of its row, each with
+a color based on its name. Open the thread filter and choose a label to see
+threads with that label. Under
+**Group by → Label**, an active thread appears in every group it belongs to.
 
 ## Start a thread
 

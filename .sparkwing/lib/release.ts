@@ -212,7 +212,10 @@ export function assertUpdaterConfig(file: string) {
 }
 
 const MAC_SIGNED_ASSET = /^(?:Weavewing-.+-arm64\.(?:dmg|zip)|t3-.+-darwin-arm64\.tar\.gz)$/;
-const MAC_SIGNING_RECEIPTS = Path.join(OS.homedir(), "evidence/t3code/sparkwing/mac-signing");
+const MAC_SIGNING_RECEIPTS = Path.join(
+  OS.homedir(),
+  ".xwing/evidence/projects/weavewing/sparkwing/mac-signing",
+);
 
 /** The Mac assets whose bytes carry the app or CLI signature. */
 export function macSignedAssets(version: string): string[] {

@@ -64,7 +64,15 @@ export function ShortcutReferenceDialog({
   );
 }
 
-function ShortcutReferenceContent() {
+export function ShortcutReference() {
+  return (
+    <SettingsScopeProvider search={{}} onChange={noScopeChange}>
+      <ShortcutReferenceContent compact />
+    </SettingsScopeProvider>
+  );
+}
+
+function ShortcutReferenceContent({ compact = false }: { compact?: boolean }) {
   const {
     canWriteSettings,
     connectedEnvironments,
@@ -104,7 +112,11 @@ function ShortcutReferenceContent() {
   ];
   return (
     <>
-      <div className="flex items-center gap-2 px-6 pb-4">
+      <div
+        className={
+          compact ? "flex items-center gap-2 px-3 pt-2" : "flex items-center gap-2 px-6 pb-4"
+        }
+      >
         <Input
           aria-label="Search shortcuts"
           placeholder="Search shortcuts…"
@@ -118,7 +130,7 @@ function ShortcutReferenceContent() {
           onClick={() => setIsAddingBinding(true)}
         >
           <PlusIcon aria-hidden className="size-4" />
-          Add keybinding
+          {compact ? <span className="sr-only">Add keybinding</span> : "Add keybinding"}
         </Button>
       </div>
       <DialogPanel>

@@ -6,6 +6,7 @@ import {
   type LimitAccount,
 } from "@t3tools/shared/usageLimits";
 import { CircleAlertIcon, ClockIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -17,6 +18,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { LimitWindows } from "../usage/UsageLimits";
 import { accountInitials } from "../usage/usageProviders";
 import { sidebarLimitReading } from "../usage/sidebarUsageLimits.logic";
+import { cn } from "../../lib/utils";
+import { observeResize } from "../../lib/observeResize";
+import { fitPrefixCount } from "../../workspaceControlFit";
 
 function SubscriptionDetails({
   account,
@@ -125,12 +129,36 @@ export function SidebarUsageLimits() {
     includeUnavailable: true,
     preferWindowObservation: true,
   });
+  const root = useRef<HTMLDivElement | null>(null);
+  const [visibleCount, setVisibleCount] = useState(Infinity);
+  const accountKeys = accounts.map(({ key }) => key).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fit rendered subscriptions to the measured space in the footer
+  useLayoutEffect(() => {
+    const row = root.current;
+    if (!row || !accountKeys) return;
+    const accounts = [...row.querySelectorAll<HTMLElement>("[data-footer-account]")];
+    const update = () =>
+      setVisibleCount(
+        fitPrefixCount(
+          row.clientWidth,
+          accounts.map((account) => account.offsetWidth),
+        ),
+      );
+    update();
+    return observeResize([row, ...accounts], update);
+  }, [accountKeys]);
   if (accounts.length === 0) return null;
 
   return (
-    <div className="ms-1 flex min-w-6 flex-wrap items-center">
-      {accounts.map((account) => (
-        <SubscriptionIndicator key={account.key} account={account} />
+    <div ref={root} className="relative ms-1 flex min-w-0 flex-1 items-center overflow-hidden">
+      {accounts.map((account, index) => (
+        <div
+          key={account.key}
+          data-footer-account
+          className={cn("w-max shrink-0", index >= visibleCount && "invisible absolute")}
+        >
+          <SubscriptionIndicator account={account} />
+        </div>
       ))}
     </div>
   );

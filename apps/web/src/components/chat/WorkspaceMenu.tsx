@@ -81,9 +81,9 @@ export function WorkspaceMenu(props: {
         >
           <LayoutTemplate />
         </TooltipTrigger>
-        <TooltipPopup side="left">Workspace settings: layouts and where links open</TooltipPopup>
+        <TooltipPopup side="top">Workspace settings: layouts and where links open</TooltipPopup>
       </Tooltip>
-      <MenuPopup side="left" align="end" className="w-60">
+      <MenuPopup side="top" align="start" className="w-60">
         <MenuGroup>
           <MenuGroupLabel>Layouts</MenuGroupLabel>
           <MenuItem onClick={props.onSaveAs}>Save layout as…</MenuItem>

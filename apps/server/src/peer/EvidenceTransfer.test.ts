@@ -16,7 +16,7 @@ import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 /** An archive with these entries, framed as `pack` writes them. */
 const archiveOf = (entries: ReadonlyArray<readonly [string, string]>) => {
   const encoder = new TextEncoder();
-  const parts: Array<Uint8Array> = [encoder.encode("T3EVIDENCE1\n")];
+  const parts: Array<Uint8Array> = [encoder.encode("T3EVIDENCE2\n")];
   for (const [name, contents] of entries) {
     const path = encoder.encode(name);
     const body = encoder.encode(contents);
@@ -63,7 +63,7 @@ type Fixture = {
   ) => Effect.Effect<void, PlatformError.PlatformError>;
 };
 
-/** A home folder of its own, with the service reading `~/evidence` there. */
+/** A home folder of its own, with the service reading `~/.xwing/evidence` there. */
 const withHome = <A, E>(
   body: (fixture: Fixture) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>,
   fileSystemFor?: (real: FileSystem.FileSystem) => FileSystem.FileSystem,
@@ -155,69 +155,89 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         items: itemsOf(
           {
             type: "command_execution",
-            input: "pnpm test 2>&1 | tee ~/evidence/weavewing/pc/gate.log",
-          },
-          { type: "command_execution", input: 'mkdir -p "$HOME/evidence/weavewing/mobile-parity"' },
-          {
-            type: "command_execution",
-            input: "echo ok > ${HOME}/evidence/weavewing/redirected/out.log",
+            input: "pnpm test 2>&1 | tee ~/.xwing/evidence/projects/weavewing/pc/gate.log",
           },
           {
             type: "command_execution",
-            input: "cp ~/evidence/weavewing/read-from/a.png ~/evidence/weavewing/copied-to/",
+            input: 'mkdir -p "$HOME/.xwing/evidence/projects/weavewing/mobile-parity"',
           },
-          { type: "file_change", fileName: "/Users/me/evidence/sparkwing/release/notes.md" },
-          { type: "command_execution", input: "cat ~/evidence/weavewing/only-read/README.md" },
-          { type: "command_execution", input: "rg TODO ~/evidence/weavewing/only-searched" },
-          { type: "command_execution", input: "tee ~/evidence/weavewing/../../.ssh/id_rsa" },
+          {
+            type: "command_execution",
+            input: "echo ok > ${HOME}/.xwing/evidence/projects/weavewing/redirected/out.log",
+          },
+          {
+            type: "command_execution",
+            input:
+              "cp ~/.xwing/evidence/projects/weavewing/read-from/a.png ~/.xwing/evidence/projects/weavewing/copied-to/",
+          },
+          {
+            type: "file_change",
+            fileName: "/Users/me/.xwing/evidence/projects/sparkwing/release/notes.md",
+          },
+          {
+            type: "command_execution",
+            input: "cat ~/.xwing/evidence/projects/weavewing/only-read/README.md",
+          },
+          {
+            type: "command_execution",
+            input: "rg TODO ~/.xwing/evidence/projects/weavewing/only-searched",
+          },
+          {
+            type: "command_execution",
+            input: "tee ~/.xwing/evidence/projects/weavewing/../../.ssh/id_rsa",
+          },
           { type: "file_change", fileName: "/Users/me/.xwing/envs/2064/weavewing/a.ts" },
           { type: "file_change", fileName: "/Users/me/.xwing/envs/2112/weavewing/b.ts" },
           { type: "command_execution", input: "cat /Users/me/.xwing/envs/2090/weavewing/c.ts" },
           { type: "command_execution", input: "mkdir -p /tmp/evidence/other/work" },
           {
             type: "command_execution",
-            input: 'echo ok > "$HOME/evidence/weavewing/double-quoted/gate log.txt"',
+            input:
+              'echo ok > "$HOME/.xwing/evidence/projects/weavewing/double-quoted/gate log.txt"',
           },
           {
             type: "command_execution",
-            input: "pnpm lint | tee ~/evidence/weavewing/escaped\\ space/lint\\ log.txt",
+            input:
+              "pnpm lint | tee ~/.xwing/evidence/projects/weavewing/escaped\\ space/lint\\ log.txt",
           },
           {
             type: "command_execution",
-            input: "cp report.md '/Users/me/evidence/weavewing/single quoted/'",
+            input: "cp report.md '/Users/me/.xwing/evidence/projects/weavewing/single quoted/'",
           },
           {
             type: "command_execution",
-            input: "python3 -c \"open('/Users/me/evidence/weavewing/scripted/out.txt', 'w')\"",
+            input:
+              "python3 -c \"open('/Users/me/.xwing/evidence/projects/weavewing/scripted/out.txt', 'w')\"",
           },
           {
             type: "command_execution",
-            input: "cat > ~/evidence/weavewing/heredoc/notes.md <<'EOF'\nnotes\nEOF",
+            input:
+              "cat > ~/.xwing/evidence/projects/weavewing/heredoc/notes.md <<'EOF'\nnotes\nEOF",
           },
           {
             type: "command_execution",
-            input: `cat > "$HOME/evidence/weavewing/gate logs/out.txt" <<'EOF'\nok\nEOF`,
+            input: `cat > "$HOME/.xwing/evidence/projects/weavewing/gate logs/out.txt" <<'EOF'\nok\nEOF`,
           },
           {
             type: "command_execution",
-            input: `python3 -c "open('/Users/me/evidence/weavewing/scripted logs/out.txt', 'w')"`,
+            input: `python3 -c "open('/Users/me/.xwing/evidence/projects/weavewing/scripted logs/out.txt', 'w')"`,
           },
         ),
       });
       assert.deepStrictEqual(found, {
         evidenceFolders: [
-          "sparkwing/release",
-          "weavewing/copied-to",
-          "weavewing/double-quoted",
-          "weavewing/escaped space",
-          "weavewing/gate logs",
-          "weavewing/heredoc",
-          "weavewing/mobile-parity",
-          "weavewing/pc",
-          "weavewing/redirected",
-          "weavewing/scripted",
-          "weavewing/scripted logs",
-          "weavewing/single quoted",
+          "xwing/projects/sparkwing/release",
+          "xwing/projects/weavewing/copied-to",
+          "xwing/projects/weavewing/double-quoted",
+          "xwing/projects/weavewing/escaped space",
+          "xwing/projects/weavewing/gate logs",
+          "xwing/projects/weavewing/heredoc",
+          "xwing/projects/weavewing/mobile-parity",
+          "xwing/projects/weavewing/pc",
+          "xwing/projects/weavewing/redirected",
+          "xwing/projects/weavewing/scripted",
+          "xwing/projects/weavewing/scripted logs",
+          "xwing/projects/weavewing/single quoted",
         ],
         otherEnvironments: ["2064", "2090"],
       });
@@ -257,49 +277,49 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         items: itemsOf(
           {
             type: "command_execution",
-            input: `bash -c 'echo "Hold ~/evidence/weavewing/${paragraph}"'`,
+            input: `bash -c 'echo "Hold ~/.xwing/evidence/projects/weavewing/${paragraph}"'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'echo "See ~/evidence/weavewing/${"é".repeat(128)}/out.log"'`,
+            input: `bash -c 'echo "See ~/.xwing/evidence/projects/weavewing/${"é".repeat(128)}/out.log"'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'echo "See ~/evidence/weavewing/two  spaces/out.log"'`,
+            input: `bash -c 'echo "See ~/.xwing/evidence/projects/weavewing/two  spaces/out.log"'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'echo "See ~/evidence/weavewing/notes, updated."'`,
+            input: `bash -c 'echo "See ~/.xwing/evidence/projects/weavewing/notes, updated."'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'echo "See ~/evidence/weavewing/pc (copy)"'`,
+            input: `bash -c 'echo "See ~/.xwing/evidence/projects/weavewing/pc (copy)"'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'echo "See ~/evidence/weavewing/pc; next"'`,
+            input: `bash -c 'echo "See ~/.xwing/evidence/projects/weavewing/pc; next"'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'echo "See ~/evidence/weavewing/pc?"'`,
+            input: `bash -c 'echo "See ~/.xwing/evidence/projects/weavewing/pc?"'`,
           },
           {
             type: "command_execution",
-            input: `bash -c 'cp ~/evidence/weavewing/trailing /tmp/out'`,
+            input: `bash -c 'cp ~/.xwing/evidence/projects/weavewing/trailing /tmp/out'`,
           },
           {
             type: "command_execution",
-            input: `python3 -c "open('/Users/me/evidence/weavewing/${maxLengthName}/out.txt', 'w')"`,
+            input: `python3 -c "open('/Users/me/.xwing/evidence/projects/weavewing/${maxLengthName}/out.txt', 'w')"`,
           },
           {
             type: "command_execution",
-            input: `python3 -c "open('/Users/me/evidence/weavewing/v1.2/out.txt', 'w')"`,
+            input: `python3 -c "open('/Users/me/.xwing/evidence/projects/weavewing/v1.2/out.txt', 'w')"`,
           },
         ),
       });
       assert.deepStrictEqual(found.evidenceFolders, [
-        `weavewing/${maxLengthName}`,
-        "weavewing/v1.2",
+        `xwing/projects/weavewing/${maxLengthName}`,
+        "xwing/projects/weavewing/v1.2",
       ]);
     });
 
@@ -308,31 +328,37 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         home: "/Users/me",
         ownEnvironments: [],
         items: itemsOf(
-          { type: "file_change", fileName: "/Users/me/evidence/weavewing/pc (copy)/notes.md" },
-          { type: "file_change", fileName: "/Users/me/evidence/weavewing/two  spaces/notes.md" },
           {
-            type: "command_execution",
-            input: 'mkdir -p "$HOME/evidence/weavewing/v1.2. notes"',
-          },
-          {
-            type: "command_execution",
-            input: "echo ok > '/Users/me/evidence/weavewing/release./out.log'",
+            type: "file_change",
+            fileName: "/Users/me/.xwing/evidence/projects/weavewing/pc (copy)/notes.md",
           },
           {
             type: "file_change",
-            fileName: `/Users/me/evidence/weavewing/${"a".repeat(256)}/out.log`,
+            fileName: "/Users/me/.xwing/evidence/projects/weavewing/two  spaces/notes.md",
           },
           {
             type: "command_execution",
-            input: `mkdir -p "$HOME/evidence/weavewing/${"é".repeat(128)}"`,
+            input: 'mkdir -p "$HOME/.xwing/evidence/projects/weavewing/v1.2. notes"',
+          },
+          {
+            type: "command_execution",
+            input: "echo ok > '/Users/me/.xwing/evidence/projects/weavewing/release./out.log'",
+          },
+          {
+            type: "file_change",
+            fileName: `/Users/me/.xwing/evidence/projects/weavewing/${"a".repeat(256)}/out.log`,
+          },
+          {
+            type: "command_execution",
+            input: `mkdir -p "$HOME/.xwing/evidence/projects/weavewing/${"é".repeat(128)}"`,
           },
         ),
       });
       assert.deepStrictEqual(found.evidenceFolders, [
-        "weavewing/pc (copy)",
-        "weavewing/release.",
-        "weavewing/two  spaces",
-        "weavewing/v1.2. notes",
+        "xwing/projects/weavewing/pc (copy)",
+        "xwing/projects/weavewing/release.",
+        "xwing/projects/weavewing/two  spaces",
+        "xwing/projects/weavewing/v1.2. notes",
       ]);
     });
   });
@@ -346,18 +372,23 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           yield* write(".ssh/id_ed25519", "private key\n");
           yield* write(".ssh/config", "Host box\n");
           yield* write("projects/real/notes.md", "outside the evidence folder\n");
-          yield* fileSystem.makeDirectory(path.join(home, "evidence", "real"), { recursive: true });
-          // `~/evidence/home` leads to the whole home folder, `real/work` to a folder outside.
-          yield* fileSystem.symlink(home, path.join(home, "evidence", "home"));
+          yield* fileSystem.makeDirectory(
+            path.join(home, ".xwing", "evidence", "projects", "real"),
+            { recursive: true },
+          );
+          yield* fileSystem.symlink(
+            home,
+            path.join(home, ".xwing", "evidence", "projects", "home"),
+          );
           yield* fileSystem.symlink(
             path.join(home, "projects", "real"),
-            path.join(home, "evidence", "real", "work"),
+            path.join(home, ".xwing", "evidence", "projects", "real", "work"),
           );
 
           const packed = yield* packedEntries(evidence, [
-            "home/.ssh",
-            "home/projects",
-            "real/work",
+            "xwing/projects/home/.ssh",
+            "xwing/projects/home/projects",
+            "xwing/projects/real/work",
           ]);
 
           assert.deepStrictEqual(packed.entries, []);
@@ -368,7 +399,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
     it.effect("leaves out secret-like files and repository internals, and says which", () =>
       withHome(({ evidence, write }) =>
         Effect.gen(function* () {
-          yield* write("evidence/weavewing/pc/notes.md", "notes\n");
+          yield* write(".xwing/evidence/projects/weavewing/pc/notes.md", "notes\n");
           for (const name of [
             ".env",
             ".env.local",
@@ -377,14 +408,16 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             "id_rsa.pub",
             ".npmrc",
           ]) {
-            yield* write(`evidence/weavewing/pc/${name}`, "secret\n");
+            yield* write(`.xwing/evidence/projects/weavewing/pc/${name}`, "secret\n");
           }
-          yield* write("evidence/weavewing/pc/.git/config", "[core]\n");
-          yield* write("evidence/weavewing/pc/.T3/state.json", "{}\n");
+          yield* write(".xwing/evidence/projects/weavewing/pc/.git/config", "[core]\n");
+          yield* write(".xwing/evidence/projects/weavewing/pc/.T3/state.json", "{}\n");
 
-          const packed = yield* packedEntries(evidence, ["weavewing/pc"]);
+          const packed = yield* packedEntries(evidence, ["xwing/projects/weavewing/pc"]);
 
-          assert.deepStrictEqual(packed.entries, [["weavewing/pc/notes.md", "notes\n"]]);
+          assert.deepStrictEqual(packed.entries, [
+            ["xwing/projects/weavewing/pc/notes.md", "notes\n"],
+          ]);
           assert.deepStrictEqual(
             packed.filtered.filter((entry) => entry.endsWith("(secret-like file)")).length,
             6,
@@ -399,16 +432,26 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           yield* write(".ssh/id_ed25519", "private key\n");
-          yield* write("evidence/weavewing/pc/notes.md", "notes\n");
+          yield* write(".xwing/evidence/projects/weavewing/pc/notes.md", "notes\n");
           yield* fileSystem.link(
             path.join(home, ".ssh", "id_ed25519"),
-            path.join(home, "evidence", "weavewing", "pc", "looks-harmless.txt"),
+            path.join(
+              home,
+              ".xwing",
+              "evidence",
+              "projects",
+              "weavewing",
+              "pc",
+              "looks-harmless.txt",
+            ),
           );
 
-          const packed = yield* packedEntries(evidence, ["weavewing/pc"]);
+          const packed = yield* packedEntries(evidence, ["xwing/projects/weavewing/pc"]);
 
-          assert.deepStrictEqual(packed.entries, [["weavewing/pc/notes.md", "notes\n"]]);
-          assert.include(packed.filtered, "weavewing/pc/looks-harmless.txt (hard link)");
+          assert.deepStrictEqual(packed.entries, [
+            ["xwing/projects/weavewing/pc/notes.md", "notes\n"],
+          ]);
+          assert.include(packed.filtered, "projects/weavewing/pc/looks-harmless.txt (hard link)");
         }),
       ),
     );
@@ -417,15 +460,20 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       withHome(
         ({ evidence, write }) =>
           Effect.gen(function* () {
-            yield* write("evidence/weavewing/pc/stable.log", "stable\n");
-            yield* write("evidence/weavewing/pc/shrinks.log", "a log that is being rotated\n");
+            yield* write(".xwing/evidence/projects/weavewing/pc/stable.log", "stable\n");
+            yield* write(
+              ".xwing/evidence/projects/weavewing/pc/shrinks.log",
+              "a log that is being rotated\n",
+            );
 
-            const packed = yield* packedEntries(evidence, ["weavewing/pc"]);
+            const packed = yield* packedEntries(evidence, ["xwing/projects/weavewing/pc"]);
 
-            assert.deepStrictEqual(packed.entries, [["weavewing/pc/stable.log", "stable\n"]]);
+            assert.deepStrictEqual(packed.entries, [
+              ["xwing/projects/weavewing/pc/stable.log", "stable\n"],
+            ]);
             assert.include(
               packed.filtered,
-              "weavewing/pc/shrinks.log (changed while it was packed)",
+              "projects/weavewing/pc/shrinks.log (changed while it was packed)",
             );
           }),
         // A log rotation between the listing and the read.
@@ -446,30 +494,35 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           Effect.gen(function* () {
             const fileSystem = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
-            yield* write("evidence/weavewing/pc/notes.md", "notes\n");
-            yield* fileSystem.makeDirectory(path.join(home, "evidence", "locked"), {
-              recursive: true,
-            });
-            const tooLong = `weavewing/${"a".repeat(260)}`;
+            yield* write(".xwing/evidence/projects/weavewing/pc/notes.md", "notes\n");
+            yield* fileSystem.makeDirectory(
+              path.join(home, ".xwing", "evidence", "projects", "locked"),
+              {
+                recursive: true,
+              },
+            );
+            const tooLong = `xwing/projects/weavewing/${"a".repeat(260)}`;
 
             const packed = yield* packedEntries(evidence, [
               tooLong,
-              "locked/unreadable",
-              "weavewing/pc",
+              "xwing/projects/locked/unreadable",
+              "xwing/projects/weavewing/pc",
             ]);
 
-            assert.deepStrictEqual(packed.entries, [["weavewing/pc/notes.md", "notes\n"]]);
+            assert.deepStrictEqual(packed.entries, [
+              ["xwing/projects/weavewing/pc/notes.md", "notes\n"],
+            ]);
             assert.deepStrictEqual(packed.skipped, [
               `${tooLong}/ (path too long)`,
-              "locked/unreadable/ (permission denied)",
+              "xwing/projects/locked/unreadable/ (permission denied)",
             ]);
 
-            const onlySkipped = yield* evidence.pack([tooLong, "locked/unreadable"]);
+            const onlySkipped = yield* evidence.pack([tooLong, "xwing/projects/locked/unreadable"]);
             assert.strictEqual(onlySkipped?.path ?? null, null);
             assert.strictEqual(onlySkipped?.files ?? 0, 0);
             assert.deepStrictEqual(onlySkipped?.skipped, [
               `${tooLong}/ (path too long)`,
-              "locked/unreadable/ (permission denied)",
+              "xwing/projects/locked/unreadable/ (permission denied)",
             ]);
           }),
         (real) => ({
@@ -493,9 +546,11 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       withHome(
         ({ evidence, write }) =>
           Effect.gen(function* () {
-            yield* write("evidence/weavewing/broken/notes.md", "notes\n");
+            yield* write(".xwing/evidence/projects/weavewing/broken/notes.md", "notes\n");
 
-            const error = yield* evidence.pack(["weavewing/broken"]).pipe(Effect.flip);
+            const error = yield* evidence
+              .pack(["xwing/projects/weavewing/broken"])
+              .pipe(Effect.flip);
 
             assert.strictEqual(error.reason._tag, "PermissionDenied");
           }),
@@ -528,10 +583,16 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               "weavewing/v1.2. notes",
             ];
             for (const folder of validFolders) {
-              yield* write(`evidence/${folder}/notes.md`, `${folder}\n`);
+              yield* write(`.xwing/evidence/projects/${folder}/notes.md`, `${folder}\n`);
             }
-            yield* write("evidence/weavewing/back\\slash/notes.md", "invalid folder\n");
-            yield* write("evidence/weavewing/pc (copy)/bad\\file.txt", "invalid file\n");
+            yield* write(
+              ".xwing/evidence/projects/weavewing/back\\slash/notes.md",
+              "invalid folder\n",
+            );
+            yield* write(
+              ".xwing/evidence/projects/weavewing/pc (copy)/bad\\file.txt",
+              "invalid file\n",
+            );
 
             const detected = EvidenceTransfer.threadOutsideWrites({
               home,
@@ -539,11 +600,11 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               items: itemsOf(
                 ...validFolders.map((folder) => ({
                   type: "file_change" as const,
-                  fileName: `${home}/evidence/${folder}/notes.md`,
+                  fileName: `${home}/.xwing/evidence/projects/${folder}/notes.md`,
                 })),
                 {
                   type: "file_change",
-                  fileName: `${home}/evidence/weavewing/back\\slash/notes.md`,
+                  fileName: `${home}/.xwing/evidence/projects/weavewing/back\\slash/notes.md`,
                 },
               ),
             });
@@ -553,8 +614,8 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             assert.isNotNull(packed.path);
             assert.strictEqual(packed.files, validFolders.length);
             assert.deepStrictEqual(packed.skipped, [
-              "weavewing/back\\slash/ (path contains backslash)",
-              "weavewing/pc (copy)/bad\\file.txt (path contains backslash)",
+              "xwing/projects/weavewing/back\\slash/ (path contains backslash)",
+              "projects/weavewing/pc (copy)/bad\\file.txt (path contains backslash)",
             ]);
 
             // The receiver accepts the packed archive without rejecting it as unsafe.
@@ -568,13 +629,13 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       withHome(({ home, evidence, write }) =>
         Effect.gen(function* () {
           const folder = "\uFEFFweavewing/bom";
-          yield* write(`evidence/${folder}/notes.md`, "bom\n");
+          yield* write(`.xwing/evidence/projects/${folder}/notes.md`, "bom\n");
           const detected = EvidenceTransfer.threadOutsideWrites({
             home,
             ownEnvironments: [],
             items: itemsOf({
               type: "file_change",
-              fileName: `${home}/evidence/${folder}/notes.md`,
+              fileName: `${home}/.xwing/evidence/projects/${folder}/notes.md`,
             }),
           });
           const packed = yield* evidence.pack(detected.evidenceFolders);
@@ -584,7 +645,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           // Same home on both ends, so the exact name already exists and stages as skipped.
           assert.deepStrictEqual(
             [...staged.entries.map((entry) => entry.segments.join("/")), ...staged.skipped],
-            ["\uFEFFweavewing/bom/notes.md"],
+            ["projects/\uFEFFweavewing/bom/notes.md"],
           );
         }),
       ),
@@ -600,7 +661,15 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             Effect.gen(function* () {
               const fileSystem = yield* FileSystem.FileSystem;
               const path = yield* Path.Path;
-              const firstSubdir = path.join(home, "evidence", "weavewing", "many", "a");
+              const firstSubdir = path.join(
+                home,
+                ".xwing",
+                "evidence",
+                "projects",
+                "weavewing",
+                "many",
+                "a",
+              );
               yield* fileSystem.makeDirectory(firstSubdir, { recursive: true });
               const extraFiles = 5;
               yield* Effect.forEach(
@@ -615,16 +684,22 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
                   ),
                 { concurrency: 64 },
               );
-              yield* write("evidence/weavewing/many/z/never-visited.log", "too far\n");
-              yield* write("evidence/weavewing/second/after.log", "after\n");
+              yield* write(
+                ".xwing/evidence/projects/weavewing/many/z/never-visited.log",
+                "too far\n",
+              );
+              yield* write(".xwing/evidence/projects/weavewing/second/after.log", "after\n");
 
-              const packed = yield* evidence.pack(["weavewing/many", "weavewing/second"]);
+              const packed = yield* evidence.pack([
+                "xwing/projects/weavewing/many",
+                "xwing/projects/weavewing/second",
+              ]);
 
               assert.isNotNull(packed.path);
               assert.strictEqual(packed.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
               assert.deepStrictEqual(packed.skipped, [
-                `weavewing/many/ (remainder over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
-                `weavewing/second/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+                `xwing/projects/weavewing/many/ (remainder over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+                `xwing/projects/weavewing/second/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
               ]);
               assert.isFalse(
                 readDirectories.some((directory) => directory.endsWith("/weavewing/many/z")),
@@ -661,7 +736,15 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             Effect.gen(function* () {
               const fileSystem = yield* FileSystem.FileSystem;
               const path = yield* Path.Path;
-              const folder = path.join(home, "evidence", "weavewing", "filtered-first", "b");
+              const folder = path.join(
+                home,
+                ".xwing",
+                "evidence",
+                "projects",
+                "weavewing",
+                "filtered-first",
+                "b",
+              );
               yield* fileSystem.makeDirectory(folder, { recursive: true });
               yield* Effect.forEach(
                 Array.from(
@@ -676,7 +759,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
                 { concurrency: 64 },
               );
 
-              const packed = yield* evidence.pack(["weavewing/filtered-first"]);
+              const packed = yield* evidence.pack(["xwing/projects/weavewing/filtered-first"]);
 
               assert.strictEqual(packed.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
               assert.deepStrictEqual(packed.skipped, []);
@@ -684,7 +767,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               assert.include(packed.filtered[0]!, "(path too long)");
             }),
           (real) => {
-            const marker = "/evidence/weavewing/filtered-first";
+            const marker = "/.xwing/evidence/projects/weavewing/filtered-first";
             return {
               ...real,
               readDirectory: (directory, options) => {
@@ -727,18 +810,21 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          yield* write("evidence/weavewing/pc/README.md", "mine\n");
+          yield* write(".xwing/evidence/projects/weavewing/pc/README.md", "mine\n");
           const archive = yield* writeArchive(
             archiveOf([
-              ["weavewing/pc/README.md", "theirs\n"],
-              ["weavewing/pc/logs/gate.log", "green\n"],
+              ["xwing/projects/weavewing/pc/README.md", "theirs\n"],
+              ["xwing/projects/weavewing/pc/logs/gate.log", "green\n"],
             ]),
           );
 
           const merged = yield* merge(evidence, archive);
 
-          assert.deepStrictEqual(merged, { merged: 1, skipped: ["weavewing/pc/README.md"] });
-          const pc = path.join(home, "evidence", "weavewing", "pc");
+          assert.deepStrictEqual(merged, {
+            merged: 1,
+            skipped: ["projects/weavewing/pc/README.md"],
+          });
+          const pc = path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc");
           assert.strictEqual(
             yield* fileSystem.readFileString(path.join(pc, "README.md")),
             "mine\n",
@@ -755,11 +841,11 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
     );
 
     it.effect.each([
-      ["a parent segment", "weavewing/../../escaped.txt"],
+      ["a parent segment", "xwing/projects/weavewing/../../escaped.txt"],
       ["an absolute path", "/tmp/escaped.txt"],
       ["a bare file name", "escaped.txt"],
-      ["a repository's internals", "weavewing/pc/.git/hooks/post-checkout"],
-      ["dev fixtures in any case", "weavewing/pc/.T3/secrets/key.bin"],
+      ["a repository's internals", "xwing/projects/weavewing/pc/.git/hooks/post-checkout"],
+      ["dev fixtures in any case", "xwing/projects/weavewing/pc/.T3/secrets/key.bin"],
     ] as const)("refuses an archive naming %s before writing anything", ([, entry]) =>
       withHome(({ home, evidence, writeArchive }) =>
         Effect.gen(function* () {
@@ -767,7 +853,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const path = yield* Path.Path;
           const archive = yield* writeArchive(
             archiveOf([
-              ["weavewing/pc/first.md", "written only if every entry is safe\n"],
+              ["xwing/projects/weavewing/pc/first.md", "written only if every entry is safe\n"],
               [entry, "outside\n"],
             ]),
           );
@@ -775,7 +861,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const error = yield* evidence.stage(archive).pipe(Effect.flip);
 
           assert.strictEqual(error._tag, "EvidenceArchiveError");
-          assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
+          assert.isFalse(yield* fileSystem.exists(path.join(home, ".xwing", "evidence")));
           assert.isFalse(yield* fileSystem.exists(path.join(home, "escaped.txt")));
         }),
       ),
@@ -787,13 +873,17 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const name = `${"n".repeat(251)}.log`;
-          const archive = yield* writeArchive(archiveOf([[`weavewing/pc/${name}`, "long\n"]]));
+          const archive = yield* writeArchive(
+            archiveOf([[`xwing/projects/weavewing/pc/${name}`, "long\n"]]),
+          );
 
           const merged = yield* merge(evidence, archive);
 
           assert.strictEqual(merged.merged, 1);
           assert.strictEqual(
-            yield* fileSystem.readFileString(path.join(home, "evidence", "weavewing", "pc", name)),
+            yield* fileSystem.readFileString(
+              path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc", name),
+            ),
             "long\n",
           );
         }),
@@ -806,13 +896,13 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const archive = yield* writeArchive(
-            archiveOf([[`weavewing/pc/${"n".repeat(256)}`, "too long\n"]]),
+            archiveOf([[`xwing/projects/weavewing/pc/${"n".repeat(256)}`, "too long\n"]]),
           );
 
           const error = yield* evidence.stage(archive).pipe(Effect.flip);
 
           assert.strictEqual(error._tag, "EvidenceArchiveError");
-          assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
+          assert.isFalse(yield* fileSystem.exists(path.join(home, ".xwing", "evidence")));
         }),
       ),
     );
@@ -826,7 +916,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             archiveOf(
               Array.from(
                 { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES + 1 },
-                (_, index) => [`weavewing/many/${index}.log`, ""] as const,
+                (_, index) => [`xwing/projects/weavewing/many/${index}.log`, ""] as const,
               ),
             ),
           );
@@ -837,7 +927,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             error._tag === "EvidenceArchiveError" && error.reason,
             "too-many-files",
           );
-          assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
+          assert.isFalse(yield* fileSystem.exists(path.join(home, ".xwing", "evidence")));
         }),
       ),
     );
@@ -849,10 +939,10 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const path = yield* Path.Path;
           const archive = yield* writeArchive(
             archiveOf([
-              ["weavewing/pc/.env", "TOKEN=x\n"],
-              ["weavewing/pc/Weavewing.app/Contents/Info.plist", "signed\n"],
-              ["weavewing/pc/state.sqlite", "rows\n"],
-              ["weavewing/pc/notes.md", "notes\n"],
+              ["xwing/projects/weavewing/pc/.env", "TOKEN=x\n"],
+              ["xwing/projects/weavewing/pc/Weavewing.app/Contents/Info.plist", "signed\n"],
+              ["xwing/projects/weavewing/pc/state.sqlite", "rows\n"],
+              ["xwing/projects/weavewing/pc/notes.md", "notes\n"],
             ]),
           );
 
@@ -861,12 +951,14 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
 
           assert.strictEqual(merged.merged, 1);
           assert.deepStrictEqual(staged.filtered, [
-            "weavewing/pc/.env (secret-like file)",
-            "weavewing/pc/Weavewing.app/Contents/Info.plist (app build)",
-            "weavewing/pc/state.sqlite (database copy or app build)",
+            "projects/weavewing/pc/.env (secret-like file)",
+            "projects/weavewing/pc/Weavewing.app/Contents/Info.plist (app build)",
+            "projects/weavewing/pc/state.sqlite (database copy or app build)",
           ]);
           assert.deepStrictEqual(
-            yield* fileSystem.readDirectory(path.join(home, "evidence", "weavewing", "pc")),
+            yield* fileSystem.readDirectory(
+              path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc"),
+            ),
             ["notes.md"],
           );
         }),
@@ -879,7 +971,9 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           Effect.gen(function* () {
             const fileSystem = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
-            const archive = yield* writeArchive(archiveOf([["weavewing/pc/notes.md", "notes\n"]]));
+            const archive = yield* writeArchive(
+              archiveOf([["xwing/projects/weavewing/pc/notes.md", "notes\n"]]),
+            );
             const staged = yield* evidence.stage(archive);
 
             const error = yield* evidence.publish(staged).pipe(Effect.flip);
@@ -897,7 +991,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             (file.includes(".t3-partial-")
               ? Effect.gen(function* () {
                   const folder = file.slice(0, file.lastIndexOf("/"));
-                  const outside = `${folder.slice(0, folder.indexOf("/evidence/"))}/outside`;
+                  const outside = `${folder.slice(0, folder.indexOf("/.xwing/"))}/outside`;
                   yield* real.makeDirectory(outside, { recursive: true });
                   yield* real.remove(folder, { recursive: true });
                   yield* real.symlink(outside, folder);
@@ -914,7 +1008,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const archive = yield* writeArchive(
-            archiveOf([["weavewing/pc/recording.log", "x".repeat(4096)]]),
+            archiveOf([["xwing/projects/weavewing/pc/recording.log", "x".repeat(4096)]]),
           );
           const staged = yield* evidence.stage(archive);
           // The staged archive loses its tail, as when a disk fills or a process dies mid-copy.
@@ -924,7 +1018,9 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
 
           assert.isTrue(Exit.isFailure(exit));
           assert.deepStrictEqual(
-            yield* fileSystem.readDirectory(path.join(home, "evidence", "weavewing", "pc")),
+            yield* fileSystem.readDirectory(
+              path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc"),
+            ),
             [],
           );
         }),
@@ -938,15 +1034,419 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           const path = yield* Path.Path;
           const outside = path.join(home, "outside");
           yield* fileSystem.makeDirectory(outside);
-          yield* fileSystem.makeDirectory(path.join(home, "evidence", "weavewing"), {
-            recursive: true,
-          });
-          yield* fileSystem.symlink(outside, path.join(home, "evidence", "weavewing", "pc"));
-          const archive = yield* writeArchive(archiveOf([["weavewing/pc/notes.md", "x\n"]]));
+          yield* fileSystem.makeDirectory(
+            path.join(home, ".xwing", "evidence", "projects", "weavewing"),
+            {
+              recursive: true,
+            },
+          );
+          yield* fileSystem.symlink(
+            outside,
+            path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc"),
+          );
+          const archive = yield* writeArchive(
+            archiveOf([["xwing/projects/weavewing/pc/notes.md", "x\n"]]),
+          );
 
           const error = yield* evidence.stage(archive).pipe(Effect.flip);
 
           assert.strictEqual(error._tag, "EvidenceArchiveError");
+          assert.deepStrictEqual(yield* fileSystem.readDirectory(outside), []);
+        }),
+      ),
+    );
+
+    it("discovers consolidated ~/.xwing/evidence project, nested run, root file, env, and .evidence alias folders and ignores legacy ~/evidence", () => {
+      const found = EvidenceTransfer.threadOutsideWrites({
+        home: "/Users/me",
+        ownEnvironments: ["2247"],
+        items: itemsOf(
+          {
+            type: "command_execution",
+            input: "pnpm test 2>&1 | tee ~/.xwing/evidence/projects/weavewing/pc/gate.log",
+          },
+          {
+            type: "command_execution",
+            input:
+              "tee ~/.xwing/evidence/projects/weavewing/sparkwing/runs/release/run-42/release.json",
+          },
+          {
+            type: "file_change",
+            fileName: "/Users/me/.xwing/evidence/projects/sparkwing/LEAD-RUNBOOK.md",
+          },
+          {
+            type: "file_change",
+            fileName: "/Users/me/.xwing/evidence/envs/5afaefd687a0ce54/report.md",
+          },
+          {
+            type: "command_execution",
+            input: "tee ~/.xwing/envs/2247/.evidence/summary.md",
+          },
+          {
+            type: "command_execution",
+            input: "echo legacy > ~/evidence/sparkwing/old-run/notes.md",
+          },
+        ),
+      });
+      assert.deepStrictEqual(found, {
+        evidenceFolders: [
+          "xwing/env-link/2247",
+          "xwing/envs/5afaefd687a0ce54",
+          "xwing/projects/sparkwing/LEAD-RUNBOOK.md",
+          "xwing/projects/weavewing/pc",
+          "xwing/projects/weavewing/sparkwing/runs/release/run-42",
+        ],
+        otherEnvironments: [],
+      });
+    });
+
+    it.effect(
+      "packs, stages, and publishes consolidated project scopes, root files, and numbered .evidence aliases without copying sibling runs",
+      () =>
+        withHome(({ home, evidence, write }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* write(
+              ".xwing/evidence/projects/weavewing/sparkwing/runs/release/run-42/release.json",
+              "{}\n",
+            );
+            yield* write(
+              ".xwing/evidence/projects/weavewing/sparkwing/runs/release/run-41/other.json",
+              "sibling\n",
+            );
+            yield* write(".xwing/evidence/projects/sparkwing/LEAD-RUNBOOK.md", "runbook\n");
+            yield* write(".xwing/evidence/projects/sparkwing/unrelated/keep-out.txt", "nope\n");
+            yield* write(".xwing/evidence/envs/5afaefd687a0ce54/summary.md", "ok\n");
+            yield* fileSystem.makeDirectory(path.join(home, ".xwing", "envs", "2247"), {
+              recursive: true,
+            });
+            yield* fileSystem.symlink(
+              path.join(home, ".xwing", "evidence", "envs", "5afaefd687a0ce54"),
+              path.join(home, ".xwing", "envs", "2247", ".evidence"),
+            );
+
+            const packed = yield* evidence.pack([
+              "xwing/projects/weavewing/sparkwing/runs/release/run-42",
+              "xwing/projects/sparkwing/LEAD-RUNBOOK.md",
+              "xwing/env-link/2247",
+            ]);
+            assert.isNotNull(packed.path);
+            assert.strictEqual(packed.files, 3);
+
+            // Destination machine with empty home receives every file under ~/.xwing/evidence.
+            const destHome = path.join(path.dirname(home), "dest-home");
+            yield* fileSystem.makeDirectory(destHome);
+            const destEvidence = yield* EvidenceTransfer.EvidenceTransfer.pipe(
+              Effect.provide(
+                EvidenceTransfer.layer.pipe(
+                  Layer.provide(Layer.succeed(HostProcess.HomeDirectory, destHome)),
+                ),
+              ),
+            );
+
+            const published = yield* merge(destEvidence, packed.path!);
+            assert.strictEqual(published.merged, 3);
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(
+                  destHome,
+                  ".xwing",
+                  "evidence",
+                  "projects",
+                  "weavewing",
+                  "sparkwing",
+                  "runs",
+                  "release",
+                  "run-42",
+                  "release.json",
+                ),
+              ),
+              "{}\n",
+            );
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(
+                  destHome,
+                  ".xwing",
+                  "evidence",
+                  "projects",
+                  "sparkwing",
+                  "LEAD-RUNBOOK.md",
+                ),
+              ),
+              "runbook\n",
+            );
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(destHome, ".xwing", "evidence", "envs", "5afaefd687a0ce54", "summary.md"),
+              ),
+              "ok\n",
+            );
+            // Sibling run and unrelated project subdir were never copied.
+            assert.isFalse(
+              yield* fileSystem.exists(
+                path.join(
+                  destHome,
+                  ".xwing",
+                  "evidence",
+                  "projects",
+                  "weavewing",
+                  "sparkwing",
+                  "runs",
+                  "release",
+                  "run-41",
+                ),
+              ),
+            );
+            assert.isFalse(
+              yield* fileSystem.exists(
+                path.join(destHome, ".xwing", "evidence", "projects", "sparkwing", "unrelated"),
+              ),
+            );
+          }),
+        ),
+    );
+
+    it.effect(
+      "refuses symlinked ~/.xwing/evidence roots on stage and root swaps before publish",
+      () =>
+        withHome(({ home, evidence, writeArchive }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const outside = path.join(path.dirname(home), "outside-root");
+            yield* fileSystem.makeDirectory(outside, { recursive: true });
+            yield* fileSystem.makeDirectory(path.join(home, ".xwing"), { recursive: true });
+            yield* fileSystem.symlink(outside, path.join(home, ".xwing", "evidence"));
+            const archive = yield* writeArchive(
+              archiveOf([["xwing/projects/weavewing/pc/notes.md", "escape\n"]]),
+            );
+            const stageErr = yield* evidence.stage(archive).pipe(Effect.flip);
+            assert.strictEqual(stageErr._tag, "EvidenceArchiveError");
+            assert.strictEqual(stageErr.reason, "unsafe-path");
+
+            // Remove bad symlink, stage cleanly, then swap root to a symlink before publish.
+            yield* fileSystem.remove(path.join(home, ".xwing", "evidence"));
+            const staged = yield* evidence.stage(archive);
+            yield* fileSystem.symlink(outside, path.join(home, ".xwing", "evidence"));
+            const pubErr = yield* evidence.publish(staged).pipe(Effect.flip);
+            assert.strictEqual(pubErr._tag, "EvidenceArchiveError");
+            assert.strictEqual(pubErr.reason, "folder-changed");
+            assert.deepStrictEqual(yield* fileSystem.readDirectory(outside), []);
+          }),
+        ),
+    );
+
+    it.effect(
+      "remaps owned env evidence to the destination session ID while keeping unowned envs and projects intact",
+      () =>
+        withHome(({ home, evidence, write }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* write(".xwing/evidence/envs/5afaefd687a0ce54/summary.md", "owned env\n");
+            yield* write(".xwing/evidence/envs/5afaefd687a0ce54/existing.md", "from source\n");
+            yield* write(".xwing/evidence/envs/9999other/report.md", "other env\n");
+            yield* write(".xwing/evidence/projects/weavewing/pc/notes.md", "project\n");
+            yield* fileSystem.makeDirectory(path.join(home, ".xwing", "envs", "2247"), {
+              recursive: true,
+            });
+            yield* fileSystem.symlink(
+              path.join(home, ".xwing", "evidence", "envs", "5afaefd687a0ce54"),
+              path.join(home, ".xwing", "envs", "2247", ".evidence"),
+            );
+
+            assert.strictEqual(yield* evidence.resolveEnvSessionId("2247"), "5afaefd687a0ce54");
+            assert.isNull(yield* evidence.resolveEnvSessionId("missing-env"));
+
+            const packed = yield* evidence.pack([
+              "xwing/env-link/2247",
+              "xwing/envs/9999other",
+              "xwing/projects/weavewing/pc",
+            ]);
+            assert.isNotNull(packed.path);
+            assert.strictEqual(packed.files, 4);
+
+            const destHome = path.join(path.dirname(home), "dest-remap-home");
+            yield* fileSystem.makeDirectory(
+              path.join(destHome, ".xwing", "evidence", "envs", "dest111122223333"),
+              { recursive: true },
+            );
+            yield* fileSystem.writeFileString(
+              path.join(destHome, ".xwing", "evidence", "envs", "dest111122223333", "existing.md"),
+              "already here\n",
+            );
+            const destEvidence = yield* EvidenceTransfer.EvidenceTransfer.pipe(
+              Effect.provide(
+                EvidenceTransfer.layer.pipe(
+                  Layer.provide(Layer.succeed(HostProcess.HomeDirectory, destHome)),
+                ),
+              ),
+            );
+
+            const staged = yield* destEvidence.stage(packed.path, {
+              envIdRemap: new Map([["5afaefd687a0ce54", "dest111122223333"]]),
+            });
+            const published = yield* destEvidence.publish(staged);
+
+            assert.strictEqual(published.merged, 3);
+            assert.deepStrictEqual(published.skipped, ["envs/dest111122223333/existing.md"]);
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(destHome, ".xwing", "evidence", "envs", "dest111122223333", "summary.md"),
+              ),
+              "owned env\n",
+            );
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(
+                  destHome,
+                  ".xwing",
+                  "evidence",
+                  "envs",
+                  "dest111122223333",
+                  "existing.md",
+                ),
+              ),
+              "already here\n",
+            );
+            assert.isFalse(
+              yield* fileSystem.exists(
+                path.join(destHome, ".xwing", "evidence", "envs", "5afaefd687a0ce54"),
+              ),
+            );
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(destHome, ".xwing", "evidence", "envs", "9999other", "report.md"),
+              ),
+              "other env\n",
+            );
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(
+                  destHome,
+                  ".xwing",
+                  "evidence",
+                  "projects",
+                  "weavewing",
+                  "pc",
+                  "notes.md",
+                ),
+              ),
+              "project\n",
+            );
+
+            const badRemap = yield* destEvidence
+              .stage(packed.path, { envIdRemap: new Map([["5afaefd687a0ce54", "../escape"]]) })
+              .pipe(Effect.flip);
+            assert.strictEqual(badRemap._tag, "EvidenceArchiveError");
+            assert.strictEqual(badRemap.reason, "unsafe-path");
+          }),
+        ),
+    );
+  });
+
+  describe("scratch transfer", () => {
+    it.effect(
+      "packs, filters, stages, and publishes real env .scratch directories without overwriting",
+      () =>
+        withHome(({ home, evidence, write }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const sourceEnv = path.join(home, ".xwing", "envs", "2247");
+            const destEnv = path.join(home, ".xwing", "envs", "2248");
+            yield* write(".xwing/envs/2247/.scratch/probe.py", "print('ok')\n");
+            yield* write(".xwing/envs/2247/.scratch/sub/existing.txt", "from source\n");
+            yield* write(".xwing/envs/2247/.scratch/.env", "SECRET=1\n");
+            yield* write(".xwing/envs/2247/.scratch/state.sqlite", "db\n");
+            yield* write(".xwing/envs/2247/.scratch/Build.app/Info.plist", "app\n");
+            yield* write(".xwing/envs/2247/.scratch/.git/config", "[core]\n");
+            yield* write(".ssh/id_ed25519", "private\n");
+            yield* fileSystem.link(
+              path.join(home, ".ssh", "id_ed25519"),
+              path.join(sourceEnv, ".scratch", "linked.txt"),
+            );
+            yield* fileSystem.symlink(
+              path.join(home, ".ssh"),
+              path.join(sourceEnv, ".scratch", "ssh-link"),
+            );
+
+            const packed = yield* evidence.packScratch(sourceEnv);
+            assert.isNotNull(packed.path);
+            assert.strictEqual(packed.files, 2);
+            assert.include(packed.filtered, ".env (secret-like file)");
+            assert.include(packed.filtered, "state.sqlite (database copy or app build)");
+            assert.include(packed.filtered, "Build.app/ (app build)");
+            assert.include(packed.filtered, "linked.txt (hard link)");
+
+            // Cross-type magic check: scratch archive must not stage as evidence.
+            const wrongType = yield* evidence.stage(packed.path).pipe(Effect.flip);
+            assert.strictEqual(wrongType._tag, "EvidenceArchiveError");
+            assert.strictEqual(wrongType.reason, "malformed");
+
+            yield* fileSystem.makeDirectory(path.join(destEnv, ".scratch", "sub"), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(
+              path.join(destEnv, ".scratch", "sub", "existing.txt"),
+              "keep local\n",
+            );
+            const staged = yield* evidence.stageScratch(packed.path, destEnv);
+            const published = yield* evidence.publishScratch(staged);
+
+            assert.strictEqual(published.merged, 1);
+            assert.deepStrictEqual(published.skipped, ["sub/existing.txt"]);
+            assert.strictEqual(
+              yield* fileSystem.readFileString(path.join(destEnv, ".scratch", "probe.py")),
+              "print('ok')\n",
+            );
+            assert.strictEqual(
+              yield* fileSystem.readFileString(
+                path.join(destEnv, ".scratch", "sub", "existing.txt"),
+              ),
+              "keep local\n",
+            );
+            assert.isFalse(yield* fileSystem.exists(path.join(destEnv, ".scratch", "ssh-link")));
+          }),
+        ),
+    );
+
+    it.effect("refuses symlinked .scratch on pack, stage, and publish root swap", () =>
+      withHome(({ home, evidence, write }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const outside = path.join(path.dirname(home), "outside-scratch");
+          yield* fileSystem.makeDirectory(outside, { recursive: true });
+          const sourceEnv = path.join(home, ".xwing", "envs", "2250");
+          const symlinkEnv = path.join(home, ".xwing", "envs", "2251");
+          const destEnv = path.join(home, ".xwing", "envs", "2252");
+          yield* write(".xwing/envs/2250/.scratch/note.txt", "safe\n");
+          yield* fileSystem.makeDirectory(symlinkEnv, { recursive: true });
+          yield* fileSystem.symlink(outside, path.join(symlinkEnv, ".scratch"));
+
+          const refusedPack = yield* evidence.packScratch(symlinkEnv);
+          assert.isNull(refusedPack.path);
+          assert.deepStrictEqual(refusedPack.skipped, [".scratch/ (not a real directory)"]);
+
+          const packed = yield* evidence.packScratch(sourceEnv);
+          assert.isNotNull(packed.path);
+
+          yield* fileSystem.makeDirectory(destEnv, { recursive: true });
+          yield* fileSystem.symlink(outside, path.join(destEnv, ".scratch"));
+          const stageErr = yield* evidence.stageScratch(packed.path, destEnv).pipe(Effect.flip);
+          assert.strictEqual(stageErr._tag, "EvidenceArchiveError");
+          assert.strictEqual(stageErr.reason, "unsafe-path");
+
+          // Remove symlink, stage cleanly, then swap .scratch to symlink before publish.
+          yield* fileSystem.remove(path.join(destEnv, ".scratch"));
+          const staged = yield* evidence.stageScratch(packed.path, destEnv);
+          yield* fileSystem.symlink(outside, path.join(destEnv, ".scratch"));
+          const pubErr = yield* evidence.publishScratch(staged).pipe(Effect.flip);
+          assert.strictEqual(pubErr._tag, "EvidenceArchiveError");
+          assert.strictEqual(pubErr.reason, "folder-changed");
           assert.deepStrictEqual(yield* fileSystem.readDirectory(outside), []);
         }),
       ),

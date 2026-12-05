@@ -33,16 +33,23 @@ export function useWorkspaceVisit(threadRef: ScopedThreadRef | null, title: stri
   }, [environmentId, threadId, title]);
 }
 
-export function WorkspaceHistoryButton() {
+export function WorkspaceHistoryButton({
+  overflowAnchor,
+  onCloseOverflow,
+}: {
+  overflowAnchor: HTMLElement | null;
+  onCloseOverflow: () => void;
+}) {
   const navigate = useNavigate();
   const [historyOpen, setHistoryOpen] = useState(false);
   const recent = useWorkspaceNavigation((state) => state.recent);
-  const open = (ref: ScopedThreadRef) => {
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  const changeOpen = (open: boolean) => {
+    setHistoryOpen(open);
+    if (!open) onCloseOverflow();
   };
   return (
     <div className="flex shrink-0 items-center [-webkit-app-region:no-drag]">
-      <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
+      <Popover open={historyOpen || overflowAnchor !== null} onOpenChange={changeOpen}>
         <PopoverTrigger
           render={
             <Button size="icon-sm" variant="ghost-muted" aria-label="Recent Threads">
@@ -50,18 +57,33 @@ export function WorkspaceHistoryButton() {
             </Button>
           }
         />
-        <PopoverPopup side="bottom" align="start" className="w-[min(36rem,calc(100vw-1rem))]">
+        <PopoverPopup
+          anchor={overflowAnchor ?? undefined}
+          finalFocus={overflowAnchor ? () => overflowAnchor : undefined}
+          aria-label="Recent Threads"
+          side="bottom"
+          align="start"
+          className="w-[min(36rem,calc(100vw-1rem))]"
+        >
           <h2 className="mb-1 border-b border-border px-2 py-2 text-center text-xs font-medium">
             Recent Threads
           </h2>
           <div className="max-h-80 overflow-y-auto">
+            {recent.length === 0 && (
+              <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                No recent threads
+              </p>
+            )}
             {recent.map((visit) => (
               <HistoryThreadRow
                 key={`${visit.ref.environmentId}:${visit.ref.threadId}`}
                 visit={visit}
                 onSelect={() => {
-                  setHistoryOpen(false);
-                  open(visit.ref);
+                  changeOpen(false);
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(visit.ref),
+                  });
                 }}
               />
             ))}

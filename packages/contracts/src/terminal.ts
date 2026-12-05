@@ -186,6 +186,7 @@ export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 export const TerminalAttachInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   cwd: Schema.optional(TrimmedNonEmptyStringSchema),
+  inheritCwdFromTerminalId: Schema.optional(TerminalIdSchema),
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),

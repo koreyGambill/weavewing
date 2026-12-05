@@ -30,6 +30,7 @@ import { openInbox } from "./inbox/openInbox";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { SIDE_AREA_SETTLE_MS } from "./ToolSidebar";
+import { startMainAppLocationTracking } from "./sidebar/mainAppLocation";
 import {
   ENVIRONMENT_ID,
   acknowledgePendingCommand,
@@ -192,6 +193,10 @@ it("covers the chat without changing the chat's or the thread list's width", asy
     threads: widthOf("[data-app-sidebar]"),
   });
   const before = widths();
+  const terminalToggle = document.querySelector(
+    "[data-sidebar-control] [data-dropdown-terminal-toggle]",
+  );
+  expect(terminalToggle).not.toBeNull();
   await userEvent.click(
     screen
       .getByRole("toolbar", { name: "Side panel views" })
@@ -201,6 +206,9 @@ it("covers the chat without changing the chat's or the thread list's width", asy
   await expect.element(panel).toBeVisible();
   expect(panel.element().getBoundingClientRect().width).toBe(300);
   expect(widths()).toEqual(before);
+  expect(document.querySelector("[data-sidebar-control] [data-dropdown-terminal-toggle]")).toBe(
+    terminalToggle,
+  );
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 640 }));
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().width).toBe(640));
   expect(widths()).toEqual(before);
@@ -215,7 +223,7 @@ it("covers the chat without changing the chat's or the thread list's width", asy
   expect(widths()).toEqual(before);
 });
 
-it("leaves the full composer reachable and sends with Enter while pinned", async () => {
+it("fills the workspace height and allows sending from the exposed composer while pinned", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("send-with-panel", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
@@ -223,12 +231,14 @@ it("leaves the full composer reachable and sends with Enter while pinned", async
   await userEvent.click(waiting);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const composer = document.querySelector("[data-chat-composer-stack]")!;
-  const before = composer.getBoundingClientRect();
+  const workspace = document.querySelector("[data-tool-sidebar-layout]")!;
   await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => {
     const bounds = panel.element().getBoundingClientRect();
-    expect(bounds.left).toBeLessThan(before.right);
-    expect(bounds.bottom).toBeLessThan(before.top);
+    const canvas = workspace.getBoundingClientRect();
+    expect(bounds.left).toBeLessThan(composer.getBoundingClientRect().right);
+    expect(bounds.top).toBeCloseTo(canvas.top);
+    expect(bounds.bottom).toBeCloseTo(canvas.bottom);
   });
   await userEvent.click(panel.getByRole("button", { name: "Pin side panel" }));
   await vi.waitFor(() =>
@@ -373,6 +383,12 @@ it("restores a maximized side panel when the drop-down terminal opens beside it"
     ),
   );
   expect(panel.element().getBoundingClientRect().width).toBe(300);
+  const toggle = screen.getByRole("button", { name: "Drop-down terminal", exact: true });
+  await expect.element(toggle).toBeInTheDocument();
+  await userEvent.click(terminal.getByRole("button", { name: "Close drop-down terminal" }));
+  await expect.element(terminal).not.toBeInTheDocument();
+  await userEvent.click(panel.getByRole("button", { name: "Close side panel" }));
+  await expect.element(toggle).toBeVisible();
 });
 
 it("closes an unpinned side panel on a click outside it", async () => {
@@ -554,17 +570,28 @@ it("closes a page view's panel on the first Escape after a thread view was maxim
   await expect.element(panel).not.toBeInTheDocument();
 });
 
-it("keeps a page-only view out of the side panel's picker", async () => {
-  const { stack, screen } = await mountApp([threadWithHistory("picker", 1)], 1280);
+it.each(["Pull requests", "Quick help", "Usage"])(
+  "opens %s in the same side panel from the tools rail",
+  async (name) => {
+    const { stack, screen } = await mountApp([threadWithHistory("picker", 1)], 1280);
+    await using _app = stack;
+    const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+    await userEvent.click(toolbar.getByRole("button", { name, exact: true }));
+    const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await expect.element(panel.getByRole("heading", { name, exact: true })).toBeVisible();
+  },
+);
+
+it("opens Shortcut reference from beside Settings in the Threads footer", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("shortcuts-footer", 1)], 1280);
   await using _app = stack;
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" }));
-  await userEvent.click(screen.getByRole("button", { name: "Side panel settings" }));
-  await expect.element(page.getByRole("menuitemradio", { name: "Status" })).toBeVisible();
-  expect(page.getByRole("menuitemradio", { name: "Pull requests" }).elements()).toHaveLength(0);
-  expect(
-    page.getByRole("menuitem", { name: /^(Hide|Show) Pull requests$/ }).elements(),
-  ).toHaveLength(0);
-  await userEvent.keyboard("{Escape}");
+  const threads = screen.getByRole("navigation", { name: "Threads" });
+  await expect
+    .element(threads.getByRole("button", { name: "Settings", exact: true }))
+    .toBeVisible();
+  await threads.getByRole("button", { name: "Shortcut reference", exact: true }).click();
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Shortcut reference" })).toBeVisible();
 });
 
 it("shows a way back for a view id with no page", async () => {
@@ -902,6 +929,46 @@ it("hides any view, opens a hidden view explicitly, and restores it by keyboard"
   await expect.element(page.getByRole("menuitemradio", { name: /^Inbox/ })).toBeVisible();
 });
 
+it("opens Settings from Threads and moves it to a workspace tile", async () => {
+  const { stack, screen, router } = await mountApp([threadWithHistory("settings-tile", 1)], 1280);
+  await using _app = stack;
+  stack.defer(startMainAppLocationTracking(router));
+  const settings = screen.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await settings.click();
+
+  await dialog.getByRole("button", { name: "Open Settings as a tile" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("tab", { name: "Settings", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
+});
+
+it("opens a tool from overflow and brings its button back when the window grows", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("tool-overflow", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const quickHelp = toolbar.getByRole("button", { name: "Quick help" });
+  await expect.element(quickHelp).toBeVisible();
+
+  await page.viewport(1280, 385);
+  await expect.element(quickHelp).not.toBeInTheDocument();
+  await expect.element(toolbar.getByRole("button", { name: "Side panel settings" })).toBeVisible();
+  await toolbar.getByRole("button", { name: "More tools" }).click();
+  await page.getByRole("menuitem", { name: "Quick help" }).click();
+  await expect.element(screen.getByRole("complementary", { name: "Side panel" })).toBeVisible();
+  await expect
+    .element(toolbar.getByRole("button", { name: "More tools" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await page.viewport(1280, 800);
+  await expect.element(quickHelp).toHaveAttribute("aria-pressed", "true");
+  await expect.element(toolbar.getByRole("button", { name: "More tools" })).not.toBeInTheDocument();
+});
+
 it("explains why the last visible thread view cannot be hidden", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("last-view", 1)], 1280);
   await using _app = stack;
@@ -1043,11 +1110,11 @@ it("puts Alerts first and opens it at full width and as a tile", async () => {
   await userEvent.click(alerts);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("heading", { name: "Alerts", level: 2 })).toBeVisible();
-  const top = panel.element().getBoundingClientRect().top;
+  await vi.waitFor(() => expect(panel.element().getBoundingClientRect().top).toBe(0));
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   const expanded = panel.element().getBoundingClientRect();
   expect(expanded.left).toBe(0);
-  expect(expanded.top).toBe(top);
+  expect(expanded.top).toBe(0);
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   await expect.element(screen.getByRole("tab", { name: "Alerts", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();

@@ -4779,6 +4779,20 @@ export const ThreadHandoffSibling = Schema.Struct({
       bundle: ThreadHandoffBlob,
     }),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX)),
+  /** Optional env-owned `.evidence` archive for this sibling environment, remapped on arrival. */
+  evidence: Schema.optionalKey(
+    Schema.Struct({
+      archive: ThreadHandoffBlob,
+      filtered: ThreadHandoffPathList,
+    }),
+  ),
+  /** Optional env-local `.scratch/` archive for this sibling environment. */
+  scratch: Schema.optionalKey(
+    Schema.Struct({
+      archive: ThreadHandoffBlob,
+      filtered: ThreadHandoffPathList,
+    }),
+  ),
 });
 export type ThreadHandoffSibling = typeof ThreadHandoffSibling.Type;
 
@@ -4793,6 +4807,12 @@ export const ThreadHandoffWorkspace = Schema.Struct({
   /** The source branch, or null when the destination should name one. */
   branch: Schema.NullOr(TrimmedNonEmptyString),
   snapshot: Schema.Boolean,
+  /**
+   * The source thread's own Xwing environment session ID, when it ran inside one, so the
+   * destination remaps `xwing/envs/<sourceXwingEnvironmentId>` evidence into its new destination
+   * environment's `~/.xwing/evidence/envs/<dest-id>` (visible at `<dest-env>/.evidence`).
+   */
+  sourceXwingEnvironmentId: Schema.optionalKey(TrimmedNonEmptyString),
   evidence: Schema.optionalKey(
     Schema.Struct({
       archive: ThreadHandoffBlob,
@@ -4805,6 +4825,22 @@ export const ThreadHandoffWorkspace = Schema.Struct({
    * lookup or the archive file limit. Carried even when no archive travels.
    */
   skippedEvidenceFolders: Schema.optionalKey(ThreadHandoffPathList),
+  /**
+   * Archive of the source environment's `<env>/.scratch/` directory, published into
+   * `<dest-env>/.scratch/` once the destination checkout is bound.
+   */
+  scratch: Schema.optionalKey(
+    Schema.Struct({
+      archive: ThreadHandoffBlob,
+      /** Paths under `.scratch/` the source left out, with why, such as size or type. */
+      filtered: ThreadHandoffPathList,
+    }),
+  ),
+  /**
+   * Scratch paths (or remainders) the source could not carry, with why. Carried even when no
+   * scratch archive travels.
+   */
+  skippedScratchFolders: Schema.optionalKey(ThreadHandoffPathList),
   /**
    * Other Xwing environments the thread worked in on the source that stay there: clean ones, and
    * any whose work could not travel.
@@ -4841,6 +4877,10 @@ export const ThreadHandoffEvidenceReceipt = Schema.Struct({
 });
 export type ThreadHandoffEvidenceReceipt = typeof ThreadHandoffEvidenceReceipt.Type;
 
+/** What the destination merged into the new environment's `.scratch/` folder. */
+export const ThreadHandoffScratchReceipt = ThreadHandoffEvidenceReceipt;
+export type ThreadHandoffScratchReceipt = ThreadHandoffEvidenceReceipt;
+
 const ThreadHandoffResult = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -4849,6 +4889,7 @@ const ThreadHandoffResult = Schema.Struct({
   /** What landed of the workspace, or null when only the conversation moved. */
   workspace: Schema.optionalKey(Schema.NullOr(ThreadHandoffWorkspaceReceipt)),
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  scratch: Schema.optionalKey(ThreadHandoffScratchReceipt),
   records: Schema.optionalKey(ThreadHandoffRecordsReceipt),
   /** What the destination rebuilt of each carried sibling environment, failures included. */
   siblings: Schema.optionalKey(Schema.Array(XwingEnvironmentPullResult)),
@@ -4862,6 +4903,8 @@ export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
 /** Asks the destination for upload links, or with no blobs, whether it would take a workspace. */
 export const ThreadHandoffWorkspaceRequest = Schema.Struct({
   blobs: Schema.Array(ThreadHandoffBlobRequest).check(Schema.isMaxLength(2)),
+  /** Optional archive of the source environment's `.scratch/` directory. */
+  scratch: Schema.optionalKey(ThreadHandoffBlobRequest),
   /** The native session's files, sent only to a destination that lists the driver. */
   nativeSession: Schema.optionalKey(
     Schema.Struct({
@@ -4876,6 +4919,12 @@ export const ThreadHandoffWorkspaceRequest = Schema.Struct({
   siblings: Schema.optionalKey(
     Schema.Array(ThreadHandoffBlobRequest).check(
       Schema.isMaxLength(THREAD_HANDOFF_SIBLINGS_MAX * THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX),
+    ),
+  ),
+  /** Optional `.evidence` and `.scratch/` archives for carried sibling environments, in order. */
+  siblingExtras: Schema.optionalKey(
+    Schema.Array(ThreadHandoffBlobRequest).check(
+      Schema.isMaxLength(THREAD_HANDOFF_SIBLINGS_MAX * 2),
     ),
   ),
 });
@@ -4896,6 +4945,13 @@ export const ThreadHandoffAcceptance = Schema.Struct({
     Schema.Union([
       Schema.Struct({
         uploads: Schema.Array(ThreadHandoffUploadLink),
+        /** Upload link for the environment's `.scratch/` archive, or why it stays on the source. */
+        scratch: Schema.optionalKey(
+          Schema.Union([
+            Schema.Struct({ upload: ThreadHandoffUploadLink }),
+            Schema.Struct({ refused: Schema.String }),
+          ]),
+        ),
         /** Upload links for the native session's files, or why it continues from text. */
         nativeSession: Schema.optionalKey(
           Schema.Union([
@@ -4905,6 +4961,13 @@ export const ThreadHandoffAcceptance = Schema.Struct({
         ),
         /** Upload links for the sibling environments' bundles, or why they stay on the source. */
         siblings: Schema.optionalKey(
+          Schema.Union([
+            Schema.Struct({ uploads: Schema.Array(ThreadHandoffUploadLink) }),
+            Schema.Struct({ refused: Schema.String }),
+          ]),
+        ),
+        /** Upload links for sibling `.evidence` and `.scratch/` archives, or why they stay behind. */
+        siblingExtras: Schema.optionalKey(
           Schema.Union([
             Schema.Struct({ uploads: Schema.Array(ThreadHandoffUploadLink) }),
             Schema.Struct({ refused: Schema.String }),
@@ -4923,6 +4986,7 @@ export const ThreadTransferTarget = Schema.Struct({
   /** The destination's echo of a sent workspace; older servers omit it. */
   workspace: Schema.optionalKey(Schema.NullOr(ThreadHandoffWorkspaceReceipt)),
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  scratch: Schema.optionalKey(ThreadHandoffScratchReceipt),
   /** Answers a sent native session: what the next turn resumes, or null for text history. */
   nativeSession: Schema.optionalKey(ThreadHandoffNativeSessionReceipt),
   records: Schema.optionalKey(ThreadHandoffRecordsReceipt),

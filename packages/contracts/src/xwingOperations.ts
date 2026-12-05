@@ -291,6 +291,7 @@ export type XwingCleanupPreview = typeof XwingCleanupPreview.Type;
 export const XwingArchiveResult = Schema.Struct({
   environmentId: XwingEnvironmentId,
   outcome: Schema.Literals(["archived", "alreadyArchived"]),
+  /** The archived environment's root path (`~/.xwing/envs/<number>` under in-place archival). */
   archivePath: Schema.String,
 });
 export type XwingArchiveResult = typeof XwingArchiveResult.Type;

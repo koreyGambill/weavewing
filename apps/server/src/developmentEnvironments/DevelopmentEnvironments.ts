@@ -90,6 +90,8 @@ export interface DevelopmentEnvironmentLaunchWorkspace {
     readonly branch?: string;
   };
   readonly developmentEnvironment: OrchestrationV2DevelopmentEnvironmentCheckout;
+  /** The Xwing environment's root directory (e.g. `~/.xwing/envs/<number>`). */
+  readonly rootPath?: string;
 }
 
 /**
@@ -222,7 +224,7 @@ const make = Effect.gen(function* () {
 
   const resolveLaunchWorkspace: DevelopmentEnvironments["Service"]["resolveLaunchWorkspace"] =
     Effect.fn("DevelopmentEnvironments.resolveLaunchWorkspace")(function* (input) {
-      const { branch, ...developmentEnvironment } = yield* checkouts.resolve({
+      const { branch, rootPath, ...developmentEnvironment } = yield* checkouts.resolve({
         xwingEnvironmentId: input.xwingEnvironmentId,
         workspaceRoot: yield* projectRoot(input.projectId),
       });
@@ -233,6 +235,7 @@ const make = Effect.gen(function* () {
           ...(branch === null ? {} : { branch }),
         },
         developmentEnvironment,
+        ...(rootPath === undefined ? {} : { rootPath }),
       };
     });
 

@@ -1,3 +1,5 @@
+import "../../index.css";
+
 import { RegistryProvider } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -90,7 +92,9 @@ it("opens detailed limits and provider warnings from the subscription buttons", 
       initialValues={[[environmentPresentations.presentationsWithProvidersAtom, presentations]]}
     >
       <TooltipProvider>
-        <SidebarUsageLimits />
+        <div data-footer-test-row className="flex">
+          <SidebarUsageLimits />
+        </div>
       </TooltipProvider>
     </RegistryProvider>,
   );
@@ -114,4 +118,27 @@ it("opens detailed limits and provider warnings from the subscription buttons", 
         .getByText("Claude returned no limit values."),
     )
     .toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  const row = screen.container.querySelector<HTMLElement>("[data-footer-test-row]")!;
+  const indicators = [...row.querySelectorAll<HTMLElement>("[data-footer-account]")];
+  const usage = indicators[0]!.parentElement!;
+  const margin = Number.parseFloat(getComputedStyle(usage).marginInlineStart);
+  const firstWidth = indicators[0]!.offsetWidth;
+  const totalWidth = firstWidth + indicators[1]!.offsetWidth;
+  row.style.width = `${totalWidth + margin}px`;
+  await expect.element(claude).toBeVisible();
+  row.style.width = `${totalWidth + margin - 1}px`;
+  await vi.waitFor(() => {
+    expect(usage.clientWidth).toBe(totalWidth - 1);
+    expect(indicators[1]!.checkVisibility({ visibilityProperty: true })).toBe(false);
+  });
+  await expect.element(codex).toBeVisible();
+  row.style.width = `${firstWidth + margin - 1}px`;
+  await vi.waitFor(() =>
+    expect(indicators[0]!.checkVisibility({ visibilityProperty: true })).toBe(false),
+  );
+  row.style.width = `${totalWidth + margin}px`;
+  await expect.element(codex).toBeVisible();
+  await expect.element(claude).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { clampTileSplitRatio } from "../../threadTileLayout";
 import { leaderEnabled, isMacPlatform } from "@t3tools/shared/keybindings";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -135,7 +136,7 @@ export function useTileResizeGesture(input: {
           (event.shiftKey ? 0.01 : 0.03);
         current.splits = current.splits.map((split) =>
           split.axis === axis
-            ? { ...split, ratio: Math.max(0.1, Math.min(0.9, split.ratio + amount)) }
+            ? { ...split, ratio: clampTileSplitRatio(split.ratio + amount) }
             : split,
         );
         current.origin = pointer.current ? normalized(pointer.current) : null;

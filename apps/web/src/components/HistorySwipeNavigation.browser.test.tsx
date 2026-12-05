@@ -6,9 +6,11 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 const navigateHistory = vi.hoisted(() => vi.fn());
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 
-function swipe(target: Element, deltaX: number) {
+function swipe(target: Element, deltaX: number, clientX = 100) {
   for (const delta of [deltaX, 0]) {
-    target.dispatchEvent(new WheelEvent("wheel", { deltaX: delta, bubbles: true, composed: true }));
+    target.dispatchEvent(
+      new WheelEvent("wheel", { deltaX: delta, clientX, bubbles: true, composed: true }),
+    );
   }
 }
 
@@ -71,6 +73,33 @@ describe("HistorySwipeNavigation", () => {
 
     expect(navigateHistory).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { open: false, overSidebar: false, x: 12, delta: -135, next: true },
+    { open: true, overSidebar: true, x: 110, delta: 135, next: false },
+    { open: false, overSidebar: false, x: 90, delta: -135, next: null },
+    { open: true, overSidebar: false, x: 400, delta: 135, next: null },
+  ])(
+    "routes a swipe starting at x=$x with the sidebar open=$open",
+    async ({ open, overSidebar, x, delta, next }) => {
+      navigateHistory.mockReset();
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      const setOpen = vi.fn();
+      await using screen = await render(<HistorySwipeNavigation sidebar={{ open, setOpen }} />);
+      const panel = screen.container.appendChild(document.createElement("div"));
+      if (overSidebar) panel.setAttribute("data-app-sidebar", "");
+
+      swipe(panel, delta, x);
+
+      if (next === null) {
+        expect(setOpen).not.toHaveBeenCalled();
+        expect(navigateHistory).toHaveBeenCalledWith(delta < 0 ? "back" : "forward");
+      } else {
+        expect(setOpen).toHaveBeenCalledExactlyOnceWith(next);
+        expect(navigateHistory).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   // A vertical scroll 15° off vertical.
   const drift = Array.from({ length: 30 }, () => [-4, 15] as const);

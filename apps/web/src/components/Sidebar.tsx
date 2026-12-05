@@ -10,6 +10,12 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
+import {
+  sectionSidebarThreadLabels,
+  sidebarThreadLabels,
+} from "@t3tools/client-runtime/state/sidebar-grouping";
+import { ThreadLabelDot } from "./sidebar/threadLabelAccent";
+import { ThreadLabelsDialog } from "./sidebar/ThreadLabelsDialog";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -439,6 +445,8 @@ const isSidebarGroupBy = Schema.is(SidebarGroupBy);
 const CollapsedGroupBySections = Schema.Array(Schema.String);
 // Group ids are UUIDs, so this never names a real group.
 const UNGROUPED_RENAME_ID = "ungrouped";
+const LABEL_FILTER_KEY = "t3code:sidebar:label-filter";
+const SidebarLabelFilter = Schema.NullOr(Schema.String);
 const AUTOMATION_THREAD_FILTER_KEY = "t3code:sidebar:automation-threads";
 const AUTOMATION_FILTER_SUFFIX: Record<SidebarAutomationThreadFilter, string> = {
   show: "",
@@ -468,6 +476,7 @@ interface SidebarThreadPartitionInput {
   // Snooze wakes need a second-precise tick as well as the minute clock.
   readonly clockKey: string;
   readonly automationFilter: SidebarAutomationThreadFilter;
+  readonly labelFilter: string | null;
   readonly routeRowThreadKey: string | null;
   /** The servers chosen in the filter, or null for every server. */
   readonly environmentScope: ReadonlySet<string> | null;
@@ -544,6 +553,7 @@ function useSidebarThreads(input: {
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly automationFilter: SidebarAutomationThreadFilter;
+  readonly labelFilter: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
@@ -555,12 +565,15 @@ function useSidebarThreads(input: {
   readonly renamingGroupId: string | null;
   // A group the user has not named yet; its members stay local until they do.
   readonly pendingGroupId: string | null;
+  readonly groupByLabel: boolean;
   // Set when Group by is a thread property: sections active threads by it instead of groups.
   readonly derivedGrouping: {
-    readonly sectionOf: (thread: EnvironmentThreadShell) => {
-      readonly key: string;
-      readonly label: string;
-    };
+    readonly sectionOf:
+      | ((thread: EnvironmentThreadShell) => {
+          readonly key: string;
+          readonly label: string;
+        })
+      | undefined;
     readonly collapsedKeys: ReadonlySet<string>;
   } | null;
   readonly environmentScope: ReadonlySet<string> | null;
@@ -579,6 +592,8 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
     folderThreadOrder,
     automationFilter,
+    labelFilter,
+    groupByLabel,
     renamingGroupId,
     derivedGrouping,
     environmentScope,
@@ -619,6 +634,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     clockKey: `${nowMinute}:${snoozeWakeClock}`,
     automationFilter,
+    labelFilter,
     routeRowThreadKey,
     environmentScope,
     threadOrder,
@@ -780,26 +796,25 @@ function useSidebarThreads(input: {
           });
           return sections;
         })();
-  const derivedSections =
-    derivedGrouping === null
+  const derivedSectionItems = groupByLabel
+    ? sectionSidebarThreadLabels(activeFamilies.flat(), (thread) => thread.tags)
+    : derivedGrouping?.sectionOf === undefined
       ? null
-      : sectionSidebarFamilies(activeFamilies, derivedGrouping.sectionOf).map(
-          ({ key, label, items }) => {
-            const collapsed = derivedGrouping.collapsedKeys.has(key);
-            return {
-              key,
-              label,
-              collapsed,
-              count: items.length,
-              // A closed section still shows the open thread, and hints at the rest.
-              threads: collapsed ? routeThreadOnly(items, routeRowThreadKey) : items,
-              hiddenThreads: collapsed
-                ? items.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-                : EMPTY_THREADS,
-            };
-          },
-        );
-  // Each folder as a group, so thread drags reuse the group drop path, held to their own folder.
+      : sectionSidebarFamilies(activeFamilies, derivedGrouping.sectionOf);
+  const derivedSections =
+    derivedSectionItems?.map(({ key, label, items }) => {
+      const collapsed = derivedGrouping?.collapsedKeys.has(key) ?? false;
+      return {
+        key,
+        label,
+        collapsed,
+        count: items.length,
+        threads: collapsed ? routeThreadOnly(items, routeRowThreadKey) : items,
+        hiddenThreads: collapsed
+          ? items.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+          : EMPTY_THREADS,
+      };
+    }) ?? null;
   const folderArrangement: SidebarThreadGroupArrangement | null =
     projectFolders === null || folderThreadOrder === null
       ? null
@@ -891,7 +906,7 @@ function useSidebarThreads(input: {
         ),
       ),
     ),
-    orderedThreadKeys: orderedThreads.map(threadShellKey),
+    orderedThreadKeys: [...new Set(orderedThreads.map(threadShellKey))],
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
@@ -914,6 +929,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const visible = threads.filter(
     (thread) =>
       isSidebarV2VisibleThread(thread, scopedProjectKeys, delegatedUnderParent) &&
+      (input.labelFilter === null || thread.tags?.includes(input.labelFilter) === true) &&
       isSidebarAutomationThreadShown(thread, input.automationFilter, input.routeRowThreadKey) &&
       isSidebarComputerThreadShown(thread, input.environmentScope, input.routeRowThreadKey),
   );
@@ -1199,6 +1215,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     legacyProjectFolders ? "project" : "named",
     SidebarGroupBy,
   );
+  const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
+  const [labelEditorThread, setLabelEditorThread] = useState<ScopedThreadRef | null>(null);
   const boringSidebarEnabled = groupBy === "project";
   const [threadOrder, setThreadOrder] = useLocalStorage(
     THREAD_ORDER_KEY,
@@ -1470,6 +1488,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const threads = useQuietThreadShells();
+  const labels = sidebarThreadLabels(threads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1731,6 +1750,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     automationFilter,
+    labelFilter,
+    groupByLabel: groupBy === "label",
     environmentScope,
     threadOrder,
     folderGroups: boringSidebarEnabled
@@ -1746,31 +1767,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingGroupId,
     pendingGroupId: newThreadGroup?.id ?? null,
     derivedGrouping:
-      groupBy === "computer" || groupBy === "provider" || groupBy === "model"
+      groupBy === "computer" || groupBy === "provider" || groupBy === "model" || groupBy === "label"
         ? {
-            sectionOf: (thread) => {
-              if (groupBy === "computer") {
-                const server = computerFilterServers.find(
-                  (candidate) => candidate.environmentId === thread.environmentId,
-                );
-                const label = server?.computer ?? server?.label ?? thread.environmentId;
-                return { key: label, label };
-              }
-              const instanceId =
-                thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-              const entry = providerEntriesByEnvironment.get(thread.environmentId)?.get(instanceId);
-              if (groupBy === "provider") {
-                const label = entry?.displayName ?? instanceId;
-                return { key: label, label };
-              }
-              const model = entry?.models.find(
-                (candidate) => candidate.slug === thread.modelSelection.model,
-              );
-              const label = model
-                ? getTriggerDisplayModelName(model, entry?.driverKind)
-                : thread.modelSelection.model;
-              return { key: label, label };
-            },
+            sectionOf:
+              groupBy === "label"
+                ? undefined
+                : (thread) => {
+                    if (groupBy === "computer") {
+                      const server = computerFilterServers.find(
+                        (candidate) => candidate.environmentId === thread.environmentId,
+                      );
+                      const label = server?.computer ?? server?.label ?? thread.environmentId;
+                      return { key: label, label };
+                    }
+                    const instanceId =
+                      thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+                    const entry = providerEntriesByEnvironment
+                      .get(thread.environmentId)
+                      ?.get(instanceId);
+                    if (groupBy === "provider") {
+                      const label = entry?.displayName ?? instanceId;
+                      return { key: label, label };
+                    }
+                    const model = entry?.models.find(
+                      (candidate) => candidate.slug === thread.modelSelection.model,
+                    );
+                    const label = model
+                      ? getTriggerDisplayModelName(model, entry?.driverKind)
+                      : thread.modelSelection.model;
+                    return { key: label, label };
+                  },
             collapsedKeys: new Set(
               collapsedGroupBySections
                 .filter((entry) => entry.startsWith(`${groupBy}:`))
@@ -2770,7 +2796,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupDropStore.setPointerY(null);
     groupDropStore.setGeometry(null);
     groupDropStore.setShelf(null);
-    const activeKey = String(event.active.id);
+    const draggedThreadKey: unknown = event.active.data.current?.threadKey;
+    const activeKey =
+      typeof draggedThreadKey === "string" ? draggedThreadKey : String(event.active.id);
     contextDragKeyRef.current = activeKey;
     const activeSection = sectionByThreadKey.get(activeKey);
     if (activeSection === undefined) return;
@@ -3718,6 +3746,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
+          case "edit-labels":
+            setLabelEditorThread(threadRef);
+            return;
           case "rename":
             startThreadRename(threadRef, thread.title);
             return;
@@ -3907,9 +3938,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const defaultPlace = useDefaultPlace();
   return (
     <>
+      {labelEditorThread === null ? null : (
+        <ThreadLabelsDialog
+          threadRef={labelEditorThread}
+          labels={labels}
+          onClose={() => setLabelEditorThread(null)}
+        />
+      )}
       <SidebarContent
         ref={sidebarContentRef}
-        className="min-h-full"
+        className="@container/thread-list min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
@@ -3965,7 +4003,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 .filter((server) => environmentScope.has(server.environmentId))
                                 .map((server) => server.label)
                                 .join(", ")}`
-                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}`}
+                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}`}
                       />
                     }
                   >
@@ -3991,7 +4029,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ) : (
                       <ListFilterIcon className="size-4" />
                     )}
-                    {automationFilter === "show" && environmentScope === null ? null : (
+                    {automationFilter === "show" &&
+                    environmentScope === null &&
+                    labelFilter === null ? null : (
                       <span
                         aria-hidden
                         className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-primary"
@@ -4188,6 +4228,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         ))}
                       </div>
                     ) : null}
+                    {labels.length === 0 && labelFilter === null ? null : (
+                      <div role="group" aria-label="Labels" className="border-t px-1 py-1">
+                        <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
+                          <span className="text-xs text-muted-foreground">Labels</span>
+                          {labelFilter === null ? null : (
+                            <Button size="xs" variant="ghost" onClick={() => setLabelFilter(null)}>
+                              Clear label filter
+                            </Button>
+                          )}
+                        </div>
+                        <div className="max-h-32 overflow-y-auto">
+                          {labels.map((label) => (
+                            <button
+                              key={label}
+                              type="button"
+                              aria-pressed={labelFilter === label}
+                              onClick={() => setLabelFilter(labelFilter === label ? null : label)}
+                              className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <CheckboxMark checked={labelFilter === label} />
+                              <ThreadLabelDot label={label} />
+                              <span className="min-w-0 wrap-anywhere">{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
                       <span
                         id="sidebar-automation-filter-label"
@@ -4536,6 +4603,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )}
                   >
                     {(() => {
+                      const renderedLabelThreads = new Set<string>();
                       const renderThreadRow = (
                         thread: EnvironmentThreadShell,
                         section: SidebarSection,
@@ -4546,7 +4614,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
                         );
-                        const familyDepth = familyDepthByKey.get(threadKey) ?? 0;
+                        const inLabelSection = groupBy === "label" && groupRow !== undefined;
+                        const rowId = inLabelSection
+                          ? JSON.stringify([groupRow, threadKey])
+                          : threadKey;
+                        const firstCopy = !inLabelSection || !renderedLabelThreads.has(threadKey);
+                        if (inLabelSection) renderedLabelThreads.add(threadKey);
+                        const familyDepth = inLabelSection
+                          ? 0
+                          : (familyDepthByKey.get(threadKey) ?? 0);
                         const familyParent =
                           familyDepth > 0 && thread.lineage.parentThreadId !== null
                             ? scopedThreadKey(
@@ -4564,9 +4640,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : "slim";
                         return (
                           <SortableThreadRow
-                            key={threadKey}
+                            key={rowId}
+                            navigationRowId={rowId}
                             shelfDropStore={isGroupDrag ? groupDropStore : undefined}
-                            sortableId={threadKey}
+                            sortableId={rowId}
                             contextDrag={isContextDrag}
                             sortableDisabled={
                               renamingThreadKey === threadKey ||
@@ -4623,7 +4700,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : undefined
                             }
                             revealRef={
-                              routeRowThreadKey === threadKey ? revealActiveRow : undefined
+                              routeRowThreadKey === threadKey && firstCopy
+                                ? revealActiveRow
+                                : undefined
                             }
                             isRouteThread={routeThreadKey === threadKey}
                             readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -4667,7 +4746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onRenameTitleChange={setRenamingTitle}
                             onCommitRename={commitThreadRename}
                             onCancelRename={cancelThreadRename}
-                            isRenaming={renamingThreadKey === threadKey}
+                            isRenaming={renamingThreadKey === threadKey && firstCopy}
                             renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                             onContextMenu={handleThreadContextMenu}
                             onSettle={attemptSettle}
@@ -4718,7 +4797,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   key={`thread-group:${groupKey}`}
                                   aria-hidden
                                   data-sidebar-group-header=""
-                                  className="pointer-events-none mt-2 h-0 list-none"
+                                  className="pointer-events-none mt-2 h-0 list-none @max-[15rem]/thread-list:mt-1"
                                 />
                               ) : (
                                 <SidebarThreadGroupHeader
@@ -4778,6 +4857,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 groupId={section.key}
                                 name={section.label}
                                 count={section.count}
+                                labelAccent={groupBy === "label" && section.key !== "unlabeled"}
                                 collapsed={section.collapsed}
                                 renaming={false}
                                 hiddenThreads={section.hiddenThreads}

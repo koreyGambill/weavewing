@@ -5,7 +5,7 @@ import { observeResize } from "../lib/observeResize";
 
 export const WorkspaceTitlebarHost = createContext<HTMLElement | null>(null);
 export const WorkspaceTitlebarControlsHost = createContext<HTMLElement | null>(null);
-/** The foot of the side panel's view strip, where the routed thread's workspace menu sits. */
+/** The thread sidebar footer, where the routed thread's workspace menu sits. */
 export const WorkspaceStripControlsHost = createContext<HTMLElement | null>(null);
 /** False while a maximized side panel covers the workspace behind it, so views there stop polling. */
 export const WorkspaceContentVisible = createContext(true);

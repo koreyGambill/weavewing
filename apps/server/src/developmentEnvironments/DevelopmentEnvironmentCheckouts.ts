@@ -54,6 +54,8 @@ export class DevelopmentEnvironmentCheckoutRecoveryError extends Schema.TaggedEr
 export interface ResolvedDevelopmentEnvironmentCheckout extends OrchestrationV2DevelopmentEnvironmentCheckout {
   /** The branch Xwing reports checked out, or null when it reports none. */
   readonly branch: string | null;
+  /** The Xwing environment's root directory (e.g. `~/.xwing/envs/<number>`). */
+  readonly rootPath?: string;
 }
 
 /**
@@ -285,6 +287,7 @@ const makeXwing = Effect.gen(function* () {
           : null,
       name: environment.name,
       branch: repository.branch === "" ? null : repository.branch,
+      rootPath: environment.rootPath,
     } satisfies ResolvedDevelopmentEnvironmentCheckout;
   });
 

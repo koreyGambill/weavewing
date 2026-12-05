@@ -150,7 +150,7 @@ const withHome = <A, E, R>(body: (home: string, root: string) => Effect.Effect<A
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-ev-home-" }));
-    const root = path.join(home, "evidence", "t3code", "work");
+    const root = path.join(home, ".xwing", "evidence", "projects", "weavewing", "work");
     yield* fs.makeDirectory(root, { recursive: true });
     return yield* body(home, root).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
   });
@@ -356,7 +356,11 @@ it.effect("keeps captures under the evidence root and refuses everything else", 
         ]);
 
       const result = yield* evidence.record(
-        captures(["~/evidence/t3code/work/after.png", `${root}/gone.png`, `${root}/REVIEW.md`]),
+        captures([
+          "~/.xwing/evidence/projects/weavewing/work/after.png",
+          `${root}/gone.png`,
+          `${root}/REVIEW.md`,
+        ]),
       );
       const xwingEvidenceDir = path.join(home, ".xwing", "evidence", "env-123");
       const xwingShot = path.join(xwingEvidenceDir, "panel.png");
@@ -385,9 +389,13 @@ it.effect("keeps captures under the evidence root and refuses everything else", 
 
       for (const [raw, message] of [
         ["evidence/after.png", "Capture path must be absolute: evidence/after.png"],
-        [path.join(home, "secret.png"), `Capture must be under ${home}/evidence`],
-        [`${root}/../../../secret.png`, `Capture must be under ${home}/evidence`],
-        ["/etc/hostname.png", `Capture must be under ${home}/evidence`],
+        [
+          path.join(home, "evidence", "legacy.png"),
+          `Capture must be under ${home}/.xwing/evidence`,
+        ],
+        [path.join(home, "secret.png"), `Capture must be under ${home}/.xwing/evidence`],
+        [`${root}/../../../../../secret.png`, `Capture must be under ${home}/.xwing/evidence`],
+        ["/etc/hostname.png", `Capture must be under ${home}/.xwing/evidence`],
       ] as const) {
         const error = yield* Effect.flip(evidence.record(captures([raw])));
         assert.strictEqual(error.code, "invalid");
@@ -397,6 +405,48 @@ it.effect("keeps captures under the evidence root and refuses everything else", 
         yield* fs.symlink(path.join(home, "secret.png"), path.join(root, "link.png"));
         assert.include(
           yield* errorOf(evidence.record(captures([`${root}/link.png`]))),
+          "Capture must be under",
+        );
+
+        // Verified Xwing `.evidence` symlink on a numbered env whose number differs from its ID.
+        const envEvidenceDir = path.join(home, ".xwing", "evidence", "envs", "5afaefd687a0ce54");
+        const numberedEnvDir = path.join(home, ".xwing", "envs", "2247");
+        yield* fs.makeDirectory(envEvidenceDir, { recursive: true });
+        yield* fs.makeDirectory(numberedEnvDir, { recursive: true });
+        const envShot = path.join(envEvidenceDir, "after.png");
+        yield* fs.writeFile(envShot, new Uint8Array([137, 80, 78, 71]));
+        yield* fs.symlink(envEvidenceDir, path.join(numberedEnvDir, ".evidence"));
+
+        const viaAlias = yield* evidence.record({
+          ...captures([
+            path.join(numberedEnvDir, ".evidence", "after.png"),
+            path.join(numberedEnvDir, ".evidence", "missing.png"),
+          ]),
+          id: "captures-alias",
+        });
+        const realEnvShot = yield* fs.realPath(envShot);
+        const realEnvDir = yield* fs.realPath(envEvidenceDir);
+        assert.deepStrictEqual(viaAlias.warnings, [
+          `capture missing: ${path.join(realEnvDir, "missing.png")}`,
+        ]);
+        const aliasStored = (yield* evidence.get({ landingId: "captures-alias" })).changes[0]!
+          .captures;
+        assert.deepStrictEqual(
+          aliasStored.map((capture) => capture.path),
+          [realEnvShot, path.join(realEnvDir, "missing.png")],
+        );
+
+        // A `.evidence` symlink pointing outside ~/.xwing/evidence is still rejected.
+        const rogueEnvDir = path.join(home, ".xwing", "envs", "9999");
+        yield* fs.makeDirectory(rogueEnvDir, { recursive: true });
+        yield* fs.symlink(home, path.join(rogueEnvDir, ".evidence"));
+        assert.include(
+          yield* errorOf(
+            evidence.record({
+              ...captures([path.join(rogueEnvDir, ".evidence", "secret.png")]),
+              id: "captures-rogue-alias",
+            }),
+          ),
           "Capture must be under",
         );
       }

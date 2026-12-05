@@ -100,6 +100,7 @@ it.effect("resolves only the environment's checkout of the thread's own reposito
       number: 12,
       name: "checkout work",
       branch: "feature/env",
+      rootPath: "/xwing/envs/12",
     });
 
     const failures = yield* Effect.forEach(

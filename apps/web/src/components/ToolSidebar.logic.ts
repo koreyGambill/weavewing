@@ -16,12 +16,17 @@ const GLOBAL_VIEW_IDS = [
   "alerts",
   "waiting",
   "inbox",
+  "pull-requests",
   "evidence",
   "automations",
   "calendar",
   "status",
   "throughput",
   "work-map",
+  "usage",
+  "settings",
+  "quick-help",
+  "shortcut-reference",
 ] as const;
 
 export type ThreadViewId = (typeof THREAD_VIEW_IDS)[number];
@@ -31,6 +36,28 @@ export type ViewId = ThreadViewId | GlobalViewId;
 
 /** The view picker's order: thread views, then the views that span threads. */
 export const VIEW_IDS: ReadonlyArray<ViewId> = [...THREAD_VIEW_IDS, ...GLOBAL_VIEW_IDS];
+
+const DEFAULT_TOOL_ORDER: ReadonlyArray<ViewId> = [
+  "alerts",
+  "waiting",
+  ...THREAD_VIEW_IDS,
+  ...GLOBAL_VIEW_IDS.filter((id) => id !== "alerts" && id !== "waiting" && id !== "settings"),
+];
+
+function restoreToolOrder(value: unknown): ReadonlyArray<ViewId> {
+  if (!Array.isArray(value)) return DEFAULT_TOOL_ORDER;
+  const known = new Set<unknown>(DEFAULT_TOOL_ORDER);
+  const ordered = new Set<ViewId>();
+  for (const id of value) {
+    if (typeof id === "string" && isViewId(id) && known.has(id)) ordered.add(id);
+  }
+  return [...new Set([...ordered, ...DEFAULT_TOOL_ORDER])];
+}
+
+export function fitToolRail(count: number, height: number, buttonHeight: number, gap: number) {
+  const slots = Math.floor((height + gap) / (buttonHeight + gap));
+  return slots >= count ? count : Math.max(0, slots - 1);
+}
 
 /** Each view's name, for hosts that label a view without rendering it. */
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
@@ -45,10 +72,15 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   alerts: "Alerts",
   waiting: "Waiting on you",
   inbox: "Inbox",
+  "pull-requests": "Pull requests",
   calendar: "Calendar",
   status: "Status",
   throughput: "Throughput",
   "work-map": "Work map",
+  usage: "Usage",
+  settings: "Settings",
+  "quick-help": "Quick help",
+  "shortcut-reference": "Shortcut reference",
 };
 
 function isViewId(value: string): value is ViewId {
@@ -85,6 +117,7 @@ const PersistedSideArea = Schema.Struct({
   threadView: Schema.optionalKey(Schema.String),
   stripVisible: Schema.optionalKey(Schema.Boolean),
   hidden: Schema.optionalKey(Schema.Unknown),
+  toolOrder: Schema.optionalKey(Schema.Unknown),
 });
 
 /** The tools sidebar's stored shape before it became the side area. */
@@ -102,9 +135,11 @@ export interface SideAreaState {
   /** Stays open through thread switches and outside clicks; the content still follows. */
   readonly pinned: boolean;
   readonly hidden: ReadonlyArray<ViewId>;
+  readonly toolOrder: ReadonlyArray<ViewId>;
   /** Holds thread views on this thread instead of the selected one. */
   readonly locked: ScopedThreadRef | null;
   readonly maximized: boolean;
+  readonly floating: boolean;
   /** The last thread view shown, which the thread views shortcut opens. */
   readonly threadView: ThreadViewId;
   /** A destination the last thread view shortcut should reopen. */
@@ -122,8 +157,10 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   width: 300,
   pinned: false,
   hidden: [],
+  toolOrder: DEFAULT_TOOL_ORDER,
   locked: null,
   maximized: false,
+  floating: false,
   threadView: "details",
   threadSection: null,
   revealSection: null,
@@ -164,8 +201,10 @@ export type SideAreaAction =
   /** An outside click, Escape outside the side area or a thread switch: closes unless pinned. */
   | { type: "dismiss" }
   | { type: "setHidden"; view: ViewId; hidden: boolean; strip?: true }
+  | { type: "moveTool"; view: ViewId; anchor: ViewId }
   | { type: "pin" }
   | { type: "lock"; thread: ScopedThreadRef | null }
+  | { type: "float" }
   | { type: "maximize" }
   | { type: "restore" }
   | { type: "resize"; width: number };
@@ -210,8 +249,10 @@ export function restoreSideArea(value: unknown): SideAreaState {
       pinned,
       locked,
       maximized: false,
+      floating: false,
       arrival: null,
       hidden: restoreHiddenViews(current.value.hidden),
+      toolOrder: restoreToolOrder(current.value.toolOrder),
       revealSection: shown.section ?? null,
       threadView: isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
       threadSection: last.section ?? null,
@@ -392,6 +433,7 @@ function withView(
   return {
     ...state,
     view,
+    floating: state.view === view && state.floating,
     revealSection: section,
     ...(isThreadViewId(view) ? { threadView: view, threadSection: section } : {}),
   };
@@ -400,13 +442,19 @@ function withView(
 export function transitionSideArea(state: SideAreaState, action: SideAreaAction): SideAreaState {
   switch (action.type) {
     case "toggleStrip":
-      return { ...state, stripVisible: !state.stripVisible, open: false, maximized: false };
+      return {
+        ...state,
+        stripVisible: !state.stripVisible,
+        open: false,
+        maximized: false,
+        floating: false,
+      };
     case "pressStripView":
       return state.open && state.view === action.view
-        ? { ...state, stripVisible: true, open: false, maximized: false }
+        ? { ...state, stripVisible: true, open: false, maximized: false, floating: false }
         : { ...withView(state, action.view), stripVisible: true, open: true };
     case "toggle":
-      return { ...state, open: !state.open, maximized: false };
+      return { ...state, open: !state.open, maximized: false, floating: false };
     case "show": {
       const opened = { ...withView(state, action.view, action.section), open: true };
       const { thread, context } = action;
@@ -423,15 +471,18 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         return { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };
       }
       const left = { ...state, arrival: null };
-      return state.pinned ? left : { ...left, open: false, maximized: false };
+      return state.pinned || state.floating
+        ? left
+        : { ...left, open: false, maximized: false, floating: false };
     }
     case "toggleThreadViews":
       return state.open && isThreadViewId(state.view)
-        ? { ...state, open: false, maximized: false }
+        ? { ...state, open: false, maximized: false, floating: false }
         : {
             ...state,
             open: true,
             view: state.threadView,
+            floating: false,
             revealSection:
               state.threadSection && !action.collapsedSections.includes(state.threadSection)
                 ? state.threadSection
@@ -443,7 +494,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         state.view === action.view &&
         (state.locked === null || sameThread(state.locked, action.thread))
       ) {
-        return { ...state, open: false, maximized: false };
+        return { ...state, open: false, maximized: false, floating: false };
       }
       return {
         ...withView(state, action.view),
@@ -451,9 +502,11 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         locked: sameThread(state.locked, action.thread) ? state.locked : null,
       };
     case "close":
-      return { ...state, open: false, maximized: false };
+      return { ...state, open: false, maximized: false, floating: false };
     case "dismiss":
-      return state.pinned ? state : { ...state, open: false, maximized: false };
+      return state.pinned || state.floating
+        ? state
+        : { ...state, open: false, maximized: false, floating: false };
     case "setHidden": {
       const { view, hidden } = action;
       if (!hidden) return { ...state, hidden: state.hidden.filter((id) => id !== view) };
@@ -468,12 +521,23 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         ...(view === state.threadView ? { threadView: fallback, threadSection: null } : {}),
       };
     }
+    case "moveTool": {
+      const from = state.toolOrder.indexOf(action.view);
+      const to = state.toolOrder.indexOf(action.anchor);
+      if (from < 0 || to < 0 || from === to) return state;
+      const toolOrder = [...state.toolOrder];
+      toolOrder.splice(from, 1);
+      toolOrder.splice(to, 0, action.view);
+      return { ...state, toolOrder };
+    }
     case "pin":
       return { ...state, pinned: !state.pinned };
     case "lock":
       return { ...state, locked: action.thread };
+    case "float":
+      return state.open ? { ...state, floating: !state.floating, maximized: false } : state;
     case "maximize":
-      return state.open ? { ...state, maximized: !state.maximized } : state;
+      return state.open ? { ...state, maximized: !state.maximized, floating: false } : state;
     case "restore":
       return { ...state, maximized: false };
     case "resize":

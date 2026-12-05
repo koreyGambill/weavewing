@@ -18,6 +18,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   groupSidebarThreadFamilies,
   sectionSidebarFamilies,
+  sectionSidebarThreadLabels,
   type SidebarThreadOrder,
 } from "@t3tools/client-runtime/state/sidebar-grouping";
 import { sortWorkingThreadsBySend } from "@t3tools/client-runtime/state/thread-inbox";
@@ -505,6 +506,7 @@ export interface ThreadListV2GroupListItem {
 }
 
 export interface ThreadListV2Grouping {
+  readonly byLabel?: boolean;
   readonly sectionOf: (thread: EnvironmentThreadShell) => {
     readonly key: string;
     readonly label: string | null;
@@ -722,14 +724,18 @@ function sectionActiveThreads(
   const active = items.filter((item) => !item.item.pinned);
   const byThread = new Map(active.map((item) => [item.item.thread, item]));
   const families: ThreadListV2ThreadListItem[][] = [];
-  for (const { thread, depth } of groupSidebarThreadFamilies(
-    active.map((item) => item.item.thread),
-  )) {
-    const item = byThread.get(thread)!;
-    if (depth === 0) families.push([item]);
-    else families.at(-1)?.push({ ...item, familyDepth: depth });
+  if (!grouping.byLabel) {
+    for (const { thread, depth } of groupSidebarThreadFamilies(
+      active.map((item) => item.item.thread),
+    )) {
+      const item = byThread.get(thread)!;
+      if (depth === 0) families.push([item]);
+      else families.at(-1)?.push({ ...item, familyDepth: depth });
+    }
   }
-  const sections = sectionSidebarFamilies(families, ({ item }) => grouping.sectionOf(item.thread));
+  const sections = grouping.byLabel
+    ? sectionSidebarThreadLabels(active, ({ item }) => item.thread.tags)
+    : sectionSidebarFamilies(families, ({ item }) => grouping.sectionOf(item.thread));
   const keys = new Set(sections.map(({ key }) => key));
   for (const name of grouping.emptyNamedGroups ?? []) {
     const key = `named:${name}`;
@@ -742,7 +748,14 @@ function sectionActiveThreads(
       .sort((left, right) => (rank.get(left.key) ?? rank.size) - (rank.get(right.key) ?? rank.size))
       .flatMap((section): ThreadListV2ListItem[] => {
         const { key } = section;
-        const items = withGroupMoveTargets(section.items);
+        const items = grouping.byLabel
+          ? section.items.map((item) => ({
+              ...item,
+              key: JSON.stringify([key, item.key]),
+              canMoveUp: false,
+              canMoveDown: false,
+            }))
+          : withGroupMoveTargets(section.items);
         if (section.label === null) return items;
         const expanded = grouping.collapsed?.includes(key) !== true;
         return [

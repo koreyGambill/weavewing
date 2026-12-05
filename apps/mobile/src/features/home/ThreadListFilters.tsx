@@ -1,11 +1,17 @@
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import {
+  findAppBarMenuItem,
+  menuActionsFromAppBarItems,
+} from "../../components/ui/menuActionItems";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type {
-  HomeListFilterMenuEnvironment,
-  HomeListFilterMenuProject,
+import {
+  buildThreadLabelFilterMenuItems,
+  type HomeListFilterMenuEnvironment,
+  type HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
 
 export function ThreadListFilters(props: {
@@ -13,6 +19,9 @@ export function ThreadListFilters(props: {
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly labels: readonly string[];
+  readonly selectedLabel: string | null;
+  readonly onLabelChange: (label: string | null) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
@@ -24,6 +33,13 @@ export function ThreadListFilters(props: {
   );
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
+  );
+  const { themeAppearance } = useAppearancePreferences();
+  const labels = buildThreadLabelFilterMenuItems(
+    props.labels,
+    props.selectedLabel,
+    props.onLabelChange,
+    themeAppearance,
   );
   return (
     <ScrollView
@@ -39,6 +55,15 @@ export function ThreadListFilters(props: {
       }}
     >
       {props.children}
+      {labels.length > 0 ? (
+        <ListFilterMenu
+          label={props.selectedLabel ?? "Labels"}
+          accessibilityLabel="Filter threads by label"
+          active={props.selectedLabel !== null}
+          actions={menuActionsFromAppBarItems(labels)}
+          onSelect={(id) => findAppBarMenuItem(labels, id)?.onPress()}
+        />
+      ) : null}
       <ListFilterMenu
         label={selectedEnvironment?.label ?? "All environments"}
         accessibilityLabel="Filter threads by environment"
@@ -94,7 +119,9 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ||
+      props.selectedLabel !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Reset thread filters"
@@ -102,6 +129,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            props.onLabelChange(null);
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

@@ -160,8 +160,8 @@ it("offers tile controls for global panel views without carrying over the thread
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(screen.getByRole("button", { name: "Side panel settings" }));
   await expect.element(page.getByRole("menuitemradio", { name: "Inbox" })).toBeVisible();
-  expect(page.getByRole("menuitemradio", { name: "Pull requests" }).elements()).toHaveLength(0);
-  expect(canPromoteToTile(viewDefinition("pull-requests"))).toBe(false);
+  await expect.element(page.getByRole("menuitemradio", { name: "Pull requests" })).toBeVisible();
+  expect(canPromoteToTile(viewDefinition("pull-requests"))).toBe(true);
   await userEvent.keyboard("{Escape}");
 
   for (const [view, title] of [
@@ -207,7 +207,7 @@ it("keeps a view promoted from a panel locked elsewhere on that thread, then mov
     .element(page.getByText(`Locked to ${elsewhere.title}`, { exact: false }).first())
     .toBeVisible();
 
-  await userEvent.click(tile.getByRole("button", { name: "Tile actions" }));
+  await userEvent.click(tile.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
   await expect.element(panel).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({
@@ -320,7 +320,7 @@ it("offers no split of a tile too narrow to divide when a view is dragged onto i
   await act(() =>
     useRightPanelStore
       .getState()
-      .applyTileAction(refOf(thread), { type: "resize", splitId: split.id, ratio: 0.25 }),
+      .applyTileAction(refOf(thread), { type: "resize", splitId: split.id, ratio: 0.02 }),
   );
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -329,7 +329,7 @@ it("offers no split of a tile too narrow to divide when a view is dragged onto i
   const chat = screen.getByRole("region", { name: "Tile: Main chat", exact: true });
   const box = chat.element().getBoundingClientRect();
   await userEvent.dragAndDrop(grip, chat, {
-    targetPosition: { x: 12, y: box.height / 2 },
+    targetPosition: { x: 2, y: box.height / 2 },
     force: true,
   });
   expect(groupsOf(thread).map((group) => group.tabs)).toEqual([

@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import type { ThreadListV2ListItem } from "../threads/threadListV2";
 import {
   useHardwareKeyboardCommand,
@@ -19,9 +20,14 @@ export function threadJumpTarget(
 ) {
   let index = threadJumpIndex(command);
   if (index < 0) return null;
+  const seen = new Set<string>();
   for (const item of items) {
-    const thread = item.type === "v2-thread" ? item.item.thread : null;
-    if (thread !== null && index-- === 0) return thread;
+    if (item.type !== "v2-thread") continue;
+    const thread = item.item.thread;
+    const key = scopedThreadKey(thread.environmentId, thread.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (index-- === 0) return thread;
   }
   return null;
 }

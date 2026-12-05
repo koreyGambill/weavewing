@@ -208,6 +208,21 @@ describe("thread undo shortcut", () => {
 });
 
 describe("shortcutLabelForCommand", () => {
+  it("can prefer a direct shortcut while keeping the leader binding as a fallback", () => {
+    const options = { platform: "MacIntel", preferDirect: true };
+    assert.strictEqual(
+      shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "commandPalette.toggle", options),
+      "⌘P",
+    );
+    const leaderOnly = DEFAULT_RESOLVED_KEYBINDINGS.filter(
+      (binding) => binding.command !== "commandPalette.toggle" || binding.shortcut.leader,
+    );
+    assert.strictEqual(
+      shortcutLabelForCommand(leaderOnly, "commandPalette.toggle", options),
+      "⌃A then :",
+    );
+  });
+
   it("returns null for commands shadowed by a later conflicting shortcut", () => {
     const bindings = compile([
       { shortcut: modShortcut("1", { shiftKey: true }), command: "thread.jump.1" },

@@ -3,7 +3,7 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
 import type { DraftId } from "../composerDraftStore";
 import type { LucideIcon } from "lucide-react";
-import { createElement, type ComponentType, type ReactNode } from "react";
+import { createElement, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 
 import {
   WaitingOnYouView,
@@ -12,7 +12,7 @@ import {
   WaitingOnYouCount,
 } from "../components/waiting/threadList/WaitingOnYouRow";
 import { CalendarTool } from "../components/CalendarTool";
-import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
+import { environmentSummaries } from "../state/presentation";
 import {
   VIEW_IDS,
   VIEW_TITLES,
@@ -32,18 +32,30 @@ import { AutomationsView } from "../components/automations/AutomationsView";
 import { EvidenceView } from "../components/evidence/EvidenceView";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
+import { useToolSidebarStore } from "../toolSidebarStore";
+import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
 import { ArtifactsCount, ChecklistCount, LinksCount, QuestionsCount } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
 import { viewSupportsHost } from "./viewPage.logic";
 
 export type { ViewId, ViewLayout };
-/** Every registered view: those the side area can hold, then views that open only on a page. */
-export type RegisteredViewId = ViewId | "pull-requests";
+export type RegisteredViewId = ViewId;
 export type ViewScope = "thread" | "global";
 export type ViewHost = "panel" | "tile" | "page";
 /** Where a global view opens full size: the shared view page or a route of its own. */
 export type ViewPage = "/view/$viewId" | "/pull-requests";
+
+const UsageTool = lazy(async () => ({
+  default: (await import("../components/usage/UsagePage")).UsageTool,
+}));
+const QuickHelp = lazy(() => import("../components/sidebar/QuickHelp"));
+const ShortcutReference = lazy(async () => ({
+  default: (await import("../components/sidebar/ShortcutReferenceDialog")).ShortcutReference,
+}));
+const PullRequestsTool = lazy(async () => ({
+  default: (await import("../components/pullRequest/PullRequestsPage")).PullRequestsTool,
+}));
 
 /** A draft that has no thread yet; Inspect previews its starting context. */
 export interface ViewDraft {
@@ -272,26 +284,70 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     permission: (environmentId) => workMapSnapshot.permissionAtom(environmentId),
     render: ({ width }) => createElement(WorkMapView, { width }),
   },
+  settings: {
+    id: "settings",
+    title: VIEW_TITLES.settings,
+    icon: VIEW_ICONS.settings,
+    about: "Configure Weavewing and its connected computers.",
+    scope: "global",
+    hosts: ["tile"],
+    minWidthPx: 0,
+    render: ({ target }) => createElement(SettingsTileSlot, { owner: target.threadRef }),
+  },
+  usage: {
+    id: "usage",
+    title: VIEW_TITLES.usage,
+    icon: VIEW_ICONS.usage,
+    about: "Agent usage, costs, and provider limits.",
+    scope: "global",
+    hosts: ["panel", "tile"],
+    minWidthPx: 0,
+    render: () => createElement(Suspense, { fallback: null }, createElement(UsageTool)),
+  },
+  "quick-help": {
+    id: "quick-help",
+    title: VIEW_TITLES["quick-help"],
+    icon: VIEW_ICONS["quick-help"],
+    about: "Tips for using tools, agents, and conversation history.",
+    scope: "global",
+    hosts: ["panel"],
+    minWidthPx: 0,
+    render: () =>
+      createElement(
+        Suspense,
+        { fallback: null },
+        createElement(QuickHelp, {
+          onShortcuts: () =>
+            useToolSidebarStore.getState().dispatch({ type: "show", view: "shortcut-reference" }),
+        }),
+      ),
+  },
+  "shortcut-reference": {
+    id: "shortcut-reference",
+    title: VIEW_TITLES["shortcut-reference"],
+    icon: VIEW_ICONS["shortcut-reference"],
+    about: "Search and edit keyboard shortcuts.",
+    scope: "global",
+    hosts: ["panel"],
+    minWidthPx: 0,
+    render: () => createElement(Suspense, { fallback: null }, createElement(ShortcutReference)),
+  },
   "pull-requests": {
     id: "pull-requests",
     title: "Pull requests",
-    icon: PullRequestGlyph.pullRequest,
+    icon: VIEW_ICONS["pull-requests"],
     about: "Pull requests across your projects, with their checks and reviews, and a detail tile.",
     scope: "global",
-    minWidthPx: 720,
+    minWidthPx: 280,
     page: "/pull-requests",
-    // Its page reads its filters from its own route, so no host renders this body.
-    hosts: [],
-    render: () => null,
+    permission: () => environmentSummaries.pullRequestsSupportedAtom,
+    render: () => createElement(Suspense, { fallback: null }, createElement(PullRequestsTool)),
   },
 };
 
-const PAGE_ONLY_VIEW_IDS = ["pull-requests"] as const satisfies ReadonlyArray<RegisteredViewId>;
-
-export const VIEW_DEFINITIONS: ReadonlyArray<ViewDefinition> = [
-  ...VIEW_IDS,
-  ...PAGE_ONLY_VIEW_IDS,
-].map((id) => DEFINITIONS[id]);
+export const VIEW_DEFINITIONS: ReadonlyArray<ViewDefinition> = VIEW_IDS.map(
+  (id) => DEFINITIONS[id],
+);
 
 /** The side area's picker, in its order: the views the panel can host. */
 export const PANEL_VIEW_DEFINITIONS: ReadonlyArray<ViewDefinition & { readonly id: ViewId }> =

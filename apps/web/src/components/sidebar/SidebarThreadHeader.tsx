@@ -7,7 +7,12 @@ import {
   type RefObject,
 } from "react";
 
+import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { cn } from "~/lib/utils";
+import {
+  resolveEnvironmentIdentificationLabel,
+  useEnvironmentStageLabel,
+} from "../SidebarStageBackdrop";
 import { SidebarMenuButton } from "../ui/sidebar";
 import { SidebarSearchField } from "./SidebarSearchField";
 import { resolveNewThreadButtons } from "./SidebarThreadHeader.logic";
@@ -57,6 +62,9 @@ export function SidebarThreadHeader({
   activeSearchResultIndex,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
+  const stage = useEnvironmentStageLabel();
+  const mode = useEnvironmentIdentificationMode();
+  const stageLabel = mode === "pill" ? resolveEnvironmentIdentificationLabel(stage) : null;
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -70,8 +78,8 @@ export function SidebarThreadHeader({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center">
-        <h2 className="h-7 min-w-0 flex-1 truncate pl-2 text-base leading-7 font-medium tracking-tight text-sidebar-muted-foreground">
-          Threads
+        <h2 className="h-7 min-w-0 flex-1 truncate pl-2 text-lg leading-7 font-semibold tracking-tight text-sidebar-muted-foreground">
+          {stageLabel ? `Threads (${stageLabel})` : "Threads"}
         </h2>
         <div className="flex shrink-0 items-center">
           <SidebarHeaderIconButton

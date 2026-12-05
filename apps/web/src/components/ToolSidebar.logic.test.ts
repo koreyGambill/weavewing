@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   adoptRetiredRail,
   describeLockedThread,
+  fitToolRail,
   INITIAL_SIDE_AREA,
   migrateViewId,
   migrateViewTarget,
@@ -48,6 +49,34 @@ const basePanel = {
 };
 
 describe("side area", () => {
+  it("fills the available rail and reserves one slot for overflow only when needed", () => {
+    for (let height = 28; height < 600; height++) {
+      const fitting = fitToolRail(12, height, 28, 4);
+      const slots = fitting + (fitting < 12 ? 1 : 0);
+      expect(slots * 32 - 4).toBeLessThanOrEqual(height);
+      if (fitting < 12) expect(Math.min(12, slots + 1) * 32 - 4).toBeGreaterThan(height);
+    }
+  });
+
+  it("restores a custom order and retains unlisted tools", () => {
+    const reordered = run(INITIAL_SIDE_AREA, { type: "moveTool", view: "usage", anchor: "alerts" });
+    expect(reordered.toolOrder.slice(0, 2)).toEqual(["usage", "alerts"]);
+    expect(
+      restoreSideArea({
+        ...basePanel,
+        toolOrder: ["usage", "settings", "unknown", "usage", "alerts"],
+      }).toolOrder,
+    ).toEqual(reordered.toolOrder);
+  });
+
+  it("returns a floated tool to the still-open side panel", () => {
+    const open = run(INITIAL_SIDE_AREA, { type: "show", view: "inbox" });
+    const floated = run(open, { type: "float" }, { type: "dismiss" });
+    expect(floated).toMatchObject({ open: true, floating: true, view: "inbox" });
+    expect(run(floated, { type: "float" })).toMatchObject({ open: true, floating: false });
+    expect(run(floated, { type: "show", view: "checklist" }).floating).toBe(false);
+  });
+
   it.each(["waiting", "alerts", "throughput", "work-map"] as const)(
     "downgrades %s to Inbox while preserving the base panel settings",
     (selected) => {
@@ -112,12 +141,17 @@ describe("side area", () => {
       "alerts",
       "waiting",
       "inbox",
+      "pull-requests",
       "evidence",
       "automations",
       "calendar",
       "status",
       "throughput",
       "work-map",
+      "usage",
+      "settings",
+      "quick-help",
+      "shortcut-reference",
     ]);
   });
 
@@ -264,6 +298,8 @@ describe("side area", () => {
       stripVisible: true,
       width: 640,
       maximized: false,
+      floating: false,
+      toolOrder: INITIAL_SIDE_AREA.toolOrder,
       threadView: "links",
       threadSection: null,
       hidden: [],

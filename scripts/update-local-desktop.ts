@@ -1191,7 +1191,10 @@ async function activatePrepared(output: string, commit: string, notifyThread?: s
 export async function prunePreparedOutputs(
   root: string,
   current: string,
-  evidenceRoot = NodePath.join(NodeOS.homedir(), "evidence/t3code/prepared-installs"),
+  evidenceRoot = NodePath.join(
+    NodeOS.homedir(),
+    ".xwing/evidence/projects/weavewing/prepared-installs",
+  ),
 ) {
   if (!NodeFS.existsSync(root)) return;
   const outputs = NodeFS.readdirSync(root)

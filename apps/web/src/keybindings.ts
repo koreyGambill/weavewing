@@ -59,6 +59,7 @@ interface ShortcutMatchOptions {
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
   platform?: string;
+  preferDirect?: boolean;
 }
 
 const TERMINAL_WORD_BACKWARD = "\u001bb";
@@ -293,7 +294,11 @@ export function shortcutLabelForCommand(
       ? ({ platform: options } satisfies ResolvedShortcutLabelOptions)
       : options;
   const platform = resolvePlatform(resolvedOptions);
-  const shortcut = findEffectiveShortcutForCommand(keybindings, command, resolvedOptions);
+  const shortcuts = effectiveShortcutsForCommand(keybindings, command, resolvedOptions);
+  const direct = resolvedOptions?.preferDirect
+    ? shortcuts.find((binding) => !binding.leader)
+    : undefined;
+  const shortcut = direct ?? shortcuts[0];
   if (!shortcut) return null;
   if (shortcut.leader) {
     const leader = keybindings.findLast((rule) => rule.command === "keybindings.leader")?.shortcut;

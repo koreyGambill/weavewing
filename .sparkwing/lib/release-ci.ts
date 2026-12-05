@@ -22,7 +22,8 @@ export async function verifiedCi(
   if (!engine) throw new Error("Full CI reuse requires SPARKWING_ENGINE_VERSION");
   const before = inputs(co, engine);
   const key = Crypto.createHash("sha256").update(JSON.stringify(["full-ci/v1", before])).digest("hex");
-  const records = options.records ?? Path.join(OS.homedir(), "evidence/t3code/sparkwing/full-ci");
+  const records =
+    options.records ?? Path.join(OS.homedir(), ".xwing/evidence/projects/weavewing/sparkwing/full-ci");
   const file = Path.join(records, `${key}.json`);
   type Pass = { key: string; passed: true; full: true; commit: string; tree: string; run: string; evidence: string };
   let pass: Pass | undefined;

@@ -18,6 +18,7 @@ import {
   type XwingEnvironmentSummary,
   XwingUnavailableError,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,6 +45,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
+import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -167,7 +169,22 @@ const makeMachines = Effect.gen(function* () {
   yield* git(boxApp, "branch", "feature");
   const docsRepo = path.join(root, "laptop", "docs");
   yield* git(root, "init", "--quiet", "--initial-branch=main", docsRepo);
-  return { root, appOrigin, laptopApp, laptopApi, boxApp, boxApi, docsRepo, clone };
+  const laptopHome = path.join(root, "laptop-home");
+  const boxHome = path.join(root, "box-home");
+  yield* fileSystem.makeDirectory(laptopHome, { recursive: true });
+  yield* fileSystem.makeDirectory(boxHome, { recursive: true });
+  return {
+    root,
+    appOrigin,
+    laptopApp,
+    laptopApi,
+    boxApp,
+    boxApi,
+    docsRepo,
+    laptopHome,
+    boxHome,
+    clone,
+  };
 });
 
 type Machines = Effect.Success<typeof makeMachines>;
@@ -239,6 +256,11 @@ const serveLaptop = (
   Effect.gen(function* () {
     const laptopContext = yield* Layer.build(
       XwingEnvironmentPull.layer.pipe(
+        Layer.provide(
+          EvidenceTransfer.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, machines.laptopHome)),
+          ),
+        ),
         Layer.provideMerge(
           HandoffBlobs.layer.pipe(
             Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
@@ -507,6 +529,11 @@ const boxPull = (
     );
     const context = yield* Layer.build(
       XwingEnvironmentPull.layer.pipe(
+        Layer.provide(
+          EvidenceTransfer.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, machines.boxHome)),
+          ),
+        ),
         Layer.provide(layerGit),
         Layer.provide(
           Layer.mergeAll(
@@ -1120,6 +1147,106 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         success: Schema.Array(Schema.Unknown),
       });
       assert.deepStrictEqual(listed, [everyCheckout]);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "carries env-owned .evidence (remapped to destination env id) and .scratch/ on pull",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const machines = yield* makeMachines;
+        yield* write(
+          path.join(
+            machines.laptopHome,
+            ".xwing",
+            "evidence",
+            "envs",
+            sourceEnvironmentId,
+            "verification.md",
+          ),
+          "verified on laptop\n",
+        );
+        yield* write(path.join(machines.root, "laptop", ".scratch", "probe.py"), "print(42)\n");
+        yield* write(path.join(machines.root, "laptop", ".scratch", ".env"), "SECRET=1\n");
+        yield* write(path.join(machines.root, "laptop", ".scratch", "state.sqlite"), "db\n");
+        const peer = yield* serveLaptop(machines);
+        const boxSide = yield* boxPull(machines, peer, "full-access");
+
+        const pulled = yield* boxSide.pull();
+
+        assert.isDefined(pulled.environment);
+        const destId = pulled.environment!.xwingEnvironmentId;
+        const destNumber = pulled.environment!.number!;
+        const destEnvRoot = path.join(machines.root, "box", "envs", String(destNumber));
+
+        assert.deepStrictEqual(pulled.evidence, {
+          merged: 1,
+          skipped: [],
+          filtered: [],
+        });
+        assert.deepStrictEqual(pulled.scratch, {
+          merged: 1,
+          skipped: [],
+          filtered: [".env (secret-like file)", "state.sqlite (database copy or app build)"],
+        });
+        assert.strictEqual(
+          yield* read(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", destId, "verification.md"),
+          ),
+          "verified on laptop\n",
+        );
+        assert.isFalse(
+          yield* fileSystem.exists(
+            path.join(machines.boxHome, ".xwing", "evidence", "envs", sourceEnvironmentId),
+          ),
+        );
+        assert.strictEqual(
+          yield* read(path.join(destEnvRoot, ".scratch", "probe.py")),
+          "print(42)\n",
+        );
+        assert.isFalse(yield* fileSystem.exists(path.join(destEnvRoot, ".scratch", ".env")));
+        assert.isFalse(
+          yield* fileSystem.exists(path.join(destEnvRoot, ".scratch", "state.sqlite")),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses pulling an in-place archived environment with a restore instruction", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const archivedId = XwingEnvironmentId.make("0a0b0c0d");
+      const peer = yield* serveLaptop(machines, laptop, [
+        ...catalogOf(machines),
+        {
+          id: archivedId,
+          number: 2065,
+          name: "Archived work",
+          status: "archived",
+          rootPath: `${machines.root}/laptop-envs/2065`,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: now,
+          repositories: [
+            {
+              name: "app",
+              sourcePath: machines.laptopApp,
+              path: `${machines.root}/laptop-envs/2065/app`,
+              branch: "archived-branch",
+              present: false,
+            },
+          ],
+        },
+      ]);
+      const boxSide = yield* boxPull(machines, peer, "full-access");
+
+      const exit = yield* Effect.exit(boxSide.pull("2065"));
+
+      const message = refusal(exit);
+      assert.include(message, "2065 (Archived work)");
+      assert.include(message, "archived");
+      assert.include(message, "Restore it on Laptop first");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 });

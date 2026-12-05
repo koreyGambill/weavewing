@@ -65,6 +65,10 @@ export function handoffResultSummary(result: ThreadHandoffResult, label: string)
     result.evidence === undefined
       ? ""
       : ` ${result.evidence.merged} evidence ${result.evidence.merged === 1 ? "file" : "files"} copied${result.evidence.skipped.length === 0 ? "" : `, ${result.evidence.skipped.length} kept as ${label} had them`}.`;
+  const scratch =
+    result.scratch === undefined
+      ? ""
+      : ` ${result.scratch.merged} scratch ${result.scratch.merged === 1 ? "file" : "files"} copied${result.scratch.skipped.length === 0 ? "" : `, ${result.scratch.skipped.length} kept as ${label} had them`}.`;
   const session =
     result.nativeSession === undefined
       ? ""
@@ -74,5 +78,5 @@ export function handoffResultSummary(result: ThreadHandoffResult, label: string)
   const source = result.sourceArchived
     ? " The source thread is archived."
     : " The source thread is still open.";
-  return `${moved}${evidence}${session}${source}${result.notice === undefined ? "" : ` ${result.notice}`}`;
+  return `${moved}${evidence}${scratch}${session}${source}${result.notice === undefined ? "" : ` ${result.notice}`}`;
 }
