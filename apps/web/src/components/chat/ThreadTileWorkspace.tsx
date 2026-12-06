@@ -1590,8 +1590,13 @@ export function ThreadTileWorkspace(props: {
         y <= rect.y + rect.height,
     );
     if (!hovered) return null;
-    const localX = (x - hovered.rect.x) / hovered.rect.width;
-    const localY = (y - hovered.rect.y) / hovered.rect.height;
+    const inset = gutter / 2;
+    const localX =
+      ((x - hovered.rect.x) * bounds.width - inset) /
+      Math.max(1, hovered.rect.width * bounds.width - 2 * inset);
+    const localY =
+      ((y - hovered.rect.y) * bounds.height - inset) /
+      Math.max(1, hovered.rect.height * bounds.height - 2 * inset);
     const titlebarHeight =
       Number.parseFloat(
         getComputedStyle(rootRef.current!).getPropertyValue("--tile-titlebar-height"),
@@ -1599,7 +1604,7 @@ export function ThreadTileWorkspace(props: {
     const hoveredTitlebarHeight = topEdgeTiles.has(hovered.id)
       ? titlebarBounds.height
       : titlebarHeight;
-    if ((y - hovered.rect.y) * bounds.height <= hoveredTitlebarHeight)
+    if ((y - hovered.rect.y) * bounds.height <= hoveredTitlebarHeight + inset)
       return { groupId: hovered.id, zone: "tabs" };
     const zone = tileDropZone(localX, localY, (edge) => {
       if (dragging === null) return false;

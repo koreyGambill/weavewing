@@ -159,8 +159,8 @@ it("offers tile controls for global panel views without carrying over the thread
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(screen.getByRole("button", { name: "Side panel settings" }));
-  await expect.element(page.getByRole("menuitemradio", { name: "Inbox" })).toBeVisible();
-  await expect.element(page.getByRole("menuitemradio", { name: "Pull requests" })).toBeVisible();
+  await expect.element(panel.getByRole("switch", { name: "Inbox" })).toBeVisible();
+  await expect.element(panel.getByRole("switch", { name: "Pull requests" })).toBeVisible();
   expect(canPromoteToTile(viewDefinition("pull-requests"))).toBe(true);
   await userEvent.keyboard("{Escape}");
 
