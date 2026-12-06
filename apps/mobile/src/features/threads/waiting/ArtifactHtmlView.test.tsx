@@ -36,9 +36,9 @@ it("renders artifact HTML as a static page that cannot script, fetch or navigate
   expect(source.html).toContain(
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
   );
-  expect(source.html).toContain(":root{color-scheme:dark;background:Canvas}");
+  expect(source.html).toContain("html{color-scheme:dark;background:Canvas}");
   expect(source.html).toContain("color:CanvasText");
-  expect(source.html.endsWith("<h1>Plan</h1>")).toBe(true);
+  expect(source.html).toContain("<body><h1>Plan</h1></body>");
   expect(props).toMatchObject({
     javaScriptEnabled: false,
     originWhitelist: ["*"],
