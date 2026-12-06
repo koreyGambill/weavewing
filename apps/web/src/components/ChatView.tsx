@@ -1215,8 +1215,7 @@ export default function ChatView(props: ChatViewProps) {
     for (const id of questionSurfacesToClose.split("\n"))
       useRightPanelStore.getState().closeSurface(activeThreadRef, id);
   }, [activeThreadRef, questionSurfacesToClose]);
-  const tiledWorkspace =
-    !embedded && (relatedWorkspace === null || rightPanelState.surfaces.length > 0);
+  const tiledWorkspace = !embedded && relatedWorkspace === null;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
@@ -3006,6 +3005,14 @@ export default function ChatView(props: ChatViewProps) {
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     anchoredThreadRef: canBranchAssistantText ? activeThreadRef : null,
+    onOpenTab: (source, id) => {
+      const host =
+        relatedWorkspace?.environmentId === source.environmentId ? relatedWorkspace : source;
+      useRightPanelStore.getState().openSideChat(host, id);
+      if (relatedWorkspace && host === source) {
+        void navigate({ to: "/$environmentId/$threadId", params: source });
+      }
+    },
     onOpenAnchored: (id) => {
       if (currentRouteThreadKeyRef.current === routeThreadKey) inlineExpansion.setOpen(id, true);
     },
@@ -3478,7 +3485,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const sideChatParentPanel = {
-    hostRef: routeThreadRef,
+    hostRef:
+      relatedWorkspace?.environmentId === routeThreadRef.environmentId
+        ? relatedWorkspace
+        : routeThreadRef,
     openToolDiff: onOpenToolDiffStable,
     runShellCommand: runSideChatShellCommandStable,
   };

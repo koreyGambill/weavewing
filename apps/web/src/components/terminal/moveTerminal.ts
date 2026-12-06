@@ -12,7 +12,12 @@ import {
   dropdownTerminalTabFor,
   newDropdownTerminalTabId,
 } from "../../dropdownTerminal.logic";
-import { type DropdownTerminalTarget, useDropdownTerminalStore } from "../../dropdownTerminalStore";
+import {
+  activeDropdownWorkspace,
+  dropdownWorkspaces,
+  type DropdownTerminalTarget,
+  useDropdownTerminalStore,
+} from "../../dropdownTerminalStore";
 import { focusTerminal } from "../../lib/terminalFocus";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
@@ -62,35 +67,58 @@ export async function moveTerminalTab(input: {
     ).terminalIds,
     selectThreadRightPanelState(panels.byThreadKey, to.threadRef).surfaces,
   );
-  // The move event also drops the source tab for viewers that remain attached.
-  panels.closeTerminal(from, surface.id, terminalId);
-  const result = await input.move({
-    environmentId: from.environmentId,
-    input: {
-      threadId: from.threadId,
-      terminalId,
-      toThreadId: to.threadRef.threadId,
-      toTerminalId,
-      worktreePath: to.worktreePath,
-    },
-  });
-  const store = useRightPanelStore.getState();
-  if (result._tag !== "Success") {
-    store.openTerminal(from, terminalId, surface.launchContext);
-    // Taking out its last tab hid the drop-down; the restored tab needs it shown again.
-    const dropdown = useDropdownTerminalStore.getState();
-    if (isDropdownTerminalThreadId(from.threadId)) {
-      dropdown.selectTab(from.threadId);
-      if (!dropdown.open) dropdown.toggle();
-    }
-    return null;
+  const fromDropdown = isDropdownTerminalThreadId(from.threadId);
+  if (fromDropdown) {
+    useDropdownTerminalStore.setState(({ movingWorkspaceCounts }) => ({
+      movingWorkspaceCounts: {
+        ...movingWorkspaceCounts,
+        [from.threadId]: (movingWorkspaceCounts[from.threadId] ?? 0) + 1,
+      },
+    }));
   }
-  const movedId = result.value.terminalId;
-  store.openTerminal(to.threadRef, movedId, {
-    cwd: result.value.cwd,
-    worktreePath: to.worktreePath,
-  });
-  return movedId;
+  try {
+    // Detach the source before its server session moves to the destination.
+    panels.closeTerminal(from, surface.id, terminalId);
+    const result = await input.move({
+      environmentId: from.environmentId,
+      input: {
+        threadId: from.threadId,
+        terminalId,
+        toThreadId: to.threadRef.threadId,
+        toTerminalId,
+        worktreePath: to.worktreePath,
+      },
+    });
+    const store = useRightPanelStore.getState();
+    if (result._tag !== "Success") {
+      store.openTerminal(from, terminalId, surface.launchContext);
+      if (fromDropdown) {
+        const dropdown = useDropdownTerminalStore.getState();
+        const session = dropdown.tabs.find((entry) =>
+          dropdownWorkspaces(entry).some(({ id }) => id === from.threadId),
+        );
+        if (session) dropdown.selectWorkspace(session.id, from.threadId);
+        if (!dropdown.open) dropdown.toggle();
+      }
+      return null;
+    }
+    const movedId = result.value.terminalId;
+    store.openTerminal(to.threadRef, movedId, {
+      cwd: result.value.cwd,
+      worktreePath: to.worktreePath,
+    });
+    return movedId;
+  } finally {
+    if (fromDropdown) {
+      useDropdownTerminalStore.setState(({ movingWorkspaceCounts }) => {
+        const counts = { ...movingWorkspaceCounts };
+        const remaining = (counts[from.threadId] ?? 1) - 1;
+        if (remaining > 0) counts[from.threadId] = remaining;
+        else delete counts[from.threadId];
+        return { movingWorkspaceCounts: counts };
+      });
+    }
+  }
 }
 
 export async function moveTerminalToDropdown(input: {
@@ -103,7 +131,7 @@ export async function moveTerminalToDropdown(input: {
     useDropdownTerminalStore.getState(),
     input.target.environmentId,
   );
-  const tabId = existing?.id ?? newDropdownTerminalTabId();
+  const tabId = existing ? activeDropdownWorkspace(existing).id : newDropdownTerminalTabId();
   const threadRef = dropdownTerminalRef(input.target.environmentId, tabId);
   const movedId = await moveTerminalTab({
     from: input.from,
@@ -117,7 +145,7 @@ export async function moveTerminalToDropdown(input: {
     .getState()
     .applyTileAction(threadRef, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
   const dropdown = useDropdownTerminalStore.getState();
-  if (existing) dropdown.selectTab(tabId);
+  if (existing) dropdown.selectWorkspace(existing.id, tabId);
   else dropdown.addTab(input.target, tabId);
   if (!dropdown.open) dropdown.toggle();
   focusTerminal(threadRef, movedId);

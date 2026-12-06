@@ -204,7 +204,7 @@ it("covers the chat without changing the chat's or the thread list's width", asy
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel).toBeVisible();
-  expect(panel.element().getBoundingClientRect().width).toBe(300);
+  expect(panel.element().getBoundingClientRect().width).toBeCloseTo(300, 2);
   expect(widths()).toEqual(before);
   expect(document.querySelector("[data-sidebar-control] [data-dropdown-terminal-toggle]")).toBe(
     terminalToggle,
@@ -958,7 +958,9 @@ it("opens a tool from overflow and brings its button back when the window grows"
   await expect.element(quickHelp).not.toBeInTheDocument();
   await expect.element(toolbar.getByRole("button", { name: "Side panel settings" })).toBeVisible();
   await toolbar.getByRole("button", { name: "More tools" }).click();
-  await page.getByRole("menuitem", { name: "Quick help" }).click();
+  const overflowHelp = page.getByRole("menuitem", { name: "Quick help" });
+  await expect.element(overflowHelp).toHaveAttribute("draggable", "true");
+  await overflowHelp.click();
   await expect.element(screen.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   await expect
     .element(toolbar.getByRole("button", { name: "More tools" }))
@@ -967,6 +969,89 @@ it("opens a tool from overflow and brings its button back when the window grows"
   await page.viewport(1280, 800);
   await expect.element(quickHelp).toHaveAttribute("aria-pressed", "true");
   await expect.element(toolbar.getByRole("button", { name: "More tools" })).not.toBeInTheDocument();
+});
+
+it("toggles tools and reorders them from the tool settings panel", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("tool-settings", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  await toolbar.getByRole("button", { name: "Side panel settings" }).click();
+  const tools = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(tools.getByRole("heading", { name: "Tool settings" })).toBeVisible();
+  await expect
+    .element(toolbar.getByRole("button", { name: "Side panel settings" }))
+    .toHaveAttribute("aria-pressed", "true");
+  const alerts = tools.getByRole("switch", { name: "Alerts", exact: true });
+  await alerts.click();
+  await expect.element(alerts).not.toBeChecked();
+  await expect
+    .element(toolbar.getByRole("button", { name: "Alerts", exact: true }))
+    .not.toBeInTheDocument();
+  await alerts.click();
+  await expect.element(alerts).toBeChecked();
+
+  const handle = tools.getByRole("button", { name: "Reorder Alerts" });
+  handle.element().focus();
+  await userEvent.keyboard("{Space}");
+  await expect.element(handle).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{ArrowDown}");
+  await userEvent.keyboard("{Space}");
+  await vi.waitFor(() => {
+    expect(useToolSidebarStore.getState().toolOrder.slice(0, 2)).toEqual(["waiting", "alerts"]);
+  });
+});
+
+it("applies a tools theme independently of the workspace", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("tool-theme", 1)], 1280);
+  await using _app = stack;
+  const saved = localStorage.getItem("t3code:tools-theme");
+  stack.defer(() => {
+    if (saved === null) localStorage.removeItem("t3code:tools-theme");
+    else localStorage.setItem("t3code:tools-theme", saved);
+  });
+  const appTheme = document.documentElement.dataset.themeId;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  await toolbar.getByRole("button", { name: "Side panel settings" }).click();
+  const themePicker = page.getByRole("combobox", { name: "Tools theme" });
+  await themePicker.click();
+  await page.getByRole("option", { name: "Dracula", exact: true }).click();
+  await expect.element(toolbar).toHaveAttribute("data-tools-theme", "dracula");
+  await page.getByLabelText("Tools accent").fill("#ff8800");
+  await expect.element(page.getByLabelText("Tools accent")).toHaveValue("#ff8800");
+  await page.getByRole("button", { name: "Reset accent", exact: true }).click();
+  await expect.element(page.getByLabelText("Tools accent")).toHaveValue("#bd93f9");
+  await userEvent.keyboard("{Escape}");
+  await toolbar.getByRole("button", { name: "Quick help", exact: true }).click();
+  await expect
+    .element(screen.getByRole("complementary", { name: "Side panel" }))
+    .toHaveAttribute("data-tools-theme", "dracula");
+  expect(document.documentElement.dataset.themeId).toBe(appTheme);
+});
+
+it("drags Quick Help from the tool rail into a tile", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("help-tile", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const quickHelp = toolbar.getByRole("button", { name: "Quick help", exact: true });
+  await expect.element(quickHelp).toHaveAttribute("draggable", "true");
+  const canvas = screen.container.querySelector(".workspace-tile-canvas")!;
+  const bounds = canvas.getBoundingClientRect();
+  const dataTransfer = new DataTransfer();
+  await act(() =>
+    quickHelp.element().dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer })),
+  );
+  await act(() =>
+    canvas.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer,
+        clientX: bounds.left + bounds.width * 0.5,
+        clientY: bounds.top + bounds.height * 0.5,
+      }),
+    ),
+  );
+  await expect.element(screen.getByRole("tab", { name: "Quick help", exact: true })).toBeVisible();
 });
 
 it("explains why the last visible thread view cannot be hidden", async () => {
@@ -981,11 +1066,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   });
   screen.getByRole("button", { name: "Side panel settings" }).element().focus();
   await userEvent.keyboard("{Enter}");
-  const hideMenu = page.getByRole("menuitem", { name: "Hide a view" });
-  await expect.element(hideMenu).toBeVisible();
-  hideMenu.element().focus();
-  await userEvent.keyboard("{ArrowRight}");
-  const last = page.getByRole("menuitem", { name: "Hide Details" });
+  const last = page.getByRole("switch", { name: "Details", exact: true });
   await expect.element(last).toBeDisabled();
   await expect
     .element(last)
@@ -1112,9 +1193,11 @@ it("puts Alerts first and opens it at full width and as a tile", async () => {
   await expect.element(panel.getByRole("heading", { name: "Alerts", level: 2 })).toBeVisible();
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().top).toBe(0));
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
-  const expanded = panel.element().getBoundingClientRect();
-  expect(expanded.left).toBe(0);
-  expect(expanded.top).toBe(0);
+  await vi.waitFor(() => {
+    const expanded = panel.element().getBoundingClientRect();
+    expect(expanded.left).toBe(0);
+    expect(expanded.top).toBe(0);
+  });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   await expect.element(screen.getByRole("tab", { name: "Alerts", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();

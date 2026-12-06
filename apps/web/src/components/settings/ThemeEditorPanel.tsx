@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import {
   applyThemeColorPreview,
   THEME_COLOR_ROLES,
+  EDITOR_BASE_THEMES,
   THEME_FILE_VERSION,
   createVividThemeColors,
   getCustomThemes,
@@ -22,6 +23,7 @@ import {
   parseThemeFile,
   removeCustomTheme,
   themeIdFromName,
+  toCanonicalThemeColor,
   updateThemeColorFamily,
   updateCustomTheme,
   type ThemeAppearance,
@@ -50,6 +52,31 @@ import {
 } from "./themeInspector";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
+
+const THEME_BASE_PRESETS = {
+  dark: [
+    { name: "Black", color: "#101114" },
+    { name: "Midnight blue", color: "#141f32" },
+    { name: "Slate blue", color: "#202d3d" },
+    { name: "Espresso", color: "#251e1a" },
+    { name: "Deep plum", color: "#251f30" },
+  ],
+  light: [
+    { name: "Cream", color: "#faf1df" },
+    { name: "Porcelain", color: "#f7f7f4" },
+    { name: "Pale blue", color: "#e8f0fa" },
+    { name: "Sand", color: "#eee3d6" },
+    { name: "Lilac", color: "#efe9f5" },
+  ],
+} satisfies Record<ThemeAppearance, ReadonlyArray<{ name: string; color: string }>>;
+
+const THEME_HIGHLIGHT_PRESETS = [
+  { name: "Gold and ember", primary: ["#ffd54a", "#815700"], action: ["#ff7b32", "#b13d0a"] },
+  { name: "Electric blue", primary: ["#74b8ff", "#1858b8"], action: ["#77efdb", "#006d64"] },
+  { name: "Lime and violet", primary: ["#d3f45a", "#4f6700"], action: ["#ba9aff", "#6b40aa"] },
+  { name: "Moss and clay", primary: ["#a9c28c", "#4c6739"], action: ["#e5a785", "#954b32"] },
+  { name: "Ocean and sand", primary: ["#88b9cb", "#2e6578"], action: ["#d8be92", "#78603b"] },
+] as const;
 
 type ThemeEditorColorFamily = Readonly<{
   id: string;
@@ -267,14 +294,45 @@ function isThemeEditorColor(value: string): boolean {
   return isThemeColor(value.trim());
 }
 
+function applyHighlightColors(
+  appearance: ThemeAppearance,
+  colors: ThemeEditorColors,
+  primary: string,
+  action: string,
+) {
+  const accented = updateThemeColorFamily(appearance, colors, "accent", primary);
+  return updateThemeColorFamily(appearance, accented, "messageAction", action);
+}
+
+function matchesHighlightPalette(colors: ThemeEditorColors, primary: string, action: string) {
+  return (
+    colors.accent === toCanonicalThemeColor(primary) &&
+    colors.messageAction === toCanonicalThemeColor(action)
+  );
+}
+
 function getManagedEditorColors(
   appearance: ThemeAppearance,
   colors: ThemeEditorColors,
 ): ThemeEditorColors {
   const defaults = getStandardThemeColors(appearance);
+  const canvas = isThemeEditorColor(colors.canvas) ? colors.canvas : defaults.canvas;
+  const tone = appearance === "dark" ? 0 : 1;
+  if (
+    THEME_HIGHLIGHT_PRESETS.some(({ primary, action }) =>
+      matchesHighlightPalette(colors, primary[tone], action[tone]),
+    )
+  ) {
+    return applyHighlightColors(
+      appearance,
+      createVividThemeColors(appearance, canvas, canvas),
+      colors.accent,
+      colors.messageAction,
+    );
+  }
   return createVividThemeColors(
     appearance,
-    isThemeEditorColor(colors.canvas) ? colors.canvas : defaults.canvas,
+    canvas,
     isThemeEditorColor(colors.accent) ? colors.accent : defaults.accent,
   );
 }
@@ -315,6 +373,7 @@ function retireMergedTheme(retired: ThemeDefinition, mergeTarget: ThemeDefinitio
 }
 
 export function ThemeEditorPanel({
+  accentPreview = false,
   open,
   onOpenChange,
   onSaved,
@@ -333,6 +392,7 @@ export function ThemeEditorPanel({
       mergedAppearance?: ThemeAppearance;
     },
   ) => boolean;
+  accentPreview?: boolean;
   editingTheme: ThemeDefinition | null;
   initialAppearance: ThemeAppearance;
   seedTheme?: ThemeDefinition | null;
@@ -340,6 +400,7 @@ export function ThemeEditorPanel({
   restoreTheme: () => void;
 }) {
   const isEditing = editingTheme !== null;
+  const editorTitle = accentPreview ? "Edit accents" : isEditing ? "Edit theme" : "Create theme";
   const [name, setName] = useState("");
   const [activeAppearance, setActiveAppearance] = useState<ThemeAppearance>(initialAppearance);
   const [isAdvanced, setIsAdvanced] = useState(false);
@@ -400,7 +461,7 @@ export function ThemeEditorPanel({
       setName(editingTheme?.label ?? seedName ?? "");
       setActiveAppearance(nextAppearance);
       // Open unmanaged themes in advanced mode to preserve imported or hand-tuned colors.
-      setIsAdvanced(sourceTheme !== null && sourceTheme.managed !== true);
+      setIsAdvanced(!accentPreview && sourceTheme !== null && sourceTheme.managed !== true);
       setSimpleColorsDirtyByAppearance({ light: false, dark: false });
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
@@ -466,27 +527,44 @@ export function ThemeEditorPanel({
     };
   }, [open, restoreTheme]);
 
-  const updateColor = (role: ThemeColorRole, value: string) => {
-    setColorsByAppearance((current) => {
-      const nextColors = { ...current[activeAppearance], [role]: value };
-      const shouldManageColors =
-        !isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value);
+  const applyPreset = (transform: (colors: ThemeEditorColors) => ThemeEditorColors) => {
+    setColorsByAppearance((current) => ({
+      ...current,
+      [activeAppearance]: transform(current[activeAppearance]),
+    }));
+    setSimpleColorsDirtyByAppearance((current) => ({ ...current, [activeAppearance]: false }));
+  };
 
-      return {
-        ...current,
-        [activeAppearance]: isAdvanced
-          ? updateThemeColorFamily(activeAppearance, current[activeAppearance], role, value)
-          : shouldManageColors
-            ? getManagedEditorColors(activeAppearance, nextColors)
-            : nextColors,
-      };
-    });
-    if (!isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value)) {
-      setSimpleColorsDirtyByAppearance((current) => ({
-        ...current,
-        [activeAppearance]: true,
-      }));
+  const applyBasePreset = (canvas: string) => {
+    applyPreset((colors) =>
+      applyHighlightColors(
+        activeAppearance,
+        createVividThemeColors(activeAppearance, canvas, canvas),
+        colors.accent,
+        colors.messageAction,
+      ),
+    );
+  };
+
+  const applyHighlightPreset = (primary: string, action: string) => {
+    applyPreset((colors) => applyHighlightColors(activeAppearance, colors, primary, action));
+  };
+
+  const updateColor = (role: ThemeColorRole, value: string) => {
+    if (!isAdvanced && role === "accent" && isThemeEditorColor(value)) {
+      applyPreset((colors) => updateThemeColorFamily(activeAppearance, colors, role, value));
+      return;
     }
+    if (!isAdvanced && role === "canvas" && isThemeEditorColor(value)) {
+      applyBasePreset(value);
+      return;
+    }
+    setColorsByAppearance((current) => ({
+      ...current,
+      [activeAppearance]: isAdvanced
+        ? updateThemeColorFamily(activeAppearance, current[activeAppearance], role, value)
+        : { ...current[activeAppearance], [role]: value },
+    }));
     if (isAdvanced) setShouldRegenerateGuidedColors(true);
   };
 
@@ -1009,6 +1087,83 @@ export function ThemeEditorPanel({
     </div>
   );
 
+  const renderPresetChoices = () => {
+    const tone = activeAppearance === "dark" ? 0 : 1;
+    const colors = colorsByAppearance[activeAppearance];
+    return (
+      <div className="space-y-3">
+        <section className="space-y-1.5" aria-label="Base color presets">
+          <h4 className="text-sm font-medium">Base color</h4>
+          <div className="flex flex-wrap gap-1.5">
+            {EDITOR_BASE_THEMES.filter((theme) => theme.appearance === activeAppearance).map(
+              (theme) => (
+                <Button
+                  key={theme.id}
+                  variant="contrast-outline"
+                  size="xs"
+                  aria-pressed={
+                    toCanonicalThemeColor(colors.canvas) ===
+                    toCanonicalThemeColor(theme.colors.canvas)
+                  }
+                  onClick={() => applyPreset(() => theme.colors)}
+                >
+                  <span
+                    aria-hidden
+                    className="size-3 rounded-full border border-border"
+                    style={{ backgroundColor: theme.colors.canvas }}
+                  />
+                  {theme.label}
+                </Button>
+              ),
+            )}
+            {THEME_BASE_PRESETS[activeAppearance].map(({ name, color }) => (
+              <Button
+                key={name}
+                variant="contrast-outline"
+                size="xs"
+                aria-pressed={colors.canvas === toCanonicalThemeColor(color)}
+                onClick={() => applyBasePreset(color)}
+              >
+                <span
+                  aria-hidden
+                  className="size-3 rounded-full border border-border"
+                  style={{ backgroundColor: color }}
+                />
+                {name}
+              </Button>
+            ))}
+          </div>
+        </section>
+        <section className="space-y-1.5" aria-label="Highlight palettes">
+          <h4 className="text-sm font-medium">Highlight palette</h4>
+          <div className="flex flex-wrap gap-1.5">
+            {THEME_HIGHLIGHT_PRESETS.map(({ name, primary, action }) => (
+              <Button
+                key={name}
+                variant="contrast-outline"
+                size="xs"
+                aria-pressed={matchesHighlightPalette(colors, primary[tone], action[tone])}
+                onClick={() => applyHighlightPreset(primary[tone], action[tone])}
+              >
+                <span aria-hidden className="flex gap-0.5">
+                  <span
+                    className="size-2.5 rounded-full"
+                    style={{ backgroundColor: primary[tone] }}
+                  />
+                  <span
+                    className="size-2.5 rounded-full"
+                    style={{ backgroundColor: action[tone] }}
+                  />
+                </span>
+                {name}
+              </Button>
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+  };
+
   const renderColorFields = () => {
     const query = roleQuery.trim().toLowerCase();
     const groups = THEME_EDITOR_ROLE_GROUPS.map((group) => ({
@@ -1033,7 +1188,8 @@ export function ThemeEditorPanel({
         {groups.length === 0 ? <p className="text-xs text-muted-foreground">No matches.</p> : null}
       </div>
     ) : (
-      <div className="grid gap-1">
+      <div className="grid gap-3">
+        {renderPresetChoices()}
         {THEME_EDITOR_SIMPLE_ROLES.map((role) => (
           <ThemeColorField
             key={role}
@@ -1133,7 +1289,7 @@ export function ThemeEditorPanel({
 
   return (
     <div
-      aria-label={isEditing ? "Edit theme" : "Create theme"}
+      aria-label={editorTitle}
       className={cn(
         "dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
         position === null && "bottom-4 right-4",
@@ -1165,9 +1321,7 @@ export function ThemeEditorPanel({
         onPointerUp={endDrag}
       >
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <h2 className="shrink-0 truncate text-sm font-medium">
-            {isEditing ? "Edit theme" : "Create theme"}
-          </h2>
+          <h2 className="shrink-0 truncate text-sm font-medium">{editorTitle}</h2>
           {isMinimized ? null : (
             <p className="truncate text-xs text-muted-foreground">
               {isInspecting
@@ -1275,7 +1429,7 @@ export function ThemeEditorPanel({
               ) : (
                 <>
                   <PaintbrushIcon />
-                  Create theme
+                  {accentPreview ? "Save as new theme" : "Create theme"}
                 </>
               )}
             </Button>

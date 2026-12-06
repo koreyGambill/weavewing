@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
+import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
+
 import { render } from "../../../test/render";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
 
@@ -30,6 +32,7 @@ function Harness(props: { readonly onResize?: (width: number) => void }) {
         <SidebarRail />
       </Sidebar>
       <div data-sidebar-resize-width="left" style={{ width: "var(--sidebar-width)" }} />
+      <div data-window-action="palette" />
       <SidebarTrigger />
     </SidebarProvider>
   );
@@ -70,6 +73,8 @@ describe("Sidebar", () => {
     const sidebarContainer = screen.container.querySelector<HTMLElement>(
       '[data-slot="sidebar-container"]',
     )!;
+    const titlebarAction = screen.container.querySelector<HTMLElement>("[data-window-action]")!;
+    expect(getComputedStyle(titlebarAction).transitionProperty).toBe("none");
     const widthFollower = screen.container.querySelector<HTMLElement>(
       '[data-sidebar-resize-width="left"]',
     )!;
@@ -177,6 +182,10 @@ it("keeps closed mobile sheet contents mounted and reports the sheet only while 
 });
 
 it("opens the mobile sheet without a transition while panel animations are off", async () => {
+  await using settings = new AsyncDisposableStack();
+  const duration = getClientSettings().panelAnimationDurationMs;
+  await updateClientSettings({ panelAnimationDurationMs: 0 });
+  settings.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
   await page.viewport(390, 844);
   await using screen = await render(
     <div data-panel-animations="false">

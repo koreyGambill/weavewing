@@ -201,6 +201,7 @@ export function splitTooNarrow(
   layout: ThreadTileLayout,
   action: TileAction,
   canvasWidth: number,
+  minimumTileWidth = TILE_MIN_WIDTH_PX,
 ): boolean {
   if (action.type !== "split" && action.type !== "new-group" && action.type !== "dock-group")
     return false;
@@ -208,17 +209,17 @@ export function splitTooNarrow(
   const floating = getTileGroups(layout).find(
     (group) => group.id === action.targetGroupId,
   )?.floating;
-  if (floating) return floating.width * canvasWidth < 2 * TILE_MIN_WIDTH_PX - FIT_EPSILON;
+  if (floating) return floating.width * canvasWidth < 2 * minimumTileWidth - FIT_EPSILON;
   const next = applyTileAction(layout, action);
   const root = next === layout ? null : shownDockedRoot(next);
   const split = root && findSplit(root, action.splitId);
   if (!root || split?.kind !== "split") return false;
   const pane = collapseSplit(root, action.splitId);
-  const width = Math.max(canvasWidth, tileMinimumWidth(pane));
-  const rect = tileGeometry(clampTileWidths(pane, width)).groups.find(
+  const width = Math.max(canvasWidth, tileMinimumWidth(pane, undefined, minimumTileWidth));
+  const rect = tileGeometry(clampTileWidths(pane, width, undefined, minimumTileWidth)).groups.find(
     (group) => group.id === split.first.id,
   )?.rect;
-  return rect ? rect.width * width < 2 * TILE_MIN_WIDTH_PX - FIT_EPSILON : false;
+  return rect ? rect.width * width < 2 * minimumTileWidth - FIT_EPSILON : false;
 }
 
 export type TileEdgeZone = "left" | "right" | "top" | "bottom";

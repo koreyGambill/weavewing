@@ -234,7 +234,53 @@ it("opens the detail stream on row intent and releases it after leaving", async 
   expect(release).toHaveBeenCalledTimes(2);
 });
 
-it("alternates the current thread outline only on ordinary row clicks", async () => {
+it("lets the View menu hide and restore the thread icon", async () => {
+  const activeProject = project("active");
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+  const previousSettings = getClientSettings();
+  using settings = new DisposableStack();
+  settings.defer(() => __setClientSettingsForTests(previousSettings));
+  const groupByKey = "t3code:sidebar:group-by";
+  const previousGroupBy = localStorage.getItem(groupByKey);
+  settings.defer(() => {
+    if (previousGroupBy === null) localStorage.removeItem(groupByKey);
+    else localStorage.setItem(groupByKey, previousGroupBy);
+  });
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const row = screen.getByRole("button", { name: /^Thread 0/ }).element();
+  const icon = () => row.querySelector("svg[role=img]");
+  expect(icon()).not.toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
+  const showIcon = screen.getByRole("menuitemcheckbox", { name: "Thread icon" });
+  await expect.element(showIcon).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(showIcon);
+  await expect.element(showIcon).toHaveAttribute("aria-checked", "false");
+  await vi.waitFor(() => expect(icon()).toBeNull());
+
+  await userEvent.click(showIcon);
+  await expect.element(showIcon).toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(icon()).not.toBeNull());
+  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
+  await userEvent.click(screen.getByRole("menuitemradio", { name: "Project", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: /^View: grouped by project/ }));
+  await expect.element(showIcon).toHaveAttribute("aria-checked", "true");
+  await expect.element(screen.getByRole("menuitemcheckbox", { name: "Dense rows" })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("menuitemcheckbox", { name: "Ungrouped header" }))
+    .toBeDisabled();
+});
+
+it("alternates the current thread border color only on ordinary row clicks", async () => {
   await page.viewport(1280, 800);
   const activeProject = project("active");
   const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
@@ -260,24 +306,30 @@ it("alternates the current thread outline only on ordinary row clicks", async ()
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   const first = screen.getByRole("button", { name: /^Thread 0/ });
   const second = screen.getByRole("button", { name: /^Thread 1/ });
-  const expectOutline = async (active: typeof first, color: "green" | "yellow") => {
+  await expect.element(second).toHaveStyle({ boxShadow: "none" });
+  const expectBorder = async (active: typeof first, color: "green" | "yellow") => {
     const tint = getComputedStyle(document.documentElement)
       .getPropertyValue(`--weavewing-${color}`)
       .trim();
-    await expect.element(active).toHaveStyle(`outline: 2px solid ${tint}`);
-    await expect.element(active === first ? second : first).toHaveStyle("outline-style: none");
+    await vi.waitFor(() => {
+      const activeStyle = getComputedStyle(active.element());
+      const inactiveStyle = getComputedStyle((active === first ? second : first).element());
+      expect(activeStyle.getPropertyValue("--tw-ring-color").trim()).toBe(tint);
+      expect(inactiveStyle.getPropertyValue("--tw-ring-color").trim()).not.toBe(tint);
+      expect(activeStyle.outlineStyle).toBe("none");
+    });
   };
 
   await userEvent.click(first);
-  await expectOutline(first, "green");
+  await expectBorder(first, "green");
   await userEvent.click(first);
-  await expectOutline(first, "yellow");
+  await expectBorder(first, "yellow");
 
   await userEvent.click(second, {
     modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"],
   });
   expect(navigate).toHaveBeenCalledTimes(2);
-  await expectOutline(first, "yellow");
+  await expectBorder(first, "yellow");
 
   await act(() => second.element().focus());
   await userEvent.keyboard("{Enter}");
@@ -286,10 +338,10 @@ it("alternates the current thread outline only on ordinary row clicks", async ()
   await screen.rerender(sidebar());
   await expect.element(second).toHaveAttribute("aria-current", "page");
   await expect.element(second).toHaveFocus();
-  await expectOutline(second, "yellow");
+  await expectBorder(second, "yellow");
 
   await userEvent.click(second);
-  await expectOutline(second, "green");
+  await expectBorder(second, "green");
 
   const search = screen.getByRole("combobox", { name: "Search threads" });
   await userEvent.fill(search, "Thread 1");
@@ -297,14 +349,18 @@ it("alternates the current thread outline only on ordinary row clicks", async ()
   const green = getComputedStyle(document.documentElement)
     .getPropertyValue("--weavewing-green")
     .trim();
-  await expect.element(result).toHaveStyle(`outline: 2px solid ${green}`);
+  await vi.waitFor(() => {
+    expect(getComputedStyle(result.element()).getPropertyValue("--tw-ring-color").trim()).toBe(
+      green,
+    );
+  });
   await userEvent.click(result);
-  await expectOutline(second, "yellow");
+  await expectBorder(second, "yellow");
 
   await userEvent.fill(search, "Thread 1");
   await expect.element(result).toHaveAttribute("aria-current", "page");
   await userEvent.keyboard("{Enter}");
-  await expectOutline(second, "yellow");
+  await expectBorder(second, "yellow");
 });
 
 describe("sidebar render isolation", () => {

@@ -15,9 +15,11 @@ export function sidebarComputerLocalityLabel(
 export function SidebarComputerLocalityIcon({
   onThisComputer,
   label,
+  side = "top",
 }: {
   onThisComputer: boolean | null;
   label: string;
+  side?: "top" | "bottom";
 }) {
   const Icon =
     onThisComputer === null
@@ -44,7 +46,7 @@ export function SidebarComputerLocalityIcon({
       >
         <Icon aria-hidden className="size-3.5" />
       </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
+      <TooltipPopup side={side}>{label}</TooltipPopup>
     </Tooltip>
   );
 }

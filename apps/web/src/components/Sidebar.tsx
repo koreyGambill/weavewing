@@ -139,7 +139,14 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import {
+  FIXED_THREAD_ROW_ITEMS,
+  THREAD_ROW_ITEMS,
+  resolveThreadRowPlacement,
+  setThreadRowPlacement,
+} from "@t3tools/client-runtime/state/sidebar-row-items";
+import { sidebarRowDetailsLineEnabled } from "./sidebar/sidebarRowItems";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -1207,9 +1214,44 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
+function SidebarThreadDetailSwitches() {
+  const placements = useClientSettings((settings) => settings.sidebarRowItems);
+  const detailsLine = useClientSettings(sidebarRowDetailsLineEnabled);
+  return [...FIXED_THREAD_ROW_ITEMS, ...THREAD_ROW_ITEMS].map((item) => {
+    const placement = resolveThreadRowPlacement(placements, item);
+    return (
+      <MenuCheckboxItem
+        key={item.id}
+        variant="switch"
+        checked={placement === "title" || (placement === "details" && detailsLine)}
+        onCheckedChange={(checked) => {
+          const settings = getClientSettings();
+          const visiblePlacement = placement === "hidden" ? item.defaultPlacement : placement;
+          return updateClientSettings({
+            sidebarRowItems: setThreadRowPlacement(
+              settings.sidebarRowItems,
+              item,
+              checked ? visiblePlacement : "hidden",
+            ),
+            ...(checked && visiblePlacement === "details" && !sidebarRowDetailsLineEnabled(settings)
+              ? { sidebarRowDetailsLine: true }
+              : {}),
+          });
+        }}
+      >
+        {item.id === "glyph" ? "Thread icon" : item.id === "project" ? "Project name" : item.label}
+      </MenuCheckboxItem>
+    );
+  });
+}
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+  const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
   // The old Labs switch for project folders now only picks the default grouping.
   const legacyProjectFolders = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const sidebarThreadSmallText = useClientSettings((settings) => settings.sidebarThreadSmallText);
+  const sidebarThreadTitleWrap = useClientSettings((settings) => settings.sidebarThreadTitleWrap);
+  const sidebarThreadHideLabels = useClientSettings((settings) => settings.sidebarThreadHideLabels);
   const [groupBy, setGroupBy] = useLocalStorage(
     GROUP_BY_KEY,
     legacyProjectFolders ? "project" : "named",
@@ -1302,7 +1344,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const [denseRows, setDenseRows] = useLocalStorage(DENSE_ROWS_KEY, false, Schema.Boolean);
-  const [denseProjectIcons, setDenseProjectIcons] = useLocalStorage(
+  const [showProjectIcons, setShowProjectIcons] = useLocalStorage(
     DENSE_PROJECT_ICONS_KEY,
     true,
     Schema.Boolean,
@@ -4040,7 +4082,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxTrigger>
                   {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
                   <ComboboxPopup
+                    anchor={viewMenuTriggerRef}
+                    side="right"
                     align="start"
+                    sideOffset={12}
                     collisionAvoidance={{ side: "flip", align: "shift" }}
                     className="w-[min(18rem,var(--available-width))] overflow-hidden"
                     finalFocus={(closeType) => closeType === "keyboard"}
@@ -4286,6 +4331,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               viewMenu={
                 <Menu>
                   <MenuTrigger
+                    ref={viewMenuTriggerRef}
                     render={
                       <SidebarHeaderIconButton
                         label={
@@ -4298,99 +4344,139 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   >
                     <EyeIcon className="size-4" />
                   </MenuTrigger>
-                  <MenuPopup align="end" className="min-w-52">
-                    <MenuGroup>
-                      <MenuGroupLabel>Group by</MenuGroupLabel>
-                      <MenuRadioGroup
-                        value={groupBy}
-                        onValueChange={(value) => {
-                          if (isSidebarGroupBy(value)) setGroupBy(value);
-                        }}
-                      >
-                        {SidebarGroupBy.literals.map((option) => (
-                          <MenuRadioItem key={option} value={option} closeOnClick>
-                            <span className="flex items-center justify-between gap-2">
-                              {SIDEBAR_GROUP_BY_LABEL[option]}
-                              <MenuRadioItemIndicator />
-                            </span>
-                          </MenuRadioItem>
-                        ))}
-                      </MenuRadioGroup>
-                    </MenuGroup>
-                    <MenuSeparator />
-                    <MenuGroup>
-                      <MenuGroupLabel>Order</MenuGroupLabel>
-                      <MenuRadioGroup
-                        value={threadOrder}
-                        onValueChange={(value) => {
-                          if (!isSidebarThreadOrder(value)) return;
-                          if (value === "fixed" && !fixedProjectOrder && boringSidebarEnabled) {
-                            freezeProjectOrder();
-                          }
-                          setThreadOrder(value);
-                        }}
-                      >
-                        {SidebarThreadOrder.literals.map((option) => (
-                          <MenuRadioItem key={option} value={option} closeOnClick>
-                            <span className="flex items-center justify-between gap-2">
-                              {SIDEBAR_THREAD_ORDER_LABEL[option]}
-                              <MenuRadioItemIndicator />
-                            </span>
-                          </MenuRadioItem>
-                        ))}
-                      </MenuRadioGroup>
-                    </MenuGroup>
-                    <MenuSeparator />
-                    <MenuGroup>
-                      <MenuGroupLabel>Show</MenuGroupLabel>
-                      <MenuCheckboxItem
-                        variant="switch"
-                        checked={threadNumbers}
-                        onCheckedChange={(checked) => setThreadNumbers(Boolean(checked))}
-                      >
-                        Thread numbers
-                      </MenuCheckboxItem>
-                      {groupBy === "project" ? null : (
-                        <MenuCheckboxItem
-                          variant="switch"
-                          checked={denseRows}
-                          onCheckedChange={(checked) => setDenseRows(Boolean(checked))}
-                        >
-                          Dense rows
-                        </MenuCheckboxItem>
-                      )}
-                      {groupBy !== "project" && denseRows ? (
-                        <MenuCheckboxItem
-                          variant="switch"
-                          checked={denseProjectIcons}
-                          onCheckedChange={(checked) => setDenseProjectIcons(Boolean(checked))}
-                        >
-                          Project icons
-                        </MenuCheckboxItem>
-                      ) : null}
-                      {groupBy === "named" ? (
-                        <MenuCheckboxItem
-                          variant="switch"
-                          checked={threadGroups.ungroupedName !== null}
-                          onCheckedChange={(checked) =>
-                            setThreadGroups((current) =>
-                              setSidebarUngroupedHeader(current, Boolean(checked)),
-                            )
-                          }
-                        >
-                          Ungrouped header
-                        </MenuCheckboxItem>
-                      ) : null}
-                    </MenuGroup>
-                    {groupBy === "named" ? (
-                      <>
+                  <MenuPopup side="right" align="start" sideOffset={12} className="w-112">
+                    <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
+                      <div className="min-w-0">
+                        <MenuGroup>
+                          <MenuGroupLabel>Group by</MenuGroupLabel>
+                          <MenuRadioGroup
+                            value={groupBy}
+                            onValueChange={(value) => {
+                              if (isSidebarGroupBy(value)) setGroupBy(value);
+                            }}
+                          >
+                            {SidebarGroupBy.literals.map((option) => (
+                              <MenuRadioItem key={option} value={option} closeOnClick>
+                                <span className="flex items-center justify-between gap-2">
+                                  {SIDEBAR_GROUP_BY_LABEL[option]}
+                                  <MenuRadioItemIndicator />
+                                </span>
+                              </MenuRadioItem>
+                            ))}
+                          </MenuRadioGroup>
+                        </MenuGroup>
                         <MenuSeparator />
-                        <MenuItem onClick={() => createThreadGroup()}>
+                        <MenuGroup>
+                          <MenuGroupLabel>Order</MenuGroupLabel>
+                          <MenuRadioGroup
+                            value={threadOrder}
+                            onValueChange={(value) => {
+                              if (!isSidebarThreadOrder(value)) return;
+                              if (value === "fixed" && !fixedProjectOrder && boringSidebarEnabled) {
+                                freezeProjectOrder();
+                              }
+                              setThreadOrder(value);
+                            }}
+                          >
+                            {SidebarThreadOrder.literals.map((option) => (
+                              <MenuRadioItem key={option} value={option} closeOnClick>
+                                <span className="flex items-center justify-between gap-2">
+                                  {SIDEBAR_THREAD_ORDER_LABEL[option]}
+                                  <MenuRadioItemIndicator />
+                                </span>
+                              </MenuRadioItem>
+                            ))}
+                          </MenuRadioGroup>
+                        </MenuGroup>
+                        <MenuSeparator />
+                        <MenuGroup>
+                          <MenuGroupLabel>Display</MenuGroupLabel>
+                          <MenuCheckboxItem
+                            variant="switch"
+                            checked={sidebarThreadSmallText}
+                            onCheckedChange={(checked) =>
+                              updateClientSettings({ sidebarThreadSmallText: Boolean(checked) })
+                            }
+                          >
+                            Smaller text
+                          </MenuCheckboxItem>
+                          <MenuCheckboxItem
+                            variant="switch"
+                            checked={sidebarThreadTitleWrap}
+                            onCheckedChange={(checked) =>
+                              updateClientSettings({ sidebarThreadTitleWrap: Boolean(checked) })
+                            }
+                          >
+                            Wrap thread titles
+                          </MenuCheckboxItem>
+                          <MenuCheckboxItem
+                            variant="switch"
+                            checked={groupBy === "project" || denseRows}
+                            disabled={groupBy === "project"}
+                            aria-description={
+                              groupBy === "project"
+                                ? "Project folders use compact rows."
+                                : undefined
+                            }
+                            onCheckedChange={(checked) => setDenseRows(Boolean(checked))}
+                          >
+                            Dense rows
+                          </MenuCheckboxItem>
+                          <MenuCheckboxItem
+                            variant="switch"
+                            checked={threadGroups.ungroupedName !== null}
+                            disabled={groupBy !== "named"}
+                            aria-description={
+                              groupBy !== "named"
+                                ? "Available when grouping by named groups."
+                                : undefined
+                            }
+                            onCheckedChange={(checked) =>
+                              setThreadGroups((current) =>
+                                setSidebarUngroupedHeader(current, Boolean(checked)),
+                              )
+                            }
+                          >
+                            Ungrouped header
+                          </MenuCheckboxItem>
+                        </MenuGroup>
+                        <MenuSeparator />
+                        <MenuItem
+                          disabled={groupBy !== "named"}
+                          onClick={() => createThreadGroup()}
+                        >
                           <PlusIcon />
                           New group
                         </MenuItem>
-                      </>
-                    ) : null}
+                      </div>
+                      <MenuGroup className="min-w-0">
+                        <MenuGroupLabel>Show</MenuGroupLabel>
+                        <MenuCheckboxItem
+                          variant="switch"
+                          checked={threadNumbers}
+                          onCheckedChange={(checked) => setThreadNumbers(Boolean(checked))}
+                        >
+                          Thread numbers
+                        </MenuCheckboxItem>
+                        <MenuCheckboxItem
+                          variant="switch"
+                          checked={!sidebarThreadHideLabels}
+                          onCheckedChange={(checked) =>
+                            updateClientSettings({ sidebarThreadHideLabels: !checked })
+                          }
+                        >
+                          Labels
+                        </MenuCheckboxItem>
+                        <MenuCheckboxItem
+                          variant="switch"
+                          checked={showProjectIcons}
+                          onCheckedChange={(checked) => setShowProjectIcons(Boolean(checked))}
+                        >
+                          Project icons
+                        </MenuCheckboxItem>
+                        <SidebarThreadDetailSwitches />
+                      </MenuGroup>
+                    </div>
                   </MenuPopup>
                 </Menu>
               }
@@ -4467,6 +4553,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       );
                       return (
                         <SidebarSearchResultRow
+                          showProjectIcon={showProjectIcons}
                           isSettled={settledThreadKeys.has(threadKey)}
                           key={threadKey}
                           thread={thread}
@@ -4713,7 +4800,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               threadNumbers ? (positionLabelByKey.get(threadKey) ?? null) : null
                             }
                             showPositionGutter={threadNumbers}
-                            showProjectIcon={denseProjectIcons}
+                            showProjectIcon={showProjectIcons}
                             onThisComputer={computerLocalityById.get(thread.environmentId) ?? null}
                             environmentLabel={
                               environmentLabelById.get(thread.environmentId) ?? null

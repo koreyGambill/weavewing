@@ -422,6 +422,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (command === "workspace.focusPrevious") return "Focus Previous Workspace Area";
   if (command === "keybindings.leader") return "Leader Key";
   if (command === "terminal.dropdown") return "Toggle Drop-down Terminal";
+  if (command === "terminal.dropdownNewSession") return "New Local Terminal Session";
   if (command === "terminal.dropdownExpand") return "Fill Window with Drop-down Terminal";
   if (command === "terminal.dropdownPin") return "Pin Drop-down Terminal";
   if (command === "terminal.find") return "Terminal: Find";

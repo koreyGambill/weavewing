@@ -25,7 +25,7 @@ function useThemeDefinition(id: string | null | undefined) {
 export function ThemeEditorHost() {
   const session = useThemeEditorStore((store) => store.session);
   const closeThemeEditor = useThemeEditorStore((store) => store.closeThemeEditor);
-  const { theme, setTheme, themeHalves, refreshTheme } = useTheme();
+  const { theme, setTheme, setThemeHalf, themeHalves, refreshTheme } = useTheme();
   const editingTheme = useThemeDefinition(session?.editingThemeId);
   const seedTheme = useThemeDefinition(session?.seedThemeId);
 
@@ -33,20 +33,7 @@ export function ThemeEditorHost() {
     savedTheme: ThemeDefinition,
     { created, mergedAppearance }: { created: boolean; mergedAppearance?: ThemeAppearance },
   ) => {
-    if (mergedAppearance) {
-      if (!setTheme(savedTheme.id)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Could not save your theme",
-            description: "Browser storage is unavailable, so the change was not kept.",
-          }),
-        );
-        return false;
-      }
-      return true;
-    }
-    if (!created) {
+    if (!created && !mergedAppearance) {
       // Reapply the palette without setTheme, which would clear a mix containing the edited theme.
       const wasActive =
         getThemeDefinition(theme)?.id === savedTheme.id ||
@@ -56,7 +43,10 @@ export function ThemeEditorHost() {
       return true;
     }
 
-    if (!setTheme(savedTheme.id)) {
+    const applied = session?.accentPreview
+      ? setThemeHalf(mergedAppearance ?? savedTheme.appearance, savedTheme.id)
+      : setTheme(savedTheme.id);
+    if (!applied) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -74,6 +64,7 @@ export function ThemeEditorHost() {
   return (
     <Suspense fallback={null}>
       <ThemeEditorPanel
+        accentPreview={session.accentPreview ?? false}
         editingTheme={editingTheme}
         initialAppearance={session.initialAppearance}
         key={session.id}

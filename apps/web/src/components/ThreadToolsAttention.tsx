@@ -67,7 +67,7 @@ export function ThreadToolsAttentionDot({ tone }: { tone: ThreadToolsAttentionTo
       aria-hidden
       data-attention={tone}
       className={cn(
-        "pointer-events-none absolute left-[calc(var(--workspace-titlebar-control-size)-0.375rem)] top-[calc(50%-var(--workspace-titlebar-control-size)/2)] size-2 rounded-full ring-2 ring-background",
+        "pointer-events-none absolute left-[calc(var(--workspace-titlebar-control-size)-0.375rem)] top-[calc(50%-var(--workspace-titlebar-control-size)/2+0.375rem)] size-2 rounded-full ring-2 ring-background",
         attentionToneClass[tone],
       )}
     />

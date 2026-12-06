@@ -49,10 +49,11 @@ export function clampTileSplitRatio(ratio: number) {
 export function tileMinimumWidth(
   node: TileNode,
   headerInsets?: ReadonlyMap<string, number>,
+  minimumTileWidth = TILE_MIN_WIDTH_PX,
 ): number {
-  if (node.kind === "group") return TILE_MIN_WIDTH_PX + (headerInsets?.get(node.id) ?? 0);
-  const first = tileMinimumWidth(node.first, headerInsets);
-  const second = tileMinimumWidth(node.second, headerInsets);
+  if (node.kind === "group") return minimumTileWidth + (headerInsets?.get(node.id) ?? 0);
+  const first = tileMinimumWidth(node.first, headerInsets, minimumTileWidth);
+  const second = tileMinimumWidth(node.second, headerInsets, minimumTileWidth);
   return node.axis === "horizontal" ? first + second : Math.max(first, second);
 }
 
@@ -61,14 +62,18 @@ export function clampTileWidths(
   node: TileNode,
   availableWidth: number,
   headerInsets?: ReadonlyMap<string, number>,
+  minimumTileWidth = TILE_MIN_WIDTH_PX,
 ): TileNode {
   if (node.kind === "group") return node;
-  const width = Math.max(availableWidth, tileMinimumWidth(node, headerInsets));
+  const width = Math.max(availableWidth, tileMinimumWidth(node, headerInsets, minimumTileWidth));
   const ratio =
     node.axis === "horizontal"
       ? Math.max(
-          tileMinimumWidth(node.first, headerInsets) / width,
-          Math.min(1 - tileMinimumWidth(node.second, headerInsets) / width, node.ratio),
+          tileMinimumWidth(node.first, headerInsets, minimumTileWidth) / width,
+          Math.min(
+            1 - tileMinimumWidth(node.second, headerInsets, minimumTileWidth) / width,
+            node.ratio,
+          ),
         )
       : node.ratio;
   return {
@@ -78,11 +83,13 @@ export function clampTileWidths(
       node.first,
       node.axis === "horizontal" ? width * ratio : width,
       headerInsets,
+      minimumTileWidth,
     ),
     second: clampTileWidths(
       node.second,
       node.axis === "horizontal" ? width * (1 - ratio) : width,
       headerInsets,
+      minimumTileWidth,
     ),
   };
 }
@@ -245,11 +252,47 @@ export function filterTileTree(
   return first && second ? { ...node, first, second } : (first ?? second);
 }
 
-/** Turn an aligned grid across a shared divider without changing any tile rectangles. */
+function transverseCuts(node: TileNode, axis: TileSplit["axis"]): number[] {
+  if (node.kind !== "split" || node.axis !== axis) return [];
+  return [
+    node.ratio,
+    ...transverseCuts(node.first, axis).map((ratio) => ratio * node.ratio),
+    ...transverseCuts(node.second, axis).map((ratio) => node.ratio + ratio * (1 - node.ratio)),
+  ];
+}
+
+function promoteTransverseCut(
+  node: TileNode,
+  axis: TileSplit["axis"],
+  ratio: number,
+): TileSplit | null {
+  if (node.kind !== "split" || node.axis !== axis) return null;
+  if (Math.abs(ratio - node.ratio) < 1e-9) return node;
+  if (ratio < node.ratio) {
+    const cut = promoteTransverseCut(node.first, axis, ratio / node.ratio);
+    return (
+      cut && {
+        ...cut,
+        ratio,
+        second: { ...node, ratio: (node.ratio - ratio) / (1 - ratio), first: cut.second },
+      }
+    );
+  }
+  const cut = promoteTransverseCut(node.second, axis, (ratio - node.ratio) / (1 - node.ratio));
+  return (
+    cut && {
+      ...cut,
+      ratio,
+      first: { ...node, ratio: node.ratio / ratio, second: cut.first },
+    }
+  );
+}
+
+/** Turn aligned cuts across a shared divider without changing any tile rectangles. */
 export function separateTileDivider(
   root: TileNode,
   splitId: string,
-): { root: TileNode; segments: readonly [string, string] } | null {
+): { root: TileNode; segments: readonly string[] } | null {
   if (root.kind !== "split") return null;
   const { first, second } = root;
   if (root.id !== splitId) {
@@ -258,32 +301,23 @@ export function separateTileDivider(
     const right = separateTileDivider(second, splitId);
     return right ? { ...right, root: { ...root, second: right.root } } : null;
   }
-  if (
-    first.kind !== "split" ||
-    second.kind !== "split" ||
-    first.axis === root.axis ||
-    second.axis !== first.axis ||
-    Math.abs(first.ratio - second.ratio) > 1e-9
-  )
-    return null;
-  const segment = (id: string, leading: TileNode, trailing: TileNode): TileNode => ({
-    kind: "split",
-    id,
-    axis: root.axis,
-    ratio: root.ratio,
-    first: leading,
-    second: trailing,
-  });
-  return {
-    root: {
-      ...root,
-      axis: first.axis,
-      ratio: first.ratio,
-      first: segment(first.id, first.first, second.first),
-      second: segment(second.id, first.second, second.second),
-    },
-    segments: [first.id, second.id],
-  };
+  const axis = root.axis === "horizontal" ? "vertical" : "horizontal";
+  for (const ratio of transverseCuts(first, axis)) {
+    const trailing = promoteTransverseCut(second, axis, ratio);
+    if (!trailing) continue;
+    const leading = promoteTransverseCut(first, axis, ratio)!;
+    const segment = (id: string, first: TileNode, second: TileNode) => {
+      const node = { ...root, id, first, second };
+      return separateTileDivider(node, id) ?? { root: node, segments: [id] };
+    };
+    const before = segment(leading.id, leading.first, trailing.first);
+    const after = segment(trailing.id, leading.second, trailing.second);
+    return {
+      root: { ...root, axis, ratio, first: before.root, second: after.root },
+      segments: [...before.segments, ...after.segments],
+    };
+  }
+  return null;
 }
 
 function mapNode(node: TileNode, transform: (node: TileNode) => TileNode): TileNode {
