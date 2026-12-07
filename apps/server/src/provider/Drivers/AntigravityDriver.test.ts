@@ -807,4 +807,26 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(yield* launch!.handle.isRunning).toBe(false);
       }),
   );
+
+  it.effect(
+    "advertises active steering for agy CLI installs and disables it for legacy 1.4 runtimes",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ shared: true });
+        h.controls.selected = { ...h.first, version: "1.4.5" };
+        expect(
+          (yield* h.instance.orchestrationAdapter.getCapabilities()).turns.supportsActiveSteering,
+        ).toBe(false);
+
+        h.controls.selected = { ...h.first, harnessPath: null, version: null };
+        expect(
+          (yield* h.instance.orchestrationAdapter.getCapabilities()).turns.supportsActiveSteering,
+        ).toBe(true);
+
+        h.controls.selected = { ...h.first, harnessPath: null, version: "1.5.24" };
+        expect(
+          (yield* h.instance.orchestrationAdapter.getCapabilities()).turns.supportsActiveSteering,
+        ).toBe(true);
+      }),
+  );
 });

@@ -1180,6 +1180,13 @@ export class AcpSessionRuntime extends Context.Service<
         readonly released?: Deferred.Deferred<void>;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
+    /**
+     * Steers an active prompt by sending a concurrent `session/prompt`, transferring turn
+     * ownership to the new prompt once the agent supersedes the running one.
+     */
+    readonly steerPrompt?: (
+      payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+    ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
     readonly setMode: (
@@ -1247,11 +1254,48 @@ interface EnsureActiveAssistantSegmentResult {
   readonly startedEvent?: Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>;
 }
 
+type AcpPromptSteerDecision =
+  | {
+      readonly _tag: "HandedOff";
+      readonly next: AcpActivePrompt;
+      readonly priorUsage: EffectAcpSchema.Usage | undefined;
+    }
+  | { readonly _tag: "Aborted" };
+
 interface AcpActivePrompt {
   readonly fiber: Fiber.Fiber<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
   readonly completed: Deferred.Deferred<void>;
   /** Settles once the prompt is queued to the agent, or its call has ended without that. */
   readonly queued: Deferred.Deferred<void>;
+  /** Set while a concurrent `session/prompt` steer is racing this prompt's settlement. */
+  readonly steerInFlightRef: Ref.Ref<Deferred.Deferred<AcpPromptSteerDecision> | null>;
+}
+
+function sumOptionalTokenCount(
+  left: number | null | undefined,
+  right: number | null | undefined,
+): number | undefined {
+  if (left == null && right == null) return undefined;
+  return (left ?? 0) + (right ?? 0);
+}
+
+function mergePromptUsage(
+  left: EffectAcpSchema.Usage | null | undefined,
+  right: EffectAcpSchema.Usage | null | undefined,
+): EffectAcpSchema.Usage | undefined {
+  if (left == null) return right ?? undefined;
+  if (right == null) return left;
+  const thoughtTokens = sumOptionalTokenCount(left.thoughtTokens, right.thoughtTokens);
+  const cachedReadTokens = sumOptionalTokenCount(left.cachedReadTokens, right.cachedReadTokens);
+  const cachedWriteTokens = sumOptionalTokenCount(left.cachedWriteTokens, right.cachedWriteTokens);
+  return {
+    totalTokens: left.totalTokens + right.totalTokens,
+    inputTokens: left.inputTokens + right.inputTokens,
+    outputTokens: left.outputTokens + right.outputTokens,
+    ...(thoughtTokens === undefined ? {} : { thoughtTokens }),
+    ...(cachedReadTokens === undefined ? {} : { cachedReadTokens }),
+    ...(cachedWriteTokens === undefined ? {} : { cachedWriteTokens }),
+  };
 }
 
 // A fiber stopped before its call began never settles queued, so its end counts too.
@@ -1302,6 +1346,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const promptSerializationSemaphore = yield* Semaphore.make(1);
   const sessionLoadSemaphore = yield* Semaphore.make(1);
   const promptDispatchSemaphore = yield* Semaphore.make(1);
+  // Serializes concurrent steers without holding promptDispatchSemaphore across settlement waits,
+  // so session/cancel can still run if a steer hangs.
+  const steerSerializationSemaphore = yield* Semaphore.make(1);
   const activePromptRef = yield* Ref.make<Option.Option<AcpActivePrompt>>(Option.none());
   const assistantUpdatesOpenRef = yield* Ref.make(true);
   const sessionLoadGateRef = yield* Ref.make<Option.Option<SessionLoadGate>>(Option.none());
@@ -2408,7 +2455,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const joinPrompt = (
     fiber: Fiber.Fiber<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
-  ) =>
+  ): Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError> =>
     Fiber.join(fiber).pipe(
       Effect.catchCauseIf(
         (cause) => options.cancelBehavior !== "wait-for-prompt" && Cause.hasInterruptsOnly(cause),
@@ -2416,6 +2463,137 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           Effect.succeed({ stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse),
       ),
     );
+
+  // Shared by prompt and steerPrompt; each caller owns the outer span.
+  const dispatchPromptFiber = Effect.fnUntraced(function* (
+    sessionId: string,
+    payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+    completed: Deferred.Deferred<void>,
+  ) {
+    const requestPayload = {
+      sessionId,
+      ...payload,
+    } satisfies EffectAcpSchema.PromptRequest;
+    const queued = yield* Deferred.make<void>();
+    const steerInFlightRef = yield* Ref.make<Deferred.Deferred<AcpPromptSteerDecision> | null>(
+      null,
+    );
+    const fiber = yield* runLoggedRequest(
+      "session/prompt",
+      requestPayload,
+      acp.agent
+        .prompt(requestPayload)
+        .pipe(
+          Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
+          Effect.ensuring(Deferred.succeed(queued, undefined)),
+        ),
+    ).pipe(Effect.forkIn(runtimeScope));
+    return { fiber, completed, queued, steerInFlightRef } satisfies AcpActivePrompt;
+  });
+
+  const steerPrompt = Effect.fn("AcpSessionRuntime.steerPrompt")(function* (
+    payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+  ) {
+    return yield* steerSerializationSemaphore.withPermit(
+      Effect.acquireUseRelease(
+        promptDispatchSemaphore.withPermit(
+          Effect.gen(function* () {
+            const started = yield* getStartedState;
+            const activeOption = yield* Ref.get(activePromptRef);
+            if (Option.isNone(activeOption)) {
+              return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+                "No active ACP prompt to steer.",
+              );
+            }
+            const current = activeOption.value;
+            yield* awaitPromptQueued(current);
+            const decision = yield* Deferred.make<AcpPromptSteerDecision>();
+            // Publish decision before checking completion so prompt() cannot observe an exit without seeing it.
+            yield* Ref.set(current.steerInFlightRef, decision);
+            const currentStillActive =
+              current.fiber.pollUnsafe() === undefined &&
+              Option.exists(yield* Ref.get(activePromptRef), (active) => active === current);
+            if (!currentStillActive) {
+              yield* Ref.set(current.steerInFlightRef, null);
+              yield* Deferred.succeed(decision, { _tag: "Aborted" });
+              return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+                "Active ACP prompt ended before steering could be sent.",
+              );
+            }
+            const nextActive = yield* dispatchPromptFiber(
+              started.sessionId,
+              payload,
+              current.completed,
+            ).pipe(
+              Effect.onError(() =>
+                Ref.set(current.steerInFlightRef, null).pipe(
+                  Effect.andThen(Deferred.succeed(decision, { _tag: "Aborted" })),
+                ),
+              ),
+            );
+            yield* awaitPromptQueued(nextActive);
+            return { current, decision, nextActive };
+          }),
+        ),
+        ({ current, decision, nextActive }) =>
+          Effect.gen(function* () {
+            const commitHandoff = (priorUsage: EffectAcpSchema.Usage | undefined) =>
+              Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const handedOff = yield* Ref.modify(activePromptRef, (existing) =>
+                    Option.isSome(existing) && existing.value === current
+                      ? [true, Option.some(nextActive)]
+                      : [false, existing],
+                  );
+                  if (handedOff) {
+                    yield* Deferred.succeed(decision, {
+                      _tag: "HandedOff",
+                      next: nextActive,
+                      priorUsage,
+                    });
+                    return;
+                  }
+                  yield* Ref.set(current.steerInFlightRef, null);
+                  yield* Deferred.succeed(decision, { _tag: "Aborted" });
+                  yield* Fiber.interrupt(nextActive.fiber).pipe(Effect.ignore);
+                  return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+                    "Active ACP prompt ended before steering handoff completed.",
+                  );
+                }),
+              );
+
+            const raced = yield* Effect.raceFirst(
+              Fiber.await(current.fiber).pipe(
+                Effect.map((exit) => ({ _tag: "CurrentSettled" as const, exit })),
+              ),
+              Fiber.await(nextActive.fiber).pipe(
+                Effect.map((exit) => ({ _tag: "SteerSettled" as const, exit })),
+              ),
+            );
+            if (raced._tag === "CurrentSettled") {
+              if (Exit.isSuccess(raced.exit)) {
+                return yield* commitHandoff(raced.exit.value.usage ?? undefined);
+              }
+              return yield* Effect.failCause(raced.exit.cause);
+            }
+            if (Exit.isFailure(raced.exit)) {
+              return yield* Effect.failCause(raced.exit.cause);
+            }
+            const currentExit = yield* Fiber.await(current.fiber);
+            return yield* commitHandoff(
+              Exit.isSuccess(currentExit) ? (currentExit.value.usage ?? undefined) : undefined,
+            );
+          }),
+        ({ current, decision, nextActive }) =>
+          Effect.gen(function* () {
+            if (yield* Deferred.isDone(decision)) return;
+            yield* Ref.set(current.steerInFlightRef, null);
+            yield* Deferred.succeed(decision, { _tag: "Aborted" });
+            yield* Fiber.interrupt(nextActive.fiber).pipe(Effect.ignore);
+          }),
+      ),
+    );
+  });
 
   const cancel = Effect.gen(function* () {
     const started = yield* getStartedState;
@@ -2675,51 +2853,78 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 const started = yield* getStartedState;
                 yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
                 yield* Ref.set(assistantUpdatesOpenRef, true);
-                const requestPayload = {
-                  sessionId: started.sessionId,
-                  ...payload,
-                } satisfies EffectAcpSchema.PromptRequest;
                 const completed = yield* Deferred.make<void>();
-                const queued = yield* Deferred.make<void>();
-                const fiber = yield* runLoggedRequest(
-                  "session/prompt",
-                  requestPayload,
-                  acp.agent
-                    .prompt(requestPayload)
-                    .pipe(
-                      Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
-                      Effect.ensuring(Deferred.succeed(queued, undefined)),
-                    ),
-                ).pipe(Effect.forkIn(runtimeScope));
-                const active = { fiber, completed, queued } satisfies AcpActivePrompt;
+                const active = yield* dispatchPromptFiber(started.sessionId, payload, completed);
                 yield* Ref.set(activePromptRef, Option.some(active));
+                const currentRef = yield* Ref.make(active);
                 if (promptOptions?.dispatched) {
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);
                 }
-                return active;
+                return { currentRef, completed };
               }).pipe(notificationSemaphore.withPermit),
             ),
-            (activePrompt) => {
-              const settled = joinPrompt(activePrompt.fiber).pipe(
-                Effect.tap(() =>
-                  closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef }),
-                ),
-                Effect.map((response) => ({ _tag: "Settled" as const, response })),
-              );
-              return promptOptions?.released === undefined
-                ? settled
-                : Effect.raceFirst(
-                    settled,
-                    Deferred.await(promptOptions.released).pipe(
-                      Effect.as({ _tag: "Released" as const, fiber: activePrompt.fiber }),
-                    ),
-                  );
-            },
-            (activePrompt, result) =>
+            ({ currentRef }) =>
               Effect.gen(function* () {
+                let accumulatedUsage: EffectAcpSchema.Usage | undefined = undefined;
+                while (true) {
+                  const current = yield* Ref.get(currentRef);
+                  const settled = Effect.exit(joinPrompt(current.fiber)).pipe(
+                    Effect.map((exit) => ({ _tag: "Settled" as const, exit })),
+                  );
+                  const outcome =
+                    promptOptions?.released === undefined
+                      ? yield* settled
+                      : yield* Effect.raceFirst(
+                          settled,
+                          Deferred.await(promptOptions.released).pipe(
+                            Effect.as({
+                              _tag: "Released" as const,
+                              fiber: current.fiber,
+                              accumulatedUsage,
+                            }),
+                          ),
+                        );
+                  if (outcome._tag === "Released") {
+                    const steerInFlight = yield* Ref.get(current.steerInFlightRef);
+                    if (steerInFlight !== null) {
+                      const decision = yield* Deferred.await(steerInFlight);
+                      if (decision._tag === "HandedOff") {
+                        return {
+                          _tag: "Released" as const,
+                          fiber: decision.next.fiber,
+                          accumulatedUsage: mergePromptUsage(accumulatedUsage, decision.priorUsage),
+                        };
+                      }
+                    }
+                    return outcome;
+                  }
+                  const steerInFlight = yield* Ref.get(current.steerInFlightRef);
+                  if (steerInFlight !== null) {
+                    const decision = yield* Deferred.await(steerInFlight);
+                    if (decision._tag === "HandedOff") {
+                      accumulatedUsage = mergePromptUsage(accumulatedUsage, decision.priorUsage);
+                      yield* Ref.set(currentRef, decision.next);
+                      continue;
+                    }
+                  }
+                  if (Exit.isFailure(outcome.exit)) {
+                    return yield* Effect.failCause(outcome.exit.cause);
+                  }
+                  yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
+                  const response = outcome.exit.value;
+                  const mergedUsage = mergePromptUsage(accumulatedUsage, response.usage);
+                  return {
+                    _tag: "Settled" as const,
+                    response:
+                      mergedUsage === undefined ? response : { ...response, usage: mergedUsage },
+                  };
+                }
+              }),
+            ({ currentRef, completed }, result) =>
+              Effect.gen(function* () {
+                const active = yield* Ref.getAndSet(activePromptRef, Option.none());
                 if (Exit.isSuccess(result) && result.value._tag === "Released") {
-                  yield* Ref.set(activePromptRef, Option.none());
-                  yield* Deferred.succeed(activePrompt.completed, undefined);
+                  yield* Deferred.succeed(completed, undefined);
                   return;
                 }
                 if (
@@ -2735,9 +2940,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     }),
                   );
                 }
-                yield* Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore);
-                yield* Ref.set(activePromptRef, Option.none());
-                yield* Deferred.succeed(activePrompt.completed, undefined);
+                const latest = yield* Ref.get(currentRef);
+                yield* Fiber.interrupt(latest.fiber).pipe(Effect.ignore);
+                if (Option.isSome(active) && active.value !== latest) {
+                  yield* Fiber.interrupt(active.value.fiber).pipe(Effect.ignore);
+                }
+                yield* Deferred.succeed(completed, undefined);
               }),
           ),
         )
@@ -2745,9 +2953,17 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           Effect.flatMap((outcome) =>
             outcome._tag === "Settled"
               ? Effect.succeed(outcome.response)
-              : joinPrompt(outcome.fiber),
+              : joinPrompt(outcome.fiber).pipe(
+                  Effect.map((response) => {
+                    const mergedUsage = mergePromptUsage(outcome.accumulatedUsage, response.usage);
+                    return mergedUsage === undefined
+                      ? response
+                      : { ...response, usage: mergedUsage };
+                  }),
+                ),
           ),
         ),
+    steerPrompt,
     // A cancel that waits for its prompt holds the dispatch permit, so a next prompt cannot reach
     // the agent ahead of it and take the cancel meant for the prompt before.
     cancel:

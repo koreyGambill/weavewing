@@ -45,6 +45,7 @@ import {
   antigravityCliSessionMode,
   antigravityModelOptions,
   antigravityThinkingConfig,
+  antigravityVersionSupportsActiveSteering,
   makeAntigravityAcpRuntime,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
@@ -510,6 +511,15 @@ export const AntigravityDriver: ProviderDriver<
         Effect.map(
           (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
         ),
+      ),
+      supportsActiveSteering: installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.map((executable) =>
+          executable.harnessPath === null
+            ? executable.version === null ||
+              antigravityVersionSupportsActiveSteering(executable.version)
+            : antigravityVersionSupportsActiveSteering(executable.version),
+        ),
+        Effect.orElseSucceed(() => false),
       ),
       appDataDirectories: profiles.sessionDirectories,
       onSessionStarted: provider.onSessionStarted,

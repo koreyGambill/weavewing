@@ -378,6 +378,7 @@ export interface AcpAdapterV2Flavor {
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+  readonly supportsActiveSteering?: Effect.Effect<boolean>;
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
@@ -517,11 +518,14 @@ export interface AcpAdapterV2Flavor {
    * No id means the running turn reads the message once the agent accepts it.
    */
   readonly steering?: {
+    readonly supported?: (
+      initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
+    ) => boolean;
     readonly send: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
       text: string,
-      images: ReadonlyArray<EffectAcpSchema.ContentBlock>,
+      attachments: ReadonlyArray<EffectAcpSchema.ContentBlock>,
     ) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
@@ -879,6 +883,7 @@ function negotiatedCapabilities(
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
+  supportsActiveSteering: boolean,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -900,6 +905,10 @@ function negotiatedCapabilities(
       canReadThreadSnapshot: canLoad,
       canForkThread: canFork,
       canForkFromTurn: canFork && forksFromTurn,
+    },
+    turns: {
+      ...base.turns,
+      supportsActiveSteering,
     },
     tools: {
       ...base.tools,
@@ -1914,12 +1923,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     flavor.enablePostSettleContinuation === true && continuationRequests !== undefined;
 
   const readCapabilities = Effect.gen(function* () {
-    if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
+    if (flavor.supportsNativeGoals === undefined && flavor.supportsActiveSteering === undefined) {
+      return flavor.capabilities;
+    }
     return {
       ...flavor.capabilities,
       turns: {
         ...flavor.capabilities.turns,
-        supportsNativeGoals: yield* flavor.supportsNativeGoals,
+        ...(flavor.supportsNativeGoals === undefined
+          ? {}
+          : { supportsNativeGoals: yield* flavor.supportsNativeGoals }),
+        ...(flavor.supportsActiveSteering === undefined
+          ? {}
+          : { supportsActiveSteering: yield* flavor.supportsActiveSteering }),
       },
     };
   });
@@ -7641,11 +7657,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const mcpContext = yield* readMcpContext(input.threadId);
         rememberTerminalEnvironment(started.sessionId, mcpContext);
         yield* runtime.drainEvents;
+        const baseCapabilities = yield* readCapabilities;
+        const negotiatedActiveSteering =
+          flavor.steering !== undefined &&
+          (flavor.steering.supported !== undefined
+            ? flavor.capabilities.turns.supportsActiveSteering &&
+              flavor.steering.supported(started.initializeResult)
+            : baseCapabilities.turns.supportsActiveSteering);
         const capabilities = negotiatedCapabilities(
-          yield* readCapabilities,
+          baseCapabilities,
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
+          negotiatedActiveSteering,
         );
         const trackedAnswersAvailable = mcpContext.servers.length > 0;
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
@@ -8462,6 +8486,52 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return blocks;
         });
 
+        // Shared by startTurn and steerTurn; each caller owns the outer span.
+        const buildAttachmentBlocks = Effect.fnUntraced(function* (
+          messageText: string,
+          attachments: ReadonlyArray<ChatAttachment>,
+        ) {
+          if (!supportsImagePrompts && attachments.some(isProviderNativeImageAttachment)) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver,
+              detail: "ACP driver did not negotiate image prompt support",
+            });
+          }
+          if (!flavor.buildAttachmentPrompt) {
+            return yield* imageAttachmentBlocks(attachments);
+          }
+          const setup = yield* Ref.get(activeSessionSetup);
+          const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
+          const currentModelId = modelOption?.currentValue;
+          return yield* flavor
+            .buildAttachmentPrompt({
+              text: messageText,
+              attachments,
+              resolveAttachmentPath: host.resolveAttachmentPath,
+              promptCapabilities: setup?.initializeResult.agentCapabilities?.promptCapabilities,
+              agentVersion: setup?.initializeResult.agentInfo?.version,
+              currentModel:
+                typeof currentModelId !== "string" || modelOption === undefined
+                  ? undefined
+                  : {
+                      id: currentModelId,
+                      name: flattenSelectChoices(modelOption.options).find(
+                        (choice) => choice.value === currentModelId,
+                      )?.name,
+                    },
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: "Failed to build ACP attachment prompt",
+                    payload: cause,
+                  }),
+              ),
+            );
+        });
+
         const resolvePromptParts = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           sessionId: string,
@@ -8491,51 +8561,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             resolveExtractedTextPath: host.resolveExtractedTextPath,
           });
           const isNativeSlashCommand = userText.trimStart().startsWith("/");
-          if (
-            !supportsImagePrompts &&
-            turnInput.message.attachments.some(isProviderNativeImageAttachment)
-          ) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver,
-              detail: "ACP driver did not negotiate image prompt support",
-            });
-          }
-          const attachmentBlocks = flavor.buildAttachmentPrompt
-            ? []
-            : yield* imageAttachmentBlocks(turnInput.message.attachments);
-          if (flavor.buildAttachmentPrompt) {
-            const setup = yield* Ref.get(activeSessionSetup);
-            const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
-            const currentModelId = modelOption?.currentValue;
-            const blocks = yield* flavor
-              .buildAttachmentPrompt({
-                text: messageText,
-                attachments: turnInput.message.attachments,
-                resolveAttachmentPath: host.resolveAttachmentPath,
-                promptCapabilities: setup?.initializeResult.agentCapabilities?.promptCapabilities,
-                agentVersion: setup?.initializeResult.agentInfo?.version,
-                currentModel:
-                  typeof currentModelId !== "string" || modelOption === undefined
-                    ? undefined
-                    : {
-                        id: currentModelId,
-                        name: flattenSelectChoices(modelOption.options).find(
-                          (choice) => choice.value === currentModelId,
-                        )?.name,
-                      },
-              })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterProtocolError({
-                      driver,
-                      detail: "Failed to build ACP attachment prompt",
-                      payload: cause,
-                    }),
-                ),
-              );
-            attachmentBlocks.push(...blocks);
-          }
+          const attachmentBlocks = yield* buildAttachmentBlocks(
+            messageText,
+            turnInput.message.attachments,
+          );
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
@@ -8853,6 +8882,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
             if (isContinuationTurn) {
+              yield* Deferred.succeed(context.promptDispatched, undefined);
               yield* Ref.set(continuationRequested, false);
               yield* Ref.update(wakeReports, ({ reports, offered }) => ({
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
@@ -9396,8 +9426,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
                 steering === undefined ||
+                !capabilities.turns.supportsActiveSteering ||
                 (turnInput.message.attachments.length > 0 &&
-                  flavor.capabilities.turns.activeSteeringAcceptsAttachments === false)
+                  capabilities.turns.activeSteeringAcceptsAttachments === false)
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerRunUnsupportedError({
                   driver,
@@ -9409,6 +9440,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context === null ||
                 context.finalized ||
                 context.providerTurnId !== turnInput.providerTurnId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
+                });
+              }
+              // Wait until startTurn's forked prompt is active on the runtime (or the turn has settled).
+              yield* Effect.raceFirst(
+                Deferred.await(context.promptDispatched),
+                Effect.raceFirst(
+                  Deferred.await(context.promptWireSettled),
+                  Deferred.await(context.completed),
+                ),
+              );
+              if (
+                context.finalized ||
+                (yield* Deferred.isDone(context.promptWireSettled)) ||
+                (yield* Deferred.isDone(context.completed))
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver,
@@ -9428,12 +9477,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
+              const attachmentBlocks = yield* buildAttachmentBlocks(
+                text,
+                turnInput.message.attachments,
+              );
               const steerId = yield* steering.send(
                 runtime,
                 context.nativeThreadId,
                 text,
-                yield* imageAttachmentBlocks(turnInput.message.attachments),
+                attachmentBlocks,
               );
+              context.lastProgressAt = yield* Clock.currentTimeMillis;
               if (steerId === undefined) return;
               const injected = steerInjection(steerId);
               // The agent reads a steer at its next step. One that lands after the last
