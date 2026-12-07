@@ -14,7 +14,9 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
@@ -53,6 +55,14 @@ const layerOffers = Layer.effect(
   Offers,
   Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>(),
 );
+/** Holds the next records read of this thread open after it returns, to order a concurrent write. */
+let heldRead:
+  | {
+      readonly threadId: ThreadId;
+      readonly entered: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    }
+  | undefined;
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
@@ -60,7 +70,24 @@ const layerTest = Layer.mergeAll(
   ProviderReplayHarness.layerWithRegistry(
     { name: "remote-delegated-task" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: ((threadId, fields, options) =>
+          store.getThreadRecords(threadId, fields, options).pipe(
+            Effect.tap(() => {
+              const hold = heldRead;
+              if (hold === undefined || hold.threadId !== threadId) return Effect.void;
+              heldRead = undefined;
+              return Deferred.succeed(hold.entered, undefined).pipe(
+                Effect.andThen(Deferred.await(hold.release)),
+              );
+            }),
+          )) as typeof store.getThreadRecords,
+      }),
+    },
   ),
 ).pipe(
   Layer.provide(
@@ -655,6 +682,75 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         open.filter((entry) => entry.parentThreadId === parent.threadId),
         [{ parentThreadId: parent.threadId, taskId: task.id }],
       );
+    }),
+  );
+
+  it.effect("keeps its parent run finished when the run ends while the result commits", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = yield* seedLiveParent("ends-during-result");
+      const recorded = yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:ends-during-result"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run the suite there.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+        completionWake: "always",
+      });
+      const taskEvent = recorded.storedEvents.find(
+        (stored) => stored.event.type === "subagent.updated",
+      );
+      const taskId =
+        taskEvent?.event.type === "subagent.updated" ? taskEvent.event.payload.id : undefined;
+      assert.isDefined(taskId);
+
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      heldRead = { threadId: parent.threadId, entered, release };
+      const complete = yield* orchestrator
+        .dispatch({
+          type: "delegated_task.remote.complete",
+          commandId: CommandId.make("command:remote-complete:ends-during-result"),
+          parentThreadId: parent.threadId,
+          taskId: taskId!,
+          status: "completed",
+          result: "Done there.",
+          stoppedThere: "ran-out",
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(entered);
+
+      // The turn end finalizes the run after the completion read it as running.
+      const running = (yield* orchestrator.getThreadProjection(parent.threadId)).runs.find(
+        (run) => run.id === parent.runId,
+      )!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:parent-ended-during-result"),
+            type: "run.updated",
+            threadId: parent.threadId,
+            runId: parent.runId,
+            occurredAt: now,
+            payload: { ...running, status: "completed", completedAt: now, checkpointPending: true },
+          },
+        ],
+      });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(complete);
+
+      const run = (yield* orchestrator.getThreadProjection(parent.threadId)).runs.find(
+        (candidate) => candidate.id === parent.runId,
+      );
+      assert.equal(run?.status, "completed");
+      assert.isTrue(run?.checkpointPending);
+      assert.deepEqual(run?.delegatedCompletion?.delivery?.taskIds, [taskId]);
     }),
   );
 
