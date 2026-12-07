@@ -18804,20 +18804,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedEvents: [],
       } satisfies OrchestratorV2DispatchResult;
     }
-    // Turn ends finalize runs without this thread's lock, so a steer planned against a
-    // running run must still find it running when it commits.
+    // Turn ends finalize runs without this thread's lock, so a steer or restart planned
+    // against a running run must still find it running when it commits.
     const steerMessageIds = new Set(
       plan.effects.flatMap((effect) =>
         effect.request.type === "provider-turn.steer" ? [effect.request.messageId] : [],
       ),
     );
-    const steeredRunIds = plan.events.flatMap((event) =>
-      event.type === "message.updated" &&
-      steerMessageIds.has(event.payload.id) &&
-      event.payload.runId !== null
-        ? [event.payload.runId]
-        : [],
-    );
+    const steeredRunIds = [
+      ...plan.events.flatMap((event) =>
+        event.type === "message.updated" &&
+        steerMessageIds.has(event.payload.id) &&
+        event.payload.runId !== null
+          ? [event.payload.runId]
+          : [],
+      ),
+      ...plan.effects.flatMap((effect) =>
+        effect.request.type === "provider-turn.restart" ? [effect.request.runId] : [],
+      ),
+    ];
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
     const committed = yield* eventSink
       .commitCommand({

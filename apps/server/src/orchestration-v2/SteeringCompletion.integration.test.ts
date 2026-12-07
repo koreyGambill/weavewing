@@ -3883,211 +3883,224 @@ it.effect("a side chat that opens with /goal gets its context on the next questi
   }),
 );
 
-it.effect("starts a steer as the next turn when the turn ends while the steer commits", () =>
-  Effect.gen(function* () {
-    const cwd = yield* checkpointWorkspace("steering-completion-commit-race");
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-    const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
-    const threadId = ThreadId.make("thread:steering-commit-race");
-    const steerPlanned = yield* Deferred.make<void>();
-    const releaseSteer = yield* Deferred.make<void>();
-    let holdSteer = false;
-    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-      instanceId,
-      driver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-      openSession: (input) =>
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          return {
-            instanceId,
-            driver,
-            providerSessionId: input.providerSessionId,
-            providerSession: {
-              id: input.providerSessionId,
+it.effect.each([
+  { steering: "native", supportsActiveSteering: true },
+  { steering: "restart", supportsActiveSteering: false },
+])(
+  "starts a $steering steer as the next turn when the turn ends while it commits",
+  ({ steering, supportsActiveSteering }) =>
+    Effect.gen(function* () {
+      const capabilities = {
+        ...CodexProviderCapabilitiesV2,
+        turns: {
+          ...CodexProviderCapabilitiesV2.turns,
+          supportsActiveSteering,
+          supportsSteeringByInterruptRestart: !supportsActiveSteering,
+        },
+      };
+      const cwd = yield* checkpointWorkspace(`steering-completion-commit-race-${steering}`);
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+      const threadId = ThreadId.make("thread:steering-commit-race");
+      const steerPlanned = yield* Deferred.make<void>();
+      const releaseSteer = yield* Deferred.make<void>();
+      let holdSteer = false;
+      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+        instanceId,
+        driver,
+        getCapabilities: () => Effect.succeed(capabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+        openSession: (input) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            return {
+              instanceId,
               driver,
-              providerInstanceId: instanceId,
-              status: "ready",
-              cwd,
-              model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-            events: Stream.fromQueue(events),
-            ensureThread: ({ threadId }) =>
-              Effect.succeed({
-                id: ProviderThreadId.make(`provider-thread:${threadId}`),
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
                 driver,
                 providerInstanceId: instanceId,
-                providerSessionId: input.providerSessionId,
-                appThreadId: threadId,
-                ownerNodeId: null,
-                nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: null,
-                lastRunOrdinal: null,
-                handoffIds: [],
-                forkedFrom: null,
+                status: "ready",
+                cwd,
+                model: modelSelection.model,
+                capabilities,
                 createdAt: now,
                 updatedAt: now,
-              }),
-            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-            startTurn: (turn) =>
-              Effect.gen(function* () {
-                started.push(turn);
-                yield* Queue.offer(events, {
-                  type: "provider_turn.updated",
+                lastError: null,
+              },
+              events: Stream.fromQueue(events),
+              ensureThread: ({ threadId }) =>
+                Effect.succeed({
+                  id: ProviderThreadId.make(`provider-thread:${threadId}`),
                   driver,
-                  providerTurn: {
-                    id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                    providerThreadId: turn.providerThread.id,
-                    nodeId: turn.rootNodeId,
-                    runAttemptId: turn.attemptId,
-                    nativeTurnRef: {
-                      driver,
-                      nativeId: `native:${turn.attemptId}`,
-                      strength: "strong",
+                  providerInstanceId: instanceId,
+                  providerSessionId: input.providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+              startTurn: (turn) =>
+                Effect.gen(function* () {
+                  started.push(turn);
+                  yield* Queue.offer(events, {
+                    type: "provider_turn.updated",
+                    driver,
+                    providerTurn: {
+                      id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                      providerThreadId: turn.providerThread.id,
+                      nodeId: turn.rootNodeId,
+                      runAttemptId: turn.attemptId,
+                      nativeTurnRef: {
+                        driver,
+                        nativeId: `native:${turn.attemptId}`,
+                        strength: "strong",
+                      },
+                      ordinal: turn.providerTurnOrdinal,
+                      status: "running",
+                      startedAt: now,
+                      completedAt: null,
                     },
-                    ordinal: turn.providerTurnOrdinal,
-                    status: "running",
-                    startedAt: now,
-                    completedAt: null,
-                  },
-                });
-              }),
-            steerTurn: () => Effect.void,
-            interruptTurn: () => Effect.void,
-            respondToRuntimeRequest: () => Effect.void,
-            readThreadSnapshot: () => Effect.die("unused"),
-            rollbackThread: () => Effect.die("unused"),
-            forkThread: () => Effect.die("unused"),
-          };
-        }),
-    };
-    yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(predicate),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create"),
-        threadId,
-        projectId: ProjectId.make("project:steering-commit-race"),
-        title: "Steer commit race",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: cwd,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("first"),
-        threadId,
-        messageId: MessageId.make("message:first"),
-        text: "first",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const running = yield* watch(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      );
-      yield* worker.drain();
-      yield* Fiber.join(running);
-      const first = started[0]!;
-
-      holdSteer = true;
-      const messageId = MessageId.make("message:steer");
-      const steer = yield* orchestrator
-        .dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make("steer"),
+                  });
+                }),
+              steerTurn: () => Effect.void,
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      };
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(predicate),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
           threadId,
-          messageId,
-          text: "one more thing",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: first.runId },
+          projectId: ProjectId.make("project:steering-commit-race"),
+          title: "Steer commit race",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
           createdBy: "user",
           creationSource: "web",
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(steerPlanned);
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("first"),
+          threadId,
+          messageId: MessageId.make("message:first"),
+          text: "first",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const running = yield* watch(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        );
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        const first = started[0]!;
 
-      // The turn ends after the steer read the run as running and before it commits.
-      const completed = yield* watch(
-        (event) =>
-          event.type === "run.updated" &&
-          event.payload.id === first.runId &&
-          event.payload.status === "completed",
-      );
-      const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-      yield* Queue.offer(events, {
-        type: "provider_turn.updated",
-        driver,
-        providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
-      });
-      yield* Queue.offer(events, {
-        type: "turn.terminal",
-        driver,
-        providerThreadId: turn.providerThreadId,
-        providerTurnId: turn.id,
-        runOrdinal: first.runOrdinal,
-        status: "completed",
-        failure: null,
-        threadDisposition: "reusable",
-      });
-      yield* Fiber.join(completed);
-      yield* Deferred.succeed(releaseSteer, undefined);
-      yield* Fiber.join(steer);
-      yield* worker.drain();
-      yield* orchestrator.resumeQueuedRuns;
-      yield* worker.drain();
+        holdSteer = true;
+        const messageId = MessageId.make("message:steer");
+        const steer = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make("steer"),
+            threadId,
+            messageId,
+            text: "one more thing",
+            attachments: [],
+            dispatchMode: { type: "steer_active", targetRunId: first.runId },
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(steerPlanned);
 
-      const final = yield* orchestrator.getThreadProjection(threadId);
-      const firstRun = final.runs.find((run) => run.id === first.runId);
-      assert.equal(firstRun?.status, "completed");
-      assert.isNotNull(firstRun?.checkpointId ?? null);
-      assert.lengthOf(started, 2);
-      assert.equal(started[1]?.message.messageId, messageId);
-    }).pipe(
-      Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "steering-completion-commit-race" },
-          ProviderAdapterRegistry.layerSingle(adapter),
-          {
-            runEffectWorker: false,
-            wrapProjectionStore: (store) => ({
-              ...store,
-              hasRunInterruptRequest: (id, runId) =>
-                store.hasRunInterruptRequest(id, runId).pipe(
-                  Effect.tap(() => {
-                    if (!holdSteer || id !== threadId) return Effect.void;
-                    holdSteer = false;
-                    return Deferred.succeed(steerPlanned, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseSteer)),
-                    );
-                  }),
-                ),
-            }),
-          },
+        // The turn ends after the steer read the run as running and before it commits.
+        const completed = yield* watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === first.runId &&
+            event.payload.status === "completed",
+        );
+        const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: first.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(completed);
+        yield* Deferred.succeed(releaseSteer, undefined);
+        yield* Fiber.join(steer);
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+
+        const final = yield* orchestrator.getThreadProjection(threadId);
+        const firstRun = final.runs.find((run) => run.id === first.runId);
+        assert.equal(firstRun?.status, "completed");
+        assert.isNotNull(firstRun?.checkpointId ?? null);
+        assert.lengthOf(started, 2);
+        assert.equal(started[1]?.message.messageId, messageId);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: `steering-completion-commit-race-${steering}` },
+            ProviderAdapterRegistry.layerSingle(adapter),
+            {
+              runEffectWorker: false,
+              wrapProjectionStore: (store) => ({
+                ...store,
+                hasRunInterruptRequest: (id, runId) =>
+                  store.hasRunInterruptRequest(id, runId).pipe(
+                    Effect.tap(() => {
+                      if (!holdSteer || id !== threadId) return Effect.void;
+                      holdSteer = false;
+                      return Deferred.succeed(steerPlanned, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseSteer)),
+                      );
+                    }),
+                  ),
+              }),
+            },
+          ),
         ),
-      ),
-    );
-  }),
+      );
+    }),
 );
