@@ -12522,7 +12522,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (task.result !== null) {
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
+        yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
+        return undefined;
       }
       const owesStop =
         task.status === "cancelled" ||
