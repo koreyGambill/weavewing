@@ -61,6 +61,12 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { useTheme } from "../hooks/useTheme";
 import { useMachineThemes } from "../hooks/useMachineThemes";
+import {
+  clearTerminalThemeMatch,
+  terminalThemeMatchKey,
+  useTerminalThemeMatches,
+  useTerminalThemeRules,
+} from "../terminalThemeRules";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
@@ -246,6 +252,7 @@ function HeaderControl(props: {
 function DropdownTerminalThemePicker({
   resolvedTheme,
   themeId,
+  hasRuleMatch = false,
   themes,
   onChange,
   sessionAccent,
@@ -254,6 +261,7 @@ function DropdownTerminalThemePicker({
 }: {
   resolvedTheme: "dark" | "light";
   themeId: string | undefined;
+  hasRuleMatch?: boolean;
   themes: ReadonlyArray<ThemeDefinition>;
   onChange: (id: string | undefined) => void;
   sessionAccent?: {
@@ -298,7 +306,10 @@ function DropdownTerminalThemePicker({
           <MenuSeparator />
         </>
       )}
-      <MenuRadioGroup value={themeId ?? ""} onValueChange={(id) => onChange(id || undefined)}>
+      <MenuRadioGroup
+        value={hasRuleMatch ? null : (themeId ?? "")}
+        onValueChange={(id) => onChange(id || undefined)}
+      >
         <MenuRadioItem value="">
           <span className="flex items-center justify-between gap-3">
             {workspaceTab
@@ -1495,6 +1506,8 @@ function DropdownTerminalWorkspace({
   themes: ReadonlyArray<ThemeDefinition>;
 }) {
   const { resolvedTheme } = useTheme();
+  const [themeRules] = useTerminalThemeRules();
+  const terminalThemeMatches = useTerminalThemeMatches();
   const terminalThemes = useDropdownTerminalStore(
     (state) => state.tabs.find((tab) => tab.id === sessionId)?.terminalThemes,
   );
@@ -1549,6 +1562,7 @@ function DropdownTerminalWorkspace({
     const cwd =
       (source && (summaryFor(source.resourceId)?.cwd ?? source.launchContext?.cwd)) ?? root;
     const terminalId = terminalActions.allocateTerminalId();
+    clearTerminalThemeMatch(terminalThemeMatchKey(ref.environmentId, ref.threadId, terminalId));
     if (terminalThemes?.[terminalThemeKey(terminalId)]) {
       useDropdownTerminalStore
         .getState()
@@ -1677,24 +1691,47 @@ function DropdownTerminalWorkspace({
         terminalsOnly
         overlay
         onMaximizeOnlyTile={() => useDropdownTerminalStore.getState().toggleExpanded()}
-        renderTerminalTabActions={(terminalId) => (
-          <DropdownTerminalThemePicker
-            terminalTab
-            resolvedTheme={resolvedTheme}
-            themeId={terminalThemes?.[terminalThemeKey(terminalId)]}
-            themes={themes}
-            onChange={(id) =>
-              useDropdownTerminalStore
-                .getState()
-                .setTerminalTheme(sessionId, terminalThemeKey(terminalId), id)
-            }
-          />
-        )}
+        renderTerminalTabActions={(terminalId) => {
+          const matchKey = terminalThemeMatchKey(ref.environmentId, ref.threadId, terminalId);
+          const hasRuleMatch = themeRules.some(
+            (rule) => rule.id === terminalThemeMatches[matchKey],
+          );
+          return (
+            <DropdownTerminalThemePicker
+              terminalTab
+              resolvedTheme={resolvedTheme}
+              themeId={terminalThemes?.[terminalThemeKey(terminalId)]}
+              hasRuleMatch={hasRuleMatch}
+              themes={themes}
+              onChange={(id) => {
+                clearTerminalThemeMatch(matchKey);
+                useDropdownTerminalStore
+                  .getState()
+                  .setTerminalTheme(sessionId, terminalThemeKey(terminalId), id);
+              }}
+            />
+          );
+        }}
         renderSurface={(surface, visible) => {
           if (surface.kind !== "terminal") return null;
-          const theme = themes.find(
-            (entry) => entry.id === terminalThemes?.[terminalThemeKey(surface.resourceId)],
+          const matchKey = terminalThemeMatchKey(
+            ref.environmentId,
+            ref.threadId,
+            surface.resourceId,
           );
+          const matchedRule = themeRules.find((rule) => rule.id === terminalThemeMatches[matchKey]);
+          const ruleAccent =
+            matchedRule && /^#[0-9a-f]{6}$/iu.test(matchedRule.accent)
+              ? matchedRule.accent
+              : undefined;
+          const ruleOverridesTheme = Boolean(
+            matchedRule?.themeId && themes.some((entry) => entry.id === matchedRule.themeId),
+          );
+          const theme = ruleOverridesTheme
+            ? undefined
+            : themes.find(
+                (entry) => entry.id === terminalThemes?.[terminalThemeKey(surface.resourceId)],
+              );
           const colors = theme
             ? (getThemeColorsForMode(theme, resolvedTheme) ?? theme.colors)
             : null;
@@ -1702,9 +1739,11 @@ function DropdownTerminalWorkspace({
             theme && colors
               ? ({
                   colorScheme: colors === theme.colors ? theme.appearance : resolvedTheme,
-                  "--terminal-background": colors.terminalBackground,
+                  "--terminal-background": ruleAccent
+                    ? `color-mix(in srgb, ${ruleAccent} 17%, ${colors.terminalBackground})`
+                    : colors.terminalBackground,
                   "--terminal-foreground": colors.terminalForeground,
-                  "--terminal-cursor": colors.terminalCursor,
+                  "--terminal-cursor": ruleAccent ?? colors.terminalCursor,
                   "--terminal-selection-background": colors.terminalSelection,
                 } as CSSProperties)
               : undefined;

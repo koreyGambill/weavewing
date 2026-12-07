@@ -24,6 +24,7 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPane
 import { readEnvironmentScope } from "../../state/session";
 import { knownTerminalSessionsAtom } from "../../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
+import { moveTerminalThemeMatch, terminalThemeMatchKey } from "../../terminalThemeRules";
 import { CONVERSATION_TAB_ID } from "../../threadTileLayout";
 import { allocateThreadTerminalId } from "./useThreadTerminalActions";
 
@@ -103,6 +104,10 @@ export async function moveTerminalTab(input: {
       return null;
     }
     const movedId = result.value.terminalId;
+    moveTerminalThemeMatch(
+      terminalThemeMatchKey(from.environmentId, from.threadId, terminalId),
+      terminalThemeMatchKey(to.threadRef.environmentId, to.threadRef.threadId, movedId),
+    );
     store.openTerminal(to.threadRef, movedId, {
       cwd: result.value.cwd,
       worktreePath: to.worktreePath,

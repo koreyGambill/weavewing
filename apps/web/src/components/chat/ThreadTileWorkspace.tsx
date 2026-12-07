@@ -101,7 +101,12 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { useTheme } from "../../hooks/useTheme";
-import { useTerminalThemeMatches, useTerminalThemeRules } from "../../terminalThemeRules";
+import {
+  clearTerminalThemeMatches,
+  terminalThemeMatchKey,
+  useTerminalThemeMatches,
+  useTerminalThemeRules,
+} from "../../terminalThemeRules";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import {
   BUILT_IN_THEMES,
@@ -560,7 +565,13 @@ export function ThreadTileWorkspace(props: {
       const surface = props.panels.surfaces.find(({ id }) => id === group.activeTabId);
       const matchId =
         surface?.kind === "terminal"
-          ? terminalThemeMatches[`${workspaceKey}:${surface.resourceId}`]
+          ? terminalThemeMatches[
+              terminalThemeMatchKey(
+                props.threadRef.environmentId,
+                props.threadRef.threadId,
+                surface.resourceId,
+              )
+            ]
           : undefined;
       const rule = themeRules.find(({ id }) => id === matchId);
       const accent = rule && /^#[0-9a-f]{6}$/iu.test(rule.accent) ? rule.accent : undefined;
@@ -580,6 +591,7 @@ export function ThreadTileWorkspace(props: {
           group.id,
           {
             id: theme?.id,
+            hasRuleMatch: Boolean(rule),
             terminalPalette: [
               tintedTerminal ?? colors?.terminalBackground,
               colors?.terminalForeground,
@@ -2330,15 +2342,31 @@ export function ThreadTileWorkspace(props: {
                               <MenuSubTrigger>Theme</MenuSubTrigger>
                               <MenuSubPopup>
                                 <MenuRadioGroup
-                                  value={tileThemes[id] ?? ""}
-                                  onValueChange={(themeId) =>
+                                  value={appearance?.hasRuleMatch ? null : (tileThemes[id] ?? "")}
+                                  onValueChange={(themeId) => {
+                                    clearTerminalThemeMatches(
+                                      group.tabs.flatMap((tabId) => {
+                                        const tabSurface = props.panels.surfaces.find(
+                                          (entry) => entry.id === tabId,
+                                        );
+                                        return tabSurface?.kind === "terminal"
+                                          ? [
+                                              terminalThemeMatchKey(
+                                                props.threadRef.environmentId,
+                                                props.threadRef.threadId,
+                                                tabSurface.resourceId,
+                                              ),
+                                            ]
+                                          : [];
+                                      }),
+                                    );
                                     setTileThemes((previous) => {
                                       const next = { ...previous };
                                       if (themeId) next[id] = themeId;
                                       else delete next[id];
                                       return next;
-                                    })
-                                  }
+                                    });
+                                  }}
                                 >
                                   <MenuRadioItem value="">
                                     <span className="flex items-center justify-between gap-2">

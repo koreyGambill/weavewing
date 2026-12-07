@@ -24,8 +24,8 @@ export function TerminalThemeRules({ themes }: { themes: readonly ThemeDefinitio
   return (
     <SettingsSection id="terminal-theme-rules" title="Terminal theme rules">
       <p className="text-sm text-muted-foreground">
-        The first regex that matches a command submitted in a terminal colors that tile until the
-        next command. Command text is never saved.
+        The first regex that matches a command submitted in a terminal colors that tile until you
+        change its theme or another rule matches. Command text is never saved.
       </p>
       {rules.map((rule, index) => {
         const error = rule.pattern !== "" && !terminalThemePattern(rule.pattern);

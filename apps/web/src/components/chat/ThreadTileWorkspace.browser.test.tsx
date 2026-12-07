@@ -35,6 +35,12 @@ import {
 import { tileLayoutPaletteItems } from "./tilePaletteItems";
 import { ThreadTileWorkspace } from "./ThreadTileWorkspace";
 import { bindTilePinch } from "./tilePinch";
+import {
+  clearTerminalThemeMatch,
+  setTerminalThemeMatch,
+  terminalThemeMatchKey,
+  useTerminalThemeMatches,
+} from "../../terminalThemeRules";
 
 const tabTitles = vi.hoisted(() => new Map<string, string>());
 vi.mock("../SurfaceTabContent", () => ({
@@ -740,7 +746,17 @@ it("themes an individual tile from its context menu and restores inheritance", a
   const { screen, threadRef } = fixture;
   using storage = new DisposableStack();
   const key = `weave:tile-themes:${threadRef.environmentId}:${threadRef.threadId}`;
-  storage.defer(() => localStorage.removeItem(key));
+  const rulesKey = "weave:terminal-theme-rules";
+  const matchKey = terminalThemeMatchKey(
+    threadRef.environmentId,
+    threadRef.threadId,
+    "new-terminal",
+  );
+  storage.defer(() => {
+    localStorage.removeItem(key);
+    localStorage.removeItem(rulesKey);
+    clearTerminalThemeMatch(matchKey);
+  });
   const tile = screen.getByRole("region", { name: "Tile: terminal", exact: true });
   const titlebar = tile.getByRole("toolbar", { name: /^Move tile:/ });
   const content = document.querySelector('[data-tile-content="terminal:new-terminal"]')!;
@@ -754,6 +770,40 @@ it("themes an individual tile from its context menu and restores inheritance", a
   await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
   await expect.element(tile).not.toHaveAttribute("data-tile-theme");
   expect(content).not.toHaveAttribute("data-tile-theme");
+
+  // A matched terminal theme rule applies to the tile and clears when the tile theme is changed manually,
+  // including resetting to the workspace theme when the rule only sets an accent.
+  localStorage.setItem(
+    rulesKey,
+    JSON.stringify([
+      { id: "prod", pattern: "^ssh prod$", themeId: "dracula", accent: "#e24b4b" },
+      { id: "accent-only", pattern: "^ssh accent$", themeId: "", accent: "#e24b4b" },
+    ]),
+  );
+  window.dispatchEvent(
+    new CustomEvent("weave:local_storage_change", { detail: { key: rulesKey } }),
+  );
+  setTerminalThemeMatch(matchKey, "prod");
+  await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
+  expect(content).toHaveAttribute("data-tile-terminal-palette", expect.stringContaining("#e24b4b"));
+
+  await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
+  await expect.element(tile).not.toHaveAttribute("data-tile-theme");
+  expect(useTerminalThemeMatches.getState()[matchKey]).toBeUndefined();
+  expect(content).toHaveAttribute("data-tile-terminal-palette", "");
+
+  setTerminalThemeMatch(matchKey, "accent-only");
+  await vi.waitFor(() => {
+    expect(content).toHaveAttribute(
+      "data-tile-terminal-palette",
+      expect.stringContaining("#e24b4b"),
+    );
+  });
+  await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
+  await vi.waitFor(() => {
+    expect(useTerminalThemeMatches.getState()[matchKey]).toBeUndefined();
+    expect(content).toHaveAttribute("data-tile-terminal-palette", "");
+  });
 });
 
 it("drags a divider junction to resize rows and columns together", async () => {

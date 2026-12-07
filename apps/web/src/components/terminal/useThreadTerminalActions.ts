@@ -22,6 +22,7 @@ import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
+import { clearTerminalThemeMatch, terminalThemeMatchKey } from "../../terminalThemeRules";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
 
 /** Where a new terminal starts. Omitted fields fall back to the thread's project and worktree. */
@@ -121,6 +122,9 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     const location = input.location ?? defaultLaunchLocation();
     if (!location) return null;
     const terminalId = input.terminalId ?? allocateTerminalId(input.freshSession);
+    clearTerminalThemeMatch(
+      terminalThemeMatchKey(threadRef.environmentId, threadRef.threadId, terminalId),
+    );
     input.place(terminalId);
     const result = openTerminalCommand({
       environmentId: threadRef.environmentId,
@@ -153,6 +157,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     if (!target || !readEnvironmentScope(target.environmentId, AuthTerminalOperateScope)) return;
     const environmentId = target.environmentId;
     const threadId = target.threadId;
+    clearTerminalThemeMatch(terminalThemeMatchKey(environmentId, threadId, terminalId));
     const expectedSessionId =
       sessionId ??
       (target.environmentId === threadRef?.environmentId && target.threadId === threadRef.threadId

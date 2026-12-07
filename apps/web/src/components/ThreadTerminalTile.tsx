@@ -61,8 +61,8 @@ import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import {
-  clearTerminalThemeMatch,
   createTerminalThemeInput,
+  terminalThemeMatchKey,
   useTerminalThemeRules,
 } from "../terminalThemeRules";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
@@ -947,9 +947,8 @@ function TerminalSessionViewport({
             ? { threadId, terminalId, data, [kind]: true }
             : { threadId, terminalId, data },
         });
-      const themeMatchKey = `${environmentId}:${threadId}:${terminalId}`;
+      const themeMatchKey = terminalThemeMatchKey(environmentId, threadId, terminalId);
       const readThemeInput = createTerminalThemeInput(themeMatchKey, readTerminalThemeRules);
-      setupCleanups.push(() => clearTerminalThemeMatch(themeMatchKey));
       let markedTerminalUse = false;
       const sendTerminalInput = (
         data: string,
@@ -987,7 +986,7 @@ function TerminalSessionViewport({
             ) {
               return "not-dispatched";
             }
-            if (kind === undefined) readThemeInput(chunk, currentSession.hasRunningSubprocess);
+            if (kind === undefined) readThemeInput(chunk, terminal.isAlternateScreen());
             const result = await writeInputChunk(chunk, kind);
             if (result._tag === "Success") return true;
             if (terminalRef.current === terminal && !isAtomCommandInterrupted(result)) {
