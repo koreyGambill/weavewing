@@ -70,6 +70,21 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
   }
 }
 
+/** A command planned against a running run that ended before the command committed. */
+export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRunNotRunningError>()(
+  "EventSinkRunNotRunningError",
+  {
+    commandId: CommandId,
+    runId: RunId,
+  },
+) {
+  override get message(): string {
+    return `Run ${this.runId} stopped running before command ${this.commandId} committed.`;
+  }
+}
+
+const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
+
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
@@ -226,6 +241,8 @@ export interface EventSinkV2Shape {
     };
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** Fails with EventSinkRunNotRunningError, writing nothing, unless these runs are still running. */
+    readonly requireRunsRunning?: ReadonlyArray<RunId>;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -233,7 +250,7 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error
+    EventSinkV2Error | EventSinkRunNotRunningError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -854,6 +871,16 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          for (const runId of input.requireRunsRunning ?? []) {
+            const rows = yield* sql<{ readonly status: string }>`
+              SELECT status FROM orchestration_v2_projection_runs
+              WHERE run_id = ${runId} AND thread_id = ${input.threadId}
+            `;
+            if (rows[0]?.status !== "running") {
+              return yield* new EventSinkRunNotRunningError({ commandId: input.commandId, runId });
+            }
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1304,13 +1331,14 @@ const layerBase: Layer.Layer<
         ),
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                commandId: input.commandId,
-                eventCount: input.events.length,
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            isEventSinkRunNotRunningError(cause)
+              ? cause
+              : new EventSinkWriteError({
+                  commandId: input.commandId,
+                  eventCount: input.events.length,
+                  cause,
+                }),
           ),
         ),
       commitRejectedCommand: (input) =>

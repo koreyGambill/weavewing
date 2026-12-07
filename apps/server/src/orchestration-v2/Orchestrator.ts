@@ -18606,6 +18606,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
+    replans = 0,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -18803,6 +18804,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedEvents: [],
       } satisfies OrchestratorV2DispatchResult;
     }
+    // Turn ends finalize runs without this thread's lock, so a steer planned against a
+    // running run must still find it running when it commits.
+    const steerMessageIds = new Set(
+      plan.effects.flatMap((effect) =>
+        effect.request.type === "provider-turn.steer" ? [effect.request.messageId] : [],
+      ),
+    );
+    const steeredRunIds = plan.events.flatMap((event) =>
+      event.type === "message.updated" &&
+      steerMessageIds.has(event.payload.id) &&
+      event.payload.runId !== null
+        ? [event.payload.runId]
+        : [],
+    );
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
     const committed = yield* eventSink
       .commitCommand({
@@ -18841,8 +18856,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.updateDelegatedCompletionOnlyRunId === undefined
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
+        ...(steeredRunIds.length === 0 ? {} : { requireRunsRunning: steeredRunIds }),
       })
       .pipe(
+        Effect.catchTags({
+          EventSinkRunNotRunningError: (cause) =>
+            replans < 2 ? Effect.succeed(null) : Effect.fail(cause),
+        }),
         Effect.mapError(
           (cause) =>
             new OrchestratorDispatchError({
@@ -18852,6 +18872,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+    if (committed === null) {
+      return yield* dispatchWithReceiptEffect(command, sideChatIds, cancelledTask, replans + 1);
+    }
 
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
