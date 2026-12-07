@@ -36,6 +36,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { I18nManager, Keyboard, Platform, View, type ViewStyle } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -476,6 +477,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
+  const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
   const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
@@ -1299,7 +1301,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           </View>
         </ComposerSurface>
 
-        {props.footer}
+        {isFocused && isKeyboardVisible ? (
+          <View className="flex-row items-center">
+            <View className="min-w-0 flex-1">{props.footer}</View>
+            <ComposerInlineControl
+              label="Hide keyboard"
+              icon={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
+              showChevron={false}
+              onPress={() => inputRef.current?.blur()}
+            />
+          </View>
+        ) : (
+          props.footer
+        )}
         {props.connectionState === "connected" && operateDenied ? (
           <Text className="pt-2 text-xs text-foreground-muted">
             This connection cannot control this task. You can still edit your draft.
