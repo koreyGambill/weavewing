@@ -7,6 +7,7 @@ import { updateClientSettings, useClientSettings } from "../../hooks/useSettings
 import { Button } from "../ui/button";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -57,6 +58,8 @@ function LayoutRadios(props: { layouts: readonly SavedTileLayout[] }) {
 /** Layout and link-placement controls for the routed thread's tiles. */
 export function WorkspaceMenu(props: {
   api: ReturnType<typeof useSavedTileLayouts>;
+  comfyTileSpacing: boolean;
+  onComfyTileSpacingChange: (enabled: boolean) => void;
   onSaveAs: () => void;
   onReplace: (id: string) => void;
   onApply: (layout: SavedTileLayout) => void;
@@ -86,6 +89,13 @@ export function WorkspaceMenu(props: {
       <MenuPopup side="top" align="start" className="w-60">
         <MenuGroup>
           <MenuGroupLabel>Layouts</MenuGroupLabel>
+          <MenuCheckboxItem
+            variant="switch"
+            checked={props.comfyTileSpacing}
+            onCheckedChange={props.onComfyTileSpacingChange}
+          >
+            Comfy tile spacing
+          </MenuCheckboxItem>
           <MenuItem onClick={props.onSaveAs}>Save layout as…</MenuItem>
           <MenuSub>
             <MenuSubTrigger disabled={!api.layouts.length}>Apply layout</MenuSubTrigger>

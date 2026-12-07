@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { getThemeColorVariable, toCanonicalThemeColor } from "../../themePalette";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
 
@@ -46,7 +47,7 @@ function pointerAt(target: HTMLElement, type: string, xFraction: number) {
   );
 }
 
-async function renderPanel() {
+async function renderPanel(accentPreview = false) {
   await page.viewport(1280, 900);
   const stack = new AsyncDisposableStack();
   // Synthetic pointer ids are not active pointers, so the browser would reject capture.
@@ -58,6 +59,8 @@ async function renderPanel() {
   const screen = stack.use(
     await render(
       <ThemeEditorPanel
+        accentPreview={accentPreview}
+        seedName={accentPreview ? "Dracula copy" : undefined}
         open
         onOpenChange={() => {}}
         onSaved={() => true}
@@ -67,7 +70,9 @@ async function renderPanel() {
       />,
     ),
   );
-  const panel = screen.getByRole("dialog", { name: "Create theme" });
+  const panel = screen.getByRole("dialog", {
+    name: accentPreview ? "Edit accents" : "Create theme",
+  });
   await expect.element(panel).toBeVisible();
   return {
     panel: panel.element() as HTMLElement,
@@ -117,6 +122,54 @@ async function editorElement(selector: string) {
 }
 
 describe("ThemeEditorPanel", () => {
+  it("previews the base and highlight presets independently", async () => {
+    await using _view = await renderPanel();
+    const color = (role: Parameters<typeof getThemeColorVariable>[0]) =>
+      document.documentElement.style.getPropertyValue(getThemeColorVariable(role));
+    const black = page.getByRole("button", { name: "Black", exact: true });
+    await black.click();
+    await expect.element(black).toHaveAttribute("aria-pressed", "true");
+    const sidebar = color("sidebar");
+
+    const ember = page.getByRole("button", { name: "Gold and ember", exact: true });
+    await ember.click();
+    await expect.element(ember).toHaveAttribute("aria-pressed", "true");
+    expect(color("sidebar")).toBe(sidebar);
+    expect(color("canvas")).toBe(toCanonicalThemeColor("#101114"));
+    expect(color("accent")).toBe(toCanonicalThemeColor("#ffd54a"));
+    expect(color("messageAction")).toBe(toCanonicalThemeColor("#ff7b32"));
+
+    await page.getByRole("button", { name: "Midnight blue", exact: true }).click();
+    await expect.element(ember).toHaveAttribute("aria-pressed", "true");
+    expect(color("canvas")).toBe(toCanonicalThemeColor("#141f32"));
+    expect(color("sidebar")).not.toBe(sidebar);
+
+    await page.getByRole("button", { name: "Tokyo Night", exact: true }).click();
+    const tokyoSidebar = color("sidebar");
+    expect(color("canvas")).toBe("#1a1b26");
+    expect(color("accent")).toBe(toCanonicalThemeColor("#7aa2f7"));
+    await ember.click();
+    expect(color("sidebar")).toBe(tokyoSidebar);
+    expect(color("accent")).toBe(toCanonicalThemeColor("#ffd54a"));
+
+    await page.getByRole("button", { name: "Dracula", exact: true }).click();
+    const draculaSidebar = color("sidebar");
+    expect(color("canvas")).toBe("#282a36");
+    const accentHex = page.getByRole("textbox", { name: "Accent hex value" });
+    await accentHex.fill("#8be9fd");
+    await userEvent.keyboard("{Tab}");
+    expect(color("accent")).toBe(toCanonicalThemeColor("#8be9fd"));
+    expect(color("sidebar")).toBe(draculaSidebar);
+  });
+
+  it("offers to save an accent preview as a separate theme", async () => {
+    await using _view = await renderPanel(true);
+    await expect
+      .element(page.getByRole("textbox", { name: "Theme name" }))
+      .toHaveValue("Dracula copy");
+    await expect.element(page.getByRole("button", { name: "Save as new theme" })).toBeEnabled();
+  });
+
   it("keeps its left edge when resized after the window shrank", async () => {
     await using view = await renderPanel();
     dragHeader(view.panel, 700, 40);

@@ -15,6 +15,21 @@ export interface DropdownTerminalTarget {
   readonly external: boolean;
 }
 
+export interface DropdownWorkspaceTab {
+  readonly id: string;
+  readonly label: string;
+  readonly themeId?: string | undefined;
+}
+
+export function dropdownWorkspaces(session: DropdownTerminalTab): readonly DropdownWorkspaceTab[] {
+  return session.workspaces ?? [{ id: session.id, label: "Tab" }];
+}
+
+export function activeDropdownWorkspace(session: DropdownTerminalTab): DropdownWorkspaceTab {
+  const workspaces = dropdownWorkspaces(session);
+  return workspaces.find(({ id }) => id === session.activeWorkspaceId) ?? workspaces[0]!;
+}
+
 /**
  * A drop-down tab keeps its own tiles and shells on one machine. Its `id` is the thread id its
  * terminals are keyed under, so the server keeps each tab's shells and history apart.
@@ -23,6 +38,10 @@ export interface DropdownTerminalTab {
   readonly id: string;
   readonly name: string | null;
   readonly themeId?: string | undefined;
+  readonly workspaces?: readonly DropdownWorkspaceTab[];
+  readonly activeWorkspaceId?: string;
+  readonly accent?: string | undefined;
+  readonly terminalThemes?: Readonly<Record<string, string>>;
   /**
    * The machine as last seen, so a tab still names it while disconnected or after a restart.
    * Null until the first tab is shown on the default machine.
@@ -42,13 +61,21 @@ interface DropdownTerminalState {
   expanded: boolean;
   tabs: readonly DropdownTerminalTab[];
   activeTabId: string;
+  movingWorkspaceCounts: Readonly<Record<string, number>>;
   /** Opens a tab on `target` after the active one and shows it. */
   addTab: (target: DropdownTerminalTarget | null, tabId?: string, name?: string) => string;
   selectTab: (tabId: string) => void;
   renameTab: (tabId: string, name: string) => void;
+  addWorkspace: (sessionId: string) => void;
+  renameWorkspace: (sessionId: string, workspaceId: string, label: string) => void;
+  selectWorkspace: (sessionId: string, workspaceId: string) => void;
+  setWorkspaceTheme: (sessionId: string, workspaceId: string, themeId: string | undefined) => void;
+  removeWorkspace: (sessionId: string, workspaceId: string) => void;
+  setTerminalTheme: (tabId: string, terminalId: string, themeId: string | undefined) => void;
+  setSessionAccent: (tabId: string, accent: string | undefined) => void;
   setTabTheme: (tabId: string, themeId: string | undefined) => void;
   setTabTarget: (tabId: string, target: DropdownTerminalTarget) => void;
-  /** Forgets a tab whose terminals are gone; the only tab stays and hides the drop-down. */
+  /** Forgets a tab whose terminals are gone; an empty list keeps the machine picker available. */
   removeTab: (tabId: string) => void;
   toggle: () => void;
   close: () => void;
@@ -60,8 +87,8 @@ let returnFocus: HTMLElement | null = null;
 
 export function activeDropdownTerminalTab(
   state: Pick<DropdownTerminalState, "tabs" | "activeTabId">,
-): DropdownTerminalTab {
-  return state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0] ?? FIRST_TAB;
+): DropdownTerminalTab | null {
+  return state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0] ?? null;
 }
 
 export const useDropdownTerminalStore = create<DropdownTerminalState>()(
@@ -71,6 +98,7 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
       expanded: false,
       tabs: [FIRST_TAB],
       activeTabId: FIRST_TAB.id,
+      movingWorkspaceCounts: {},
       addTab: (target, tabId = newDropdownTerminalTabId(), name) => {
         set((state) => {
           const tab: DropdownTerminalTab = {
@@ -94,9 +122,97 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
             tab.id === tabId ? { ...tab, name: name.trim() || tab.name } : tab,
           ),
         })),
+      setSessionAccent: (tabId, accent) =>
+        set((state) => ({
+          tabs: state.tabs.map((tab) => (tab.id === tabId ? { ...tab, accent } : tab)),
+        })),
       setTabTheme: (tabId, themeId) =>
         set((state) => ({
           tabs: state.tabs.map((tab) => (tab.id === tabId ? { ...tab, themeId } : tab)),
+        })),
+      addWorkspace: (sessionId) =>
+        set((state) => ({
+          tabs: state.tabs.map((session) => {
+            if (session.id !== sessionId) return session;
+            const workspaces = dropdownWorkspaces(session);
+            const id = newDropdownTerminalTabId();
+            return {
+              ...session,
+              activeWorkspaceId: id,
+              workspaces: [...workspaces, { id, label: "Tab" }],
+            };
+          }),
+        })),
+      renameWorkspace: (sessionId, workspaceId, label) =>
+        set((state) => ({
+          tabs: state.tabs.map((session) =>
+            session.id === sessionId
+              ? {
+                  ...session,
+                  workspaces: dropdownWorkspaces(session).map((workspace) =>
+                    workspace.id === workspaceId
+                      ? { ...workspace, label: label.trim() || workspace.label }
+                      : workspace,
+                  ),
+                }
+              : session,
+          ),
+        })),
+      selectWorkspace: (sessionId, workspaceId) =>
+        set((state) => ({
+          activeTabId: sessionId,
+          tabs: state.tabs.map((session) =>
+            session.id === sessionId ? { ...session, activeWorkspaceId: workspaceId } : session,
+          ),
+        })),
+      setWorkspaceTheme: (sessionId, workspaceId, themeId) =>
+        set((state) => ({
+          tabs: state.tabs.map((session) =>
+            session.id === sessionId
+              ? {
+                  ...session,
+                  workspaces: dropdownWorkspaces(session).map((workspace) =>
+                    workspace.id === workspaceId ? { ...workspace, themeId } : workspace,
+                  ),
+                }
+              : session,
+          ),
+        })),
+      removeWorkspace: (sessionId, workspaceId) => {
+        const session = get().tabs.find(({ id }) => id === sessionId);
+        if (!session) return;
+        const workspaces = dropdownWorkspaces(session);
+        const index = workspaces.findIndex(({ id }) => id === workspaceId);
+        if (index < 0) return;
+        const remaining = workspaces.filter(({ id }) => id !== workspaceId);
+        if (remaining.length === 0) {
+          get().removeTab(sessionId);
+          return;
+        }
+        set((state) => ({
+          tabs: state.tabs.map((entry) =>
+            entry.id === sessionId
+              ? {
+                  ...entry,
+                  workspaces: remaining,
+                  activeWorkspaceId:
+                    activeDropdownWorkspace(entry).id === workspaceId
+                      ? remaining[Math.min(index, remaining.length - 1)]!.id
+                      : activeDropdownWorkspace(entry).id,
+                }
+              : entry,
+          ),
+        }));
+      },
+      setTerminalTheme: (tabId, terminalId, themeId) =>
+        set((state) => ({
+          tabs: state.tabs.map((tab) => {
+            if (tab.id !== tabId) return tab;
+            const terminalThemes = { ...tab.terminalThemes };
+            if (themeId) terminalThemes[terminalId] = themeId;
+            else delete terminalThemes[terminalId];
+            return { ...tab, terminalThemes };
+          }),
         })),
       setTabTarget: (tabId, target) =>
         set((state) => ({
@@ -106,16 +222,12 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
         const { tabs, activeTabId } = get();
         const index = tabs.findIndex((tab) => tab.id === tabId);
         if (index < 0) return;
-        if (tabs.length === 1) {
-          get().close();
-          return;
-        }
         const remaining = tabs.filter((tab) => tab.id !== tabId);
         set({
           tabs: remaining,
           activeTabId:
             activeTabId === tabId
-              ? (remaining[Math.min(index, remaining.length - 1)] ?? remaining[0]!).id
+              ? (remaining[Math.min(index, remaining.length - 1)]?.id ?? "")
               : activeTabId,
         });
       },
@@ -155,7 +267,7 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
         return {
           ...current,
           tabs,
-          activeTabId: tabs.find((tab) => tab.id === saved.activeTabId)?.id ?? tabs[0]!.id,
+          activeTabId: tabs.find((tab) => tab.id === saved.activeTabId)?.id ?? tabs[0]?.id ?? "",
         };
       },
     },

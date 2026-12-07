@@ -1,14 +1,30 @@
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter, useRouterState, type ParsedLocation } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import {
   ChevronDownIcon,
   EyeIcon,
   EyeOffIcon,
   EllipsisIcon,
-  ArrowUpIcon,
-  ArrowDownIcon,
+  GripVerticalIcon,
   GripHorizontalIcon,
   PanelsTopLeftIcon,
   LockIcon,
@@ -21,9 +37,21 @@ import {
   ExternalLink,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { isElectron } from "../env";
+import { useCustomThemes } from "../hooks/useCustomThemes";
+import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useTheme } from "../hooks/useTheme";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -41,6 +69,18 @@ import { useEnvironmentThread } from "../state/threads";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { readSelectedThreadRef } from "../threadContextSidebar";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
+import {
+  BUILT_IN_THEMES,
+  environmentThemeDefinitionsAtom,
+  getStandardPaintedThemeColors,
+  getThemeColorVariable,
+  getThemeColorsForMode,
+  getThemeDefinition,
+  resolveThemeHalf,
+  themeColorToHex,
+  updateThemeColorFamily,
+  type ThemeColorRole,
+} from "../themePalette";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import {
   completeSideAreaHandoff,
@@ -80,6 +120,8 @@ import {
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Empty, EmptyDescription } from "./ui/empty";
 import {
   Menu,
@@ -95,6 +137,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "./ui/menu";
+import { Switch } from "./ui/switch";
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
@@ -144,7 +187,60 @@ function openLayerVisible() {
  * The side area: one view at a time on the right, covering the content instead of resizing it.
  * Its thread views follow the selected thread unless locked; Pin keeps it open.
  */
+const TOOL_THEME_PREFERENCE = Schema.Struct({ id: Schema.String, accent: Schema.String });
+const DEFAULT_TOOL_THEME = { id: "", accent: "" };
+
+function useToolAppearance() {
+  const [preference, setPreference] = useLocalStorage(
+    "t3code:tools-theme",
+    DEFAULT_TOOL_THEME,
+    TOOL_THEME_PREFERENCE,
+  );
+  const customThemes = useCustomThemes();
+  const publishedThemes = useAtomValue(environmentThemeDefinitionsAtom);
+  const themes = [
+    ...BUILT_IN_THEMES,
+    ...customThemes,
+    ...publishedThemes.filter(({ id }) => !customThemes.some((theme) => theme.id === id)),
+  ];
+  const { theme, themeHalves, resolvedTheme } = useTheme();
+  const selected = themes.find(({ id }) => id === preference.id);
+  const fallback = getThemeDefinition(resolveThemeHalf(theme, themeHalves, resolvedTheme));
+  const base = selected ?? fallback;
+  const appearance =
+    base && !getThemeColorsForMode(base, resolvedTheme) ? base.appearance : resolvedTheme;
+  const source = base
+    ? (getThemeColorsForMode(base, appearance) ?? base.colors)
+    : getStandardPaintedThemeColors(appearance);
+  const colors = preference.accent
+    ? updateThemeColorFamily(appearance, source, "accent", preference.accent)
+    : source;
+  const style =
+    selected || preference.accent
+      ? ({
+          colorScheme: appearance,
+          ...Object.fromEntries(
+            Object.entries(colors).map(([role, value]) => [
+              getThemeColorVariable(role as ThemeColorRole),
+              value,
+            ]),
+          ),
+        } as CSSProperties)
+      : undefined;
+  return {
+    scope: { "data-tools-theme": style ? (selected?.id ?? "custom") : undefined, style },
+    themes,
+    preference,
+    selectedId: selected?.id ?? "",
+    accent: themeColorToHex(colors.accent)?.slice(0, 7) ?? "#727272",
+    setPreference,
+  };
+}
+
+type ToolAppearance = ReturnType<typeof useToolAppearance>;
+
 export function ToolSidebarLayout({ children }: { children: ReactNode }) {
+  const appearance = useToolAppearance();
   const open = useToolSidebarStore((state) => state.open);
   const width = useToolSidebarStore((state) => state.width);
   const maximized = useToolSidebarStore((state) => state.maximized);
@@ -368,10 +464,11 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </TooltipPopup>
         </Tooltip>
       </div>
-      {isWide && stripVisible ? <SideAreaStrip /> : null}
+      {isWide && stripVisible ? <SideAreaStrip appearance={appearance} /> : null}
       {open || closing ? (
         <SideArea
           open={open}
+          appearance={appearance}
           floating={floating}
           onExit={() => setRetainedPanel(null)}
           maximized={closing ? retainedPanel?.maximized === true : isWide && maximized}
@@ -389,6 +486,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
 
 function SideArea({
   open,
+  appearance,
   floating,
   onExit,
   maximized,
@@ -400,6 +498,7 @@ function SideArea({
   besideStrip,
 }: {
   open: boolean;
+  appearance: ToolAppearance;
   floating: boolean;
   onExit: () => void;
   maximized: boolean;
@@ -580,7 +679,12 @@ function SideArea({
         // The tiles under the panel take a view dragged from its grip.
         viewDragging && "pointer-events-none opacity-30",
       )}
-      style={{ width: maximized ? maximizedWidth : width, ...(floating ? floatingStyle : {}) }}
+      {...appearance.scope}
+      style={{
+        ...appearance.scope.style,
+        width: maximized ? maximizedWidth : width,
+        ...(floating ? floatingStyle : {}),
+      }}
     >
       {!maximized && !floating && wide ? (
         <button
@@ -633,6 +737,9 @@ function SideArea({
           aria-label="Side panel controls"
           className="flex shrink-0 items-center [-webkit-app-region:no-drag]"
         >
+          {!besideStrip && view !== "tool-settings" && (
+            <ToolSettingsButton target={target} tileOwner={tileOwner} />
+          )}
           <HeaderToggle
             label={pinned ? "Unpin side panel" : "Pin side panel"}
             hint={
@@ -907,7 +1014,25 @@ function SideAreaBody({
   );
 }
 
-function SideAreaStrip() {
+function toolTileDragProps(
+  entry: ViewDefinition,
+  owner: ScopedThreadRef | null,
+  thread: ScopedThreadRef | null,
+) {
+  const target = entry.scope === "thread" ? thread : null;
+  if (!owner || !canPromoteToTile(entry) || (entry.scope === "thread" && !target)) return {};
+  return {
+    draggable: true,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
+      event.dataTransfer.effectAllowed = "move";
+      useViewDragStore.setState({ drag: { viewId: entry.id, thread: target } });
+    },
+    onDragEnd: () => useViewDragStore.setState({ drag: null }),
+  };
+}
+
+function SideAreaStrip({ appearance }: { appearance: ToolAppearance }) {
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
   const dispatch = useToolSidebarStore((state) => state.dispatch);
@@ -941,6 +1066,7 @@ function SideAreaStrip() {
   const overflow = visible.slice(displayed.length);
   return (
     <div
+      {...appearance.scope}
       id="side-area-strip"
       data-side-area-strip
       role="toolbar"
@@ -949,45 +1075,29 @@ function SideAreaStrip() {
       className="workspace-tools-rail absolute inset-y-0 right-0 z-[31] flex w-11 flex-col items-center pb-1 [-webkit-app-region:no-drag]"
     >
       <div ref={available} className="flex min-h-0 w-full flex-1 flex-col items-center gap-1">
-        {displayed.map((entry) => {
-          const viewThread = entry.scope === "thread" ? thread : null;
-          const draggable =
-            tileOwner !== null &&
-            canPromoteToTile(entry) &&
-            (entry.scope === "global" || viewThread !== null);
-          return (
-            <Tooltip key={entry.id}>
-              <TooltipTrigger
-                render={
-                  <Button
-                    data-strip-view={entry.id}
-                    aria-label={entry.title}
-                    aria-pressed={active === entry.id}
-                    size="icon-sm"
-                    variant="ghost-toggle"
-                    draggable={draggable}
-                    onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
-                    onDragStart={(event) => {
-                      if (!draggable) return;
-                      event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
-                      event.dataTransfer.effectAllowed = "move";
-                      useViewDragStore.setState({
-                        drag: { viewId: entry.id, thread: viewThread },
-                      });
-                    }}
-                    onDragEnd={() => useViewDragStore.setState({ drag: null })}
-                  />
-                }
-              >
-                <span className="relative flex">
-                  <entry.icon />
-                  <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
-                </span>
-              </TooltipTrigger>
-              <TooltipPopup side="left">{entry.title}</TooltipPopup>
-            </Tooltip>
-          );
-        })}
+        {displayed.map((entry) => (
+          <Tooltip key={entry.id}>
+            <TooltipTrigger
+              render={
+                <Button
+                  data-strip-view={entry.id}
+                  aria-label={entry.title}
+                  aria-pressed={active === entry.id}
+                  size="icon-sm"
+                  variant="ghost-toggle"
+                  {...toolTileDragProps(entry, tileOwner, thread)}
+                  onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
+                />
+              }
+            >
+              <span className="relative flex">
+                <entry.icon />
+                <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
+              </span>
+            </TooltipTrigger>
+            <TooltipPopup side="left">{entry.title}</TooltipPopup>
+          </Tooltip>
+        ))}
         {overflow.length > 0 ? (
           <Menu>
             <MenuTrigger
@@ -1006,6 +1116,7 @@ function SideAreaStrip() {
               {overflow.map((entry) => (
                 <MenuItem
                   key={entry.id}
+                  {...toolTileDragProps(entry, tileOwner, thread)}
                   onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
                 >
                   <entry.icon />
@@ -1018,14 +1129,203 @@ function SideAreaStrip() {
         ) : null}
       </div>
       <div ref={controls} className="shrink-0 pt-1">
-        <ViewPicker
-          strip
-          active={active}
-          definition={viewDefinition(active ?? "details")}
-          target={{ threadRef: thread, draft: null }}
-        />
+        <ToolSettingsButton target={{ threadRef: thread, draft: null }} tileOwner={tileOwner} />
       </div>
     </div>
+  );
+}
+
+function ToolSettingsButton({
+  target,
+  tileOwner,
+}: {
+  target: ViewTarget;
+  tileOwner: ScopedThreadRef | null;
+}) {
+  const hidden = useToolSidebarStore((state) => state.hidden);
+  const active = useToolSidebarStore((state) => state.open && state.view === "tool-settings");
+  const dispatch = useToolSidebarStore((state) => state.dispatch);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            data-strip-settings
+            variant="ghost-toggle"
+            size="icon-sm"
+            aria-label="Side panel settings"
+            aria-pressed={active}
+            onClick={() => dispatch({ type: "pressStripView", view: "tool-settings" })}
+            {...toolTileDragProps(viewDefinition("tool-settings"), tileOwner, target.threadRef)}
+          />
+        }
+      >
+        <span className="relative flex">
+          <EyeIcon />
+          {hidden.map((id) => (
+            <StripViewMark key={id} entry={viewDefinition(id)} target={target} dot />
+          ))}
+        </span>
+      </TooltipTrigger>
+      <TooltipPopup side="left">Tool settings</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+export function ToolSettingsView() {
+  const appearance = useToolAppearance();
+  const hidden = useToolSidebarStore((state) => state.hidden);
+  const order = useToolSidebarStore((state) => state.toolOrder);
+  const dispatch = useToolSidebarStore((state) => state.dispatch);
+  const tools = order.filter((id) => id !== "shortcut-reference");
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  return (
+    <div aria-label="Side panel tools" className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="space-y-2 border-b border-border px-2 pb-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0 text-sm">Tools theme</span>
+          <Select
+            value={appearance.selectedId}
+            onValueChange={(id) => {
+              if (id !== null) appearance.setPreference({ ...appearance.preference, id });
+            }}
+            items={[
+              { value: "", label: "App theme" },
+              ...appearance.themes.map(({ id, label }) => ({ value: id, label })),
+            ]}
+          >
+            <SelectTrigger aria-label="Tools theme" size="xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="">App theme</SelectItem>
+              {appearance.themes.map(({ id, label }) => (
+                <SelectItem value={id} key={id}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="tools-accent-color" className="text-sm">
+            Tools accent
+          </label>
+          <div className="flex items-center gap-1">
+            {appearance.preference.accent && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => appearance.setPreference({ ...appearance.preference, accent: "" })}
+              >
+                Reset accent
+              </Button>
+            )}
+            <div className="w-10">
+              <Input
+                id="tools-accent-color"
+                nativeInput
+                type="color"
+                size="compact"
+                value={appearance.accent}
+                onChange={(event) =>
+                  appearance.setPreference({
+                    ...appearance.preference,
+                    accent: event.currentTarget.value,
+                  })
+                }
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        modifiers={[restrictToVerticalAxis]}
+        onDragEnd={({ active, over }) => {
+          const view = tools.find((id) => id === active.id);
+          const anchor = tools.find((id) => id === over?.id);
+          if (view && anchor) dispatch({ type: "moveTool", view, anchor });
+        }}
+      >
+        <SortableContext items={tools} strategy={verticalListSortingStrategy}>
+          <ul>
+            {tools.map((id) => {
+              const visible = !hidden.includes(id);
+              return (
+                <SortableToolVisibility
+                  key={id}
+                  entry={viewDefinition(id)}
+                  visible={visible}
+                  locked={visible && !canHideView(id, hidden)}
+                  onVisibleChange={(visible) =>
+                    dispatch({ type: "setHidden", view: id, hidden: !visible, strip: true })
+                  }
+                />
+              );
+            })}
+          </ul>
+        </SortableContext>
+      </DndContext>
+    </div>
+  );
+}
+
+function SortableToolVisibility({
+  entry,
+  visible,
+  locked,
+  onVisibleChange,
+}: {
+  entry: ViewDefinition;
+  visible: boolean;
+  locked: boolean;
+  onVisibleChange: (visible: boolean) => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: entry.id });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn(
+        "flex min-h-8 items-center gap-2 rounded-md pe-1 text-sm",
+        isDragging && "relative z-10 bg-popover shadow-md",
+      )}
+    >
+      <Button
+        ref={setActivatorNodeRef}
+        size="icon-xs"
+        variant="ghost-muted"
+        {...attributes}
+        {...listeners}
+        aria-label={`Reorder ${entry.title}`}
+        className="shrink-0 cursor-grab touch-none active:cursor-grabbing"
+      >
+        <GripVerticalIcon />
+      </Button>
+      <entry.icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">{entry.title}</span>
+      <Switch
+        aria-label={entry.title}
+        aria-description={locked ? "Keep at least one thread view in the strip." : undefined}
+        checked={visible}
+        disabled={locked}
+        onCheckedChange={onVisibleChange}
+      />
+    </li>
   );
 }
 
@@ -1039,6 +1339,9 @@ function ToolHelpActions({
   active: ViewId | null;
 }) {
   const dispatch = useToolSidebarStore((state) => state.dispatch);
+  const tileOwner = useRouterState({
+    select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
+  });
   return views.map((entry) => (
     <Tooltip key={entry.id}>
       <TooltipTrigger
@@ -1049,6 +1352,7 @@ function ToolHelpActions({
             aria-pressed={active === entry.id}
             size="icon-sm"
             variant="ghost-toggle"
+            {...toolTileDragProps(entry, tileOwner, null)}
             onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
           />
         }
@@ -1091,66 +1395,44 @@ function useSideAreaOpenFocus<Element extends HTMLElement>() {
 function ViewPicker({
   definition,
   target,
-  strip,
-  active,
 }: {
   definition: (typeof PANEL_VIEW_DEFINITIONS)[number];
   target: ViewTarget;
-  strip?: true;
-  active?: ViewId | null;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useSideAreaOpenFocus<HTMLButtonElement>();
   const hidden = useToolSidebarStore((state) => state.hidden);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const unavailable = useUnavailableViews(target.threadRef);
-  const order = useToolSidebarStore((state) => state.toolOrder);
-  const offered = (
-    strip
-      ? order.filter((id) => id !== "shortcut-reference").map(viewDefinition)
-      : PANEL_VIEW_DEFINITIONS
-  ).filter((entry) => !unavailable.includes(entry.id));
+  const offered = PANEL_VIEW_DEFINITIONS.filter((entry) => !unavailable.includes(entry.id));
   const visibleViews = offered.filter((entry) => !hidden.includes(entry.id));
   const hiddenViews = offered.filter((entry) => hidden.includes(entry.id));
   const Icon = definition.icon;
-  const menuViews = strip ? offered : visibleViews;
   const groups = [
-    { label: "This thread", views: menuViews.filter((entry) => entry.scope === "thread") },
-    { label: "Everywhere", views: menuViews.filter((entry) => entry.scope === "global") },
+    { label: "This thread", views: visibleViews.filter((entry) => entry.scope === "thread") },
+    { label: "Everywhere", views: visibleViews.filter((entry) => entry.scope === "global") },
   ];
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger
-        ref={strip ? undefined : trigger}
-        data-side-area-picker={strip ? undefined : true}
-        data-strip-settings={strip}
+        ref={trigger}
+        data-side-area-picker
         render={
           <Button
             variant="ghost"
-            size={strip ? "icon-sm" : "sm"}
-            data-view-picker={strip ? undefined : true}
-            aria-label={strip ? "Side panel settings" : `View: ${definition.title}. Choose a view`}
+            size="sm"
+            data-view-picker
+            aria-label={`View: ${definition.title}. Choose a view`}
           />
         }
       >
-        {strip ? (
-          <span className="relative flex">
-            <EyeIcon />
-            {hiddenViews.map((entry) => (
-              <StripViewMark key={entry.id} entry={entry} target={target} dot />
-            ))}
-          </span>
-        ) : (
-          <>
-            <Icon />
-            <span className="min-w-0 truncate">{definition.title}</span>
-            <ChevronDownIcon className="opacity-60" />
-          </>
-        )}
+        <Icon />
+        <span className="min-w-0 truncate">{definition.title}</span>
+        <ChevronDownIcon className="opacity-60" />
       </MenuTrigger>
-      <MenuPopup side={strip ? "left" : "bottom"} align={strip ? "end" : "start"} className="w-60">
+      <MenuPopup side="bottom" align="start" className="w-60">
         <MenuRadioGroup
-          value={strip ? (active ?? "") : definition.id}
+          value={definition.id}
           onValueChange={(value) => {
             const next = PANEL_VIEW_DEFINITIONS.find((entry) => entry.id === value);
             if (next) dispatch({ type: "show", view: next.id });
@@ -1177,7 +1459,7 @@ function ViewPicker({
                         <span className="flex items-center gap-2">
                           <entry.icon className="text-muted-foreground" />
                           {entry.title}
-                          {!strip && open && entry.PickerCount ? (
+                          {open && entry.PickerCount ? (
                             <DeferEnvironmentQueries value>
                               <entry.PickerCount target={target} />
                             </DeferEnvironmentQueries>
@@ -1198,67 +1480,32 @@ function ViewPicker({
             Hide a view
           </MenuSubTrigger>
           <MenuSubPopup>
-            {visibleViews.map((entry) => {
-              const disabled = !canHideView(entry.id, hidden);
-              return (
-                <MenuItem
-                  key={entry.id}
-                  disabled={disabled}
-                  aria-description={
-                    disabled
-                      ? `Keep at least one thread view in the ${strip ? "strip" : "picker"}.`
-                      : undefined
-                  }
-                  onClick={() =>
-                    dispatch({
-                      type: "setHidden",
-                      view: entry.id,
-                      hidden: true,
-                      ...(strip ? { strip } : {}),
-                    })
-                  }
-                >
-                  <entry.icon aria-hidden />
-                  Hide {entry.title}
-                </MenuItem>
-              );
-            })}
+            {visibleViews
+              .filter(({ id }) => id !== "tool-settings")
+              .map((entry) => {
+                const disabled = !canHideView(entry.id, hidden);
+                return (
+                  <MenuItem
+                    key={entry.id}
+                    disabled={disabled}
+                    aria-description={
+                      disabled ? "Keep at least one thread view in the picker." : undefined
+                    }
+                    onClick={() =>
+                      dispatch({
+                        type: "setHidden",
+                        view: entry.id,
+                        hidden: true,
+                      })
+                    }
+                  >
+                    <entry.icon aria-hidden />
+                    Hide {entry.title}
+                  </MenuItem>
+                );
+              })}
           </MenuSubPopup>
         </MenuSub>
-        {strip && visibleViews.length > 1 ? (
-          <MenuSub>
-            <MenuSubTrigger>Reorder tools</MenuSubTrigger>
-            <MenuSubPopup>
-              {visibleViews.map((entry, index) => (
-                <MenuSub key={entry.id}>
-                  <MenuSubTrigger>
-                    <entry.icon />
-                    {entry.title}
-                  </MenuSubTrigger>
-                  <MenuSubPopup>
-                    {[
-                      { anchor: visibleViews[index - 1], label: "Move up", icon: ArrowUpIcon },
-                      { anchor: visibleViews[index + 1], label: "Move down", icon: ArrowDownIcon },
-                    ].map(({ anchor, label, icon: MoveIcon }) => (
-                      <MenuItem
-                        key={label}
-                        disabled={!anchor}
-                        closeOnClick={false}
-                        onClick={() =>
-                          anchor &&
-                          dispatch({ type: "moveTool", view: entry.id, anchor: anchor.id })
-                        }
-                      >
-                        <MoveIcon />
-                        {label}
-                      </MenuItem>
-                    ))}
-                  </MenuSubPopup>
-                </MenuSub>
-              ))}
-            </MenuSubPopup>
-          </MenuSub>
-        ) : null}
         {hiddenViews.length > 0 ? (
           <>
             <MenuSeparator />

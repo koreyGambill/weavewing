@@ -147,18 +147,41 @@ describe("drop-down tabs", () => {
     using _random = vi.spyOn(Math, "random").mockReturnValue(0);
     expect(
       restoreDropdownTerminalTabs([
-        { id: "dropdown-terminal", name: "main", target: remote },
+        {
+          id: "dropdown-terminal",
+          name: "main",
+          target: remote,
+          accent: "#ae2137",
+          terminalThemes: { "terminal-one": "ember", invalid: false },
+          workspaces: [
+            { id: "dropdown-terminal", label: "Tab 1" },
+            { id: "dropdown-terminal-workspace", label: "Tab 2", themeId: "cyber" },
+          ],
+          activeWorkspaceId: "dropdown-terminal-workspace",
+        },
         { id: "dropdown-terminal-2", name: "  ", target: { environmentId: "" } },
         { id: "dropdown-terminal-2", name: "duplicate", target: null },
         { id: "thread-1", name: "a thread", target: remote },
         "garbage",
       ]),
     ).toEqual([
-      { id: "dropdown-terminal", name: "main", target: remote },
+      {
+        id: "dropdown-terminal",
+        name: "main",
+        target: remote,
+        accent: "#ae2137",
+        terminalThemes: { "terminal-one": "ember" },
+        workspaces: [
+          { id: "dropdown-terminal", label: "Tab 1" },
+          { id: "dropdown-terminal-workspace", label: "Tab 2", themeId: "cyber" },
+        ],
+        activeWorkspaceId: "dropdown-terminal-workspace",
+      },
       { id: "dropdown-terminal-2", name: "amber-arch", target: null },
     ]);
     expect(restoreDropdownTerminalTabs([{ id: "thread-1" }])).toBeNull();
     expect(restoreDropdownTerminalTabs(undefined)).toBeNull();
+    expect(restoreDropdownTerminalTabs([])).toEqual([]);
   });
 
   it("generates an unused two-word name and preserves names on restore", () => {

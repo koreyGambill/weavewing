@@ -7,7 +7,7 @@ const errorWithCode = (code: string, errno?: number) =>
   Object.assign(new Error(code), { code, errno });
 const EDQUOT_ERRNO = NodeOS.constants.errno.EDQUOT;
 
-it.each(["EPIPE", "ENOSPC"])("ignores %s on console output", (code) => {
+it.each(["EPIPE", "ENOSPC", "EIO"])("ignores %s on console output", (code) => {
   assert.doesNotThrow(() => handleStdioError(errorWithCode(code)));
 });
 
@@ -17,6 +17,5 @@ it.skipIf(EDQUOT_ERRNO === undefined)("ignores EDQUOT on console output", () => 
 });
 
 it("rethrows other console output errors", () => {
-  assert.throws(() => handleStdioError(errorWithCode("EIO")), "EIO");
   assert.throws(() => handleStdioError(errorWithCode("UNKNOWN", -5)), "UNKNOWN");
 });

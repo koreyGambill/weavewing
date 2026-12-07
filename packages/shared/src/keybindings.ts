@@ -178,6 +178,7 @@ export const CLASSIC_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command,
     when: "modelPickerOpen && isDesktop",
   })),
+  { key: "mod+n", command: "terminal.dropdownNewSession", when: "dropdownTerminalFocus" },
   ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => ({
     key: `mod+${n}`,
     command: `terminal.dropdownTab.${n}` as const,

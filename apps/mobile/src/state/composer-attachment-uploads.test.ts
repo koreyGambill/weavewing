@@ -21,6 +21,12 @@ const native = vi.hoisted(() => ({
     vi.fn<(uri: string, url: string, options: UploadOptions) => Promise<{ status: number }>>(),
 }));
 
+vi.mock("../connection/runtime", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const { empty } = await import("effect/Layer");
+  return { connectionAtomRuntime: Atom.runtime(empty) };
+});
+vi.mock("../components/ui/Dialog", () => ({}));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: Parameters<typeof appAtomRegistry.get>[0]) => appAtomRegistry.get(atom),

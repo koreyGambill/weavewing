@@ -76,6 +76,9 @@ async function setup(
   savedLayouts.effectiveDefault = newThread ? DEFAULT_TILE_LAYOUTS[0]! : null;
   tabTitles.clear();
   await using resources = new AsyncDisposableStack();
+  const duration = getClientSettings().panelAnimationDurationMs;
+  await updateClientSettings({ panelAnimationDurationMs: 0 });
+  resources.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1100, 800);
   resources.defer(() => page.viewport(viewport.width, viewport.height));
@@ -732,6 +735,27 @@ it("lays out a new draft from the default layout, filling placeholders with fres
   expect(tabs()).toEqual(arranged);
 });
 
+it("themes an individual tile from its context menu and restores inheritance", async () => {
+  await using fixture = await setup(true);
+  const { screen, threadRef } = fixture;
+  using storage = new DisposableStack();
+  const key = `t3code:tile-themes:${threadRef.environmentId}:${threadRef.threadId}`;
+  storage.defer(() => localStorage.removeItem(key));
+  const tile = screen.getByRole("region", { name: "Tile: terminal", exact: true });
+  const titlebar = tile.getByRole("toolbar", { name: /^Move tile:/ });
+  const content = document.querySelector('[data-tile-content="terminal:new-terminal"]')!;
+  await titlebar.click({ button: "right" });
+  await userEvent.hover(page.getByRole("menuitem", { name: "Theme", exact: true }));
+  await page.getByRole("menuitemradio", { name: "Dracula", exact: true }).click();
+  await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
+  expect(content).toHaveAttribute("data-tile-theme", "dracula");
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ "terminal-group": "dracula" });
+  expect(document.querySelectorAll("[data-tile-group][data-tile-theme]")).toHaveLength(1);
+  await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
+  await expect.element(tile).not.toHaveAttribute("data-tile-theme");
+  expect(content).not.toHaveAttribute("data-tile-theme");
+});
+
 it("drags a divider junction to resize rows and columns together", async () => {
   await using fixture = await setup(true);
   const { screen, newTile } = fixture;
@@ -754,10 +778,15 @@ it("drags a divider junction to resize rows and columns together", async () => {
   ]);
   const bounds = junction.getBoundingClientRect();
   const start = {
-    clientX: bounds.left + bounds.width / 2,
-    clientY: bounds.top + bounds.height / 2,
+    clientX: bounds.left + bounds.width / 2 - 13,
+    clientY: bounds.top + bounds.height / 2 + 2,
   };
-  const end = { clientX: start.clientX + 72, clientY: start.clientY + 48 };
+  expect(document.elementFromPoint(start.clientX, start.clientY)).toBe(corners[1]);
+  const canvasBounds = canvas.getBoundingClientRect();
+  const end = {
+    clientX: start.clientX + canvasBounds.width * 0.08,
+    clientY: start.clientY + canvasBounds.height * 0.08,
+  };
   const pointer = (type: string, point: typeof start, target: Element = canvas) =>
     target.dispatchEvent(new PointerEvent(type, { ...point, bubbles: true, pointerId: 1 }));
   const separators = () =>
@@ -787,9 +816,10 @@ it.each([
   { direction: "columns", shared: false },
   { direction: "rows", shared: true },
   { direction: "columns", shared: true },
+  { direction: "columns", shared: true, nested: true },
 ])(
-  "resizes one $direction edge and joins the aligned edges with Shift (shared: $shared)",
-  async ({ direction, shared }) => {
+  "resizes one $direction edge and joins the aligned edges with Shift (shared: $shared, nested: $nested)",
+  async ({ direction, shared, nested }) => {
     await using fixture = await setup(true);
     const { screen, store, threadRef, newTile } = fixture;
     const columns = direction === "columns";
@@ -813,6 +843,34 @@ it.each([
       groupId: "opposite-corner",
       splitId: "opposite-split",
     });
+    if (nested) {
+      store.applyTileAction(threadRef, {
+        type: "dock-group",
+        groupId: "opposite-corner",
+        targetGroupId: "terminal-group",
+        axis: "vertical",
+        side: "after",
+        splitId: "bottom-row",
+      });
+      store.applyTileAction(threadRef, {
+        type: "new-group",
+        targetGroupId: "terminal-group",
+        axis: "vertical",
+        side: "before",
+        groupId: "extra-row",
+        splitId: "top-rows",
+      });
+      store.applyTileAction(threadRef, {
+        type: "dock-group",
+        groupId: "opposite-corner",
+        targetGroupId: "extra-row",
+        axis: "vertical",
+        side: "after",
+        splitId: "nested-row",
+      });
+      store.applyTileAction(threadRef, { type: "resize", splitId: "top-rows", ratio: 0.75 });
+      store.applyTileAction(threadRef, { type: "resize", splitId: "nested-row", ratio: 2 / 3 });
+    }
     const edges = screen.getByRole("separator", { name: `Resize ${direction}`, exact: true });
     await vi.waitFor(() => expect(edges.elements()).toHaveLength(shared ? 1 : 2));
     const edge = edges.first().element();
@@ -1037,7 +1095,14 @@ function fourTabTile({ store, threadRef, layout }: Fixture) {
   };
 }
 
-it("folds window actions individually and opens a menu of the hidden actions", async () => {
+it("folds the command palette and history first, then the remaining window actions", async () => {
+  using spacing = new DisposableStack();
+  const previous = localStorage.getItem("t3code:comfy-tile-spacing");
+  localStorage.setItem("t3code:comfy-tile-spacing", "false");
+  spacing.defer(() => {
+    if (previous === null) localStorage.removeItem("t3code:comfy-tile-spacing");
+    else localStorage.setItem("t3code:comfy-tile-spacing", previous);
+  });
   await using fixture = await setup(true, false, false, [], true);
   const { screen, store, threadRef } = fixture;
   const button = (name: string) => screen.getByRole("button", { name, exact: true });
@@ -1047,6 +1112,8 @@ it("folds window actions individually and opens a menu of the hidden actions", a
   const resize = (ratio: number) =>
     store.applyTileAction(threadRef, { type: "resize", splitId: "terminal-split", ratio });
 
+  const shell = screen.container.querySelector<HTMLElement>("[data-sidebar-state]")!;
+  shell.dataset.sidebarState = "expanded";
   resize(0.5);
   await expect.element(button("Recent Threads")).toBeVisible();
   resize(0.217);
@@ -1055,7 +1122,8 @@ it("folds window actions individually and opens a menu of the hidden actions", a
   await menu.click({ timeout: 1500 });
   await expect.element(page.getByRole("menuitem", { name: "Command palette" })).toBeVisible();
   await expect.element(button("Command palette")).not.toBeInTheDocument();
-  await expect.element(button("Recent Threads")).toBeVisible();
+  await expect.element(button("Recent Threads")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("menuitem", { name: "Recent Threads" })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "Go back" })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
 
@@ -1090,11 +1158,9 @@ it("folds window actions individually and opens a menu of the hidden actions", a
   await expect.element(button("Recent Threads")).toBeVisible();
   await expect.element(menu).not.toBeInTheDocument();
 
-  const shell = screen.container.querySelector<HTMLElement>("[data-sidebar-state]")!;
-  shell.dataset.sidebarState = "expanded";
   shell.style.paddingLeft = "145px";
   await vi.waitFor(() => expect(stage()).toBe("2"));
-  await expect.element(button("Recent Threads")).toBeVisible();
+  await expect.element(button("Recent Threads")).not.toBeInTheDocument();
   shell.style.paddingLeft = "75px";
   await vi.waitFor(() => expect(stage()).toBe("5"));
   await expect.element(button("Toggle main sidebar")).toBeVisible();
@@ -1269,6 +1335,23 @@ it("offers layouts and link placement from the side panel strip's workspace menu
   expect(strip.querySelector('button[aria-label="Workspace settings"]')).not.toBeNull();
   const openMenu = () =>
     userEvent.click(screen.getByRole("button", { name: "Workspace settings", exact: true }));
+
+  const canvas = screen.container.querySelector<HTMLElement>(".workspace-tile-canvas")!;
+  const comfy = canvas.getBoundingClientRect();
+  expect(canvas.style.getPropertyValue("--tile-inset")).toBe("5px");
+  await openMenu();
+  const spacing = screen.getByRole("menuitemcheckbox", { name: "Comfy tile spacing" });
+  await expect.element(spacing).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(spacing);
+  await vi.waitFor(() => {
+    const snug = canvas.getBoundingClientRect();
+    expect(snug.top).toBeCloseTo(comfy.top - 3, 0);
+    expect(snug.bottom).toBeCloseTo(comfy.bottom + 3, 0);
+    expect(canvas.style.getPropertyValue("--tile-inset")).toBe("3px");
+  });
+  await userEvent.click(spacing);
+  await vi.waitFor(() => expect(canvas.getBoundingClientRect().top).toBeCloseTo(comfy.top, 0));
+  await userEvent.keyboard("{Escape}");
 
   await openMenu();
   await userEvent.click(screen.getByRole("menuitem", { name: "Save layout as…", exact: true }));

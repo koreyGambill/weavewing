@@ -64,6 +64,11 @@ const audio = vi.hoisted(() => ({
   navigate: vi.fn(),
   query: vi.fn(),
 }));
+vi.mock("../connection/runtime", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const { empty } = await import("effect/Layer");
+  return { connectionAtomRuntime: Atom.runtime(empty) };
+});
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: audio.setSessionOwner },
   useAudioPlayer: () => audio.player,
@@ -118,6 +123,7 @@ vi.mock("../components/ui/Button", () => ({
     createElement("button", { onClick: props.onPress, disabled: props.disabled }, props.label),
 }));
 vi.mock("expo", () => ({
+  requireOptionalNativeModule: () => null,
   requireNativeModule: () => ({ is24HourFormat: () => true }),
   useEvent: (_player: unknown, _event: unknown, initial: unknown) => initial,
   useReleasingSharedObjectWithLifecycle: (
@@ -182,10 +188,8 @@ vi.mock("../state/server", async () => {
 vi.mock("../state/filesystem", () => ({
   filesystemEnvironment: { getMetadata: (input: unknown) => input },
 }));
-vi.mock("../features/cloud/publicConfig", () => ({
-  resolveCloudPublicConfig: () => ({ hostedApp: { url: null } }),
-}));
 vi.mock("../state/session", () => ({
+  environmentSession: {},
   readEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
@@ -202,6 +206,7 @@ vi.mock("../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: null }),
 }));
 vi.mock("../state/presentation", () => ({
+  environmentPresentations: {},
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
@@ -247,9 +252,15 @@ vi.mock("react-native-reanimated", () => {
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
+vi.mock("expo-crypto", async () => {
+  const { randomBytes, randomUUID } = await import("node:crypto");
+  return { getRandomBytes: randomBytes, randomUUID };
+});
+vi.mock("expo-secure-store", () => ({}));
+vi.mock("expo-constants", () => ({ default: {} }));
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
 vi.mock("expo-image", () => ({}));
-vi.mock("uniwind", () => ({}));
+vi.mock("uniwind", () => ({ withUniwind: (component: unknown) => component }));
 vi.mock("../components/ui/Dialog", () => ({}));
 vi.mock("../components/ui/NativePresentation", () => ({
   PresentationSource: ({ children }: { children?: ReactNode }) => children,

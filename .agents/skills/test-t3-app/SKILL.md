@@ -5,7 +5,8 @@ description: Test T3 Code's web and desktop UI through its browser automation to
 
 # Test T3 web and desktop
 
-Use T3's browser automation tools for verification. Follow the recovery steps
+For shared desktop/web UI on a Mac, prefer the native desktop app. For browser-specific
+behavior or when the native app is unavailable, use T3’s browser automation tools. Follow the recovery steps
 below before declaring it unavailable. Do not install or switch to another
 automation system. For native mobile testing, use
 [test-t3-mobile](../test-t3-mobile/SKILL.md).
@@ -20,6 +21,15 @@ Never run against `~/.t3/userdata` or set `VITE_HTTP_URL` or `VITE_WS_URL`.
 Test with meaningful project and thread data. Read
 [references/sqlite-fixtures.md](references/sqlite-fixtures.md) only when
 inspecting or seeding SQLite. Stop the test server before direct fixture writes.
+
+## Drive the native macOS app
+
+Run `vp run dev:desktop` in the isolated worktree and retain its terminal session.
+Wait for the dev runner to create the main window. Use Computer Use to bind
+`apps/desktop/.electron-runtime/Weavewing (Dev).app` by its absolute path in that
+worktree, since other worktrees may share a display name and bundle identifier.
+Use the accessibility tree or screenshots to locate controls, exercise the
+changed flow, and capture its rendered state in the native window.
 
 ## Drive agent turns for free
 

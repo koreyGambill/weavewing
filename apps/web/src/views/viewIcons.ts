@@ -11,6 +11,7 @@ import {
   CircleHelpIcon,
   KeyboardIcon,
   FilesIcon,
+  EyeIcon,
   GaugeIcon,
   IdCardIcon,
   LinkIcon,
@@ -46,4 +47,5 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   settings: SettingsIcon,
   "quick-help": CircleHelpIcon,
   "shortcut-reference": KeyboardIcon,
+  "tool-settings": EyeIcon,
 };

@@ -1,3 +1,6 @@
+import * as Schema from "effect/Schema";
+import { useAtomValue } from "@effect/atom-react";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useTileResizeGesture } from "./useTileResizeGesture";
 import { useTileLayoutMotion } from "./useTileLayoutMotion";
@@ -98,6 +101,15 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { useTheme } from "../../hooks/useTheme";
+import { useTerminalThemeMatches, useTerminalThemeRules } from "../../terminalThemeRules";
+import { useCustomThemes } from "../../hooks/useCustomThemes";
+import {
+  BUILT_IN_THEMES,
+  environmentThemeDefinitionsAtom,
+  getThemeColorsForMode,
+  getThemeColorVariable,
+  type ThemeColorRole,
+} from "../../themePalette";
 import { useThreadRelationshipShells, useThreadTitles } from "../../state/entities";
 import { observeResize } from "../../lib/observeResize";
 import { SurfaceIcon, surfaceTitle, type TileSurfaceActions } from "../SurfaceTabContent";
@@ -110,6 +122,9 @@ import {
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
   MenuSeparator,
   MenuShortcut,
   MenuSub,
@@ -216,6 +231,9 @@ const TILE_AREA_ICONS = {
   "Side chat": MessageSquarePlus,
 } satisfies Record<TileAreaLabel, typeof MessagesSquare>;
 
+const TILE_THEMES = Schema.Record(Schema.String, Schema.String);
+const EMPTY_TILE_THEMES: typeof TILE_THEMES.Type = {};
+
 const DOCKED_RESIZE_CORNERS = [
   { name: "bottom-right", column: 1, row: 1, cursor: "cursor-nwse-resize", dx: 1, dy: 1 },
   { name: "bottom-left", column: 2, row: 1, cursor: "cursor-nesw-resize", dx: 0, dy: 1 },
@@ -274,18 +292,18 @@ const FLOAT_HANDLES: ReadonlyArray<{
     style: (r) => ({
       left: `calc(${pct(r.x)} - 5px)`,
       top: `calc(${pct(r.y)} - 5px)`,
-      width: 10,
-      height: 10,
+      width: 14,
+      height: 14,
     }),
   },
   {
     edges: { top: true, right: true },
     cursor: "cursor-nesw-resize",
     style: (r) => ({
-      left: `calc(${pct(r.x + r.width)} - 5px)`,
+      left: `calc(${pct(r.x + r.width)} - 9px)`,
       top: `calc(${pct(r.y)} - 5px)`,
-      width: 10,
-      height: 10,
+      width: 14,
+      height: 14,
     }),
   },
   {
@@ -293,19 +311,19 @@ const FLOAT_HANDLES: ReadonlyArray<{
     cursor: "cursor-nesw-resize",
     style: (r) => ({
       left: `calc(${pct(r.x)} - 5px)`,
-      top: `calc(${pct(r.y + r.height)} - 5px)`,
-      width: 10,
-      height: 10,
+      top: `calc(${pct(r.y + r.height)} - 9px)`,
+      width: 14,
+      height: 14,
     }),
   },
   {
     edges: { bottom: true, right: true },
     cursor: "cursor-nwse-resize",
     style: (r) => ({
-      left: `calc(${pct(r.x + r.width)} - 14px)`,
-      top: `calc(${pct(r.y + r.height)} - 14px)`,
-      width: 16,
-      height: 16,
+      left: `calc(${pct(r.x + r.width)} - 18px)`,
+      top: `calc(${pct(r.y + r.height)} - 18px)`,
+      width: 20,
+      height: 20,
     }),
   },
 ];
@@ -330,12 +348,21 @@ export function ThreadTileWorkspace(props: {
   ) => ReactNode;
   /** Every tile is a terminal: new tiles and tabs open one at once, and saved layouts are hidden. */
   terminalsOnly?: boolean;
+  renderTerminalTabActions?: (terminalId: string) => ReactNode;
   /** Runs instead of the maximize command when there is only one tile to maximize. */
   onMaximizeOnlyTile?: () => void;
   /** Mounted over another workspace: takes tile keys and menu actions only while it holds focus. */
   overlay?: boolean;
 }) {
   const compact = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const [comfyTileSpacing, setComfyTileSpacing] = useLocalStorage(
+    "t3code:comfy-tile-spacing",
+    true,
+    Schema.Boolean,
+  );
+  const paddedTiles = comfyTileSpacing && !props.terminalsOnly;
+  const gutter = paddedTiles ? 10 : TILE_GUTTER_PX;
+  const minimumTileWidth = TILE_MIN_WIDTH_PX + gutter - TILE_GUTTER_PX;
   const sharedTitlebarEnabled = props.sharedTitlebar !== undefined && !compact;
   const savedLayout = useRightPanelStore((state) =>
     selectThreadTileLayout(state.byThreadKey, props.threadRef),
@@ -517,7 +544,66 @@ export function ThreadTileWorkspace(props: {
       ? reduceTileAction(savedLayout, resizeOverride)
       : savedLayout;
   const { resolvedTheme } = useTheme();
+  const customThemes = useCustomThemes();
+  const environmentThemes = useAtomValue(environmentThemeDefinitionsAtom);
+  const themes = [...BUILT_IN_THEMES, ...customThemes, ...environmentThemes];
+  const [tileThemes, setTileThemes] = useLocalStorage(
+    `t3code:tile-themes:${workspaceKey}`,
+    EMPTY_TILE_THEMES,
+    TILE_THEMES,
+  );
+  const [themeRules] = useTerminalThemeRules();
+  const terminalThemeMatches = useTerminalThemeMatches();
   const groups = getTileGroups(layout);
+  const tileAppearance = new Map(
+    groups.flatMap((group) => {
+      const surface = props.panels.surfaces.find(({ id }) => id === group.activeTabId);
+      const matchId =
+        surface?.kind === "terminal"
+          ? terminalThemeMatches[`${workspaceKey}:${surface.resourceId}`]
+          : undefined;
+      const rule = themeRules.find(({ id }) => id === matchId);
+      const accent = rule && /^#[0-9a-f]{6}$/iu.test(rule.accent) ? rule.accent : undefined;
+      const tileTheme = themes.find(({ id }) => id === tileThemes[group.id]);
+      const theme = themes.find(({ id }) => id === rule?.themeId) ?? tileTheme;
+      if (!theme && !accent) return [];
+      const matchingColors = theme ? getThemeColorsForMode(theme, resolvedTheme) : undefined;
+      const colors = matchingColors ?? theme?.colors;
+      const tintedCanvas = accent
+        ? `color-mix(in srgb, ${accent} 17%, ${colors?.canvas ?? "var(--workspace-canvas-base)"})`
+        : colors?.canvas;
+      const tintedTerminal = accent
+        ? `color-mix(in srgb, ${accent} 17%, ${colors?.terminalBackground ?? "var(--workspace-canvas-base)"})`
+        : undefined;
+      return [
+        [
+          group.id,
+          {
+            id: theme?.id,
+            terminalPalette: [
+              tintedTerminal ?? colors?.terminalBackground,
+              colors?.terminalForeground,
+              accent ?? colors?.terminalCursor,
+              colors?.terminalSelection,
+            ].join("|"),
+            style: {
+              ...Object.fromEntries(
+                Object.entries(colors ?? {}).map(([role, value]) => [
+                  getThemeColorVariable(role as ThemeColorRole),
+                  value,
+                ]),
+              ),
+              colorScheme: theme ? (matchingColors ? resolvedTheme : theme.appearance) : undefined,
+              "--workspace-tile-surface": tintedCanvas,
+              "--tile-group-accent": accent ?? colors?.focus,
+              "--terminal-background": tintedTerminal,
+              "--terminal-cursor": accent,
+            } as CSSProperties,
+          },
+        ] as const,
+      ];
+    }),
+  );
   const shownGroups = groups.filter((group) => !group.minimized);
   const minimizedGroups = groups.filter((group) => group.minimized);
   const minimizedStackRef = useRef<HTMLButtonElement>(null);
@@ -538,7 +624,7 @@ export function ThreadTileWorkspace(props: {
   const navigationBudget =
     titlebarBounds.sidebarRoom >= titlebarBounds.controlWidth
       ? titlebarBounds.sidebarRoom
-      : leadingWidth - titlebarBounds.navigationStart - TILE_MIN_WIDTH_PX;
+      : leadingWidth - titlebarBounds.navigationStart - minimumTileWidth;
   const windowNavigation =
     titlebarBounds.controlWidth > 0
       ? fitOverflowCount(
@@ -560,16 +646,16 @@ export function ThreadTileWorkspace(props: {
     displayRoot !== null &&
     topRow.every(
       ({ id, rect }) =>
-        rect.width * titlebarBounds.width >= (headerInsets.get(id) ?? 0) + TILE_MIN_WIDTH_PX,
+        rect.width * titlebarBounds.width >= (headerInsets.get(id) ?? 0) + minimumTileWidth,
     );
   const minimumWidth = compact
     ? 0
     : displayRoot
-      ? tileMinimumWidth(displayRoot)
-      : TILE_MIN_WIDTH_PX;
+      ? tileMinimumWidth(displayRoot, undefined, minimumTileWidth)
+      : minimumTileWidth;
   const dockedRoot = displayRoot
     ? workspaceWidth > 0
-      ? clampTileWidths(displayRoot, workspaceWidth)
+      ? clampTileWidths(displayRoot, workspaceWidth, undefined, minimumTileWidth)
       : displayRoot
     : null;
   const floatingGroups = compact
@@ -608,7 +694,7 @@ export function ThreadTileWorkspace(props: {
             width: Math.max(
               (floatingOverride?.groupId === group.id ? floatingOverride.rect : group.floating!)
                 .width,
-              TILE_MIN_WIDTH_PX / Math.max(workspaceWidth, minimumWidth),
+              minimumTileWidth / Math.max(workspaceWidth, minimumWidth),
             ),
           }),
         })),
@@ -656,7 +742,7 @@ export function ThreadTileWorkspace(props: {
     selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, props.threadRef);
   // Compact shows one tile at a time, so there is no pane width to keep.
   const tooNarrow = (current: ThreadTileLayout, action: TileAction) =>
-    !compact && splitTooNarrow(current, action, workspaceWidth);
+    !compact && splitTooNarrow(current, action, workspaceWidth, minimumTileWidth);
   const probeIds = { groupId: "split-probe", splitId: "split-probe-split" };
   const newTileTooNarrow = (current: ThreadTileLayout, groupId: string, axis: TileSplitAxis) =>
     tooNarrow(current, {
@@ -1370,16 +1456,12 @@ export function ThreadTileWorkspace(props: {
       shared?.axis === "horizontal"
         ? (event.clientY - bounds.top) / bounds.height
         : (event.clientX - bounds.left) / bounds.width;
+    const segments = grid ? splits.filter((line) => grid.segments.includes(line.id)) : [];
     const segment =
-      grid &&
-      splits.find(
-        (line) =>
-          line.id === grid.segments[1] &&
-          pointer >= (line.axis === "horizontal" ? line.rect.y : line.rect.x),
-      )
-        ? grid.segments[1]
-        : grid?.segments[0];
-    const startingEdges = segment ? splits.filter((line) => line.id === segment) : edges;
+      segments.findLast(
+        (line) => pointer >= (line.axis === "horizontal" ? line.rect.y : line.rect.x),
+      ) ?? segments[0];
+    const startingEdges = segment ? [segment] : edges;
     const selected = new Set(startingEdges.map(({ id }) => id));
     const changes = new Map<string, number>();
     const currentSplits = () =>
@@ -1461,14 +1543,15 @@ export function ThreadTileWorkspace(props: {
       handle.style.removeProperty("cursor");
       if (next.type === "pointerup" && latest) {
         if (grid && shared && latest.type === "resize-splits") {
-          const first = changes.get(grid.segments[0]) ?? shared.ratio;
-          const second = changes.get(grid.segments[1]) ?? shared.ratio;
-          if (Math.abs(first - second) < 1e-9) {
+          const ratio = changes.get(grid.segments[0]!) ?? shared.ratio;
+          if (
+            grid.segments.every((id) => Math.abs((changes.get(id) ?? shared.ratio) - ratio) < 1e-9)
+          ) {
             apply({
               type: "resize-splits",
               changes: [
                 ...latest.changes.filter((change) => !grid.segments.includes(change.splitId)),
-                { splitId: shared.id, ratio: first },
+                { splitId: shared.id, ratio },
               ],
             });
           } else apply(latest);
@@ -1507,8 +1590,13 @@ export function ThreadTileWorkspace(props: {
         y <= rect.y + rect.height,
     );
     if (!hovered) return null;
-    const localX = (x - hovered.rect.x) / hovered.rect.width;
-    const localY = (y - hovered.rect.y) / hovered.rect.height;
+    const inset = gutter / 2;
+    const localX =
+      ((x - hovered.rect.x) * bounds.width - inset) /
+      Math.max(1, hovered.rect.width * bounds.width - 2 * inset);
+    const localY =
+      ((y - hovered.rect.y) * bounds.height - inset) /
+      Math.max(1, hovered.rect.height * bounds.height - 2 * inset);
     const titlebarHeight =
       Number.parseFloat(
         getComputedStyle(rootRef.current!).getPropertyValue("--tile-titlebar-height"),
@@ -1516,7 +1604,7 @@ export function ThreadTileWorkspace(props: {
     const hoveredTitlebarHeight = topEdgeTiles.has(hovered.id)
       ? titlebarBounds.height
       : titlebarHeight;
-    if ((y - hovered.rect.y) * bounds.height <= hoveredTitlebarHeight)
+    if ((y - hovered.rect.y) * bounds.height <= hoveredTitlebarHeight + inset)
       return { groupId: hovered.id, zone: "tabs" };
     const zone = tileDropZone(localX, localY, (edge) => {
       if (dragging === null) return false;
@@ -1662,6 +1750,8 @@ export function ThreadTileWorkspace(props: {
         <WorkspaceStripControls>
           <WorkspaceMenu
             api={tileLayouts}
+            comfyTileSpacing={comfyTileSpacing}
+            onComfyTileSpacingChange={setComfyTileSpacing}
             onSaveAs={() => saveLayoutAs()}
             onReplace={saveLayoutAs}
             onApply={applySavedLayout}
@@ -1669,13 +1759,19 @@ export function ThreadTileWorkspace(props: {
         </WorkspaceStripControls>
       )}
       {sharedTitlebar ? null : <div className="relative shrink-0">{props.header}</div>}
-      <div className="min-h-0 min-w-0 flex-1 overflow-x-auto">
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 overflow-x-auto",
+          paddedTiles && "py-0.75",
+          paddedTiles && sharedTitlebarEnabled && "[.electron-macos_&]:pt-0",
+        )}
+      >
         <div
           ref={rootRef}
           style={
             {
               minWidth: minimumWidth,
-              "--tile-inset": `${TILE_GUTTER_PX / 2}px`,
+              "--tile-inset": `${gutter / 2}px`,
             } as CSSProperties
           }
           className="workspace-tile-canvas relative isolate h-full min-h-0 min-w-0 overflow-hidden"
@@ -1760,6 +1856,7 @@ export function ThreadTileWorkspace(props: {
         >
           {visibleGroups.map(({ id, rect }) => {
             const group = displayGroups.find((entry) => entry.id === id)!;
+            const appearance = tileAppearance.get(id);
             const topEdgeTile = topEdgeTiles.has(id);
             const leftEdge = topEdgeTile && rect.x === 0;
             const groupNumber = groups.findIndex((entry) => entry.id === id) + 1;
@@ -1789,6 +1886,7 @@ export function ThreadTileWorkspace(props: {
                     "--tile-titlebar-leading": leftEdge
                       ? `${titlebarBounds.left + 4}px`
                       : undefined,
+                    ...appearance?.style,
                   } as CSSProperties
                 }
                 className={cn(
@@ -1802,6 +1900,7 @@ export function ThreadTileWorkspace(props: {
                 }
                 data-tile-hover-id={id}
                 aria-label={`Tile: ${title(group.activeTabId)}`}
+                data-tile-theme={appearance?.id}
                 data-tile-group={id}
                 data-tile-drag-source={
                   (dragging?.kind === "group" && dragging.id === id) || undefined
@@ -2227,6 +2326,52 @@ export function ThreadTileWorkspace(props: {
                             </Tooltip>
                           </div>
                           <MenuPopup align="end">
+                            <MenuSub>
+                              <MenuSubTrigger>Theme</MenuSubTrigger>
+                              <MenuSubPopup>
+                                <MenuRadioGroup
+                                  value={tileThemes[id] ?? ""}
+                                  onValueChange={(themeId) =>
+                                    setTileThemes((previous) => {
+                                      const next = { ...previous };
+                                      if (themeId) next[id] = themeId;
+                                      else delete next[id];
+                                      return next;
+                                    })
+                                  }
+                                >
+                                  <MenuRadioItem value="">
+                                    <span className="flex items-center justify-between gap-2">
+                                      Use workspace theme
+                                      <MenuRadioItemIndicator />
+                                    </span>
+                                  </MenuRadioItem>
+                                  {themes.map((theme) => {
+                                    const colors =
+                                      getThemeColorsForMode(theme, resolvedTheme) ?? theme.colors;
+                                    return (
+                                      <MenuRadioItem key={theme.id} value={theme.id}>
+                                        <span className="flex min-w-0 items-center gap-2">
+                                          <span className="min-w-0 flex-1 truncate">
+                                            {theme.label}
+                                          </span>
+                                          <span aria-hidden className="flex shrink-0">
+                                            {(["canvas", "text", "focus"] as const).map((role) => (
+                                              <span
+                                                key={role}
+                                                className="size-3 border border-current first:rounded-s-sm last:rounded-e-sm"
+                                                style={{ backgroundColor: colors[role] }}
+                                              />
+                                            ))}
+                                          </span>
+                                          <MenuRadioItemIndicator />
+                                        </span>
+                                      </MenuRadioItem>
+                                    );
+                                  })}
+                                </MenuRadioGroup>
+                              </MenuSubPopup>
+                            </MenuSub>
                             <MenuItem disabled={minimizeDisabled} onClick={() => minimize(id)}>
                               <Minus />
                               Minimize tile
@@ -2381,6 +2526,8 @@ export function ThreadTileWorkspace(props: {
                                 </MenuItem>
                               </MenuSubPopup>
                             </MenuSub>
+                            {activeSurface?.kind === "terminal" &&
+                              props.renderTerminalTabActions?.(activeSurface.resourceId)}
                             {moveMenu ? <TerminalMoveMenuItem menu={moveMenu} /> : null}
                             {activeSurface?.kind === "view" ? (
                               <MenuItem
@@ -2539,6 +2686,7 @@ export function ThreadTileWorkspace(props: {
               .map((surface) => surface.id),
           ].map((tabId) => {
             const group = displayGroups.find((entry) => entry.tabs.includes(tabId));
+            const appearance = group ? tileAppearance.get(group.id) : undefined;
             const placed = visibleGroups.find((entry) => entry.id === group?.id);
             const visible = Boolean(placed && group?.activeTabId === tabId);
             const rect = placed?.rect ?? { x: 0, y: 0, width: 1, height: 1 };
@@ -2552,6 +2700,8 @@ export function ThreadTileWorkspace(props: {
             return (
               <div
                 key={tabId}
+                data-tile-theme={appearance?.id}
+                data-tile-terminal-palette={appearance?.terminalPalette ?? ""}
                 data-tile-content={tabId}
                 data-tile-hover-id={group?.id}
                 data-tile-native-preview={(isElectron && surface?.kind === "preview") || undefined}
@@ -2575,6 +2725,13 @@ export function ThreadTileWorkspace(props: {
                   top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height))`,
                   height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-border-width))`,
                   display: visible ? undefined : "none",
+                  ...appearance?.style,
+                }}
+                onContextMenu={(event) => {
+                  if (!group || event.defaultPrevented || event.target !== event.currentTarget)
+                    return;
+                  event.preventDefault();
+                  setOpenMenu({ kind: "actions", groupId: group.id, full: true });
                 }}
                 onFocusCapture={() => {
                   if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
@@ -2695,7 +2852,7 @@ export function ThreadTileWorkspace(props: {
               key={[...splits].map((split) => split.id).join(":")}
               data-tile-resize-junction
               aria-hidden="true"
-              className="pointer-events-none absolute z-[41] grid size-6 -translate-1/2 grid-cols-2 grid-rows-2 touch-none"
+              className="pointer-events-none absolute z-[41] grid size-8 -translate-1/2 grid-cols-2 grid-rows-2 touch-none"
               style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
             >
               {DOCKED_RESIZE_CORNERS.map(({ name, column, row, cursor, dx, dy }) => {
