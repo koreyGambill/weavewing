@@ -780,6 +780,7 @@ const command = Command.make(
       Flag.withDescription(
         "Also write a t3-<version>-<platform> copy with a t3 executable, for installs from before the Weave rename. Temporary.",
       ),
+      Flag.withDefault(false),
     ),
   },
   (input) => buildCliArchive(input).pipe(Effect.scoped),
