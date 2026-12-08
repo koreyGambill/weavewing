@@ -1,12 +1,12 @@
-import { fileBasename } from "@weave/shared/path";
 import { fileLinkLabel } from "@weave/shared/fileLinks";
 import {
   inlineCodeFilePathCandidate,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@weave/shared/markdownLinks";
-import { parseThreadLinkHref } from "@weave/shared/threadLinks";
+import { fileBasename } from "@weave/shared/path";
 import { videoMimeType } from "@weave/shared/video";
+import { parseThreadLinkHref } from "@weave/shared/threadLinks";
 
 import type { MARKDOWN_FILE_ICON_SOURCES } from "./markdownFileIcons.generated";
 
@@ -232,10 +232,6 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
 };
 
 /** Native link and media APIs have no document scheme to inherit from protocol-relative URLs. */
-export function normalizeNativeMarkdownUrl(value: string): string {
-  return value.startsWith("//") ? `https:${value}` : value;
-}
-
 export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
   const basename = fileBasename(value).replace(POSITION_SUFFIX_PATTERN, "").toLowerCase();
   if (videoMimeType({ name: basename, mimeType: "" }) !== null) return "video";
@@ -250,6 +246,11 @@ export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
     if (icon) return icon;
   }
   return "default";
+}
+
+/** Native link and media APIs have no document scheme to inherit from protocol-relative URLs. */
+export function normalizeNativeMarkdownUrl(value: string): string {
+  return value.startsWith("//") ? `https:${value}` : value;
 }
 
 export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPresentation {

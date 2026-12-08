@@ -23,6 +23,10 @@ function majority(
   return rtl > ltr ? "rtl" : "ltr";
 }
 
+export function hasRightToLeftLetter(text: string): boolean {
+  return RTL_LETTER.test(text);
+}
+
 function wordDirection(word: string): TextDirection | undefined {
   const letter = LETTER.exec(word)?.[0];
   if (!letter) return undefined;
@@ -36,7 +40,7 @@ function wordDirection(word: string): TextDirection | undefined {
  * Sentence ties use the whole-text word majority, then the first word.
  */
 export function textDirection(text: string): TextDirection | undefined {
-  if (!RTL_LETTER.test(text)) return LETTER.test(text) ? "ltr" : undefined;
+  if (!hasRightToLeftLetter(text)) return LETTER.test(text) ? "ltr" : undefined;
   return majority(
     text.split(SENTENCE_END).map((sentence) => majority(sentence.split(/\s+/).map(wordDirection))),
     () => majority(text.split(/\s+/).map(wordDirection)),
