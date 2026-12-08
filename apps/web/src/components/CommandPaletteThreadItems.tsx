@@ -15,7 +15,6 @@ import {
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 
 import {
@@ -37,9 +36,11 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import { buildThreadActionItems } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
+import { ThreadGlyph } from "./ThreadGlyph";
+import { Badge } from "./ui/badge";
 import {
   ThreadRowLeadingStatus,
   ThreadRowTrailingStatus,
@@ -106,6 +107,14 @@ function PalettePullRequestNumber({ thread }: { thread: SidebarThreadSummary }) 
   );
 }
 
+function ThreadSettledBadge({ settled }: { settled: boolean }) {
+  return (
+    <Badge size="sm" variant={settled ? "secondary" : "success"}>
+      {settled ? "Settled" : "Active"}
+    </Badge>
+  );
+}
+
 type ActiveThread = { readonly environmentId: EnvironmentId; readonly id: ThreadId };
 
 function useThreadItems(
@@ -134,12 +143,18 @@ function useThreadItems(
       : {}),
     ...(activeThread ? { activeThread } : {}),
     projectByKey: presentedProjectByKey,
-    icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+    // Hidden from the row's accessible name, which starts with the thread title.
+    icon: (thread) => (
+      <span aria-hidden className="contents">
+        <ThreadGlyph threadId={thread.id} seed={thread.glyphSeed} className="size-4" />
+      </span>
+    ),
     renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
     renderTrailingContent: (thread) => (
       <>
         <PalettePullRequestNumber thread={thread} />
         <ThreadRowTrailingStatus thread={thread} />
+        <ThreadSettledBadge settled={thread.settledOverride === "settled"} />
       </>
     ),
     renderDescription: (thread, { projectTitle }) => {

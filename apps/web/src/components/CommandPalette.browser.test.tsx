@@ -1,5 +1,6 @@
 import { scopedProjectKey } from "@weave/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -91,6 +92,37 @@ describe("CommandPalette open intents", () => {
     await userEvent.fill(page.getByPlaceholder("Search thread messages and titles…"), "kangaroo");
     await expect.element(page.getByRole("option", { name: /^Kangaroo/ })).toBeVisible();
     expect(buildItems.mock.calls.length).toBe(0);
+  });
+
+  it("shows each found thread's glyph and whether it is settled or active", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const settled = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("settled-thread"),
+      title: "Walrus settled",
+      settledOverride: "settled",
+    });
+    const active = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("active-thread"),
+      title: "Walrus active",
+    });
+    setup({ threads: [settled, active] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "walrus" });
+
+    for (const [thread, status] of [
+      [settled, "Settled"],
+      [active, "Active"],
+    ] as const) {
+      const row = page.getByRole("option", { name: new RegExp(thread.title) });
+      await expect.element(row).toBeVisible();
+      const glyph = resolveThreadGlyph(thread.id, thread.glyphSeed);
+      expect(row.element().querySelector("svg[role=img]")?.getAttribute("aria-label")).toBe(
+        `${glyph.colorName} ${glyph.name}`,
+      );
+      await expect.element(row.getByText(status, { exact: true })).toBeVisible();
+    }
   });
 
   it("drags a searched thread into the current composer without navigating", async () => {
