@@ -63,6 +63,7 @@ interface RightPanelPullRequestProps {
 }
 
 interface RightPanelFileProps {
+  readonly onAttachFile?: import("../media/mediaContent").AttachPreviewFile | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
@@ -297,6 +298,7 @@ export function RightPanelSurfaceContent(props: {
             revealEndLine={surface.kind === "file" ? (surface.revealEndLine ?? null) : null}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
+            onAttachFile={files.onAttachFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore
                 .getState()

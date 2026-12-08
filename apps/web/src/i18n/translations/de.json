@@ -70,5 +70,21 @@
   "7e4d81ca21a72019": "Loslösen bestätigen",
   "1d5052cbe70d0b28": "Archivieren bestätigen",
   "d5dd27a4eb853248": "Löschen bestätigen",
-  "86b43caa9ff41ea2": "Tastenkürzel zum Beenden"
+  "86b43caa9ff41ea2": "Tastenkürzel zum Beenden",
+  "7841f029ad83593d": "Kann nicht zum Chat hinzugefügt werden",
+  "4952f87dc98191a7": "Der Anhang ist nicht verfügbar.",
+  "68883cb3342998e5": "Verbinde dich erneut mit der Umgebung und versuche es noch einmal.",
+  "122b9cea7561b102": "Die Datei konnte nicht geladen werden. Versuche es erneut.",
+  "9aa9e74a3b7eee91": "Zum Chat hinzufügen",
+  "46f943a30e259620": "Audio nicht verfügbar. {name} öffnen",
+  "e2cf6b944d1d095d": "Audio nicht verfügbar. {name} erneut versuchen",
+  "f08fb460ad4617d6": "{name} wird geladen",
+  "f7913e5d92ae8b24": "{name} pausieren",
+  "43bb969fde6c51c4": "{name} abspielen",
+  "1ce5e7df99e1c4ec": "Audio nicht verfügbar. Öffne die Datei oder versuche die Wiedergabe erneut.",
+  "1dfcf82916a57623": "{name} erneut versuchen",
+  "601807baf4e25b94": "Vorschau von {name}",
+  "42a02a4b27828027": "Nicht verfügbar",
+  "24de858bbcf05f40": "Folie {number}",
+  "b24ff54bb0dc7317": "Seite {number}"
 }

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
@@ -521,6 +522,7 @@ export default function ChatView(props: ChatViewProps) {
   } = props;
   const embedded = parentPanel !== undefined;
   const inlineSideChat = inlineSideChatDepth > 0;
+  const gt = useGT();
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -3279,9 +3281,12 @@ export default function ChatView(props: ChatViewProps) {
     if (shouldRevealPendingHandoff(previous, current)) scrollToEnd(true);
   }, [routeThreadKey, hasServerProjection, hasPendingHandoff, scrollToEnd]);
   const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
-    openExpandedImagePreview(routeThreadKey, preview);
+    openExpandedImagePreview(routeThreadKey, preview, true);
   };
   const onExpandTimelineImageStable = useStableCallback(onExpandTimelineImage);
+  const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
+    openExpandedImagePreview(routeThreadKey, preview);
+  });
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3525,6 +3530,27 @@ export default function ChatView(props: ChatViewProps) {
     onRevealBookmark: revealBookmark,
   });
 
+  const canAttachPreviewFile =
+    canOperateThread &&
+    supportsAttachmentUploads &&
+    !isProviderSubagent &&
+    activeThreadRef !== null;
+  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
+    if (
+      !canAttachPreviewFile ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
+    await composerRef.current?.attachPreviewFile(readFile).catch((cause: unknown) => {
+      if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to add to chat"),
+        description: cause instanceof Error ? cause.message : gt("The attachment is unavailable."),
+      });
+    });
+  });
+
   if (!activeThread) {
     return embedded ? null : <NoActiveThreadState />;
   }
@@ -3576,6 +3602,7 @@ export default function ChatView(props: ChatViewProps) {
           workspaceRoot: activeWorkspaceRoot,
           availableEditors,
           pendingSurfaceIds: pendingFileSurfaceIds,
+          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
           onOpenFile: openFileSurfaceStable,
           onPendingChange: handleFilePendingChangeStable,
         }}
@@ -4399,7 +4426,7 @@ export default function ChatView(props: ChatViewProps) {
                               focusComposer={focusComposerStable}
                               scheduleComposerFocus={scheduleComposerFocusStable}
                               setThreadError={setThreadError}
-                              onExpandImage={onExpandTimelineImageStable}
+                              onExpandImage={onExpandDraftImage}
                               onFileOpen={openFileAttachmentStable}
                               editingQueuedAttachments={queuedRunEdit.editingAttachments}
                               onRemoveEditingQueuedAttachment={
@@ -4635,7 +4662,10 @@ export default function ChatView(props: ChatViewProps) {
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
-      <ExpandedImageDialogHost threadKey={routeThreadKey} />
+      <ExpandedImageDialogHost
+        threadKey={routeThreadKey}
+        onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+      />
     </div>
   );
   return (

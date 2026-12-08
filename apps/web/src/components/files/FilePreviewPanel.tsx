@@ -110,8 +110,9 @@ import { openEditorFind, SearchableSource } from "./fileFind";
 import { resolveFileHeaderActions } from "./fileHeaderActions.logic";
 import { FileRemoteHeaderActions, useFileLinkState } from "./FileRemoteActions";
 import { fileVimCommand } from "./fileVimCommand";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
-import { AudioPreview } from "./AudioPreview";
+import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { downloadSignedAsset } from "../media/mediaContent";
 import { useFileDownload } from "./useFileDownload";
@@ -190,6 +191,7 @@ interface FilePreviewPanelProps {
   projectId?: ProjectId | undefined;
   relativePath: string | null;
   attachment?: ChatFileAttachment;
+  onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
@@ -1257,6 +1259,7 @@ export default function FilePreviewPanel({
   projectId,
   relativePath: requestedPath,
   attachment,
+  onAttachFile,
   threadRef,
   composerDraftTarget,
   keybindings,
@@ -1296,7 +1299,11 @@ export default function FilePreviewPanel({
     reportFailure: false,
   });
   const isVideo = relativePath !== null && isWorkspaceVideoPreviewPath(relativePath);
-  const isAudio = relativePath !== null && !isVideo && isWorkspaceAudioPreviewPath(relativePath);
+  const isAudio =
+    relativePath !== null &&
+    !isVideo &&
+    isWorkspaceAudioPreviewPath(relativePath) &&
+    browserCanPlayAudio({ name: relativePath });
   const isImage = relativePath !== null && !isVideo && isWorkspaceImagePreviewPath(relativePath);
   const isMedia = isImage || isVideo || isAudio;
   const isPdf = relativePath !== null && isPdfPreviewFile(relativePath);
@@ -1868,6 +1875,15 @@ export default function FilePreviewPanel({
               <SearchIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {showsRawText ? (
+            <FileSurfaceAction
+              label={wordWrap ? "Disable word wrap" : "Enable word wrap"}
+              pressed={wordWrap}
+              onPress={() => setWordWrapOverride(!wordWrap)}
+            >
+              <WrapTextIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered)}
@@ -1891,15 +1907,6 @@ export default function FilePreviewPanel({
               ) : (
                 <EyeIcon className="size-3.5" />
               )}
-            </FileSurfaceAction>
-          ) : null}
-          {showsRawText ? (
-            <FileSurfaceAction
-              label={wordWrap ? "Disable word wrap" : "Enable word wrap"}
-              pressed={wordWrap}
-              onPress={() => setWordWrapOverride(!wordWrap)}
-            >
-              <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {canOpenInBrowser ? (
@@ -1951,6 +1958,7 @@ export default function FilePreviewPanel({
               sizeBytes={attachment.sizeBytes}
               asset={{ environmentId, attachmentId: attachment.id }}
               htmlRender={attachment.htmlRender === true}
+              onAttachFile={onAttachFile}
               threadRef={threadRef}
             />
           ) : relativePath &&

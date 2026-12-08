@@ -70,5 +70,21 @@
   "7e4d81ca21a72019": "Unpin confirmation",
   "1d5052cbe70d0b28": "Archive confirmation",
   "d5dd27a4eb853248": "Delete confirmation",
-  "86b43caa9ff41ea2": "Quit shortcut"
+  "86b43caa9ff41ea2": "Quit shortcut",
+  "7841f029ad83593d": "Unable to add to chat",
+  "4952f87dc98191a7": "The attachment is unavailable.",
+  "68883cb3342998e5": "Reconnect to the environment and try again.",
+  "122b9cea7561b102": "The file could not be loaded. Try again.",
+  "9aa9e74a3b7eee91": "Add to chat",
+  "46f943a30e259620": "Audio unavailable. Open {name}",
+  "e2cf6b944d1d095d": "Audio unavailable. Retry {name}",
+  "f08fb460ad4617d6": "Loading {name}",
+  "f7913e5d92ae8b24": "Pause {name}",
+  "43bb969fde6c51c4": "Play {name}",
+  "1ce5e7df99e1c4ec": "Audio unavailable. Open the file or retry playback.",
+  "1dfcf82916a57623": "Retry {name}",
+  "601807baf4e25b94": "Preview {name}",
+  "42a02a4b27828027": "Unavailable",
+  "24de858bbcf05f40": "Slide {number}",
+  "b24ff54bb0dc7317": "Page {number}"
 }
