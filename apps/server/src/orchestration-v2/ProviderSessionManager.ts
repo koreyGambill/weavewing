@@ -3458,13 +3458,11 @@ export const layerWithOptions = (
                 threadCommands.withLock(
                   input.threadId,
                   Effect.gen(function* () {
-                    const thread = yield* projectionStore
-                      .getThread(input.threadId)
-                      .pipe(
-                        Effect.catchTags({
-                          ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-                        }),
-                      );
+                    const thread = yield* projectionStore.getThread(input.threadId).pipe(
+                      Effect.catchTags({
+                        ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                      }),
+                    );
                     if (thread !== null && thread.deletedAt !== null) {
                       return yield* new ProviderSessionOpenError({
                         instanceId: runtime.instanceId,
