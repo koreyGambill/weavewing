@@ -4,6 +4,7 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
+import { FloatingWindowResizeHandles } from "./FloatingWindowResizeHandles";
 import { cn } from "../lib/utils";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
@@ -35,7 +36,11 @@ export function AppRouteModal({
   // buttons). Below sm the modal fills the window and leaves that strip empty; up to lg its
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
-  const { floatingStyle, moveHandle } = useFloatingWindow(popupRef, nativeTitlebarHeight);
+  const { floatingStyle, moveHandle, resizeHandle } = useFloatingWindow(
+    popupRef,
+    nativeTitlebarHeight,
+    { minWidth: 320, minHeight: 240 },
+  );
 
   return (
     <DialogPrimitive.Root
@@ -111,13 +116,16 @@ export function AppRouteModal({
               className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
             />
             {floating && (
-              <button
-                aria-label="Move Settings window"
-                className="absolute inset-x-0 top-0 mx-auto flex h-4 w-16 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing"
-                {...moveHandle}
-              >
-                <GripHorizontalIcon className="size-4" />
-              </button>
+              <>
+                <FloatingWindowResizeHandles label={label} resizeHandle={resizeHandle} />
+                <button
+                  aria-label="Move Settings window"
+                  className="absolute inset-x-0 top-0 z-40 mx-auto flex h-4 w-16 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing"
+                  {...moveHandle}
+                >
+                  <GripHorizontalIcon className="size-4" />
+                </button>
+              </>
             )}
             {children}
           </DialogPrimitive.Popup>

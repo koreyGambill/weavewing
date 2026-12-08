@@ -55,6 +55,7 @@ import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useTheme } from "../hooks/useTheme";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
+import { FloatingWindowResizeHandles } from "./FloatingWindowResizeHandles";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useResizeDrag } from "../hooks/useResizeDrag";
@@ -541,7 +542,11 @@ function SideArea({
     setPanel(node);
   });
   const motion = usePanelExpansionMotion(panelRef, maximized, "top right");
-  const { floatingStyle, moveHandle } = useFloatingWindow(panelRef, useNativeTitlebarHeight());
+  const { floatingStyle, floatingSize, moveHandle, resizeHandle } = useFloatingWindow(
+    panelRef,
+    useNativeTitlebarHeight(),
+    { minWidth: SIDE_AREA_MIN_WIDTH },
+  );
   const insideClicks = useRef(new WeakSet<Event>());
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- An unpinned side area closes on a click outside it, which only a document listener sees.
@@ -656,7 +661,7 @@ function SideArea({
     definition.scope === "thread" ? { threadRef, draft } : { threadRef, draft: null };
   const layout = resolveViewLayout(definition.compactBelowPx, {
     wide,
-    width: maximized ? maximizedWidth : width,
+    width: maximized ? maximizedWidth : floating ? (floatingSize?.width ?? width) : width,
   });
 
   return (
@@ -713,6 +718,9 @@ function SideArea({
           }}
           onDoubleClick={() => dispatch({ type: "resize", width: 300 })}
         />
+      ) : null}
+      {floating ? (
+        <FloatingWindowResizeHandles label={definition.title} resizeHandle={resizeHandle} />
       ) : null}
       <header
         className={cn(

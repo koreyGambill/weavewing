@@ -1192,6 +1192,84 @@ it("toggles the strip separately from the floating panel", async () => {
   await expect.element(panel).not.toBeInTheDocument();
 });
 
+it("resizes a floating tool panel from its edges and corners", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("float-resize", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(toolbar.getByRole("button", { name: "Inbox", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Inbox", level: 2 })).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Float tool", exact: true }));
+  await expect.element(panel).toHaveAttribute("data-side-area-floating", "true");
+
+  const handles = panel.element().querySelectorAll<HTMLButtonElement>("[data-floating-resize]");
+  expect(handles.length).toBe(8);
+
+  const before = panel.element().getBoundingClientRect();
+  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Inbox" }).element();
+  leftHandle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      clientX: before.left,
+      clientY: before.top + 80,
+    }),
+  );
+  leftHandle.dispatchEvent(
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      pointerId: 1,
+      clientX: before.left - 120,
+      clientY: before.top + 80,
+    }),
+  );
+  leftHandle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+
+  await vi.waitFor(() =>
+    expect(Math.round(panel.element().getBoundingClientRect().width)).toBe(
+      Math.round(before.width + 120),
+    ),
+  );
+
+  const afterLeft = panel.element().getBoundingClientRect();
+  const cornerHandle = panel
+    .getByRole("button", { name: "Resize bottom-right corner of Inbox" })
+    .element();
+  cornerHandle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      pointerId: 2,
+      clientX: afterLeft.right,
+      clientY: afterLeft.bottom,
+    }),
+  );
+  cornerHandle.dispatchEvent(
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      pointerId: 2,
+      clientX: afterLeft.right + 20,
+      clientY: afterLeft.bottom + 80,
+    }),
+  );
+  cornerHandle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+
+  await vi.waitFor(() =>
+    expect(Math.round(panel.element().getBoundingClientRect().height)).toBe(
+      Math.round(afterLeft.height + 80),
+    ),
+  );
+
+  // Double-clicking a resize handle restores the default floating dimensions.
+  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Inbox" }));
+  await vi.waitFor(() =>
+    expect(Math.round(panel.element().getBoundingClientRect().width)).toBe(
+      Math.round(before.width),
+    ),
+  );
+});
+
 it("puts Inbox first and opens it at full width and as a tile", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting", 1)], 1280);
   await using _app = stack;
