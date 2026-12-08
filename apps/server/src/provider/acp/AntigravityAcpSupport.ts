@@ -88,8 +88,30 @@ export function isQualifiedAntigravityRelease(version: string | null | undefined
   return version?.trim() === "1.4.5";
 }
 
+// `agy acp` 1.5.0 steers a running turn when a second `session/prompt` arrives.
+const ACTIVE_STEERING_RELEASE = [1, 5, 0] as const;
+
 // `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
 const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
+
+export function antigravityVersionSupportsActiveSteering(
+  version: string | null | undefined,
+): boolean {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, ACTIVE_STEERING_RELEASE) >= 0;
+}
+
+export function antigravitySupportsActiveSteering(
+  initializeResult: EffectAcpSchema.InitializeResponse,
+): boolean {
+  if (initializeResult.agentInfo?.name === "Antigravity ACP Server") {
+    const version = initializeResult.agentInfo.version;
+    return version === undefined || version.trim() === ""
+      ? true
+      : antigravityVersionSupportsActiveSteering(version);
+  }
+  return antigravityVersionSupportsActiveSteering(initializeResult.agentInfo?.version);
+}
 
 /**
  * 1.4.5 appends `systemPrompt.append` to its system instructions on new, load and resume, and

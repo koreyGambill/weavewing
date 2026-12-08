@@ -22,6 +22,7 @@ const GLOBAL_VIEW_IDS = [
   "settings",
   "quick-help",
   "shortcut-reference",
+  "tool-settings",
 ] as const;
 
 export type ThreadViewId = (typeof THREAD_VIEW_IDS)[number];
@@ -35,7 +36,7 @@ export const VIEW_IDS: ReadonlyArray<ViewId> = [...THREAD_VIEW_IDS, ...GLOBAL_VI
 const DEFAULT_TOOL_ORDER: ReadonlyArray<ViewId> = [
   "inbox",
   ...THREAD_VIEW_IDS,
-  ...GLOBAL_VIEW_IDS.filter((id) => id !== "inbox" && id !== "settings"),
+  ...GLOBAL_VIEW_IDS.filter((id) => id !== "inbox" && id !== "settings" && id !== "tool-settings"),
 ];
 
 function restoreToolOrder(value: unknown): ReadonlyArray<ViewId> {
@@ -77,6 +78,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   settings: "Settings",
   "quick-help": "Quick help",
   "shortcut-reference": "Shortcut reference",
+  "tool-settings": "Tool settings",
 };
 
 function isViewId(value: string): value is ViewId {
@@ -357,12 +359,15 @@ export function migrateViewId(value: unknown): ViewId | null {
 
 /** Hiding the final thread view would leave the picker without a thread destination. */
 export function canHideView(view: ViewId, hidden: ReadonlyArray<ViewId>): boolean {
-  return isGlobalViewId(view) || THREAD_VIEW_IDS.some((id) => id !== view && !hidden.includes(id));
+  return (
+    view !== "tool-settings" &&
+    (isGlobalViewId(view) || THREAD_VIEW_IDS.some((id) => id !== view && !hidden.includes(id)))
+  );
 }
 
 function restoreHiddenViews(value: unknown): ReadonlyArray<ViewId> {
   if (!Array.isArray(value)) return [];
-  const hidden = VIEW_IDS.filter((id) => value.includes(id));
+  const hidden = VIEW_IDS.filter((id) => id !== "tool-settings" && value.includes(id));
   return THREAD_VIEW_IDS.every((id) => hidden.includes(id))
     ? hidden.filter((id) => id !== THREAD_VIEW_IDS[0])
     : hidden;

@@ -59,6 +59,7 @@ export function WorkspaceHistoryButton({
         />
         <PopoverPopup
           anchor={overflowAnchor ?? undefined}
+          initialFocus={overflowAnchor ? true : undefined}
           finalFocus={overflowAnchor ? () => overflowAnchor : undefined}
           aria-label="Recent Threads"
           side="bottom"

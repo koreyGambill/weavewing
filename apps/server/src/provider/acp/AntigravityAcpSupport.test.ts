@@ -18,6 +18,8 @@ import {
   applyAntigravityAcpModelSelection,
   antigravityClientInfo,
   antigravitySessionMeta,
+  antigravitySupportsActiveSteering,
+  antigravityVersionSupportsActiveSteering,
   buildAntigravityPrompt,
   isQualifiedAntigravityRelease,
 } from "./AntigravityAcpSupport.ts";
@@ -60,20 +62,97 @@ function makeModelRuntime(
 
 describe("Antigravity release gates", () => {
   it.each([
-    { version: "1.4.1", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.2", filter: true, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.4", filter: true, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.5", filter: true, native: true, ownName: false, advertisedAppend: false },
-    { version: "1.4.6", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.5.0", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.5.1", filter: false, native: false, ownName: true, advertisedAppend: false },
-    { version: "1.5.7", filter: false, native: false, ownName: true, advertisedAppend: true },
-    { version: "1.3.0", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: undefined, filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "unknown", filter: false, native: false, ownName: false, advertisedAppend: false },
+    {
+      version: "1.4.1",
+      filter: false,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: "1.4.2",
+      filter: true,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: "1.4.4",
+      filter: true,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: "1.4.5",
+      filter: true,
+      native: true,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: "1.4.6",
+      filter: false,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: "1.5.0",
+      filter: false,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: true,
+    },
+    {
+      version: "1.5.1",
+      filter: false,
+      native: false,
+      ownName: true,
+      advertisedAppend: false,
+      steer: true,
+    },
+    {
+      version: "1.5.7",
+      filter: false,
+      native: false,
+      ownName: true,
+      advertisedAppend: true,
+      steer: true,
+    },
+    {
+      version: "1.3.0",
+      filter: false,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: undefined,
+      filter: false,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
+    {
+      version: "unknown",
+      filter: false,
+      native: false,
+      ownName: false,
+      advertisedAppend: false,
+      steer: false,
+    },
   ])(
-    "$version: workflow filter $filter, qualified reads $native, advertised system append $advertisedAppend, own client name $ownName",
-    ({ version, filter, native, ownName, advertisedAppend }) => {
+    "$version: workflow filter $filter, qualified reads $native, advertised system append $advertisedAppend, own client name $ownName, active steering $steer",
+    ({ version, filter, native, ownName, advertisedAppend, steer }) => {
       const initialize = {
         protocolVersion: 1,
         ...(advertisedAppend
@@ -96,8 +175,25 @@ describe("Antigravity release gates", () => {
       );
       expect(isQualifiedAntigravityRelease(version)).toBe(native);
       expect(antigravityClientInfo(version).name).toBe(ownName ? "weave" : "zed");
+      expect(antigravityVersionSupportsActiveSteering(version)).toBe(steer);
+      expect(antigravitySupportsActiveSteering(initialize)).toBe(steer);
     },
   );
+
+  it("enables active steering for Antigravity ACP Server without a version string", () => {
+    expect(
+      antigravitySupportsActiveSteering({
+        protocolVersion: 1,
+        agentInfo: { name: "Antigravity ACP Server", version: "" },
+      }),
+    ).toBe(true);
+    expect(
+      antigravitySupportsActiveSteering({
+        protocolVersion: 1,
+        agentInfo: { name: "Antigravity ACP Server", version: "1.4.5" },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

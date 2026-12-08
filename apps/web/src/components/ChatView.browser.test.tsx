@@ -169,6 +169,42 @@ it("shows the archived suffix inline and the full history when opened on its own
   await expect.element(page.getByText(suffix, { exact: false })).toBeVisible();
 });
 
+it("renders a related thread with saved panels as a single workspace tab", async () => {
+  const host = threadWithHistory("related-host", 1);
+  const fork = threadWithHistory("related-fork", 1);
+  const sideChat = { ...threadWithHistory("related-side-chat", 1), sideChatOf: fork.id };
+  using _environment = installFakeEnvironment([host, fork, sideChat]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const hostRef = scopeThreadRef(ENVIRONMENT_ID, host.id);
+  const forkRef = scopeThreadRef(ENVIRONMENT_ID, fork.id);
+  using panels = new DisposableStack();
+  panels.defer(() => {
+    const store = useRightPanelStore.getState();
+    store.removeThread(hostRef);
+    store.removeThread(forkRef);
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${host.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await act(() => {
+    const store = useRightPanelStore.getState();
+    store.openSideChat(forkRef, sideChat.id);
+    store.openRelatedThread(hostRef, forkRef, "fork", fork.title);
+  });
+  const pane = await vi.waitFor(() => {
+    const related = document.querySelector("[data-related-thread-pane]");
+    expect(related?.querySelector("[data-thread-tiling], [data-chat-composer-stack]")).toBeTruthy();
+    return related!;
+  });
+  expect(pane.querySelector("[data-thread-tiling]")).toBeNull();
+  expect(document.querySelectorAll("[data-thread-tiling]")).toHaveLength(1);
+});
+
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
   const other = threadWithHistory("thread-stash-restore", 1);
   const asking = threadWithQuestion("thread-stash-question", "Which file should change?");

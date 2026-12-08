@@ -1234,8 +1234,74 @@ const DESKTOP_THEME_SEEDS = [
   ["copperleaf", "Copperleaf", "#f7efdf", "#a84b26", "#251b18", "#e8a76d"],
 ] as const;
 
+const EDITOR_THEME_BASES = [
+  {
+    id: "tokyo-night",
+    label: "Tokyo Night",
+    canvas: "#1a1b26",
+    chrome: "#16161e",
+    surfaceRaised: "#292e42",
+    sidebar: "#16161e",
+    text: "#c0caf5",
+    accent: "#7aa2f7",
+    messageAction: "#7dcfff",
+    terminalSelection: "#33467c",
+  },
+  {
+    id: "dracula",
+    label: "Dracula",
+    canvas: "#282a36",
+    chrome: "#21222c",
+    surfaceRaised: "#343746",
+    sidebar: "#21222c",
+    text: "#f8f8f2",
+    accent: "#bd93f9",
+    messageAction: "#ff79c6",
+    terminalSelection: "#44475a",
+  },
+] as const;
+
+export const EDITOR_BASE_THEMES: ReadonlyArray<ThemeDefinition> = EDITOR_THEME_BASES.map(
+  ({
+    id,
+    label,
+    canvas,
+    chrome,
+    surfaceRaised,
+    sidebar,
+    text,
+    accent,
+    messageAction,
+    terminalSelection,
+  }) => {
+    const base = {
+      ...createVividThemeColors("dark", canvas, canvas),
+      canvas,
+      chrome,
+      toolbar: chrome,
+      surfaceRaised,
+      sidebar,
+      text,
+      sidebarForeground: text,
+      toolbarForeground: text,
+      terminalBackground: canvas,
+      terminalForeground: text,
+      terminalSelection,
+    };
+    const accented = updateThemeColorFamily("dark", base, "accent", accent);
+    return {
+      id,
+      label,
+      appearance: "dark",
+      managed: true,
+      colors: updateThemeColorFamily("dark", accented, "messageAction", messageAction),
+    };
+  },
+);
+
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
   ...SHARED_BUILT_IN_THEMES,
+  ...EDITOR_BASE_THEMES,
   ...DESKTOP_THEME_SEEDS.map(([id, label, lightCanvas, lightAccent, darkCanvas, darkAccent]) => ({
     id,
     label,

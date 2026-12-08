@@ -65,9 +65,8 @@ preference is saved separately on each device.
 
 ## Motion
 
-The main sidebar opens and closes immediately by default. Move the
-**Panel animations** slider above 0 ms to add motion, up to 400 ms, unless reduced motion is enabled
-in your operating system. Moving between threads always snaps to the selected thread's panel state
+Panels animate for 175 ms by default. Use **Panel animations** to choose a duration from 0 ms
+(immediate) to 400 ms. The app respects your operating system’s reduced motion setting. Moving between threads always snaps to the selected thread's panel state
 without replaying its transitions.
 
 ## Custom themes

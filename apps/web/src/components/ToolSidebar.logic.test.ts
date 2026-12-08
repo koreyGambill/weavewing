@@ -180,6 +180,7 @@ describe("side area", () => {
       "settings",
       "quick-help",
       "shortcut-reference",
+      "tool-settings",
     ]);
   });
 

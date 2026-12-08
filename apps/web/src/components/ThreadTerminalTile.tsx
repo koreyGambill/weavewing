@@ -60,6 +60,11 @@ import { readEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
+import {
+  clearTerminalThemeMatch,
+  createTerminalThemeInput,
+  useTerminalThemeRules,
+} from "../terminalThemeRules";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
 import type { TerminalMoveMenu } from "./terminal/useTerminalMoveMenus";
 import { TerminalFindBar } from "./terminal/TerminalFindBar";
@@ -594,6 +599,8 @@ function TerminalSessionViewport({
   // the surface reads the session itself, so output chunks never re-render here.
   useAtomMount(terminalSessionAtom);
   const readTerminalSession = useEffectEvent(() => appAtomRegistry.get(terminalSessionAtom));
+  const [terminalThemeRules] = useTerminalThemeRules();
+  const readTerminalThemeRules = useEffectEvent(() => terminalThemeRules);
   const handleSessionExited = useEffectEvent(() => {
     if (hasTerminalWriteAccess()) onSessionExited(readTerminalSession().sessionId);
   });
@@ -940,6 +947,9 @@ function TerminalSessionViewport({
             ? { threadId, terminalId, data, [kind]: true }
             : { threadId, terminalId, data },
         });
+      const themeMatchKey = `${environmentId}:${threadId}:${terminalId}`;
+      const readThemeInput = createTerminalThemeInput(themeMatchKey, readTerminalThemeRules);
+      setupCleanups.push(() => clearTerminalThemeMatch(themeMatchKey));
       let markedTerminalUse = false;
       const sendTerminalInput = (
         data: string,
@@ -977,6 +987,7 @@ function TerminalSessionViewport({
             ) {
               return "not-dispatched";
             }
+            if (kind === undefined) readThemeInput(chunk, currentSession.hasRunningSubprocess);
             const result = await writeInputChunk(chunk, kind);
             if (result._tag === "Success") return true;
             if (terminalRef.current === terminal && !isAtomCommandInterrupted(result)) {
@@ -1132,6 +1143,24 @@ function TerminalSessionViewport({
         themeObserver.observe(dropdown, {
           attributes: true,
           attributeFilter: ["data-dropdown-session-palette"],
+        });
+      }
+      const workspacePalette = mount.closest("[data-dropdown-workspace-palette]");
+      if (workspacePalette) {
+        themeObserver.observe(workspacePalette, { attributes: true, attributeFilter: ["style"] });
+      }
+      const tabPalette = mount.closest("[data-dropdown-tab-palette]");
+      if (tabPalette) {
+        themeObserver.observe(tabPalette, {
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+      }
+      const tile = mount.closest("[data-tile-terminal-palette]");
+      if (tile) {
+        themeObserver.observe(tile, {
+          attributes: true,
+          attributeFilter: ["data-tile-terminal-palette"],
         });
       }
       setupCleanups.push(() => themeObserver.disconnect());

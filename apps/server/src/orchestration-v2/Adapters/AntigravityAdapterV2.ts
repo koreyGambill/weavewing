@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as ProviderHost from "@weave/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@weave/provider-core/server/runtimeInstructions";
@@ -23,6 +24,7 @@ import {
   antigravityAppendsSystemPrompt,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
+  antigravitySupportsActiveSteering,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
@@ -61,6 +63,13 @@ const AntigravityProviderCapabilitiesV2 = {
     supportsModelSwitchInSession: true,
     supportsRuntimeModeSwitchInSession: true,
   },
+  turns: {
+    ...AcpProviderCapabilitiesV2.turns,
+    // `agy acp` 1.5+ joins a concurrent `session/prompt` to the active turn without cancelling running tools.
+    supportsActiveSteering: true,
+    activeSteeringInterruptsTools: false,
+    activeSteeringAcceptsAttachments: true,
+  },
   tools: {
     ...AcpProviderCapabilitiesV2.tools,
     supportsMcpTools: true,
@@ -85,6 +94,7 @@ export interface AntigravityAdapterV2Options {
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+  readonly supportsActiveSteering?: Effect.Effect<boolean>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd: string,
@@ -212,6 +222,33 @@ export function makeAntigravityAcpAdapterFlavor(
     runtimeHarness: "Antigravity",
     capabilities: AntigravityProviderCapabilitiesV2,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
+    ...(options.supportsActiveSteering === undefined
+      ? {}
+      : { supportsActiveSteering: options.supportsActiveSteering }),
+    steering: {
+      supported: antigravitySupportsActiveSteering,
+      send: (runtime, _sessionId, text, attachments) => {
+        if (runtime.steerPrompt === undefined) {
+          return Effect.fail(
+            new EffectAcpErrors.AcpRequestError({
+              code: -32601,
+              errorMessage: "Antigravity concurrent prompt steering is unavailable.",
+            }),
+          );
+        }
+        const prompt: Array<EffectAcpSchema.ContentBlock> =
+          text.trim().length > 0 ? [{ type: "text", text: text.trim() }] : [];
+        prompt.push(...attachments);
+        if (prompt.length === 0) {
+          return Effect.fail(
+            EffectAcpErrors.AcpRequestError.invalidParams(
+              "Antigravity steer requires non-empty text or attachments",
+            ),
+          );
+        }
+        return runtime.steerPrompt({ prompt }).pipe(Effect.as(undefined));
+      },
+    },
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
     // Antigravity caps eager MCP tool schemas (~52 KB) and reloads tools/list on list_changed.

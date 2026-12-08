@@ -2064,6 +2064,8 @@ it.layer(
       const { manager, ptyAdapter, logsDir } = yield* createManager().pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
+          rename: (from, to) =>
+            fs.rename(from, to).pipe(Effect.tap(() => Queue.offer(writes, undefined))),
           writeFileString: (path, data, options) => {
             if (options?.flag === "a" && failAppend) {
               failAppend = false;
@@ -2076,7 +2078,11 @@ it.layer(
             return fs
               .writeFileString(path, data, options)
               .pipe(
-                Effect.tap(() => (data.length > 0 ? Queue.offer(writes, undefined) : Effect.void)),
+                Effect.tap(() =>
+                  options?.flag === "a" && data.length > 0
+                    ? Queue.offer(writes, undefined)
+                    : Effect.void,
+                ),
               );
           },
         }),

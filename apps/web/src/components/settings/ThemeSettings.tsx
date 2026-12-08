@@ -775,6 +775,15 @@ export function ThemeLibrary({
     ...customThemes,
     ...environmentThemes.filter((entry) => !customThemes.some(({ id }) => id === entry.id)),
   ];
+  const editAccents = (appearance: ThemeAppearance, id: string | null, label: string) => {
+    openThemeEditor({
+      accentPreview: true,
+      editingThemeId: null,
+      seedThemeId: id,
+      seedName: `${label} copy`,
+      initialAppearance: appearance,
+    });
+  };
   const renderAppearancePicker = (mode: ThemeAppearance) => {
     const selectedId = mode === "light" ? lightOwner : darkOwner;
     const selectable = [
@@ -796,17 +805,16 @@ export function ThemeLibrary({
             <Button
               size="xs"
               variant="ghost"
-              aria-label={`Duplicate selected ${mode} theme`}
+              aria-label={`Edit accents for selected ${mode} theme`}
               onClick={() =>
-                openThemeEditor({
-                  editingThemeId: null,
-                  seedThemeId: selectedId,
-                  seedName: `${selectable.find((option) => option.id === selectedId)?.label ?? "App default"} copy`,
-                  initialAppearance: mode,
-                })
+                editAccents(
+                  mode,
+                  selectedId,
+                  selectable.find((option) => option.id === selectedId)?.label ?? "App default",
+                )
               }
             >
-              Duplicate
+              Edit accents
             </Button>
             <Button
               size="xs"
@@ -832,7 +840,17 @@ export function ThemeLibrary({
               colors={colors}
               label={label}
               selected={id === selectedId}
-              onSelect={() => assignHalf(mode, id)}
+              onSelect={() => {
+                assignHalf(mode, id);
+                const editor = useThemeEditorStore.getState().session;
+                if (
+                  editor?.accentPreview &&
+                  editor.initialAppearance === mode &&
+                  editor.seedThemeId !== id
+                ) {
+                  editAccents(mode, id, label);
+                }
+              }}
             />
           ))}
         </div>

@@ -40,6 +40,9 @@ export type ViewPage = "/view/$viewId" | "/pull-requests";
 const UsageTool = lazy(async () => ({
   default: (await import("../components/usage/UsagePage")).UsageTool,
 }));
+const ToolSettingsView = lazy(async () => ({
+  default: (await import("../components/ToolSidebar")).ToolSettingsView,
+}));
 const QuickHelp = lazy(() => import("../components/sidebar/QuickHelp"));
 const ShortcutReference = lazy(async () => ({
   default: (await import("../components/sidebar/ShortcutReferenceDialog")).ShortcutReference,
@@ -245,7 +248,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     icon: VIEW_ICONS["quick-help"],
     about: "Tips for using tools, agents, and conversation history.",
     scope: "global",
-    hosts: ["panel"],
+    hosts: ["panel", "tile"],
     minWidthPx: 0,
     render: () =>
       createElement(
@@ -257,13 +260,23 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
         }),
       ),
   },
+  "tool-settings": {
+    id: "tool-settings",
+    title: VIEW_TITLES["tool-settings"],
+    icon: VIEW_ICONS["tool-settings"],
+    about: "Set tool visibility, order, and appearance.",
+    scope: "global",
+    hosts: ["panel", "tile"],
+    minWidthPx: 0,
+    render: () => createElement(Suspense, { fallback: null }, createElement(ToolSettingsView)),
+  },
   "shortcut-reference": {
     id: "shortcut-reference",
     title: VIEW_TITLES["shortcut-reference"],
     icon: VIEW_ICONS["shortcut-reference"],
     about: "Search and edit keyboard shortcuts.",
     scope: "global",
-    hosts: ["panel"],
+    hosts: ["panel", "tile"],
     minWidthPx: 0,
     render: () => createElement(Suspense, { fallback: null }, createElement(ShortcutReference)),
   },

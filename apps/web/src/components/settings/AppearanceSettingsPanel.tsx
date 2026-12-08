@@ -31,6 +31,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
+import { TerminalThemeRules } from "./TerminalThemeRules";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -215,6 +216,8 @@ export function AppearanceSettingsPanel() {
           })}
         </SettingsSection>
       )}
+
+      <TerminalThemeRules themes={[...BUILT_IN_THEMES, ...customThemes, ...environmentThemes]} />
 
       <SettingsSection id="appearance-interface" title="Interface">
         <SettingsRow

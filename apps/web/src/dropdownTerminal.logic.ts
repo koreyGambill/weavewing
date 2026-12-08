@@ -60,22 +60,56 @@ export function restoreDropdownTerminalTabs(saved: unknown): DropdownTerminalTab
   const seen = new Set<string>();
   const tabs = saved.flatMap((entry: unknown): DropdownTerminalTab[] => {
     if (typeof entry !== "object" || entry === null) return [];
-    const { id, name, target, themeId } = entry as Record<string, unknown>;
+    const { id, name, target, themeId, accent, terminalThemes, workspaces, activeWorkspaceId } =
+      entry as Record<string, unknown>;
     if (typeof id !== "string" || !isDropdownTerminalThreadId(id) || seen.has(id)) return [];
     seen.add(id);
+    const restoredWorkspaces = Array.isArray(workspaces)
+      ? workspaces.flatMap((workspace: unknown) => {
+          if (typeof workspace !== "object" || workspace === null) return [];
+          const { id: workspaceId, label, themeId } = workspace as Record<string, unknown>;
+          if (
+            typeof workspaceId !== "string" ||
+            !isDropdownTerminalThreadId(workspaceId) ||
+            typeof label !== "string"
+          )
+            return [];
+          return [{ id: workspaceId, label, ...(typeof themeId === "string" ? { themeId } : {}) }];
+        })
+      : [];
+    const themes =
+      typeof terminalThemes === "object" &&
+      terminalThemes !== null &&
+      !Array.isArray(terminalThemes)
+        ? Object.fromEntries(
+            Object.entries(terminalThemes).filter(
+              ([, theme]) => typeof theme === "string" && theme,
+            ),
+          )
+        : null;
     return [
       {
         id,
         name: typeof name === "string" && name.trim() !== "" ? name : null,
         target: restoreTarget(target),
         ...(typeof themeId === "string" && themeId ? { themeId } : {}),
+        ...(typeof accent === "string" && /^#[0-9a-f]{6}$/i.test(accent) ? { accent } : {}),
+        ...(themes ? { terminalThemes: themes } : {}),
+        ...(restoredWorkspaces.length
+          ? {
+              workspaces: restoredWorkspaces,
+              activeWorkspaceId:
+                restoredWorkspaces.find((workspace) => workspace.id === activeWorkspaceId)?.id ??
+                restoredWorkspaces[0]!.id,
+            }
+          : {}),
       },
     ];
   });
   for (const [index, tab] of tabs.entries()) {
     if (!tab.name) tabs[index] = { ...tab, name: nextDropdownTerminalSessionName(tabs) };
   }
-  return tabs.length > 0 ? tabs : null;
+  return saved.length === 0 || tabs.length > 0 ? tabs : null;
 }
 
 const SESSION_ADJECTIVES = [

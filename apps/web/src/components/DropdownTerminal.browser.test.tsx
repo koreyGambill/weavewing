@@ -1,5 +1,4 @@
 import { BearerConnectionTarget, PrimaryConnectionTarget } from "@weave/client-runtime/connection";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
@@ -31,7 +30,6 @@ const fixture = vi.hoisted(() => {
   return {
     environments: [] as EnvironmentPresentation[],
     primary: null as EnvironmentId | null,
-    shown: null as EnvironmentId | null,
     permitted: new Set<EnvironmentId>(),
     knownSessions: null as KnownTerminalSession[] | null,
     subscribe(listener: () => void) {
@@ -52,16 +50,6 @@ vi.mock("../state/environments", async (load) => {
       environments: useSyncExternalStore(fixture.subscribe, () => fixture.environments),
     }),
     usePrimaryEnvironmentId: () => fixture.primary,
-  };
-});
-vi.mock("../hooks/useThreadRouteTarget", async (load) => {
-  const { useSyncExternalStore } = await import("react");
-  return {
-    ...(await load<typeof import("../hooks/useThreadRouteTarget")>()),
-    useThreadRouteRef: () => {
-      const shown = useSyncExternalStore(fixture.subscribe, () => fixture.shown);
-      return shown ? scopeThreadRef(shown, ThreadId.make("shown")) : null;
-    },
   };
 });
 vi.mock("../state/session", async (load) => ({
@@ -120,7 +108,6 @@ function setup() {
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
   fixture.primary = local;
-  fixture.shown = remote;
   fixture.permitted = new Set([local, remote, noFolder]);
   fixture.environments = (
     [
@@ -153,7 +140,11 @@ function setup() {
         serverConfig: {
           homeDirectory: scratchWorkspaceRoot,
           scratchWorkspaceRoot: scratchWorkspaceRoot === undefined ? undefined : "/scratch",
-          settings: { scratchStartDirectory: "" },
+          environment: { platform: { machine: id === local ? "laptop" : "server" } },
+          settings: {
+            scratchStartDirectory: "",
+            ...(id === remote ? { environmentIcon: "cloud" } : {}),
+          },
         },
       }) as EnvironmentPresentation,
   );
@@ -183,14 +174,22 @@ function fixtureApp(controls?: React.ReactNode) {
 }
 
 const sessionPicker = () => page.getByRole("button", { name: /^Terminal session:/ });
-const openSessionMachineMenu = async () => {
+const openNewRemoteSessionMenu = async () => {
   await sessionPicker().click();
-  await userEvent.hover(page.getByRole("menuitem", { name: "Run on machine", exact: true }));
+  await page.getByRole("menuitem", { name: "Remote session", exact: true }).click();
 };
 
-it("keeps a chosen machine across thread navigation, disconnects and reopening", async () => {
+it("keeps each session’s machine across disconnects and reopening", async () => {
   using _environment = installFakeEnvironment([]);
-  const { local, remote } = setup();
+  const { remote } = setup();
+  using machineTheme = new DisposableStack();
+  const key = "weave:machine-themes";
+  const previous = localStorage.getItem(key);
+  localStorage.setItem(key, JSON.stringify({ [remote]: "dracula" }));
+  machineTheme.defer(() => {
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  });
   await using _screen = await render(fixtureApp());
   const terminal = page.getByRole("region", { name: "Drop-down terminal" });
   const picker = sessionPicker();
@@ -198,6 +197,10 @@ it("keeps a chosen machine across thread navigation, disconnects and reopening",
   const scrollback = terminal.getByRole("scrollbar", { name: "Terminal scrollback" });
   await pressMod("j");
   await expect.element(picker).toHaveAccessibleName("Terminal session: This PC | local-lab");
+  expect(picker.element().querySelector("svg.lucide-laptop")).toBeTruthy();
+  await expect
+    .element(terminal.getByRole("img", { name: "Internal. Commands run on this machine." }))
+    .toBeVisible();
   await expect.element(input).toHaveFocus();
   await expect.element(scrollback).toBeVisible();
   const initialEnvironments = fixture.environments;
@@ -219,27 +222,38 @@ it("keeps a chosen machine across thread navigation, disconnects and reopening",
   await userEvent.keyboard("{Control>}a{/Control}t");
   await expect.poll(() => tabs.elements()).toHaveLength(2);
 
-  await openSessionMachineMenu();
+  await openNewRemoteSessionMenu();
   await expect
     .element(page.getByRole("menuitem", { name: /No-folder machine/ }))
     .toHaveAttribute("aria-disabled", "true");
   await expect
     .element(page.getByRole("menuitem", { name: /Read-only machine/ }))
     .toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("menuitem", { name: "Use current thread’s machine" }).click();
-  await expect.element(picker).toHaveAccessibleName("Terminal session: Build machine | local-lab");
+  const remoteChoice = page.getByRole("menuitem", { name: "Build machine", exact: true });
+  expect(remoteChoice.element().querySelector("svg.lucide-cloud")).toBeTruthy();
+  await remoteChoice.click();
+  const remoteName = useDropdownTerminalStore.getState().tabs[1]!.name;
+  await expect
+    .element(picker)
+    .toHaveAccessibleName(`Terminal session: Build machine | ${remoteName}`);
+  expect(picker.element().querySelector("svg.lucide-cloud")).toBeTruthy();
+  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "dracula");
+  const external = terminal.getByRole("img", {
+    name: "External. Commands run on another machine.",
+  });
+  await expect.element(external).toBeVisible();
+  await expect
+    .element(terminal.getByText("Commands run on another machine."))
+    .not.toBeInTheDocument();
   await expect.element(input).toHaveFocus();
 
   await expect.element(scrollback).toBeVisible();
-  await act(() => {
-    fixture.shown = local;
-    fixture.publish();
-  });
-  await expect.element(picker).toHaveAccessibleName("Terminal session: Build machine | local-lab");
   await pressMod("j");
   await expect.element(terminal).not.toBeInTheDocument();
   await pressMod("j");
-  await expect.element(picker).toHaveAccessibleName("Terminal session: Build machine | local-lab");
+  await expect
+    .element(picker)
+    .toHaveAccessibleName(`Terminal session: Build machine | ${remoteName}`);
   await expect.element(input).toHaveFocus();
 
   await act(() => {
@@ -249,11 +263,13 @@ it("keeps a chosen machine across thread navigation, disconnects and reopening",
     fixture.publish();
   });
   await expect.element(terminal.getByRole("status").getByText("Disconnected")).toBeVisible();
-  await expect.element(picker).toHaveAccessibleName("Terminal session: Build machine | local-lab");
+  await expect
+    .element(picker)
+    .toHaveAccessibleName(`Terminal session: Build machine | ${remoteName}`);
   await expect.element(input).not.toBeInTheDocument();
 
-  await openSessionMachineMenu();
-  await page.getByRole("menuitem", { name: "This PC" }).click();
+  await picker.click();
+  await page.getByRole("menuitemradio", { name: "This PC | local-lab" }).click();
   await expect.element(picker).toHaveAccessibleName("Terminal session: This PC | local-lab");
   await expect.element(input).toHaveFocus();
   await expect.poll(() => tabs.elements()).toHaveLength(2);
@@ -288,7 +304,7 @@ it("handles an outside click and keeps the toggle, shell and dialogs working", a
 
   await toggle.click();
   await expect.element(input).toHaveFocus();
-  await vi.waitFor(() => expect(terminal.element().getBoundingClientRect().top).toBe(0));
+  await vi.waitFor(() => expect(terminal.element().getBoundingClientRect().top).toBe(2));
   expect(terminal.element().querySelector("[data-tile-group]")).toHaveAttribute(
     "data-focused",
     "true",
@@ -297,6 +313,12 @@ it("handles an outside click and keeps the toggle, shell and dialogs working", a
     terminal.element().querySelector("header")!.getBoundingClientRect().bottom,
   );
   const canvas = page.elementLocator(terminal.element().querySelector("canvas")!);
+  const sessions = page.getByRole("menu", { name: "Terminal sessions" });
+  await sessionPicker().click();
+  await expect.element(sessions).toBeVisible();
+  await canvas.click();
+  await expect.element(sessions).not.toBeInTheDocument();
+  await expect.element(terminal).toBeVisible();
   await canvas.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Select all", exact: true }).click();
   await expect.element(input).toHaveFocus();
@@ -308,7 +330,10 @@ it("handles an outside click and keeps the toggle, shell and dialogs working", a
   const pin = terminal.getByRole("button", { name: "Pin drop-down terminal" });
   await pin.click();
   await expect.element(pin).toHaveAttribute("aria-pressed", "true");
+  await sessionPicker().click();
+  await expect.element(sessions).toBeVisible();
   await outside.click();
+  await expect.element(sessions).not.toBeInTheDocument();
   await expect.element(outside).toHaveFocus();
   await expect.element(terminal).toBeVisible();
   await toggle.click();
@@ -345,13 +370,10 @@ it("keeps sessions' shells apart and supports switching, renaming and filtered c
 
   await pressMod("j");
   await expect.element(picker).toHaveAccessibleName("Terminal session: This PC | local-lab");
-  await picker.click();
-  await page.getByRole("menuitem", { name: "New session", exact: true }).click();
+  await openNewRemoteSessionMenu();
+  await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
   const generated = useDropdownTerminalStore.getState().tabs[1]!.name;
   expect(generated).toMatch(/^[a-z]+-[a-z]+$/);
-  await expect.element(picker).toHaveAccessibleName(`Terminal session: This PC | ${generated}`);
-  await openSessionMachineMenu();
-  await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
   await expect
     .element(picker)
     .toHaveAccessibleName(`Terminal session: Build machine | ${generated}`);
@@ -369,7 +391,12 @@ it("keeps sessions' shells apart and supports switching, renaming and filtered c
     .toHaveAccessibleName(`Terminal session: Build machine | ${generated}`);
 
   await picker.click();
-  await page.getByRole("menuitem", { name: "Rename session", exact: true }).click();
+  const remoteSession = page.getByRole("menuitemradio", { name: `Build machine | ${generated}` });
+  await userEvent.hover(remoteSession);
+  await page
+    .elementLocator(remoteSession.element().parentElement!)
+    .getByRole("menuitem", { name: "Rename session" })
+    .click();
   await terminal.getByRole("textbox", { name: "Session name" }).fill("deploy");
   await userEvent.keyboard("{Enter}");
   await expect.element(picker).toHaveAccessibleName("Terminal session: Build machine | deploy");
@@ -385,6 +412,13 @@ it("keeps sessions' shells apart and supports switching, renaming and filtered c
   await filter.fill("scratch");
   await page.getByRole("menuitem", { name: "Create “scratch”", exact: true }).click();
   await expect.element(picker).toHaveAccessibleName("Terminal session: This PC | scratch");
+  await expect.element(input).toHaveFocus();
+  await pressMod("n");
+  await expect.element(picker).toHaveAccessibleName(/^Terminal session: This PC/);
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(4);
+  expect(useDropdownTerminalStore.getState().tabs.some(({ name }) => name === "scratch")).toBe(
+    true,
+  );
 });
 
 it("applies a theme to the selected session without changing other sessions", async () => {
@@ -393,18 +427,215 @@ it("applies a theme to the selected session without changing other sessions", as
   await using _screen = await render(fixtureApp());
   await pressMod("j");
   const terminal = page.getByRole("region", { name: "Drop-down terminal" });
-  const theme = terminal.getByRole("button", { name: "Session theme", exact: true });
-  await theme.click();
-  await page.getByRole("menuitemradio", { name: "Ocean", exact: true }).click();
+  const openStyle = async () => {
+    await sessionPicker().click();
+    const session = page.getByRole("menuitemradio", { name: "This PC | local-lab" });
+    await userEvent.hover(session);
+    await userEvent.hover(
+      page
+        .elementLocator(session.element().parentElement!)
+        .getByRole("menuitem", { name: "Style session" }),
+    );
+  };
+  const dismissThemeMenu = async () => {
+    await userEvent.keyboard("{Escape}{Escape}");
+  };
+  await openStyle();
+  const sessionDot = () =>
+    page
+      .getByRole("menuitemradio", { name: "This PC | local-lab" })
+      .element()
+      .querySelector<HTMLElement>("[data-session-theme-dot]")!.style.backgroundColor;
+  const appAccent = sessionDot();
+  await page.getByRole("menuitemradio", { name: "Grove", exact: true }).click();
+  const groveAccent = sessionDot();
+  expect(groveAccent).not.toBe(appAccent);
+  const customColor = page.getByLabelText("Session color");
+  await customColor.fill("#cc3344");
+  await expect.element(customColor).toHaveValue("#cc3344");
+  expect(sessionDot()).toBe("rgb(204, 51, 68)");
+  await page.getByRole("button", { name: "Reset color" }).click();
+  expect(sessionDot()).toBe(groveAccent);
+  const ocean = page.getByRole("menuitemradio", { name: "Ocean", exact: true });
+  await expect.element(ocean).toBeVisible();
+  expect(ocean.element().querySelectorAll("span[aria-hidden] > span")).toHaveLength(3);
+  await ocean.click();
+  expect(sessionDot()).not.toBe(groveAccent);
   await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "ocean");
+  await dismissThemeMenu();
+  await terminal.getByRole("button", { name: "New session tab", exact: true }).click();
+  await expect
+    .element(terminal.getByRole("button", { name: "Tab 2", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.dblClick(terminal.getByRole("button", { name: "Tab 2", exact: true }));
+  const tabName = terminal.getByRole("textbox", { name: "Tab name" });
+  await tabName.fill("Build tools");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(terminal.getByRole("button", { name: "Build tools", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  const tabGroup = terminal.getByRole("group", { name: "Session tabs" }).element() as HTMLElement;
+  const buildTab = terminal.getByRole("button", { name: "Build tools", exact: true });
+  tabGroup.style.maxWidth = "147px";
+  await expect.poll(() => buildTab.element().textContent).toBe("Bui");
+  tabGroup.style.maxWidth = "90px";
+  await expect.poll(() => buildTab.element().textContent).toBe("2");
+  tabGroup.style.removeProperty("max-width");
+  await expect.poll(() => buildTab.element().textContent).toBe("Build tools");
+  await terminal
+    .getByRole("button", { name: "Build tools", exact: true })
+    .click({ button: "right" });
+  await userEvent.hover(page.getByRole("menuitem", { name: "Style workspace tab", exact: true }));
+  await page.getByRole("menuitemradio", { name: "Cyber", exact: true }).click();
+  const workspace = page.elementLocator(
+    document.querySelector("[data-dropdown-workspace-palette]")!,
+  );
+  await expect.element(workspace).toHaveAttribute("data-dropdown-workspace-palette", "cyber");
+  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "ocean");
+  await dismissThemeMenu();
+  await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
+  await expect
+    .element(page.elementLocator(document.querySelector("[data-dropdown-workspace-palette]")!))
+    .toHaveAttribute("data-dropdown-workspace-palette", "");
+  await terminal.getByRole("button", { name: "Build tools", exact: true }).click();
+  await expect
+    .element(page.elementLocator(document.querySelector("[data-dropdown-workspace-palette]")!))
+    .toHaveAttribute("data-dropdown-workspace-palette", "cyber");
+  const initialTab = terminal.getByRole("tab").first();
+  const initialTabId = initialTab.element().getAttribute("data-tab-id")!;
+  await terminal.getByRole("button", { name: "New tab", exact: true }).click();
+  await expect.poll(() => terminal.getByRole("tab").elements()).toHaveLength(2);
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(1);
+  const newTabId = terminal
+    .getByRole("tab", { selected: true })
+    .element()
+    .getAttribute("data-tab-id")!;
+  expect(newTabId).not.toBe(initialTabId);
+  const tabPalette = (id: string) =>
+    page.elementLocator(
+      document.querySelector(
+        `[data-tile-content="${CSS.escape(id)}"] [data-dropdown-tab-palette]`,
+      )!,
+    );
+  const openTabStyle = async () => {
+    await terminal.getByRole("toolbar", { name: /^Move tile:/ }).click({ button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "Style tab", exact: true }));
+  };
+  await openTabStyle();
+  await page.getByRole("menuitemradio", { name: "Ember", exact: true }).click();
+  await expect.element(tabPalette(newTabId)).toHaveAttribute("data-dropdown-tab-palette", "ember");
+  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "ocean");
+  await dismissThemeMenu();
+  await initialTab.click();
+  await expect.element(tabPalette(initialTabId)).toHaveAttribute("data-dropdown-tab-palette", "");
+  await terminal.getByRole("tab").last().click();
+  await expect.element(tabPalette(newTabId)).toHaveAttribute("data-dropdown-tab-palette", "ember");
+  await openTabStyle();
+  await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
+  await expect.element(tabPalette(newTabId)).toHaveAttribute("data-dropdown-tab-palette", "");
+  await dismissThemeMenu();
+
   await sessionPicker().click();
-  await page.getByRole("menuitem", { name: "New session", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New local session", exact: true }).click();
   await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
-  await pressMod("1");
-  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "ocean");
-  await theme.click();
-  await page.getByRole("menuitemradio", { name: "Use app theme", exact: true }).click();
+  await openStyle();
+  await page.getByRole("menuitemradio", { name: "Iris", exact: true }).click();
+  await expect
+    .element(sessionPicker())
+    .toHaveAccessibleName("Terminal session: This PC | local-lab");
+  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "iris");
+  await page.getByRole("menuitemradio", { name: "Use computer default", exact: true }).click();
   await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
+  await dismissThemeMenu();
+  const closeBuild = terminal.getByRole("button", { name: "Close tab Build tools", exact: true });
+  await userEvent.hover(buildTab);
+  await closeBuild.click();
+  const closePrompt = page.getByRole("dialog", { name: "Confirm close tab Build tools" });
+  await expect.element(closePrompt.getByText("Are you sure?")).toBeVisible();
+  await closePrompt.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(buildTab).toBeVisible();
+  await userEvent.hover(buildTab);
+  await closeBuild.click();
+  await closePrompt.getByRole("button", { name: "Close tab", exact: true }).click();
+  await expect.element(buildTab).not.toBeInTheDocument();
+  await expect
+    .element(terminal.getByRole("button", { name: "Tab 1", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("asks before closing a session and keeps it when canceled", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await render(fixtureApp());
+  await pressMod("j");
+  const closeSession = async () => {
+    await sessionPicker().click();
+    const row = page.getByRole("menuitemradio", { name: "This PC | local-lab" });
+    await userEvent.hover(row);
+    await page
+      .elementLocator(row.element().parentElement!)
+      .getByRole("menuitem", { name: "Close session", exact: true })
+      .click();
+  };
+  await closeSession();
+  const prompt = page.getByRole("menu", { name: "Confirm close session" });
+  await expect.element(prompt.getByText("Are you sure?")).toBeVisible();
+  await prompt.getByRole("menuitem", { name: "Cancel", exact: true }).click();
+  await expect.element(prompt).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "This PC | local-lab" }))
+    .toBeVisible();
+  await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+  await prompt.getByRole("menuitem", { name: "Close session", exact: true }).click();
+  await expect.element(page.getByRole("heading", { name: "Choose computer" })).toBeVisible();
+});
+
+it("keeps the drop-down open after closing the last terminal", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await render(fixtureApp());
+  await pressMod("j");
+  const terminal = page.getByRole("region", { name: "Drop-down terminal" });
+  await userEvent.hover(terminal.getByRole("tab", { name: "Terminal 1", exact: true }));
+  await terminal.getByRole("button", { name: "Close Terminal 1", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect.element(terminal.getByRole("heading", { name: "Choose computer" })).toBeVisible();
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(0);
+  await terminal.getByRole("button", { name: "Build machine", exact: true }).click();
+  await expect.element(sessionPicker()).toHaveAccessibleName(/^Terminal session: Build machine/);
+  await expect.element(terminal.getByRole("textbox", { name: "Terminal input" })).toHaveFocus();
+});
+
+it("creates remote sessions after machine selection and defaults new sessions to local", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using screen = await render(fixtureApp());
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await pressMod("j");
+  const picker = sessionPicker();
+  const openRemote = async () => {
+    await picker.click();
+    await page.getByRole("menuitem", { name: "Remote session" }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Build machine", exact: true }))
+      .toBeVisible();
+  };
+  await openRemote();
+  await userEvent.keyboard("{Escape}{Escape}");
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(1);
+  await openRemote();
+  await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
+  await expect.element(picker).toHaveAccessibleName(/^Terminal session: Build machine/);
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(2);
+  await picker.click();
+  await page.getByRole("menuitem", { name: "New local session", exact: true }).click();
+  await expect.element(picker).toHaveAccessibleName(/^Terminal session: This PC/);
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(3);
+
+  await openRemote();
+  await page.getByRole("menuitem", { name: "Add connection", exact: true }).click();
+  expect(navigate).toHaveBeenCalledWith({ to: "/settings/connections", hash: "connect-computer" });
+  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(3);
 });
 
 it("starts new tabs in the machine home and inherits the source directory for splits", async () => {
@@ -436,10 +667,10 @@ it("starts new tabs in the machine home and inherits the source directory for sp
       ),
     },
   ];
-  const terminalPaths = (environmentId: EnvironmentId) =>
+  const terminalPaths = (environmentId: EnvironmentId, tabId?: string) =>
     selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
-      dropdownTerminalRef(environmentId),
+      dropdownTerminalRef(environmentId, tabId),
     ).surfaces.flatMap((surface) =>
       surface.kind === "terminal" ? [surface.launchContext?.cwd] : [],
     );
@@ -465,9 +696,10 @@ it("starts new tabs in the machine home and inherits the source directory for sp
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.at(-1),
   ).toMatchObject({ launchContext: { inheritCwdFromTerminalId: "project" } });
 
-  await openSessionMachineMenu();
+  await openNewRemoteSessionMenu();
   await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
-  await expect.poll(() => terminalPaths(remote)).toEqual(["/home/remote"]);
+  const remoteTab = useDropdownTerminalStore.getState().tabs[1]!;
+  await expect.poll(() => terminalPaths(remote, remoteTab.id)).toEqual(["/home/remote"]);
 });
 
 it("moves keyboard focus between split terminals with Leader+h", async () => {

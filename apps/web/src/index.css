@@ -183,7 +183,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
 }
 
 .electron-macos {
-  --workspace-topbar-height: 40px;
+  --workspace-topbar-height: 25px;
+  --workspace-controls-top: 5px;
 }
 
 .wco {
@@ -1373,7 +1374,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
    independent; error, warning, and update roles are themeable below. */
 /* The non-empty marker adds enough specificity to outrank the generated root
    dark variant without reintroducing raw `.dark` selectors. */
-html[data-theme-id]:not([data-theme-id=""]) {
+html[data-theme-id]:not([data-theme-id=""]),
+[data-tools-theme],
+[data-tile-theme] {
   --background: var(--app-theme-canvas);
   --app-chrome-background: var(--app-theme-chrome);
   --toolbar-background: var(--app-theme-toolbar);
@@ -2767,6 +2770,14 @@ code {
   }
 }
 
+[data-tools-theme] {
+  --workspace-canvas-base: var(--app-theme-canvas);
+  --workspace-overlay-surface: var(--app-theme-surface);
+  --contrast-foreground: var(--app-theme-text);
+  --contrast-muted-foreground: var(--app-theme-text-muted);
+  --contrast-popover-foreground: var(--app-theme-text);
+}
+
 .workspace-tools-panel {
   border-radius: var(--workspace-overlay-radius);
   background: var(--workspace-overlay-surface);
@@ -2841,6 +2852,10 @@ code {
   padding-top: var(--workspace-controls-top);
   padding-inline-end: calc(var(--dropdown-terminal-right, 0px) + 0.25rem);
   padding-inline-start: calc(var(--dropdown-terminal-left, 0px) + 0.5rem);
+}
+[data-active-dropdown-workspace-tab] {
+  background: var(--accent);
+  box-shadow: inset 0 -1px var(--ring);
 }
 .minimized-tile-button {
   border-radius: var(--control-radius);
@@ -2943,6 +2958,30 @@ body:has(> [data-dropdown-terminal]:not([inert])) [data-dropdown-terminal-toggle
   --workspace-titlebar-visible-wordmark-width: 0px;
 }
 
+:is(
+    [data-sidebar-control],
+    [data-workspace-global-controls],
+    .workspace-tile-titlebar,
+    .dropdown-terminal-titlebar,
+    [data-side-area-strip],
+    [data-slot="sidebar-footer"]
+  )
+  button:enabled:is(
+    :has(> svg):not([role="tab"], :has(> :not(svg, .sr-only))),
+    [data-strip-view],
+    [data-strip-settings]
+  ) {
+  &:is(:hover, [data-pressed], [aria-pressed="true"]) {
+    --control-icon-color: currentColor;
+    background-color: transparent;
+  }
+
+  &:is(:hover, [data-pressed]) > svg,
+  &:is(:hover, [data-pressed]) > span > svg:first-child {
+    scale: 1.125;
+  }
+}
+
 [data-window-action] {
   width: var(--workspace-titlebar-control-size);
   overflow: clip;
@@ -2961,20 +3000,17 @@ body:has(
   [data-window-navigation="4"],
   [data-window-navigation="5"]
 ) {
-  [data-window-action="palette"] {
+  [data-window-action="palette"],
+  [data-window-action="recent"] {
     width: 0;
     visibility: hidden;
   }
-  [data-window-overflow-action="palette"] {
+  [data-window-overflow-action="palette"],
+  [data-window-overflow-action="recent"] {
     display: contents;
   }
 }
-body:has(
-  [data-window-navigation="2"],
-  [data-window-navigation="3"],
-  [data-window-navigation="4"],
-  [data-window-navigation="5"]
-) {
+body:has([data-window-navigation="3"], [data-window-navigation="4"], [data-window-navigation="5"]) {
   [data-window-action="forward"] {
     width: 0;
     visibility: hidden;
@@ -2983,21 +3019,12 @@ body:has(
     display: contents;
   }
 }
-body:has([data-window-navigation="3"], [data-window-navigation="4"], [data-window-navigation="5"]) {
+body:has([data-window-navigation="4"], [data-window-navigation="5"]) {
   [data-window-action="back"] {
     width: 0;
     visibility: hidden;
   }
   [data-window-overflow-action="back"] {
-    display: contents;
-  }
-}
-body:has([data-window-navigation="4"], [data-window-navigation="5"]) {
-  [data-window-action="recent"] {
-    width: 0;
-    visibility: hidden;
-  }
-  [data-window-overflow-action="recent"] {
     display: contents;
   }
 }
@@ -3014,8 +3041,11 @@ body:has([data-window-navigation="5"]) {
   [data-window-action] {
     transition: width 150ms var(--ease-drawer);
   }
+  [data-sidebar-resizing] [data-window-action] {
+    transition: none;
+  }
 }
-[data-sidebar-state]:has([data-window-navigation="2"]) {
+[data-sidebar-state]:has([data-window-navigation="1"], [data-window-navigation="2"]) {
   --workspace-titlebar-control-count: 4;
 }
 [data-sidebar-state]:has([data-window-navigation="3"]) {
@@ -3028,6 +3058,28 @@ body:has([data-window-navigation="5"]) {
     :has([data-window-navigation="5"])
   ) {
   --workspace-terminal-toggle-width: var(--workspace-titlebar-control-size);
+}
+
+[data-sidebar-state="collapsed"]:has([data-sidebar-control] .workspace-window-overflow) {
+  --workspace-titlebar-control-count: 2;
+  --workspace-titlebar-visible-wordmark-width: 0px;
+  --workspace-terminal-toggle-width: 0px;
+
+  [data-sidebar-control] [data-titlebar-wordmark] {
+    display: none;
+  }
+  [data-sidebar-control] [data-window-action] {
+    width: 0;
+    visibility: hidden;
+  }
+  [data-sidebar-control] .workspace-window-overflow {
+    display: flex;
+  }
+}
+body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-window-overflow)
+  [data-window-navigation-menu]
+  [data-window-overflow-action] {
+  display: contents;
 }
 
 [data-tool-sidebar-layout]:has([data-thread-tiling]) > [data-workspace-titlebar] {
@@ -3091,6 +3143,24 @@ body:has([data-window-navigation="5"]) {
     calc(2 * (var(--tile-inset) - var(--workspace-controls-top)) + var(--tile-border-width) - 1px)
   );
 }
+.electron-macos
+  [data-thread-tiling][data-shared-tile-titlebar]
+  [data-top-edge-tile]
+  .workspace-tile-tab
+  > [role="tab"] {
+  line-height: 15px;
+  padding-block: 1px;
+}
+.electron-macos
+  [data-thread-tiling][data-shared-tile-titlebar]
+  [data-top-edge-tile]
+  .workspace-tile-titlebar {
+  padding-block-end: max(0px, calc(var(--tile-inset) - var(--workspace-controls-top)));
+
+  > * {
+    translate: 0 1px;
+  }
+}
 .workspace-tile-grip {
   color: var(--tile-group-accent);
 }
@@ -3120,10 +3190,13 @@ body:has([data-window-navigation="5"]) {
   --control-icon-color: currentColor;
   animation: tile-press-flash 220ms ease-out;
 }
+[data-sidebar-state="collapsed"] .workspace-tile-tab > [role="tab"] {
+  font-size: 0.8125rem;
+}
 .workspace-tile-tab[data-active="true"] {
   color: var(--foreground);
   background: color-mix(in srgb, var(--tile-group-accent) 15%, var(--background));
-  box-shadow: inset 0 -2px var(--tile-group-accent);
+  box-shadow: inset 0 -1px var(--tile-group-accent);
 }
 .workspace-tile-tab[data-fit="full"] > [role="tab"] {
   min-width: 2.5rem;

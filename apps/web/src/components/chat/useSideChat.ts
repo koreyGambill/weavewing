@@ -19,7 +19,6 @@ import { useRef } from "react";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -39,6 +38,7 @@ export function useSideChat(input: {
     readonly forkHistoryPolicySupported: boolean;
     readonly modelSelection: ModelSelection | undefined;
   };
+  readonly onOpenTab: (source: ScopedThreadRef, threadId: ThreadId) => void;
   readonly onOpenAnchored: (threadId: ThreadId) => void;
   readonly onError: (message: string) => void;
 }) {
@@ -146,7 +146,7 @@ export function useSideChat(input: {
       useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
     }
     if (anchor === undefined) {
-      useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
+      input.onOpenTab(threadRef, targetThreadId);
     } else {
       input.onOpenAnchored(targetThreadId);
     }

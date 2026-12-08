@@ -342,7 +342,7 @@ function Sidebar({
           <SheetPopup
             keepMounted
             finalFocus={mobileReturnFocus}
-            {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}
+            transitionDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
             className={cn(
               "w-(--sidebar-width) max-w-none bg-sidebar surface-grain p-0 text-sidebar-foreground",
               className,
@@ -512,6 +512,7 @@ function SidebarRail({
       element.style.setProperty("transition-duration", "0ms");
     });
     setTargetWidth(width);
+    wrapper.setAttribute("data-sidebar-resizing", "");
 
     return {
       width,
@@ -527,7 +528,7 @@ function SidebarRail({
             sidebarRoot,
             wrapper,
           }) ?? true;
-        if (accepted) {
+        if (accepted && nextWidth !== width) {
           setTargetWidth(nextWidth);
           width = nextWidth;
         }
@@ -546,6 +547,7 @@ function SidebarRail({
         options.onResize?.(finalWidth);
       },
       cleanup() {
+        wrapper.removeAttribute("data-sidebar-resizing");
         widthFollowers.forEach((element) => {
           element.style.removeProperty("--sidebar-width");
         });

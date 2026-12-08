@@ -100,6 +100,10 @@ const harness = vi.hoisted(() => ({
   loadEarlierHistory: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
 }));
 
+vi.mock("../../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
+});
 vi.mock("react-native", () => ({
   View: ({ children, className }: Children) => <div className={className}>{children}</div>,
   Pressable: (props: {

@@ -138,11 +138,16 @@ export function TitlebarControls({
   return (
     <div className="pointer-events-none flex items-center">
       <div className="pointer-events-auto flex shrink-0 items-center [-webkit-app-region:no-drag]">
-        <div data-window-action="palette" className="flex">
-          <CommandPaletteMarkButton onBackdrop={onBackdrop} />
-        </div>
-        <TitlebarWordmark />
         {collapser}
+        {terminalControl && (
+          <div
+            data-window-action="terminal"
+            className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]"
+          >
+            {terminalControl}
+          </div>
+        )}
+        <TitlebarWordmark />
       </div>
       <div
         className={cn(
@@ -163,14 +168,12 @@ export function TitlebarControls({
           />
         </div>
       </div>
-      {terminalControl && (
-        <div
-          data-window-action="terminal"
-          className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]"
-        >
-          {terminalControl}
-        </div>
-      )}
+      <div
+        data-window-action="palette"
+        className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]"
+      >
+        <CommandPaletteMarkButton onBackdrop={onBackdrop} />
+      </div>
       {compact && (
         <div className="workspace-window-overflow pointer-events-auto shrink-0 [-webkit-app-region:no-drag]">
           <Menu>

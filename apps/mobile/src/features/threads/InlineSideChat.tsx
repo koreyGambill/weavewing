@@ -92,6 +92,7 @@ import {
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { loadPendingRemoteMedia, useRemoteMediaImageSource } from "./remoteMediaConsent";
 import {
   canRefreshSideChatContext,
   collectInlineSideChatSourceMessages,
@@ -290,6 +291,7 @@ function InlineSideChatConversation(props: {
   const childThreadKey = scopedThreadKey(environmentId, child.id);
   const openLinkedThread = useOpenLinkedThread();
   const markdownStyles = useMarkdownPreviewStyles();
+  const resolveImageSource = useRemoteMediaImageSource(environmentId);
 
   const threadState = useEnvironmentThread(environmentId, child.id);
   const detail = Option.getOrNull(threadState.data);
@@ -688,6 +690,8 @@ function InlineSideChatConversation(props: {
                     <SelectableMarkdownText
                       markdown={renderedText}
                       textStyle={markdownStyles.nativeTextStyle}
+                      resolveImageSource={resolveImageSource}
+                      onImagePress={loadPendingRemoteMedia}
                     />
                   ) : null}
                   {renderedAttachments}
@@ -715,6 +719,8 @@ function InlineSideChatConversation(props: {
                   <SelectableMarkdownText
                     markdown={text}
                     textStyle={markdownStyles.nativeTextStyle}
+                    resolveImageSource={resolveImageSource}
+                    onImagePress={loadPendingRemoteMedia}
                   />
                 </View>
               );

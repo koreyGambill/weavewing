@@ -11,6 +11,7 @@ export type ThemeEditorSessionInput = {
   editingThemeId: string | null;
   seedThemeId: string | null;
   seedName: string | null;
+  accentPreview?: boolean;
   initialAppearance: ThemeAppearance;
 };
 

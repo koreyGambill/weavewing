@@ -1670,6 +1670,12 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
+  const handleFeedScrollBeginDrag = () => {
+    if (Platform.OS === "android" && ownedInputFocusedRef.current) {
+      collapseComposer();
+    }
+  };
+
   const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
@@ -1828,6 +1834,7 @@ function ThreadDetailBody(
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                   keyboardOffset={composerKeyboardOffset}
                   sendingWithKeyboard={sendingWithKeyboard}
+                  onScrollBeginDrag={handleFeedScrollBeginDrag}
                   fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                   contentBottomInset={
                     questionInFlow

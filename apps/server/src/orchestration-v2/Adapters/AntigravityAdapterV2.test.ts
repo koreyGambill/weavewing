@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -1294,5 +1295,816 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           assert.include(sent, "<pull_request_linking>");
         }
       }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+const STEER_MOCK_AGENT_SOURCE = `
+import * as readline from "node:readline";
+
+const agentName = process.env.T3_AGY_AGENT_NAME ?? "Antigravity ACP Server";
+const agentVersion = process.env.T3_AGY_AGENT_VERSION ?? "1.5.24";
+const failSteer = process.env.T3_AGY_FAIL_STEER === "1";
+const expectSecondSteer = process.env.T3_AGY_EXPECT_SECOND_STEER === "1";
+const cancelAfterSteer = process.env.T3_AGY_CANCEL_AFTER_STEER === "1";
+const holdSteerUntilCancel = process.env.T3_AGY_HOLD_STEER_UNTIL_CANCEL === "1";
+
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+
+let activePromptId = null;
+let heldSteerPromptId = null;
+let steerCount = 0;
+let steerSummary = [];
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: agentName, version: agentVersion },
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} },
+        },
+        authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "agy-steer-session-1",
+        modes: {
+          currentModeId: "default",
+          availableModes: [
+            { id: "default", name: "Default" },
+            { id: "auto_edit", name: "Auto edit" },
+            { id: "yolo", name: "YOLO" },
+          ],
+        },
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "gemini-4-neon",
+            options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+          },
+        ],
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/set_mode") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/set_model" || msg.method === "session/set_config_option" || msg.method === "session/close") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/cancel") {
+    if (activePromptId !== null) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-steer-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tool-long-1",
+            status: "failed",
+          },
+        },
+      });
+      const id = activePromptId;
+      activePromptId = null;
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          stopReason: "cancelled",
+          usage: { totalTokens: 6, inputTokens: 4, outputTokens: 2 },
+        },
+      });
+    }
+    if (heldSteerPromptId !== null) {
+      const steerId = heldSteerPromptId;
+      heldSteerPromptId = null;
+      send({
+        jsonrpc: "2.0",
+        id: steerId,
+        result: { stopReason: "cancelled" },
+      });
+    }
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const blocks = msg.params?.prompt ?? [];
+    const texts = blocks.filter((b) => b.type === "text").map((b) => b.text);
+    const hasImage = blocks.some((b) => b.type === "image");
+    if (activePromptId === null) {
+      activePromptId = msg.id;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-steer-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tool-long-1",
+            title: "long command",
+            kind: "execute",
+            status: "in_progress",
+          },
+        },
+      });
+      return;
+    }
+    if (failSteer) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32603, message: "Failed to send user message: busy" },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-steer-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tool-long-1",
+            status: "completed",
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-steer-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "original finished" },
+          },
+        },
+      });
+      const id = activePromptId;
+      activePromptId = null;
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          stopReason: "end_turn",
+          usage: { totalTokens: 12, inputTokens: 8, outputTokens: 4 },
+        },
+      });
+      return;
+    }
+    if (holdSteerUntilCancel) {
+      heldSteerPromptId = msg.id;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-steer-session-1",
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "steer-held" },
+          },
+        },
+      });
+      return;
+    }
+    steerCount += 1;
+    steerSummary.push(texts.join(" ") + (hasImage ? " [image]" : ""));
+    const supersededId = activePromptId;
+    activePromptId = msg.id;
+    const supersededUsage =
+      steerCount === 1
+        ? { totalTokens: 15, inputTokens: 10, outputTokens: 5, cachedReadTokens: 2, thoughtTokens: 1 }
+        : { totalTokens: 10, inputTokens: 6, outputTokens: 4, cachedReadTokens: 1, thoughtTokens: 1 };
+    send({
+      jsonrpc: "2.0",
+      id: supersededId,
+      result: { stopReason: "cancelled", usage: supersededUsage },
+    });
+    if (cancelAfterSteer) {
+      return;
+    }
+    if (expectSecondSteer && steerCount < 2) {
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "agy-steer-session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "tool-long-1",
+          status: "completed",
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "agy-steer-session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "steered: " + steerSummary.join(" | ") },
+        },
+      },
+    });
+    const finalId = activePromptId;
+    activePromptId = null;
+    send({
+      jsonrpc: "2.0",
+      id: finalId,
+      result: {
+        stopReason: "end_turn",
+        usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10, cachedReadTokens: 4, thoughtTokens: 3 },
+      },
+    });
+  }
+});
+`;
+
+describe("AntigravityAdapterV2 active steering", () => {
+  const openSteerSession = Effect.fn("AntigravitySteerTest.openSession")(function* (env: {
+    readonly T3_AGY_AGENT_NAME?: string;
+    readonly T3_AGY_AGENT_VERSION?: string;
+    readonly T3_AGY_FAIL_STEER?: string;
+    readonly T3_AGY_EXPECT_SECOND_STEER?: string;
+    readonly T3_AGY_CANCEL_AFTER_STEER?: string;
+    readonly T3_AGY_HOLD_STEER_UNTIL_CANCEL?: string;
+  }) {
+    const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const crypto = yield* SecureRandom.SecureRandom;
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-steer-" });
+    const mockScript = path.join(dir, "mock-agy-steer.mjs");
+    yield* fileSystem.writeFileString(mockScript, STEER_MOCK_AGENT_SOURCE);
+    const instanceId = ProviderInstanceId.make("antigravity-steer-test");
+    const adapter = yield* makeAntigravityAdapterV2({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      makeRuntime: (input) =>
+        makeAntigravityAcpRuntime({
+          ...input,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockScript],
+            cwd: input.cwd,
+            env,
+          },
+        }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+    });
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: dir,
+    });
+    const threadId = ThreadId.make("thread-agy-steer");
+    const modelSelection = { instanceId, model: "gemini-4-neon" } as const;
+    const session = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-agy-steer"),
+      modelSelection,
+      runtimePolicy,
+    });
+    const providerThread = yield* session.ensureThread({
+      threadId,
+      modelSelection,
+      runtimePolicy,
+    });
+    return {
+      dir,
+      fileSystem,
+      path,
+      instanceId,
+      threadId,
+      modelSelection,
+      runtimePolicy,
+      session,
+      providerThread,
+    };
+  });
+
+  const makeTurnInput = (input: {
+    readonly threadId: ThreadId;
+    readonly instanceId: ProviderInstanceId;
+    readonly modelSelection: { readonly instanceId: ProviderInstanceId; readonly model: string };
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly providerThread: ProviderAdapter.ProviderAdapterV2TurnInput["providerThread"];
+    readonly now: DateTime.Utc;
+  }): ProviderAdapter.ProviderAdapterV2TurnInput => ({
+    appThread: {
+      createdBy: "user",
+      creationSource: "web",
+      id: input.threadId,
+      projectId: ProjectId.make("project-agy-steer"),
+      title: "Antigravity steering",
+      providerInstanceId: input.instanceId,
+      modelSelection: input.modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: input.providerThread.id,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: input.threadId,
+      },
+      forkedFrom: null,
+      createdAt: input.now,
+      updatedAt: input.now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+    threadId: input.threadId,
+    runId: RunId.make("run-agy-steer"),
+    runOrdinal: 1,
+    providerTurnOrdinal: 1,
+    attemptId: RunAttemptId.make("attempt-agy-steer"),
+    rootNodeId: NodeId.make("node-agy-steer"),
+    providerThread: input.providerThread,
+    message: {
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("message-agy-steer-1"),
+      text: "run long command",
+      attachments: [],
+    },
+    modelSelection: input.modelSelection,
+    runtimePolicy: input.runtimePolicy,
+  });
+
+  it.live(
+    "steers a running turn via concurrent session/prompt without cancelling active tools, supports attachments, and sums usage across segments",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* openSteerSession({ T3_AGY_EXPECT_SECOND_STEER: "1" });
+        const host = yield* ProviderHost.ProviderHost;
+        assert.isTrue(harness.session.providerSession.capabilities.turns.supportsActiveSteering);
+        assert.isFalse(
+          harness.session.providerSession.capabilities.turns.activeSteeringInterruptsTools,
+        );
+        assert.isTrue(
+          harness.session.providerSession.capabilities.turns.activeSteeringAcceptsAttachments,
+        );
+
+        const imageAttachment = {
+          type: "image" as const,
+          id: "steer-img-1",
+          name: "steer.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+        };
+        const imagePath = host.resolveAttachmentPath(imageAttachment);
+        assert.isNotNull(imagePath);
+        yield* harness.fileSystem.makeDirectory(harness.path.dirname(imagePath!), {
+          recursive: true,
+        });
+        yield* harness.fileSystem.writeFile(imagePath!, new Uint8Array([137, 80, 78, 71]));
+
+        const turnStarted = yield* Deferred.make<ProviderTurnId>();
+        const toolStarted = yield* Deferred.make<void>();
+        const turnDone =
+          yield* Deferred.make<
+            Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+          >();
+        const toolStatuses: Array<string> = [];
+        const assistantTexts: Array<string> = [];
+        let lastProviderTurn:
+          | Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { readonly type: "provider_turn.updated" }
+            >["providerTurn"]
+          | undefined;
+        const eventsFiber = yield* harness.session.events.pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              if (event.type === "provider_turn.updated") {
+                lastProviderTurn = event.providerTurn;
+                yield* Deferred.succeed(turnStarted, event.providerTurn.id);
+              }
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.nativeItemRef?.nativeId === "tool-long-1"
+              ) {
+                toolStatuses.push(event.turnItem.status);
+                if (event.turnItem.status === "running") {
+                  yield* Deferred.succeed(toolStarted, undefined);
+                }
+              }
+              if (event.type === "message.updated" && event.message.role === "assistant") {
+                assistantTexts.push(event.message.text);
+              }
+              if (event.type === "turn.terminal") {
+                yield* Deferred.succeed(turnDone, event);
+              }
+            }),
+          ),
+          Effect.forkScoped,
+        );
+
+        const now = yield* DateTime.now;
+        yield* harness.session.startTurn(makeTurnInput({ ...harness, now }));
+        const providerTurnId = yield* Deferred.await(turnStarted);
+        yield* Deferred.await(toolStarted);
+
+        yield* harness.session.steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make("run-agy-steer"),
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-agy-steer-2"),
+            text: "pivot to B",
+            attachments: [imageAttachment],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* harness.session.steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make("run-agy-steer"),
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-agy-steer-3"),
+            text: "also check C",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+
+        const completed = yield* Deferred.await(turnDone);
+        yield* Fiber.interrupt(eventsFiber);
+
+        assert.equal(completed.status, "completed");
+        assert.deepEqual(toolStatuses, ["running", "completed"]);
+        const finalAssistantText = assistantTexts.at(-1) ?? "";
+        assert.include(finalAssistantText, "pivot to B");
+        assert.include(finalAssistantText, "[image]");
+        assert.include(finalAssistantText, "also check C");
+        // Gemini usage sums across all 3 segments: input (10+6+20)+(2+1+4)=43, output (5+4+10)+(1+1+3)=24.
+        assert.deepEqual(lastProviderTurn?.turnTokenUsage, {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 43,
+          outputTokens: 24,
+          cachedInputTokens: 7,
+          reasoningTokens: 5,
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.live("keeps the original prompt running when a concurrent steer is rejected", () =>
+    Effect.gen(function* () {
+      const harness = yield* openSteerSession({ T3_AGY_FAIL_STEER: "1" });
+      const turnStarted = yield* Deferred.make<ProviderTurnId>();
+      const toolStarted = yield* Deferred.make<void>();
+      const turnDone =
+        yield* Deferred.make<
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+        >();
+      const eventsFiber = yield* harness.session.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type === "provider_turn.updated") {
+              yield* Deferred.succeed(turnStarted, event.providerTurn.id);
+            }
+            if (event.type === "turn_item.updated" && event.turnItem.status === "running") {
+              yield* Deferred.succeed(toolStarted, undefined);
+            }
+            if (event.type === "turn.terminal") {
+              yield* Deferred.succeed(turnDone, event);
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+
+      const now = yield* DateTime.now;
+      yield* harness.session.startTurn(makeTurnInput({ ...harness, now }));
+      const providerTurnId = yield* Deferred.await(turnStarted);
+      yield* Deferred.await(toolStarted);
+
+      const steerExit = yield* harness.session
+        .steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make("run-agy-steer"),
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-agy-steer-fail"),
+            text: "rejected steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(steerExit));
+
+      const completed = yield* Deferred.await(turnDone);
+      yield* Fiber.interrupt(eventsFiber);
+      assert.equal(completed.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.live("cancels the steered prompt when interruptTurn is called after a steer", () =>
+    Effect.gen(function* () {
+      const harness = yield* openSteerSession({ T3_AGY_CANCEL_AFTER_STEER: "1" });
+      const turnStarted = yield* Deferred.make<ProviderTurnId>();
+      const toolStarted = yield* Deferred.make<void>();
+      const turnDone =
+        yield* Deferred.make<
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+        >();
+      const eventsFiber = yield* harness.session.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type === "provider_turn.updated") {
+              yield* Deferred.succeed(turnStarted, event.providerTurn.id);
+            }
+            if (event.type === "turn_item.updated" && event.turnItem.status === "running") {
+              yield* Deferred.succeed(toolStarted, undefined);
+            }
+            if (event.type === "turn.terminal") {
+              yield* Deferred.succeed(turnDone, event);
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+
+      const now = yield* DateTime.now;
+      yield* harness.session.startTurn(makeTurnInput({ ...harness, now }));
+      const providerTurnId = yield* Deferred.await(turnStarted);
+      yield* Deferred.await(toolStarted);
+
+      yield* harness.session.steerTurn({
+        threadId: harness.threadId,
+        runId: RunId.make("run-agy-steer"),
+        providerThread: harness.providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-agy-steer-cancel"),
+          text: "steer then stop",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* harness.session.interruptTurn({
+        providerThread: harness.providerThread,
+        providerTurnId,
+      });
+
+      const finished = yield* Deferred.await(turnDone);
+      yield* Fiber.interrupt(eventsFiber);
+      assert.equal(finished.status, "interrupted");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.live("disables active steering on legacy Antigravity 1.4.5 runtimes", () =>
+    Effect.gen(function* () {
+      const harness = yield* openSteerSession({
+        T3_AGY_AGENT_NAME: "antigravity-acp",
+        T3_AGY_AGENT_VERSION: "1.4.5",
+      });
+      assert.isFalse(harness.session.providerSession.capabilities.turns.supportsActiveSteering);
+      const turnStarted = yield* Deferred.make<ProviderTurnId>();
+      const eventsFiber = yield* harness.session.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "provider_turn.updated"
+            ? Deferred.succeed(turnStarted, event.providerTurn.id)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      const now = yield* DateTime.now;
+      yield* harness.session.startTurn(makeTurnInput({ ...harness, now }));
+      const providerTurnId = yield* Deferred.await(turnStarted);
+      const error = yield* harness.session
+        .steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make("run-agy-steer"),
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-agy-legacy-steer"),
+            text: "legacy steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.flip);
+      yield* Fiber.interrupt(eventsFiber);
+      assert.equal(error._tag, "ProviderAdapterSteerRunUnsupportedError");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.live("does not block interruptTurn while a concurrent steer handoff is still pending", () =>
+    Effect.gen(function* () {
+      const harness = yield* openSteerSession({ T3_AGY_HOLD_STEER_UNTIL_CANCEL: "1" });
+      const turnStarted = yield* Deferred.make<ProviderTurnId>();
+      const toolStarted = yield* Deferred.make<void>();
+      const steerHeld = yield* Deferred.make<void>();
+      const turnDone =
+        yield* Deferred.make<
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+        >();
+      const eventsFiber = yield* harness.session.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type === "provider_turn.updated") {
+              yield* Deferred.succeed(turnStarted, event.providerTurn.id);
+            }
+            if (event.type === "turn_item.updated" && event.turnItem.status === "running") {
+              yield* Deferred.succeed(toolStarted, undefined);
+            }
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "reasoning" &&
+              event.turnItem.text.includes("steer-held")
+            ) {
+              yield* Deferred.succeed(steerHeld, undefined);
+            }
+            if (event.type === "turn.terminal") {
+              yield* Deferred.succeed(turnDone, event);
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+
+      const now = yield* DateTime.now;
+      yield* harness.session.startTurn(makeTurnInput({ ...harness, now }));
+      const providerTurnId = yield* Deferred.await(turnStarted);
+      yield* Deferred.await(toolStarted);
+
+      const steerFiber = yield* harness.session
+        .steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make("run-agy-steer"),
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-agy-steer-held"),
+            text: "held steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(steerHeld);
+
+      yield* harness.session.interruptTurn({
+        providerThread: harness.providerThread,
+        providerTurnId,
+      });
+
+      const finished = yield* Deferred.await(turnDone);
+      yield* Fiber.await(steerFiber);
+      yield* Fiber.interrupt(eventsFiber);
+      assert.equal(finished.status, "interrupted");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("fails steerTurn without hanging when the turn fails before prompt dispatch", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-steer-fail-" });
+      const mockScript = path.join(dir, "mock-agy-steer.mjs");
+      yield* fileSystem.writeFileString(mockScript, STEER_MOCK_AGENT_SOURCE);
+      const failPrompt = yield* Deferred.make<void>();
+      const promptEntered = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("antigravity-steer-pre-dispatch-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockScript],
+              cwd: input.cwd,
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime) => ({
+              ...runtime,
+              prompt: () =>
+                Deferred.succeed(promptEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(failPrompt)),
+                  Effect.andThen(
+                    Effect.fail(
+                      new EffectAcpErrors.AcpTransportError({
+                        method: "session/prompt",
+                        detail: "Runtime closed before prompt dispatch.",
+                        cause: undefined,
+                      }),
+                    ),
+                  ),
+                ),
+            })),
+          ),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: dir,
+      });
+      const threadId = ThreadId.make("thread-agy-steer-pre-dispatch");
+      const modelSelection = { instanceId, model: "gemini-4-neon" } as const;
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-agy-steer-pre-dispatch"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turnStarted = yield* Deferred.make<ProviderTurnId>();
+      const eventsFiber = yield* session.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "provider_turn.updated"
+            ? Deferred.succeed(turnStarted, event.providerTurn.id)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      const now = yield* DateTime.now;
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          instanceId,
+          modelSelection,
+          runtimePolicy,
+          providerThread,
+          now,
+        }),
+      );
+      const providerTurnId = yield* Deferred.await(turnStarted);
+      yield* Deferred.await(promptEntered);
+
+      const steerFiber = yield* session
+        .steerTurn({
+          threadId,
+          runId: RunId.make("run-agy-steer"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-agy-steer-pre-dispatch"),
+            text: "early steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.succeed(failPrompt, undefined);
+      const steerExit = yield* Fiber.join(steerFiber);
+      yield* Fiber.interrupt(eventsFiber);
+      assert.isTrue(Exit.isFailure(steerExit));
+    }).pipe(Effect.provide(layerSession)),
   );
 });

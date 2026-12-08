@@ -5,7 +5,8 @@ description: Test Weavewing's web and desktop UI through its browser automation 
 
 # Test Weave web and desktop
 
-Use Weave's browser automation tools for verification. Follow the recovery steps
+For shared desktop/web UI on a Mac, prefer the native desktop app. For browser-specific
+behavior or when the native app is unavailable, use Weave’s browser automation tools. Follow the recovery steps
 below before declaring it unavailable. Do not install or switch to another
 automation system. For native mobile testing, use
 [test-weave-mobile](../test-weave-mobile/SKILL.md).
@@ -20,6 +21,15 @@ Never run against `~/.weave/userdata` or `~/.t3/userdata` (an install that hasn'
 Test with meaningful project and thread data. Read
 [references/sqlite-fixtures.md](references/sqlite-fixtures.md) only when
 inspecting or seeding SQLite. Stop the test server before direct fixture writes.
+
+## Drive the native macOS app
+
+Run `vp run dev:desktop` in the isolated worktree and retain its terminal session.
+Wait for the dev runner to create the main window. Use Computer Use to bind
+`apps/desktop/.electron-runtime/Weavewing (Dev).app` by its absolute path in that
+worktree, since other worktrees may share a display name and bundle identifier.
+Use the accessibility tree or screenshots to locate controls, exercise the
+changed flow, and capture its rendered state in the native window.
 
 ## Drive agent turns for free
 
