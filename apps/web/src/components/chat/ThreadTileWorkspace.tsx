@@ -1908,7 +1908,9 @@ export function ThreadTileWorkspace(props: {
         className={cn(
           "min-h-0 min-w-0 flex-1 overflow-x-auto",
           paddedTiles && "py-0.75",
-          paddedTiles && sharedTitlebarEnabled && "[.electron-macos_&]:pt-0",
+          paddedTiles &&
+            sharedTitlebarEnabled &&
+            "[.electron-macos_&]:pt-0 [.electron-windows-custom-titlebar_&]:pt-0",
           paddedTiles && "wco:pt-0",
         )}
       >
@@ -2005,6 +2007,7 @@ export function ThreadTileWorkspace(props: {
             const appearance = tileAppearance.get(id);
             const topEdgeTile = topEdgeTiles.has(id);
             const leftEdge = topEdgeTile && rect.x === 0;
+            const rightEdge = topEdgeTile && isTopRightTile(rect);
             const groupNumber = groups.findIndex((entry) => entry.id === id) + 1;
             const others = shownGroups.filter((entry) => entry.id !== id);
             const minimizeDisabled = !group.floating && dockedCount < 2;
@@ -2032,6 +2035,9 @@ export function ThreadTileWorkspace(props: {
                     "--tile-titlebar-leading": leftEdge
                       ? `${titlebarBounds.left + 4}px`
                       : undefined,
+                    "--tile-titlebar-trailing": rightEdge
+                      ? `${titlebarBounds.right + 4}px`
+                      : undefined,
                     ...appearance?.style,
                   } as CSSProperties
                 }
@@ -2056,6 +2062,9 @@ export function ThreadTileWorkspace(props: {
                 }
                 data-top-edge-tile={topEdgeTile || undefined}
                 data-overlapping-window-chrome={(leftEdge && titlebarBounds.left > 0) || undefined}
+                data-overlapping-window-chrome-right={
+                  (rightEdge && titlebarBounds.right > 0) || undefined
+                }
                 tabIndex={-1}
                 onFocusCapture={() => {
                   if (layout.focusedGroupId !== id) apply({ type: "focus", groupId: id });
@@ -2081,8 +2090,8 @@ export function ThreadTileWorkspace(props: {
                           topEdgeTile
                             ? {
                                 paddingLeft: leftEdge ? "var(--tile-titlebar-leading)" : undefined,
-                                paddingRight: isTopRightTile(rect)
-                                  ? titlebarBounds.right + 4
+                                paddingRight: rightEdge
+                                  ? "var(--tile-titlebar-trailing)"
                                   : undefined,
                               }
                             : undefined
