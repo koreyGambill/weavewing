@@ -3,7 +3,7 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
 import { WorkspaceTitlebar } from "./WorkspaceTitlebar";
-import { useUsesCustomWindowsTitlebar } from "../lib/windowControlsOverlay";
+import { useDesktopSidebarExpanded } from "./ui/sidebar";
 import { useWorkspaceVisit } from "./reviews/WorkspaceHistoryButton";
 import * as DateTime from "effect/DateTime";
 import { ContextArchiveRow } from "./chat/ContextArchiveRow";
@@ -522,7 +522,7 @@ export default function ChatView(props: ChatViewProps) {
     inlineArchiveRunIds,
   } = props;
   const embedded = parentPanel !== undefined;
-  const customWindowsTitlebar = useUsesCustomWindowsTitlebar();
+  const desktopSidebarExpanded = useDesktopSidebarExpanded();
   const inlineSideChat = inlineSideChatDepth > 0;
   const gt = useGT();
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -3680,8 +3680,7 @@ export default function ChatView(props: ChatViewProps) {
           isElectron
             ? cn(
                 "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
-                reserveTitleBarControlInset &&
-                  "wco:pr-(--workspace-controls-right) [.electron-windows-custom-titlebar_&]:pr-(--workspace-controls-right)",
+                reserveTitleBarControlInset && "wco:pr-(--workspace-controls-right)",
               )
             : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
           WORKSPACE_TITLEBAR_INSET_CLASS,
@@ -4640,8 +4639,7 @@ export default function ChatView(props: ChatViewProps) {
             }
             header={conversationHeader}
             sharedTitlebar={
-              ((isElectron && isMacPlatform(navigator.platform)) || customWindowsTitlebar) &&
-              !embedded
+              isElectron && isMacPlatform(navigator.platform) && desktopSidebarExpanded && !embedded
                 ? {
                     title: activeThread.title,
                     glyphSeed: activeThreadShell?.glyphSeed,

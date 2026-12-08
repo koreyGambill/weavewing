@@ -410,7 +410,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         ref={setTitlebarHost}
         data-workspace-titlebar
         className={cn(
-          "absolute inset-x-0 top-0 z-10 h-[var(--workspace-topbar-height)] bg-background",
+          "absolute inset-x-0 top-0 z-10 h-[calc(var(--workspace-topbar-height)+var(--workspace-controls-top))] bg-background",
           isElectron && "drag-region",
         )}
       />

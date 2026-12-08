@@ -46,11 +46,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import {
-  SNAP_SHOT_EVENT_CHANNEL,
-  WINDOW_FULLSCREEN_STATE_CHANNEL,
-  WINDOW_MAXIMIZED_STATE_CHANNEL,
-} from "../ipc/channels.ts";
+import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -1320,7 +1316,7 @@ describe("DesktopWindow", () => {
         window: overlay.window,
         createCount: yield* Ref.make(0),
         mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
-        platform: "linux",
+        platform: "win32",
         appearanceWindows: [
           { window: framed.window, titleBarOverlay: false },
           { window: overlay.window, titleBarOverlay: true },
@@ -1339,40 +1335,30 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect(
-    "creates Windows main windows with a hidden title bar, no overlay, and window state notifications",
-    () =>
-      Effect.gen(function* () {
-        const fakeWindow = makeFakeBrowserWindow();
-        const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount: yield* Ref.make(0),
-          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
-          platform: "win32",
-          createdWindowOptions,
-        });
+  it.effect("creates Windows main windows with a slim 30px native titleBarOverlay", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "win32",
+        createdWindowOptions,
+      });
 
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.createMain;
-        }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+      }).pipe(Effect.provide(layer));
 
-        assert.strictEqual(createdWindowOptions[0]?.titleBarStyle, "hidden");
-        assert.isUndefined(createdWindowOptions[0]?.titleBarOverlay);
-
-        fakeWindow.windowListeners.get("maximize")?.();
-        fakeWindow.windowListeners.get("unmaximize")?.();
-        fakeWindow.windowListeners.get("enter-full-screen")?.();
-        fakeWindow.windowListeners.get("leave-full-screen")?.();
-
-        assert.deepEqual(vi.mocked(fakeWindow.window.webContents.send).mock.calls, [
-          [WINDOW_MAXIMIZED_STATE_CHANNEL, true],
-          [WINDOW_MAXIMIZED_STATE_CHANNEL, false],
-          [WINDOW_FULLSCREEN_STATE_CHANNEL, true],
-          [WINDOW_FULLSCREEN_STATE_CHANNEL, false],
-        ]);
-      }),
+      assert.strictEqual(createdWindowOptions[0]?.titleBarStyle, "hidden");
+      assert.deepEqual(createdWindowOptions[0]?.titleBarOverlay, {
+        color: "#01000000",
+        height: 30,
+        symbolColor: "#1f2937",
+      });
+    }),
   );
 
   it.effect.each([

@@ -106,6 +106,12 @@ function useMobileSidebarSheetMounted() {
   return context !== null && context.isMobile && context.mobileSheetMounted;
 }
 
+/** Whether the desktop left sidebar is expanded; true outside a SidebarProvider. */
+function useDesktopSidebarExpanded() {
+  const context = React.use(SidebarContext);
+  return context === null || (!context.isMobile && context.open);
+}
+
 // The `max-md` breakpoint, also read when a shortcut fires.
 const SIDEBAR_MOBILE_QUERY = "(max-width: 767px)";
 
@@ -916,6 +922,7 @@ export {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useDesktopSidebarExpanded,
   useMobileSidebarSheetMounted,
   useSidebar,
   useSidebarVisibility,

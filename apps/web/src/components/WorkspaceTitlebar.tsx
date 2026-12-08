@@ -44,10 +44,14 @@ export function WorkspaceTitlebar({ children }: { children: ReactNode }) {
         id={sourceId}
         ref={measure}
         data-workspace-titlebar-placeholder
-        className="h-[var(--workspace-topbar-height)] shrink-0"
+        className="h-[calc(var(--workspace-topbar-height)+var(--workspace-controls-top))] shrink-0"
       />
       {createPortal(
-        <div data-workspace-focus-owner={sourceId} className="absolute top-0" style={bounds}>
+        <div
+          data-workspace-focus-owner={sourceId}
+          className="absolute top-[var(--workspace-controls-top)]"
+          style={bounds}
+        >
           {children}
         </div>,
         host,

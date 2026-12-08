@@ -31,7 +31,6 @@ import {
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
-  WINDOW_MAXIMIZED_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -46,7 +45,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
-const TITLEBAR_HEIGHT = 32;
+const TITLEBAR_HEIGHT = 30;
 
 class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyError>()(
   "ContextMenuImageCopyError",
@@ -336,12 +335,6 @@ function getWindowTitleBarOptions(
           MACOS_WORKSPACE_TOPBAR_OFFSET -
           MACOS_WINDOW_BUTTON_RADIUS,
       },
-    };
-  }
-
-  if (platform === "win32") {
-    return {
-      titleBarStyle: "hidden",
     };
   }
 
@@ -852,34 +845,10 @@ export const make = Effect.gen(function* () {
     });
     window.on("resize", scheduleBoundsPersist);
     window.on("move", scheduleBoundsPersist);
-    window.on("maximize", () => {
-      scheduleBoundsPersist();
-      if (!window.isDestroyed()) {
-        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, true);
-      }
-    });
-    window.on("unmaximize", () => {
-      scheduleBoundsPersist();
-      if (!window.isDestroyed()) {
-        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, false);
-      }
-    });
+    window.on("maximize", scheduleBoundsPersist);
+    window.on("unmaximize", scheduleBoundsPersist);
     window.on("close", () => {
       runFork(flushBoundsPersist);
-    });
-
-    window.on("enter-full-screen", () => {
-      if (!window.isDestroyed()) {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      }
-    });
-    window.on("leave-full-screen", () => {
-      if (environment.platform === "darwin") {
-        syncMacosWindowButtons(window);
-      }
-      if (!window.isDestroyed()) {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
-      }
     });
 
     if (environment.platform === "darwin") {
@@ -888,6 +857,13 @@ export const make = Effect.gen(function* () {
         const history = window.webContents.navigationHistory;
         if (direction === "left" && history.canGoBack()) history.goBack();
         else if (direction === "right" && history.canGoForward()) history.goForward();
+      });
+      window.on("enter-full-screen", () => {
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+      });
+      window.on("leave-full-screen", () => {
+        syncMacosWindowButtons(window);
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
       });
     }
 

@@ -1908,9 +1908,7 @@ export function ThreadTileWorkspace(props: {
         className={cn(
           "min-h-0 min-w-0 flex-1 overflow-x-auto",
           paddedTiles && "py-0.75",
-          paddedTiles &&
-            sharedTitlebarEnabled &&
-            "[.electron-macos_&]:pt-0 [.electron-windows-custom-titlebar_&]:pt-0",
+          paddedTiles && sharedTitlebarEnabled && "[.electron-macos_&]:pt-0",
           paddedTiles && "wco:pt-0",
         )}
       >

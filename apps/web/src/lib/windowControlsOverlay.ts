@@ -8,7 +8,6 @@ const WCO_CLASS_NAME = "wco";
 const ELECTRON_CLASS_NAME = "electron";
 const ELECTRON_MACOS_CLASS_NAME = "electron-macos";
 const ELECTRON_WINDOWS_CLASS_NAME = "electron-windows";
-const ELECTRON_WINDOWS_CUSTOM_TITLEBAR_CLASS_NAME = "electron-windows-custom-titlebar";
 // macOS has no overlay API; traffic lights stay inside this topbar at every zoom level.
 const MACOS_TITLEBAR_HEIGHT = 40;
 
@@ -49,21 +48,6 @@ export function onWindowControlsOverlayGeometryChange(listener: () => void): () 
   };
 }
 
-function usesCustomWindowsTitlebar(): boolean {
-  if (typeof navigator === "undefined" || typeof window === "undefined") {
-    return false;
-  }
-  return (
-    isWindowsPlatform(navigator.platform) &&
-    !getWindowControlsOverlay()?.visible &&
-    typeof window.desktopBridge?.closeWindow === "function"
-  );
-}
-
-export function useUsesCustomWindowsTitlebar(): boolean {
-  return useSyncExternalStore(subscribeTitlebarArea, usesCustomWindowsTitlebar, () => false);
-}
-
 export function syncDocumentWindowControlsOverlayClass(): () => void {
   if (typeof document === "undefined") {
     return () => {};
@@ -72,10 +56,6 @@ export function syncDocumentWindowControlsOverlayClass(): () => void {
   const overlay = getWindowControlsOverlay();
   const update = () => {
     document.documentElement.classList.toggle(WCO_CLASS_NAME, overlay !== null && overlay.visible);
-    document.documentElement.classList.toggle(
-      ELECTRON_WINDOWS_CUSTOM_TITLEBAR_CLASS_NAME,
-      usesCustomWindowsTitlebar(),
-    );
   };
 
   update();
@@ -90,7 +70,6 @@ function subscribeTitlebarArea(listener: () => void): () => void {
 
 function getNativeTitlebarHeight(): number {
   if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
-  if (usesCustomWindowsTitlebar()) return MACOS_TITLEBAR_HEIGHT;
   const overlay = getWindowControlsOverlay();
   return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
 }

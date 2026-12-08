@@ -182,29 +182,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   }
 }
 
-.electron-macos,
-.electron-windows-custom-titlebar {
+.electron-macos {
   --workspace-topbar-height: 25px;
   --workspace-controls-top: 5px;
 }
 
-.electron-windows-custom-titlebar {
-  /* Align the 20px close button center with the 44px side strip center (6px resize inset + 22px - 10px). */
-  --workspace-windows-controls-right: calc(var(--desktop-window-right-resize-inset) + 12px);
-  --workspace-windows-controls-inset: calc(var(--workspace-windows-controls-right) + 64px);
-  --workspace-tools-controls-right: calc(var(--workspace-windows-controls-inset) + 0.5rem);
-  --workspace-native-controls-inset: calc(var(--workspace-windows-controls-inset) + 0.5rem);
-}
-
-.electron-windows-custom-titlebar.electron-windows-fullscreen {
-  --workspace-windows-controls-inset: 0px;
-  --workspace-tools-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
-  --workspace-native-controls-inset: 0px;
-}
-
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
-  --workspace-topbar-height: max(32px, env(titlebar-area-height, 32px));
+  --workspace-topbar-height: max(30px, env(titlebar-area-height, 30px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
   --workspace-controls-left: calc(env(titlebar-area-x, 0px) + 0.25rem);
   --workspace-tools-controls-right: calc(
@@ -2839,11 +2824,6 @@ code {
   top: var(--workspace-topbar-height);
   padding-block-start: var(--spacing);
 }
-.electron-windows-custom-titlebar:not(.electron-windows-fullscreen) .workspace-tools-rail {
-  padding-block-start: calc(
-    var(--workspace-topbar-height) + var(--workspace-controls-top) + var(--spacing)
-  );
-}
 [data-tool-sidebar-layout]:has(> .workspace-tools-panel:not([data-side-area-floating]))
   > .workspace-tools-rail {
   border-radius: 0;
@@ -3172,7 +3152,7 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
     calc(2 * (var(--tile-inset) - var(--workspace-controls-top)) + var(--tile-border-width) - 1px)
   );
 }
-:is(.electron-macos, .electron-windows-custom-titlebar)
+.electron-macos
   [data-thread-tiling][data-shared-tile-titlebar]
   [data-top-edge-tile]
   .workspace-tile-tab
@@ -3180,7 +3160,7 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   line-height: 15px;
   padding-block: 1px;
 }
-:is(.electron-macos, .electron-windows-custom-titlebar)
+.electron-macos
   [data-thread-tiling][data-shared-tile-titlebar]
   [data-top-edge-tile]
   .workspace-tile-titlebar {
