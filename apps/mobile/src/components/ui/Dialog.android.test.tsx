@@ -99,6 +99,22 @@ it("tells a replaced alert it was dismissed", () => {
   expect(onDismiss).toHaveBeenCalledOnce();
 });
 
+it.each(["confirm", "prompt"] as const)("cancels a replaced %s dialog", (kind) => {
+  const { container } = mountHost();
+  const onCancel = vi.fn();
+  const onConfirm = vi.fn();
+  const request = { title: "Older", confirmText: "Continue", onCancel, onConfirm };
+  act(() => {
+    if (kind === "confirm") Dialog.confirm(request);
+    else Dialog.prompt({ ...request, initialValue: "" });
+  });
+  act(() => Dialog.alert("Newer"));
+
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Newer");
+});
+
 it("ignores a late action from a dialog that a newer one replaced", () => {
   const { container } = mountHost();
   const olderAction = vi.fn();
