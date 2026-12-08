@@ -6339,7 +6339,7 @@ it.effect(
         });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         // Each idle check probes once; a release ends the event stream instead.
-        const nextIdleCheck = TestClock.adjust("1 minute").pipe(
+        const nextIdleCheck = TestClock.adjust("1 hour").pipe(
           Effect.andThen(
             Effect.raceFirst(
               Queue.take(probes).pipe(Effect.as("probed" as const)),
@@ -6348,7 +6348,7 @@ it.effect(
           ),
         );
 
-        for (let minute = 0; minute < 5 * 60; minute += 1) {
+        for (let hour = 0; hour < 5; hour += 1) {
           assert.equal(yield* nextIdleCheck, "probed");
         }
         assert.isTrue(yield* manager.isLive(providerSessionId));
@@ -6363,7 +6363,7 @@ it.effect(
         Effect.provide(
           layerTest({
             state,
-            idleTimeoutMs: 60_000,
+            idleTimeoutMs: 60 * 60_000,
             backgroundTasksEndWithProcess: true,
             hasPendingBackgroundWork: Ref.get(pending).pipe(
               Effect.tap((value) => Queue.offer(probes, value)),
