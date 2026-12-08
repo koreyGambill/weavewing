@@ -83,18 +83,6 @@ export function clearTerminalThemeMatch(key: string) {
   }, true);
 }
 
-export function clearTerminalThemeMatches(keys: Iterable<string>) {
-  useTerminalThemeMatches.setState((current) => {
-    let next: Record<string, string> | null = null;
-    for (const key of keys) {
-      if (!(key in current)) continue;
-      next ??= { ...current };
-      delete next[key];
-    }
-    return next ?? current;
-  }, true);
-}
-
 export function moveTerminalThemeMatch(fromKey: string, toKey: string) {
   if (fromKey === toKey) return;
   useTerminalThemeMatches.setState((current) => {

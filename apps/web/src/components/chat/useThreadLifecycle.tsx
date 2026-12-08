@@ -11,6 +11,7 @@ import {
   chatActionErrorMessage,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
+import { getClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import {
@@ -523,6 +524,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           threadRef,
           "subagent",
           shell?.title ?? agent?.title ?? "Subagent",
+          getClientSettings().linkTileDestination,
         );
       return;
     }

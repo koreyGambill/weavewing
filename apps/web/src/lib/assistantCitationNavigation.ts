@@ -16,6 +16,7 @@ import {
 } from "@weave/shared/assistantCitations";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
+import { getClientSettings } from "../hooks/useSettings";
 import { useEffect } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
@@ -154,7 +155,11 @@ export function revealSideChatCitation(
   }
   useRightPanelStore
     .getState()
-    .openSideChat(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
+    .openSideChat(
+      scopeThreadRef(citation.environmentId, parentThreadId),
+      citation.threadId,
+      getClientSettings().linkTileDestination,
+    );
   if (routeThreadRef.threadId === parentThreadId) return;
   return router.navigate({
     to: "/$environmentId/$threadId",

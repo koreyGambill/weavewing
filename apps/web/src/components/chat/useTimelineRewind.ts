@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell, ThreadStructure } from "@weave/client-runt
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { SessionPhase } from "../../types";
+import { getClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   AuthOrchestrationOperateScope,
@@ -303,7 +304,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       useRightPanelStore
         .getState()
-        .openRelatedThread(workspaceThreadRef, targetThreadRef, "fork", title);
+        .openRelatedThread(
+          workspaceThreadRef,
+          targetThreadRef,
+          "fork",
+          title,
+          getClientSettings().linkTileDestination,
+        );
     }
   };
   const onForkFromRunStable = useStableCallback(onForkFromRun);

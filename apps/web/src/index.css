@@ -3228,6 +3228,11 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
     [data-fit-control] {
     visibility: hidden;
   }
+  [data-tile-controls-hidden]
+    .workspace-tile-titlebar:not(:hover, :has(:focus-visible, [aria-expanded="true"]))
+    .workspace-tile-overflow {
+    opacity: 0;
+  }
 }
 
 .workspace-area-tabs-with-tools {

@@ -286,6 +286,13 @@ const make = Effect.gen(function* () {
     const footprint = lastFootprint?.driver === driver ? lastFootprint : undefined;
 
     const session = draft === undefined ? yield* mcpSessions.read(input.threadId) : undefined;
+    const waitingCardsEnabled =
+      session === undefined
+        ? yield* settings.getSettings.pipe(
+            Effect.map((value) => value.waitingCardsEnabled),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
     if (session === undefined)
       notes.push(
         "No live session: assumes Weave tools attach with browser tools and no device tools.",
@@ -303,7 +310,7 @@ const make = Effect.gen(function* () {
       hasWeaveMcp: true,
       browserTools: session?.browserToolsAvailable ?? true,
       deviceTools: session?.capabilities?.has("device") ?? false,
-      questionTools: session?.capabilities?.has("questions") ?? false,
+      questionTools: session?.capabilities?.has("questions") ?? waitingCardsEnabled,
     });
     const addParts = (
       group: { delivery: DefaultContextItem["delivery"]; source: string },

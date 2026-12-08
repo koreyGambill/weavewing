@@ -7,6 +7,7 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import { useSideChatShells } from "~/state/entities";
+import { getClientSettings } from "../../hooks/useSettings";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -35,7 +36,10 @@ export function InlineSideChat({
       (surface) => surface.kind === "side-chat" && surface.threadId === child.id,
     ),
   );
-  const openTab = () => useRightPanelStore.getState().openSideChat(parentPanel.hostRef, child.id);
+  const openTab = () =>
+    useRightPanelStore
+      .getState()
+      .openSideChat(parentPanel.hostRef, child.id, getClientSettings().linkTileDestination);
   const expanded = expansion.children.has(child.id);
   const onToggle = () => expansion.setOpen(child.id, !expanded);
   const childRef = scopeThreadRef(parentRef.environmentId, child.id);

@@ -9,6 +9,7 @@ import {
   HistoryIcon,
   PanelsTopLeftIcon,
 } from "lucide-react";
+import { getClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { Button } from "../ui/button";
 
@@ -48,7 +49,11 @@ export function ContextArchiveRow(props: {
               size="icon-xs"
               aria-label="Open as side chat tab"
               title="Open as side chat tab"
-              onClick={() => useRightPanelStore.getState().openSideChat(props.host, props.threadId)}
+              onClick={() =>
+                useRightPanelStore
+                  .getState()
+                  .openSideChat(props.host, props.threadId, getClientSettings().linkTileDestination)
+              }
             >
               <PanelsTopLeftIcon />
             </Button>

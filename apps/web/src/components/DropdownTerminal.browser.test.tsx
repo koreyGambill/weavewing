@@ -601,6 +601,7 @@ it("keeps the drop-down open after closing the last terminal", async () => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click();
   await expect.element(terminal.getByRole("heading", { name: "Choose computer" })).toBeVisible();
   expect(useDropdownTerminalStore.getState().tabs).toHaveLength(0);
+  await expect.element(terminal).toHaveFocus();
   await terminal.getByRole("button", { name: "Build machine", exact: true }).click();
   await expect.element(sessionPicker()).toHaveAccessibleName(/^Terminal session: Build machine/);
   await expect.element(terminal.getByRole("textbox", { name: "Terminal input" })).toHaveFocus();

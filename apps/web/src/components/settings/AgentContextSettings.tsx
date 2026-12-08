@@ -24,8 +24,15 @@ import {
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { ChevronRightIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { cn, newMessageId, newProjectId, newThreadId } from "~/lib/utils";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -176,6 +183,7 @@ function EnvironmentAgentContext({
 
   const middle = (
     <>
+      {input !== null && <WeavewingPromptSection environmentId={environmentId} input={input} />}
       <LoadWatchersSection environmentId={environmentId} />
       {input !== null && (
         <SettingsSection
@@ -1346,5 +1354,239 @@ function CompiledText({
       {query.data.text}
       {query.data.truncated ? "\n… truncated" : ""}
     </pre>
+  );
+}
+
+const isWeavewingPromptItem = (item: DefaultContextItem) =>
+  item.counted &&
+  item.readable &&
+  (item.category === "weave" || item.category === "app-context" || item.category === "custom");
+
+function WeavewingPromptSection({
+  environmentId,
+  input,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly input: DiscoveryTarget;
+}) {
+  const [interactionMode, setInteractionMode] = useState<"default" | "plan">("default");
+  const [inspectOpen, setInspectOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const request = {
+    threadId: PREVIEW_THREAD_ID,
+    providerInstanceId: input.providerInstanceId,
+    draft: {
+      projectId: input.projectId,
+      worktreePath: input.worktreePath ?? null,
+      interactionMode,
+    },
+  };
+  const query = useEnvironmentQuery(threadDefaultContextGet({ environmentId, input: request }));
+  const items = query.data ? query.data.items.filter(isWeavewingPromptItem) : [];
+  const totalTokens = items.reduce((sum, item) => sum + item.estimatedTokens, 0);
+
+  return (
+    <SettingsSection
+      title="Weavewing prompt"
+      headerAction={
+        <div className="flex items-center gap-2">
+          <Select
+            value={interactionMode}
+            onValueChange={(value) => {
+              if (value === "default" || value === "plan") setInteractionMode(value);
+            }}
+          >
+            <SelectTrigger aria-label="Prompt interaction mode" size="xs">
+              <SelectValue>{interactionMode === "plan" ? "Plan mode" : "Default mode"}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="default">Default mode</SelectItem>
+              <SelectItem value="plan">Plan mode</SelectItem>
+            </SelectPopup>
+          </Select>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={items.length === 0}
+            onClick={() => setInspectOpen(true)}
+          >
+            Inspect full prompt
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-muted-foreground">
+        <span>
+          Read-only. Built-in prompt sections Weavewing sends to this provider before your message.
+        </span>
+        {items.length > 0 && (
+          <span className="shrink-0 tabular-nums">
+            {items.length} {items.length === 1 ? "section" : "sections"} · ~
+            {formatTokens(totalTokens)} tok
+          </span>
+        )}
+      </div>
+      {query.error ? (
+        <p role="alert" className="px-4 py-3 text-sm text-destructive-foreground">
+          {query.error}
+        </p>
+      ) : query.data == null ? (
+        <p role="status" className="px-4 py-3 text-xs text-muted-foreground">
+          Loading prompt sections…
+        </p>
+      ) : items.length === 0 ? (
+        <p className="px-4 py-3 text-xs text-muted-foreground">
+          No built-in Weavewing prompt sections for this provider.
+        </p>
+      ) : (
+        <ul className="divide-y divide-border/60">
+          {items.map((item) => {
+            const expanded = expandedId === item.id;
+            return (
+              <li key={item.id} className="grid gap-1 px-4 py-2">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    ~{formatTokens(item.estimatedTokens)} tok
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedId(expanded ? null : item.id)}
+                  >
+                    {expanded ? "Hide" : "Inspect"}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {CATEGORY_NAMES[item.category]} · {item.source} ·{" "}
+                  {item.delivery === "every-turn" ? "every turn" : "first prompt"}
+                </p>
+                {expanded && (
+                  <CompiledText environmentId={environmentId} request={request} itemId={item.id} />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {inspectOpen && (
+        <WeavewingFullPromptDialog
+          environmentId={environmentId}
+          request={request}
+          items={items}
+          interactionMode={interactionMode}
+          onClose={() => setInspectOpen(false)}
+        />
+      )}
+    </SettingsSection>
+  );
+}
+
+function WeavewingFullPromptDialog({
+  environmentId,
+  request,
+  items,
+  interactionMode,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly request: Parameters<typeof threadDefaultContextGet>[0]["input"];
+  readonly items: ReadonlyArray<DefaultContextItem>;
+  readonly interactionMode: "default" | "plan";
+  readonly onClose: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  const copyAll = () => {
+    const blocks = Array.from(
+      containerRef.current?.querySelectorAll<HTMLElement>("[data-weavewing-prompt-block]") ?? [],
+    )
+      .map((element) => element.textContent?.trim() ?? "")
+      .filter((text) => text.length > 0);
+    if (blocks.length === 0) return;
+    void navigator.clipboard?.writeText(blocks.join("\n\n---\n\n")).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Weavewing prompt ({interactionMode} mode)</DialogTitle>
+          <DialogDescription>
+            Read-only view of all built-in prompt sections Weavewing sends to this provider.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div ref={containerRef} className="grid max-h-[65vh] gap-4 overflow-y-auto pr-1">
+            {items.map((item) => (
+              <WeavewingPromptBlock
+                key={item.id}
+                environmentId={environmentId}
+                request={request}
+                item={item}
+              />
+            ))}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button size="sm" variant="outline" onClick={copyAll}>
+            {copied ? <CheckIcon /> : <CopyIcon />}
+            {copied ? "Copied" : "Copy all"}
+          </Button>
+          <Button size="sm" variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function WeavewingPromptBlock({
+  environmentId,
+  request,
+  item,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly request: Parameters<typeof threadDefaultContextGet>[0]["input"];
+  readonly item: DefaultContextItem;
+}) {
+  const query = useEnvironmentQuery(
+    threadDefaultContextItem({ environmentId, input: { ...request, itemId: item.id } }),
+  );
+  return (
+    <section className="grid gap-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-xs font-semibold text-foreground">{item.label}</h4>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {item.source} · ~{formatTokens(item.estimatedTokens)} tok
+        </span>
+      </div>
+      {query.error ? (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          Could not load this section.
+        </p>
+      ) : query.data == null ? (
+        <p className="text-xs text-muted-foreground">Loading…</p>
+      ) : (
+        <pre
+          data-weavewing-prompt-block
+          className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-words"
+        >
+          {query.data.text}
+          {query.data.truncated ? "\n… truncated" : ""}
+        </pre>
+      )}
+    </section>
   );
 }

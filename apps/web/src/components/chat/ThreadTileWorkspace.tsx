@@ -42,6 +42,7 @@ import {
   Minus,
   Minimize2,
   MessagesSquare,
+  Pencil,
   PictureInPicture2,
   Plus,
   PanelTop,
@@ -102,7 +103,7 @@ import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { useTheme } from "../../hooks/useTheme";
 import {
-  clearTerminalThemeMatches,
+  clearTerminalThemeMatch,
   terminalThemeMatchKey,
   useTerminalThemeMatches,
   useTerminalThemeRules,
@@ -521,7 +522,10 @@ export function ThreadTileWorkspace(props: {
     kind: "actions";
     groupId: string;
     full?: boolean;
+    tabId?: string;
   } | null>(null);
+  const skipActionsFinalFocusRef = useRef(false);
+  const [renamingTab, setRenamingTab] = useState<{ groupId: string; tabId: string } | null>(null);
   const [closeConfirm, setCloseConfirm] = useState<{
     groupId: string;
     title: string;
@@ -557,59 +561,134 @@ export function ThreadTileWorkspace(props: {
     EMPTY_TILE_THEMES,
     TILE_THEMES,
   );
+  const [tabThemes, setTabThemes] = useLocalStorage(
+    `weave:tab-themes:${workspaceKey}`,
+    EMPTY_TILE_THEMES,
+    TILE_THEMES,
+  );
+  const [tabNames, setTabNames] = useLocalStorage(
+    `weave:tab-names:${workspaceKey}`,
+    EMPTY_TILE_THEMES,
+    TILE_THEMES,
+  );
   const [themeRules] = useTerminalThemeRules();
   const terminalThemeMatches = useTerminalThemeMatches();
+  const matchedRuleThemeForTab = (tabId: string) => {
+    const surface = props.panels.surfaces.find(({ id }) => id === tabId);
+    const matchId =
+      surface?.kind === "terminal"
+        ? terminalThemeMatches[
+            terminalThemeMatchKey(
+              props.threadRef.environmentId,
+              props.threadRef.threadId,
+              surface.resourceId,
+            )
+          ]
+        : undefined;
+    const rule = themeRules.find(({ id }) => id === matchId);
+    return rule?.themeId ? themes.find(({ id }) => id === rule.themeId) : undefined;
+  };
+  const clearRuleForTab = (tabId: string) => {
+    const surface = props.panels.surfaces.find(({ id }) => id === tabId);
+    if (surface?.kind === "terminal") {
+      clearTerminalThemeMatch(
+        terminalThemeMatchKey(
+          props.threadRef.environmentId,
+          props.threadRef.threadId,
+          surface.resourceId,
+        ),
+      );
+    }
+  };
+  const setTileTheme = (group: TileGroup, themeId: string) => {
+    clearRuleForTab(group.activeTabId);
+    setTileThemes((previous) => {
+      const next = { ...previous };
+      if (themeId) next[group.id] = themeId;
+      else delete next[group.id];
+      return next;
+    });
+  };
+  const setTabTheme = (tabId: string, themeId: string) => {
+    clearRuleForTab(tabId);
+    setTabThemes((previous) => {
+      const next = { ...previous };
+      if (themeId) next[tabId] = themeId;
+      else delete next[tabId];
+      return next;
+    });
+  };
+  const renameTab = (tabId: string, value: string) => {
+    const trimmed = value.trim();
+    setTabNames((previous) => {
+      if ((previous[tabId] ?? "") === trimmed) return previous;
+      const next = { ...previous };
+      if (trimmed) next[tabId] = trimmed;
+      else delete next[tabId];
+      return next;
+    });
+  };
+  const renderThemeMenuItems = (emptyLabel: string) => (
+    <>
+      <MenuRadioItem value="">
+        <span className="flex items-center justify-between gap-2">
+          {emptyLabel}
+          <MenuRadioItemIndicator />
+        </span>
+      </MenuRadioItem>
+      {themes.map((theme) => {
+        const colors = getThemeColorsForMode(theme, resolvedTheme) ?? theme.colors;
+        return (
+          <MenuRadioItem key={theme.id} value={theme.id}>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{theme.label}</span>
+              <span aria-hidden className="flex shrink-0">
+                {(["canvas", "text", "focus"] as const).map((role) => (
+                  <span
+                    key={role}
+                    className="size-3 border border-current first:rounded-s-sm last:rounded-e-sm"
+                    style={{ backgroundColor: colors[role] }}
+                  />
+                ))}
+              </span>
+              <MenuRadioItemIndicator />
+            </span>
+          </MenuRadioItem>
+        );
+      })}
+    </>
+  );
   const groups = getTileGroups(layout);
   const tileAppearance = new Map(
     groups.flatMap((group) => {
-      const surface = props.panels.surfaces.find(({ id }) => id === group.activeTabId);
-      const matchId =
-        surface?.kind === "terminal"
-          ? terminalThemeMatches[
-              terminalThemeMatchKey(
-                props.threadRef.environmentId,
-                props.threadRef.threadId,
-                surface.resourceId,
-              )
-            ]
-          : undefined;
-      const rule = themeRules.find(({ id }) => id === matchId);
-      const accent = rule && /^#[0-9a-f]{6}$/iu.test(rule.accent) ? rule.accent : undefined;
+      const ruleTheme = matchedRuleThemeForTab(group.activeTabId);
+      const tabTheme = themes.find(({ id }) => id === tabThemes[group.activeTabId]);
       const tileTheme = themes.find(({ id }) => id === tileThemes[group.id]);
-      const theme = themes.find(({ id }) => id === rule?.themeId) ?? tileTheme;
-      if (!theme && !accent) return [];
-      const matchingColors = theme ? getThemeColorsForMode(theme, resolvedTheme) : undefined;
-      const colors = matchingColors ?? theme?.colors;
-      const tintedCanvas = accent
-        ? `color-mix(in srgb, ${accent} 17%, ${colors?.canvas ?? "var(--workspace-canvas-base)"})`
-        : colors?.canvas;
-      const tintedTerminal = accent
-        ? `color-mix(in srgb, ${accent} 17%, ${colors?.terminalBackground ?? "var(--workspace-canvas-base)"})`
-        : undefined;
+      const theme = ruleTheme ?? tabTheme ?? tileTheme;
+      if (!theme) return [];
+      const matchingColors = getThemeColorsForMode(theme, resolvedTheme);
+      const colors = matchingColors ?? theme.colors;
       return [
         [
           group.id,
           {
-            id: theme?.id,
-            hasRuleMatch: Boolean(rule),
+            id: theme.id,
             terminalPalette: [
-              tintedTerminal ?? colors?.terminalBackground,
-              colors?.terminalForeground,
-              accent ?? colors?.terminalCursor,
-              colors?.terminalSelection,
+              colors.terminalBackground,
+              colors.terminalForeground,
+              colors.terminalCursor,
+              colors.terminalSelection,
             ].join("|"),
             style: {
               ...Object.fromEntries(
-                Object.entries(colors ?? {}).map(([role, value]) => [
+                Object.entries(colors).map(([role, value]) => [
                   getThemeColorVariable(role as ThemeColorRole),
                   value,
                 ]),
               ),
-              colorScheme: theme ? (matchingColors ? resolvedTheme : theme.appearance) : undefined,
-              "--workspace-tile-surface": tintedCanvas,
-              "--tile-group-accent": accent ?? colors?.focus,
-              "--terminal-background": tintedTerminal,
-              "--terminal-cursor": accent,
+              colorScheme: matchingColors ? resolvedTheme : theme.appearance,
+              "--workspace-tile-surface": colors.canvas,
+              "--tile-group-accent": colors.focus,
             } as CSSProperties,
           },
         ] as const,
@@ -838,7 +917,7 @@ export function ThreadTileWorkspace(props: {
       surface.kind === "view" && surface.threadRef ? [surface.threadRef] : [],
     ),
   );
-  const title = (id: string) => {
+  const defaultTitle = (id: string) => {
     if (id === CONVERSATION_TAB_ID)
       return (sharedTitlebar && props.sharedTitlebar?.title) || "Main chat";
     if (isNewTab(id))
@@ -856,6 +935,7 @@ export function ThreadTileWorkspace(props: {
         )
       : "Choose an area";
   };
+  const title = (id: string) => tabNames[id] || defaultTitle(id);
   const activate = (group: TileGroup, tabId: string) => {
     apply({ type: "activate", groupId: group.id, tabId });
     const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
@@ -954,6 +1034,22 @@ export function ThreadTileWorkspace(props: {
         (owner?.tabs.length === 1 &&
           active.closest(`[data-tile-group="${CSS.escape(owner.id)}"]`) !== null));
     if (owner && holdsFocus) parkFocus(owner.id);
+    if (tabThemes[tabId]) {
+      setTabThemes((previous) => {
+        if (!(tabId in previous)) return previous;
+        const next = { ...previous };
+        delete next[tabId];
+        return next;
+      });
+    }
+    if (tabNames[tabId]) {
+      setTabNames((previous) => {
+        if (!(tabId in previous)) return previous;
+        const next = { ...previous };
+        delete next[tabId];
+        return next;
+      });
+    }
     const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
     if (surface) props.panels.onCloseSurface(surface);
     else apply({ type: "close-tab", tabId });
@@ -1907,7 +2003,10 @@ export function ThreadTileWorkspace(props: {
                 )}
                 data-focused={focusedGroupId === id}
                 data-tile-controls-hidden={
-                  (visibleGroups.length > 1 && hoveredTileId !== id && openMenu?.groupId !== id) ||
+                  (visibleGroups.length > 1 &&
+                    hoveredTileId !== id &&
+                    openMenu?.groupId !== id &&
+                    renamingTab?.groupId !== id) ||
                   undefined
                 }
                 data-tile-hover-id={id}
@@ -1932,6 +2031,8 @@ export function ThreadTileWorkspace(props: {
                   {(fit, tabAreaRef) => {
                     const foldedTabs = group.tabs.filter((tabId) => !fit.shown.has(tabId));
                     const actionsOpen = openMenu?.kind === "actions" && openMenu.groupId === id;
+                    const menuTabId =
+                      (actionsOpen ? openMenu.tabId : undefined) ?? group.activeTabId;
                     const showActions = compact || fit.overflow || actionsOpen;
                     const fullActions = actionsOpen && openMenu.full;
                     const showMenuControl = (key: TileControlKey) =>
@@ -2053,6 +2154,8 @@ export function ThreadTileWorkspace(props: {
                                 session && session.navStatus._tag !== "Idle"
                                   ? session.navStatus.url
                                   : null;
+                              const isRenaming =
+                                renamingTab?.groupId === id && renamingTab.tabId === tabId;
                               return (
                                 <div
                                   key={tabId}
@@ -2067,102 +2170,155 @@ export function ThreadTileWorkspace(props: {
                                   data-active={group.activeTabId === tabId}
                                   data-fit-tab={tabId}
                                   data-fit={tabFit}
+                                  onContextMenu={(event) => {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setOpenMenu({
+                                      kind: "actions",
+                                      groupId: id,
+                                      full: true,
+                                      tabId,
+                                    });
+                                  }}
                                 >
-                                  <Tooltip>
-                                    <TooltipTrigger
-                                      render={
-                                        <button
-                                          type="button"
-                                          role="tab"
-                                          data-tab-id={tabId}
-                                          aria-selected={group.activeTabId === tabId}
-                                          aria-label={title(tabId)}
-                                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-1.5 py-0.5 text-2xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                                          draggable={!maximized}
-                                          onDragStart={(event) => {
-                                            event.stopPropagation();
-                                            if (maximized) {
-                                              event.preventDefault();
-                                              return;
-                                            }
-                                            event.dataTransfer.setData(TAB_DRAG_TYPE, tabId);
-                                            event.dataTransfer.effectAllowed = "move";
-                                            setDragging({ kind: "tab", id: tabId });
-                                          }}
-                                          onDragEnd={() => {
-                                            setDragging(null);
-                                            setDropTarget(null);
-                                          }}
-                                          onMouseDown={(event) => {
-                                            if (event.button === 1) event.preventDefault();
-                                          }}
-                                          onAuxClick={(event) => {
-                                            if (event.button !== 1) return;
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            closeTab(tabId);
-                                          }}
-                                          onClick={() => activate(group, tabId)}
-                                        />
-                                      }
-                                    >
-                                      <span
-                                        data-tile-tab-glyph
-                                        className="flex shrink-0 items-center"
-                                      >
-                                        {surface ? (
-                                          <SurfaceIcon
-                                            surface={surface}
-                                            previewUrl={previewUrl}
-                                            previewCapturedUrl={null}
-                                            theme={resolvedTheme}
-                                            environmentId={props.threadRef.environmentId}
-                                            pullRequestStatusSeed={undefined}
-                                          />
-                                        ) : isNewTab(tabId) ? (
-                                          <PanelTop className="size-3 shrink-0" />
-                                        ) : tabId === CONVERSATION_TAB_ID &&
-                                          props.sharedTitlebar ? (
-                                          <span aria-hidden="true" className="flex shrink-0">
-                                            <ThreadGlyph
-                                              threadId={props.threadRef.threadId}
-                                              seed={props.sharedTitlebar.glyphSeed}
-                                              className="size-3"
+                                  {isRenaming ? (
+                                    <input
+                                      aria-label="Tab name"
+                                      data-tile-tab-rename
+                                      autoFocus
+                                      defaultValue={tabNames[tabId] ?? defaultTitle(tabId)}
+                                      placeholder={defaultTitle(tabId)}
+                                      className="h-5 w-28 min-w-0 rounded-sm border border-ring bg-background px-1.5 text-2xs text-foreground outline-none"
+                                      onFocus={(event) => event.currentTarget.select()}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onClick={(event) => event.stopPropagation()}
+                                      onDoubleClick={(event) => event.stopPropagation()}
+                                      onBlur={(event) => {
+                                        renameTab(tabId, event.currentTarget.value);
+                                        setRenamingTab((current) =>
+                                          current?.tabId === tabId ? null : current,
+                                        );
+                                      }}
+                                      onKeyDown={(event) => {
+                                        event.stopPropagation();
+                                        if (event.key === "Enter") {
+                                          event.preventDefault();
+                                          event.currentTarget.blur();
+                                        }
+                                        if (event.key === "Escape") {
+                                          event.preventDefault();
+                                          event.currentTarget.value = tabNames[tabId] ?? "";
+                                          event.currentTarget.blur();
+                                        }
+                                      }}
+                                    />
+                                  ) : (
+                                    <>
+                                      <Tooltip>
+                                        <TooltipTrigger
+                                          render={
+                                            <button
+                                              type="button"
+                                              role="tab"
+                                              data-tab-id={tabId}
+                                              aria-selected={group.activeTabId === tabId}
+                                              aria-label={title(tabId)}
+                                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-1.5 py-0.5 text-2xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                              draggable={!maximized}
+                                              onDragStart={(event) => {
+                                                event.stopPropagation();
+                                                if (maximized) {
+                                                  event.preventDefault();
+                                                  return;
+                                                }
+                                                event.dataTransfer.setData(TAB_DRAG_TYPE, tabId);
+                                                event.dataTransfer.effectAllowed = "move";
+                                                setDragging({ kind: "tab", id: tabId });
+                                              }}
+                                              onDragEnd={() => {
+                                                setDragging(null);
+                                                setDropTarget(null);
+                                              }}
+                                              onMouseDown={(event) => {
+                                                if (event.button === 1) event.preventDefault();
+                                              }}
+                                              onAuxClick={(event) => {
+                                                if (event.button !== 1) return;
+                                                event.preventDefault();
+                                                event.stopPropagation();
+                                                closeTab(tabId);
+                                              }}
+                                              onClick={() => activate(group, tabId)}
+                                              onDoubleClick={(event) => {
+                                                event.preventDefault();
+                                                event.stopPropagation();
+                                                activate(group, tabId);
+                                                setRenamingTab({ groupId: id, tabId });
+                                              }}
                                             />
+                                          }
+                                        >
+                                          <span
+                                            data-tile-tab-glyph
+                                            className="flex shrink-0 items-center"
+                                          >
+                                            {surface ? (
+                                              <SurfaceIcon
+                                                surface={surface}
+                                                previewUrl={previewUrl}
+                                                previewCapturedUrl={null}
+                                                theme={resolvedTheme}
+                                                environmentId={props.threadRef.environmentId}
+                                                pullRequestStatusSeed={undefined}
+                                              />
+                                            ) : isNewTab(tabId) ? (
+                                              <PanelTop className="size-3 shrink-0" />
+                                            ) : tabId === CONVERSATION_TAB_ID &&
+                                              props.sharedTitlebar ? (
+                                              <span aria-hidden="true" className="flex shrink-0">
+                                                <ThreadGlyph
+                                                  threadId={props.threadRef.threadId}
+                                                  seed={props.sharedTitlebar.glyphSeed}
+                                                  className="size-3"
+                                                />
+                                              </span>
+                                            ) : (
+                                              <MessagesSquare className="size-3 shrink-0" />
+                                            )}
                                           </span>
-                                        ) : (
-                                          <MessagesSquare className="size-3 shrink-0" />
+                                          <span
+                                            data-fit-label
+                                            className={cn(
+                                              "min-w-0 truncate",
+                                              tabFit === "icon" && "hidden",
+                                            )}
+                                          >
+                                            {title(tabId)}
+                                          </span>
+                                          <span
+                                            aria-hidden
+                                            data-fit-title
+                                            className="pointer-events-none invisible absolute w-max"
+                                          >
+                                            {title(tabId)}
+                                          </span>
+                                        </TooltipTrigger>
+                                        <TooltipPopup>{title(tabId)}</TooltipPopup>
+                                      </Tooltip>
+                                      {!lastBlankTab &&
+                                        tabFit !== "icon" &&
+                                        tabFit !== "folded" && (
+                                          <button
+                                            type="button"
+                                            data-tile-tab-close
+                                            aria-label={`Close ${title(tabId)}`}
+                                            className="absolute left-1.5 flex size-3 items-center justify-center rounded-sm outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                                            onClick={() => closeTab(tabId)}
+                                          >
+                                            <X className="size-3" />
+                                          </button>
                                         )}
-                                      </span>
-                                      <span
-                                        data-fit-label
-                                        className={cn(
-                                          "min-w-0 truncate",
-                                          tabFit === "icon" && "hidden",
-                                        )}
-                                      >
-                                        {title(tabId)}
-                                      </span>
-                                      <span
-                                        aria-hidden
-                                        data-fit-title
-                                        className="pointer-events-none invisible absolute w-max"
-                                      >
-                                        {title(tabId)}
-                                      </span>
-                                    </TooltipTrigger>
-                                    <TooltipPopup>{title(tabId)}</TooltipPopup>
-                                  </Tooltip>
-                                  {!lastBlankTab && tabFit !== "icon" && tabFit !== "folded" && (
-                                    <button
-                                      type="button"
-                                      data-tile-tab-close
-                                      aria-label={`Close ${title(tabId)}`}
-                                      className="absolute left-1.5 flex size-3 items-center justify-center rounded-sm outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
-                                      onClick={() => closeTab(tabId)}
-                                    >
-                                      <X className="size-3" />
-                                    </button>
+                                    </>
                                   )}
                                 </div>
                               );
@@ -2337,66 +2493,62 @@ export function ThreadTileWorkspace(props: {
                               </TooltipPopup>
                             </Tooltip>
                           </div>
-                          <MenuPopup align="end">
+                          <MenuPopup
+                            align="end"
+                            finalFocus={() => {
+                              if (skipActionsFinalFocusRef.current) {
+                                skipActionsFinalFocusRef.current = false;
+                                return false;
+                              }
+                              return true;
+                            }}
+                          >
+                            <MenuItem
+                              onClick={() => {
+                                skipActionsFinalFocusRef.current = true;
+                                setOpenMenu(null);
+                                activate(group, menuTabId);
+                                setRenamingTab({ groupId: id, tabId: menuTabId });
+                              }}
+                            >
+                              <Pencil />
+                              Rename tab
+                            </MenuItem>
+                            <MenuSub>
+                              <MenuSubTrigger>Tab theme</MenuSubTrigger>
+                              <MenuSubPopup>
+                                <MenuRadioGroup
+                                  value={
+                                    matchedRuleThemeForTab(menuTabId)?.id ??
+                                    tabThemes[menuTabId] ??
+                                    ""
+                                  }
+                                  onValueChange={(themeId) => setTabTheme(menuTabId, themeId)}
+                                >
+                                  {renderThemeMenuItems("Use tile theme")}
+                                </MenuRadioGroup>
+                              </MenuSubPopup>
+                            </MenuSub>
+                            {actionsOpen && openMenu.tabId && !lastBlankTab && (
+                              <MenuItem
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  closeTab(menuTabId);
+                                }}
+                              >
+                                <X />
+                                Close tab
+                              </MenuItem>
+                            )}
+                            <MenuSeparator />
                             <MenuSub>
                               <MenuSubTrigger>Theme</MenuSubTrigger>
                               <MenuSubPopup>
                                 <MenuRadioGroup
-                                  value={appearance?.hasRuleMatch ? null : (tileThemes[id] ?? "")}
-                                  onValueChange={(themeId) => {
-                                    clearTerminalThemeMatches(
-                                      group.tabs.flatMap((tabId) => {
-                                        const tabSurface = props.panels.surfaces.find(
-                                          (entry) => entry.id === tabId,
-                                        );
-                                        return tabSurface?.kind === "terminal"
-                                          ? [
-                                              terminalThemeMatchKey(
-                                                props.threadRef.environmentId,
-                                                props.threadRef.threadId,
-                                                tabSurface.resourceId,
-                                              ),
-                                            ]
-                                          : [];
-                                      }),
-                                    );
-                                    setTileThemes((previous) => {
-                                      const next = { ...previous };
-                                      if (themeId) next[id] = themeId;
-                                      else delete next[id];
-                                      return next;
-                                    });
-                                  }}
+                                  value={tileThemes[id] ?? ""}
+                                  onValueChange={(themeId) => setTileTheme(group, themeId)}
                                 >
-                                  <MenuRadioItem value="">
-                                    <span className="flex items-center justify-between gap-2">
-                                      Use workspace theme
-                                      <MenuRadioItemIndicator />
-                                    </span>
-                                  </MenuRadioItem>
-                                  {themes.map((theme) => {
-                                    const colors =
-                                      getThemeColorsForMode(theme, resolvedTheme) ?? theme.colors;
-                                    return (
-                                      <MenuRadioItem key={theme.id} value={theme.id}>
-                                        <span className="flex min-w-0 items-center gap-2">
-                                          <span className="min-w-0 flex-1 truncate">
-                                            {theme.label}
-                                          </span>
-                                          <span aria-hidden className="flex shrink-0">
-                                            {(["canvas", "text", "focus"] as const).map((role) => (
-                                              <span
-                                                key={role}
-                                                className="size-3 border border-current first:rounded-s-sm last:rounded-e-sm"
-                                                style={{ backgroundColor: colors[role] }}
-                                              />
-                                            ))}
-                                          </span>
-                                          <MenuRadioItemIndicator />
-                                        </span>
-                                      </MenuRadioItem>
-                                    );
-                                  })}
+                                  {renderThemeMenuItems("Use workspace theme")}
                                 </MenuRadioGroup>
                               </MenuSubPopup>
                             </MenuSub>

@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, RunId, ThreadId } from "@weave/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -178,6 +178,18 @@ describe("rightPanelStore", () => {
     expect(
       getTileGroups(selectThreadTileLayout(restored, refA)).flatMap((group) => group.tabs),
     ).toContain(CONVERSATION_TAB_ID);
+
+    // Passing a link destination places related threads and side chats in that tile (e.g. tile-2).
+    const freshStore = useRightPanelStore.getState();
+    freshStore.openRelatedThread(refA, refB, "subagent", "Subagent", "tile-2");
+    freshStore.openSideChat(refA, agentRef.threadId, "tile-2");
+    const groups = getTileGroups(
+      selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA),
+    );
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.tabs).toContain(CONVERSATION_TAB_ID);
+    expect(groups[1]?.tabs).toContain(`related-thread:${scopedThreadKey(refB)}`);
+    expect(groups[1]?.tabs).toContain(`side-chat:${agentRef.threadId}`);
   });
 
   it("adds independent area instances, retains their placement, and restores closed instances", async () => {

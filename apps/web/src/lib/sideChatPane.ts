@@ -3,6 +3,7 @@ import type { OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@wea
 import { createContext } from "react";
 
 import { threadContextRecord } from "@weave/shared/composerContextReferences";
+import { getClientSettings } from "../hooks/useSettings";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { requestWorkspaceFocus } from "./workspaceFocus";
@@ -49,7 +50,9 @@ export function resolveThreadOpenRoute(
       : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  useRightPanelStore.getState().openSideChat(parentRef, threadRef.threadId);
+  useRightPanelStore
+    .getState()
+    .openSideChat(parentRef, threadRef.threadId, getClientSettings().linkTileDestination);
   return parentRef;
 }
 

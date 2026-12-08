@@ -240,7 +240,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/agent-context",
     scope: "environment",
     searchTerms: [
-      "instructions AGENTS.md CLAUDE.md skills plugins duplicates tokens load watchers overwing standards compiled context",
+      "instructions AGENTS.md CLAUDE.md skills plugins duplicates tokens load watchers overwing standards compiled context weavewing prompt system prompt weave instructions",
     ],
   },
   {

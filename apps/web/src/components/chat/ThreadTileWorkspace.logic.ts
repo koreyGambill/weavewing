@@ -57,7 +57,7 @@ export function tileCloseConfirmation(input: {
 function tileOwnerOf(focused: EventTarget | null): Element | null {
   let element = focused instanceof Element ? focused : null;
   for (let hops = 0; element && hops < 8; hops += 1) {
-    const workspace = element.closest("[data-thread-tiling]");
+    const workspace = element.closest("[data-thread-tiling], [data-dropdown-terminal]");
     if (workspace) return workspace;
     let popup = element.closest('[role="menu"], [role="listbox"]');
     element = null;

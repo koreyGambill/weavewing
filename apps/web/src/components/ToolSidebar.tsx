@@ -463,7 +463,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </TooltipPopup>
         </Tooltip>
       </div>
-      {isWide && stripVisible ? <SideAreaStrip appearance={appearance} /> : null}
+      {isWide && stripVisible ? (
+        <SideAreaStrip appearance={(open || closing) && !floating ? appearance : null} />
+      ) : null}
       {open || closing ? (
         <SideArea
           open={open}
@@ -1032,7 +1034,7 @@ function toolTileDragProps(
   };
 }
 
-function SideAreaStrip({ appearance }: { appearance: ToolAppearance }) {
+function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
   const expanded = useToolSidebarStore((state) => state.stripExpanded);
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
@@ -1067,7 +1069,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance }) {
   const overflow = visible.slice(displayed.length);
   return (
     <div
-      {...appearance.scope}
+      {...appearance?.scope}
       id="side-area-strip"
       data-side-area-strip
       role="toolbar"

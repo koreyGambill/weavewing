@@ -713,7 +713,7 @@ function LinkTileDestinationSetting() {
     <SettingsRow
       {...searchableSetting("link-tile-destination")}
       devicePreference
-      description={`Which tile shows links, files and previews opened in ${APP_BASE_NAME}. When that tile does not exist yet, a new one opens to the right of the chat.`}
+      description={`Which tile shows links, files, chats and previews opened in ${APP_BASE_NAME}. When that tile does not exist yet, a new one opens to the right of the chat.`}
       resetAction={
         destination !== fallback ? (
           <SettingResetButton

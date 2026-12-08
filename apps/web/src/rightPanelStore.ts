@@ -199,7 +199,11 @@ interface RightPanelStoreState {
     kind: Exclude<RightPanelKind, "file" | "terminal" | "pull-request" | "side-chat">,
     destination?: LinkTileDestination,
   ) => void;
-  openSideChat: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  openSideChat: (
+    ref: ScopedThreadRef,
+    threadId: ThreadId,
+    destination?: LinkTileDestination,
+  ) => void;
   /** Opens a view as a tab in `ref`'s tiles, showing `thread`; `destination` places a new tab. */
   openView: (
     ref: ScopedThreadRef,
@@ -212,6 +216,7 @@ interface RightPanelStoreState {
     target: ScopedThreadRef,
     relation: "fork" | "subagent",
     title: string,
+    destination?: LinkTileDestination,
   ) => void;
   openDevice: (
     ref: ScopedThreadRef,
@@ -1103,11 +1108,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      openSideChat: (ref, threadId) =>
+      openSideChat: (ref, threadId, destination) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, { id: `side-chat:${threadId}`, kind: "side-chat", threadId }),
-          ),
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: RightPanelSurface = {
+              id: `side-chat:${threadId}`,
+              kind: "side-chat",
+              threadId,
+            };
+            const next = upsertSurface(current, surface, true, !destination);
+            return placeLinkedSurface(current, next, surface.id, destination);
+          }),
         ),
       openView: (ref, viewId, thread, destination) =>
         set((state) =>
@@ -1117,18 +1128,24 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return placeLinkedSurface(current, next, surface.id, destination);
           }),
         ),
-      openRelatedThread: (host, threadRef, relation, title) =>
+      openRelatedThread: (host, threadRef, relation, title, destination) =>
         set((state) =>
           userAction(state, scopedThreadKey(host), (current) => {
             const id = `related-thread:${scopedThreadKey(threadRef)}` as const;
             const existing = current.surfaces.some((surface) => surface.id === id);
-            const next = upsertSurface(current, {
-              id,
-              kind: "related-thread",
-              threadRef,
-              relation,
-              title,
-            });
+            const next = upsertSurface(
+              current,
+              {
+                id,
+                kind: "related-thread",
+                threadRef,
+                relation,
+                title,
+              },
+              true,
+              !destination,
+            );
+            if (destination) return placeLinkedSurface(current, next, id, destination);
             if (existing) return next;
             const layout = syncTileLayout(
               current.tileLayout,

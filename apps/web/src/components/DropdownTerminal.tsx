@@ -252,7 +252,6 @@ function HeaderControl(props: {
 function DropdownTerminalThemePicker({
   resolvedTheme,
   themeId,
-  hasRuleMatch = false,
   themes,
   onChange,
   sessionAccent,
@@ -261,7 +260,6 @@ function DropdownTerminalThemePicker({
 }: {
   resolvedTheme: "dark" | "light";
   themeId: string | undefined;
-  hasRuleMatch?: boolean;
   themes: ReadonlyArray<ThemeDefinition>;
   onChange: (id: string | undefined) => void;
   sessionAccent?: {
@@ -306,10 +304,7 @@ function DropdownTerminalThemePicker({
           <MenuSeparator />
         </>
       )}
-      <MenuRadioGroup
-        value={hasRuleMatch ? null : (themeId ?? "")}
-        onValueChange={(id) => onChange(id || undefined)}
-      >
+      <MenuRadioGroup value={themeId ?? ""} onValueChange={(id) => onChange(id || undefined)}>
         <MenuRadioItem value="">
           <span className="flex items-center justify-between gap-3">
             {workspaceTab
@@ -1181,10 +1176,21 @@ function DropdownTerminalPanel() {
       event,
       keybindings.filter(
         ({ command }) =>
-          command === "terminal.dropdownNewSession" || TAB_JUMP_COMMAND.test(command),
+          command === "terminal.dropdownNewSession" ||
+          TAB_JUMP_COMMAND.test(command) ||
+          (!activeTab &&
+            (command === "workspace.tile.closeTab" || command === "workspace.tile.closeAllTabs")),
       ),
       { context: { terminalFocus: isTerminalFocused(), dropdownTerminalFocus: true } },
     );
+    if (
+      !activeTab &&
+      (command === "workspace.tile.closeTab" || command === "workspace.tile.closeAllTabs")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
     if (command === "terminal.dropdownNewSession") {
       event.preventDefault();
       event.stopPropagation();
@@ -1228,6 +1234,29 @@ function DropdownTerminalPanel() {
       update,
     );
   }, []);
+  const hasActiveTab = activeTab !== null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Closing the last terminal unmounts the focused element (or a closing confirm dialog/menu drops focus to body); keep focus on the drop-down panel so further Ctrl/Cmd+W keys stay here.
+  useEffect(() => {
+    if (hasActiveTab) return;
+    const focusIfLost = () => {
+      const panel = panelRef.current;
+      if (!panel || panel.contains(document.activeElement)) return;
+      const active = document.activeElement;
+      if (!active || active === document.body) panel.focus({ preventScroll: true });
+    };
+    focusIfLost();
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget !== null) return;
+      queueMicrotask(focusIfLost);
+    };
+    const observer = new MutationObserver(focusIfLost);
+    document.addEventListener("focusout", onFocusOut, true);
+    observer.observe(document.body, { childList: true });
+    return () => {
+      document.removeEventListener("focusout", onFocusOut, true);
+      observer.disconnect();
+    };
+  }, [hasActiveTab]);
   const pointerStartedOutside = useRef(false);
   const insideClicks = useRef(new WeakSet<Event>());
 
@@ -1693,15 +1722,15 @@ function DropdownTerminalWorkspace({
         onMaximizeOnlyTile={() => useDropdownTerminalStore.getState().toggleExpanded()}
         renderTerminalTabActions={(terminalId) => {
           const matchKey = terminalThemeMatchKey(ref.environmentId, ref.threadId, terminalId);
-          const hasRuleMatch = themeRules.some(
-            (rule) => rule.id === terminalThemeMatches[matchKey],
-          );
+          const matchedRule = themeRules.find((rule) => rule.id === terminalThemeMatches[matchKey]);
+          const ruleTheme = matchedRule?.themeId
+            ? themes.find((entry) => entry.id === matchedRule.themeId)
+            : undefined;
           return (
             <DropdownTerminalThemePicker
               terminalTab
               resolvedTheme={resolvedTheme}
-              themeId={terminalThemes?.[terminalThemeKey(terminalId)]}
-              hasRuleMatch={hasRuleMatch}
+              themeId={ruleTheme?.id ?? terminalThemes?.[terminalThemeKey(terminalId)]}
               themes={themes}
               onChange={(id) => {
                 clearTerminalThemeMatch(matchKey);
@@ -1720,10 +1749,6 @@ function DropdownTerminalWorkspace({
             surface.resourceId,
           );
           const matchedRule = themeRules.find((rule) => rule.id === terminalThemeMatches[matchKey]);
-          const ruleAccent =
-            matchedRule && /^#[0-9a-f]{6}$/iu.test(matchedRule.accent)
-              ? matchedRule.accent
-              : undefined;
           const ruleOverridesTheme = Boolean(
             matchedRule?.themeId && themes.some((entry) => entry.id === matchedRule.themeId),
           );
@@ -1739,11 +1764,9 @@ function DropdownTerminalWorkspace({
             theme && colors
               ? ({
                   colorScheme: colors === theme.colors ? theme.appearance : resolvedTheme,
-                  "--terminal-background": ruleAccent
-                    ? `color-mix(in srgb, ${ruleAccent} 17%, ${colors.terminalBackground})`
-                    : colors.terminalBackground,
+                  "--terminal-background": colors.terminalBackground,
                   "--terminal-foreground": colors.terminalForeground,
-                  "--terminal-cursor": ruleAccent ?? colors.terminalCursor,
+                  "--terminal-cursor": colors.terminalCursor,
                   "--terminal-selection-background": colors.terminalSelection,
                 } as CSSProperties)
               : undefined;

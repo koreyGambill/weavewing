@@ -1,3 +1,4 @@
+import { getClientSettings } from "../../hooks/useSettings";
 import { DelegateRoleChip } from "./DelegateRoleChip";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@weave/client-runtime/state/entities";
@@ -313,6 +314,7 @@ function RemoteSubagentRow(props: {
                     scopeThreadRef(remoteChild.environmentId, remoteChild.threadId),
                     "subagent",
                     title,
+                    getClientSettings().linkTileDestination,
                   );
               }}
             />
@@ -991,7 +993,9 @@ export function ThreadRelationshipsPanel(props: {
               part={workflowGroup ? "primary" : "row"}
               onClick={() => {
                 if (!isParent && descendants.has(threadId)) {
-                  useRightPanelStore.getState().openSideChat(ref, threadId);
+                  useRightPanelStore
+                    .getState()
+                    .openSideChat(ref, threadId, getClientSettings().linkTileDestination);
                 } else if (!isParent && (edge.kind === "subagent" || edge.kind === "fork")) {
                   useRightPanelStore
                     .getState()
@@ -1000,6 +1004,7 @@ export function ThreadRelationshipsPanel(props: {
                       scopeThreadRef(props.environmentId, threadId),
                       edge.kind,
                       threadTitle,
+                      getClientSettings().linkTileDestination,
                     );
                 } else {
                   openThread(threadId);

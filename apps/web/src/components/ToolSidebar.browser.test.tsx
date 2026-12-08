@@ -1027,10 +1027,19 @@ it("applies a tools theme independently of the workspace", async () => {
   await page.getByRole("button", { name: "Reset accent", exact: true }).click();
   await expect.element(page.getByLabelText("Tools accent")).toHaveValue("#bd93f9");
   await userEvent.keyboard("{Escape}");
+  await expect.element(toolbar).not.toHaveAttribute("data-tools-theme");
   await toolbar.getByRole("button", { name: "Quick help", exact: true }).click();
+  await expect.element(toolbar).toHaveAttribute("data-tools-theme", "dracula");
   await expect
     .element(screen.getByRole("complementary", { name: "Side panel" }))
     .toHaveAttribute("data-tools-theme", "dracula");
+  await screen.getByRole("button", { name: "Float tool", exact: true }).click();
+  await expect.element(toolbar).not.toHaveAttribute("data-tools-theme");
+  await expect
+    .element(screen.getByRole("complementary", { name: "Side panel" }))
+    .toHaveAttribute("data-tools-theme", "dracula");
+  await screen.getByRole("button", { name: "Return tool to side panel", exact: true }).click();
+  await expect.element(toolbar).toHaveAttribute("data-tools-theme", "dracula");
   expect(document.documentElement.dataset.themeId).toBe(appTheme);
 });
 

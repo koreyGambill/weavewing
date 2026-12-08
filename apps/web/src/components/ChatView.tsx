@@ -73,6 +73,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { ThreadLineageBanner } from "./chat/ThreadLineageBanner";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -1014,6 +1015,17 @@ export default function ChatView(props: ChatViewProps) {
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
   const sideChatParent = useQuietThreadShell(sideChatParentRef);
+  const forkParentThreadId =
+    activeThread?.lineage.relationshipToParent === "fork" && !activeThread.lineage.sideChat
+      ? activeThread.forkedFrom?.type === "run"
+        ? activeThread.forkedFrom.threadId
+        : activeThread.lineage.parentThreadId
+      : null;
+  const forkParentRef =
+    forkParentThreadId !== null && activeThread
+      ? scopeThreadRef(activeThread.environmentId, forkParentThreadId)
+      : null;
+  const forkParentThread = useQuietThreadShell(forkParentRef);
   const sideChatSource = useSideChatSource(
     routeThreadRef,
     embedded ? null : (serverThread?.source ?? null),
@@ -3008,7 +3020,7 @@ export default function ChatView(props: ChatViewProps) {
     onOpenTab: (source, id) => {
       const host =
         relatedWorkspace?.environmentId === source.environmentId ? relatedWorkspace : source;
-      useRightPanelStore.getState().openSideChat(host, id);
+      useRightPanelStore.getState().openSideChat(host, id, getClientSettings().linkTileDestination);
       if (relatedWorkspace && host === source) {
         void navigate({ to: "/$environmentId/$threadId", params: source });
       }
@@ -3650,6 +3662,90 @@ export default function ChatView(props: ChatViewProps) {
       </header>
     </WorkspaceTitlebar>
   );
+  const lineageBanner = (() => {
+    const provider = selectedProviderEntry
+      ? {
+          driverKind: selectedProviderEntry.driverKind,
+          displayName: selectedProviderEntry.displayName,
+          accentColor: selectedProviderEntry.accentColor,
+          acpRegistryAgentId: selectedProviderEntry.acpRegistryAgentId,
+          acpRegistryIconUrl: selectedProviderEntry.acpRegistryIconUrl,
+        }
+      : null;
+    if (parentSubagentThreadRef !== null) {
+      const parentRef = parentSubagentThreadRef;
+      return (
+        <ThreadLineageBanner
+          kind="subagent"
+          threadId={activeThread.id}
+          glyphSeed={activeThreadShell?.glyphSeed}
+          working={isWorking}
+          delegateRole={activeThreadShell?.delegateRole}
+          provider={provider}
+          parentTitle={parentSubagentThread?.title ?? "Parent thread"}
+          onOpenParent={() => {
+            if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(
+                resolveThreadOpenRoute(parentRef, parentSubagentThread),
+              ),
+            });
+          }}
+        />
+      );
+    }
+    if (delegatedFrom !== null && delegatedFromRef !== null) {
+      const parentRef = delegatedFromRef;
+      return (
+        <ThreadLineageBanner
+          kind="subagent"
+          threadId={activeThread.id}
+          glyphSeed={activeThreadShell?.glyphSeed}
+          working={isWorking}
+          delegateRole={activeThreadShell?.delegateRole}
+          provider={provider}
+          parentTitle={delegatedFromThread?.title ?? delegatedFrom.title}
+          parentEnvironmentLabel={
+            delegatedFromEnvironment?.label ?? activeThread.linkOrigin?.label ?? undefined
+          }
+          onOpenParent={
+            delegatedFromEnvironment === null
+              ? undefined
+              : () => {
+                  if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(parentRef),
+                  });
+                }
+          }
+        />
+      );
+    }
+    if (forkParentRef !== null) {
+      const parentRef = forkParentRef;
+      return (
+        <ThreadLineageBanner
+          kind="fork"
+          threadId={activeThread.id}
+          glyphSeed={activeThreadShell?.glyphSeed}
+          working={isWorking}
+          provider={provider}
+          parentTitle={forkParentThread?.title ?? "Parent thread"}
+          onOpenParent={() => {
+            if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(resolveThreadOpenRoute(parentRef, forkParentThread)),
+            });
+          }}
+          onBringBack={canBringBackFork ? () => void bringForkBack() : undefined}
+        />
+      );
+    }
+    return null;
+  })();
   const showComposerRowAlone =
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
   const conversationColumn = (
@@ -3659,6 +3755,7 @@ export default function ChatView(props: ChatViewProps) {
       onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
       {tiledWorkspace ? null : conversationHeader}
+      {lineageBanner}
 
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <ThreadFindCanvas
@@ -3846,6 +3943,7 @@ export default function ChatView(props: ChatViewProps) {
                                     .openSideChat(
                                       (parentPanel ?? sideChatParentPanel).hostRef,
                                       row.threadId,
+                                      getClientSettings().linkTileDestination,
                                     )
                                 }
                                 parentPanel={parentPanel ?? sideChatParentPanel}

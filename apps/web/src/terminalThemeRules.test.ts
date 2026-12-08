@@ -2,7 +2,6 @@ import { expect, it } from "vite-plus/test";
 
 import {
   clearTerminalThemeMatch,
-  clearTerminalThemeMatches,
   createTerminalThemeInput,
   moveTerminalThemeMatch,
   terminalThemeMatchKey,
@@ -29,7 +28,10 @@ it("sticks to a matched rule across subsequent commands until another rule match
   ];
   const input = createTerminalThemeInput(key, () => rules);
   using cleanup = new DisposableStack();
-  cleanup.defer(() => clearTerminalThemeMatches([key, other]));
+  cleanup.defer(() => {
+    clearTerminalThemeMatch(key);
+    clearTerminalThemeMatch(other);
+  });
 
   input("\x1b[I", false);
   input("ssh ", false);

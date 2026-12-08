@@ -746,6 +746,8 @@ it("themes an individual tile from its context menu and restores inheritance", a
   const { screen, threadRef } = fixture;
   using storage = new DisposableStack();
   const key = `weave:tile-themes:${threadRef.environmentId}:${threadRef.threadId}`;
+  const tabThemeKey = `weave:tab-themes:${threadRef.environmentId}:${threadRef.threadId}`;
+  const tabNameKey = `weave:tab-names:${threadRef.environmentId}:${threadRef.threadId}`;
   const rulesKey = "weave:terminal-theme-rules";
   const matchKey = terminalThemeMatchKey(
     threadRef.environmentId,
@@ -754,6 +756,8 @@ it("themes an individual tile from its context menu and restores inheritance", a
   );
   storage.defer(() => {
     localStorage.removeItem(key);
+    localStorage.removeItem(tabThemeKey);
+    localStorage.removeItem(tabNameKey);
     localStorage.removeItem(rulesKey);
     clearTerminalThemeMatch(matchKey);
   });
@@ -767,43 +771,67 @@ it("themes an individual tile from its context menu and restores inheritance", a
   expect(content).toHaveAttribute("data-tile-theme", "dracula");
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ "terminal-group": "dracula" });
   expect(document.querySelectorAll("[data-tile-group][data-tile-theme]")).toHaveLength(1);
-  await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
-  await expect.element(tile).not.toHaveAttribute("data-tile-theme");
-  expect(content).not.toHaveAttribute("data-tile-theme");
 
-  // A matched terminal theme rule applies to the tile and clears when the tile theme is changed manually,
-  // including resetting to the workspace theme when the rule only sets an accent.
+  // Per-tab theme overrides the tile theme and falls back to the tile theme when cleared.
+  await userEvent.hover(page.getByRole("menuitem", { name: "Tab theme", exact: true }));
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Use tile theme", exact: true }))
+    .toBeVisible();
+  await page.getByRole("menuitemradio", { name: "Tokyo Night", exact: true }).click();
+  await expect.element(tile).toHaveAttribute("data-tile-theme", "tokyo-night");
+  expect(JSON.parse(localStorage.getItem(tabThemeKey)!)).toEqual({
+    "terminal:new-terminal": "tokyo-night",
+  });
+  await page.getByRole("menuitemradio", { name: "Use tile theme", exact: true }).click();
+  await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
+
+  // A matched terminal theme rule swaps the theme directly (no tint filter) and clears on manual change.
   localStorage.setItem(
     rulesKey,
     JSON.stringify([
-      { id: "prod", pattern: "^ssh prod$", themeId: "dracula", accent: "#e24b4b" },
-      { id: "accent-only", pattern: "^ssh accent$", themeId: "", accent: "#e24b4b" },
+      { id: "prod", pattern: "^ssh prod$", themeId: "tokyo-night", accent: "#e24b4b" },
     ]),
   );
   window.dispatchEvent(
     new CustomEvent("weave:local_storage_change", { detail: { key: rulesKey } }),
   );
   setTerminalThemeMatch(matchKey, "prod");
-  await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
-  expect(content).toHaveAttribute("data-tile-terminal-palette", expect.stringContaining("#e24b4b"));
+  await expect.element(tile).toHaveAttribute("data-tile-theme", "tokyo-night");
+  expect(content).not.toHaveAttribute(
+    "data-tile-terminal-palette",
+    expect.stringContaining("#e24b4b"),
+  );
 
+  await page.getByRole("menuitemradio", { name: "Use tile theme", exact: true }).click();
+  await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
+  expect(useTerminalThemeMatches.getState()[matchKey]).toBeUndefined();
+
+  await userEvent.hover(page.getByRole("menuitem", { name: "Theme", exact: true }));
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }))
+    .toBeVisible();
   await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
   await expect.element(tile).not.toHaveAttribute("data-tile-theme");
-  expect(useTerminalThemeMatches.getState()[matchKey]).toBeUndefined();
-  expect(content).toHaveAttribute("data-tile-terminal-palette", "");
+  expect(content).not.toHaveAttribute("data-tile-theme");
+  await userEvent.keyboard("{Escape}{Escape}");
 
-  setTerminalThemeMatch(matchKey, "accent-only");
-  await vi.waitFor(() => {
-    expect(content).toHaveAttribute(
-      "data-tile-terminal-palette",
-      expect.stringContaining("#e24b4b"),
-    );
+  // Renaming a tab works via right-click context menu and via double-clicking the tab name.
+  const tab = tile.getByRole("tab", { name: "terminal", exact: true });
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename tab", exact: true }).click();
+  const renameInput = page.getByRole("textbox", { name: "Tab name", exact: true });
+  await expect.element(renameInput).toBeVisible();
+  await userEvent.keyboard("Production{Enter}");
+  await expect.element(screen.getByRole("tab", { name: "Production", exact: true })).toBeVisible();
+  expect(JSON.parse(localStorage.getItem(tabNameKey)!)).toEqual({
+    "terminal:new-terminal": "Production",
   });
-  await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
-  await vi.waitFor(() => {
-    expect(useTerminalThemeMatches.getState()[matchKey]).toBeUndefined();
-    expect(content).toHaveAttribute("data-tile-terminal-palette", "");
-  });
+
+  await screen.getByRole("tab", { name: "Production", exact: true }).dblClick();
+  const renameAgain = page.getByRole("textbox", { name: "Tab name", exact: true });
+  await expect.element(renameAgain).toBeVisible();
+  await userEvent.keyboard("Staging{Enter}");
+  await expect.element(screen.getByRole("tab", { name: "Staging", exact: true })).toBeVisible();
 });
 
 it("drags a divider junction to resize rows and columns together", async () => {

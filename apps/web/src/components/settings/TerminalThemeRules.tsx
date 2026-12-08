@@ -13,19 +13,17 @@ import { SettingsSection } from "./settingsLayout";
 export function TerminalThemeRules({ themes }: { themes: readonly ThemeDefinition[] }) {
   const [rules, setRules] = useTerminalThemeRules();
   const fieldId = useId();
-  const options = [
-    { value: "", label: "Keep tile theme" },
-    ...themes.map((theme) => ({
-      value: theme.id,
-      label: theme.label,
-    })),
-  ];
+  const defaultThemeId = themes.find((theme) => theme.id === "dracula")?.id ?? themes[0]?.id ?? "";
+  const options = themes.map((theme) => ({
+    value: theme.id,
+    label: theme.label,
+  }));
 
   return (
     <SettingsSection id="terminal-theme-rules" title="Terminal theme rules">
       <p className="text-sm text-muted-foreground">
-        The first regex that matches a command submitted in a terminal colors that tile until you
-        change its theme or another rule matches. Command text is never saved.
+        The first regex that matches a command submitted in a terminal switches that tab’s theme
+        until you change it or another rule matches. Command text is never saved.
       </p>
       {rules.map((rule, index) => {
         const error = rule.pattern !== "" && !terminalThemePattern(rule.pattern);
@@ -60,8 +58,7 @@ export function TerminalThemeRules({ themes }: { themes: readonly ThemeDefinitio
             >
               <SelectTrigger aria-label={`Rule ${index + 1} theme`}>
                 <SelectValue>
-                  {options.find((option) => option.value === rule.themeId)?.label ??
-                    "Keep tile theme"}
+                  {options.find((option) => option.value === rule.themeId)?.label ?? "Choose theme"}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
@@ -72,16 +69,6 @@ export function TerminalThemeRules({ themes }: { themes: readonly ThemeDefinitio
                 ))}
               </SelectPopup>
             </Select>
-            <div className="w-10 shrink-0">
-              <Input
-                aria-label={`Rule ${index + 1} accent`}
-                type="color"
-                nativeInput
-                size="compact"
-                value={rule.accent}
-                onChange={(event) => update({ accent: event.currentTarget.value })}
-              />
-            </div>
             <Button
               aria-label={`Remove rule ${index + 1}`}
               size="icon-sm"
@@ -99,7 +86,7 @@ export function TerminalThemeRules({ themes }: { themes: readonly ThemeDefinitio
         onClick={() =>
           setRules((current) => [
             ...current,
-            { id: randomUUID(), pattern: "", themeId: "", accent: "#e24b4b" },
+            { id: randomUUID(), pattern: "", themeId: defaultThemeId, accent: "" },
           ])
         }
       >
