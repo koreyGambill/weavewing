@@ -3181,6 +3181,47 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 
+  it.effect.each([undefined, true, false])(
+    "claims rollback during capture according to restoreFiles (%s)",
+    (restoreFiles) =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("thread:conversation-only-rollback");
+        const commandId = CommandId.make("command:conversation-only-rollback");
+        const scopeId = CheckpointScopeId.make("scope:conversation-only-rollback");
+        yield* outbox.enqueue([
+          {
+            id: "capture:conversation-only-rollback",
+            commandId,
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: RunId.make("run:conversation-only-rollback"),
+              scopeId,
+            },
+          },
+        ]);
+        const capture = yield* outbox.claimNext({ workerId: "capture" });
+        assert.isTrue(Option.isSome(capture));
+        yield* outbox.enqueue([
+          {
+            id: "rollback:conversation-only-rollback",
+            commandId,
+            threadId,
+            request: {
+              type: "provider-thread.rollback",
+              providerThreadId: ProviderThreadId.make("provider-thread:conversation-only-rollback"),
+              checkpointId: CheckpointId.make("checkpoint:conversation-only-rollback"),
+              scopeId,
+              ...(restoreFiles === undefined ? {} : { restoreFiles }),
+            },
+          },
+        ]);
+        const rollback = yield* outbox.claimNext({ workerId: "rollback" });
+        assert.strictEqual(Option.isSome(rollback), restoreFiles === false);
+      }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
+  );
+
   it.effect("keeps later thread effects behind an earlier effect waiting to retry", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
