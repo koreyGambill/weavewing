@@ -1193,6 +1193,9 @@ const make = Effect.gen(function* () {
       const worktreePath = path.resolve(thread.worktreePath!);
       const worktreeKey = yield* canonical(worktreePath);
       const worktreePaths = [worktreePath, worktreeKey];
+      // Removing the checkout also removes nested workspaces bound to other threads.
+      const nestedOccupants = (keys: ReadonlyArray<string>) =>
+        keys.filter((key) => worktreePaths.some((worktree) => inside(worktree, key))).length;
       const group = groups.get(worktreeKey) ?? [];
       // No project threads have no branch; their folders sit directly in the scratch root.
       const scratch =
@@ -1244,8 +1247,10 @@ const make = Effect.gen(function* () {
         const owner = yield* worktreeOwnership.ownerOf(worktreePath);
         if (owner !== null) return keep(`owned by ${owner}`);
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        if (members.length > 1 && worktreeOwner(members) === undefined)
-          return keep(`shared by ${members.length} threads`);
+        const elsewhere = nestedOccupants(liveKeys);
+        if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined)) {
+          return keep(`shared by ${members.length + elsewhere} threads`);
+        }
         if (project === undefined) return keep("project is unavailable");
         if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings)))
           return keep(waitForStop("thread is running or has pending work"));
@@ -1316,7 +1321,10 @@ const make = Effect.gen(function* () {
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );
+          const elsewhere = nestedOccupants(bindingKeys);
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
+          if (elsewhere > 0)
+            return `shared by ${latest.length + elsewhere + Number(deleted)} threads`;
           if (yield* hasTerminal(worktreePaths)) return waitForStop("open terminal");
           if (deleted) {
             if (

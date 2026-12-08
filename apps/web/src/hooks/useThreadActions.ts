@@ -497,26 +497,22 @@ export function useThreadActions() {
     const environmentConfig = appAtomRegistry
       .get(environmentServerConfigsAtom)
       .get(threadRef.environmentId);
-    let orphanedWorktreePath = getOrphanedWorktreePathForThread(
-      survivingThreads,
-      threadRef.threadId,
-    );
-    // Only the server can prove this is a managed worktree and has no other occupants.
-    if (orphanedWorktreePath !== null) {
+    const canRemoveWorktree = async (worktreePath: string) => {
       const occupants = await loadWorktreeThreadIds({
         environmentId: threadRef.environmentId,
-        input: { worktreePath: orphanedWorktreePath },
+        input: { worktreePath },
       });
-      if (
-        occupants._tag !== "Success" ||
-        !occupants.value.isManagedWorktree ||
-        occupants.value.threadIds.some(
-          (threadId) => threadId !== threadRef.threadId && !removedIds.has(threadId),
+      return (
+        occupants._tag === "Success" &&
+        occupants.value.isManagedWorktree &&
+        occupants.value.threadIds.every(
+          (threadId) => threadId === threadRef.threadId || removedIds.has(threadId),
         )
-      ) {
-        orphanedWorktreePath = null;
-      }
-    }
+      );
+    };
+    const candidate = getOrphanedWorktreePathForThread(survivingThreads, threadRef.threadId);
+    const orphanedWorktreePath =
+      candidate !== null && (await canRemoveWorktree(candidate)) ? candidate : null;
     const displayWorktreePath = orphanedWorktreePath
       ? formatWorktreePathForDisplay(orphanedWorktreePath)
       : null;
@@ -631,6 +627,9 @@ export function useThreadActions() {
     if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject) {
       return deleteResult;
     }
+
+    // Another thread may have joined the checkout while the dialog was open.
+    if (!(await canRemoveWorktree(orphanedWorktreePath))) return deleteResult;
 
     const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
       ? await removeWorktree({

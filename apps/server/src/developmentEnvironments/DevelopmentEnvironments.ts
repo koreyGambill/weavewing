@@ -187,11 +187,9 @@ const make = Effect.gen(function* () {
 
   const getWorktreeThreadIds: DevelopmentEnvironments["Service"]["getWorktreeThreadIds"] =
     Effect.fn("DevelopmentEnvironments.getWorktreeThreadIds")(function* ({ worktreePath }) {
-      const snapshot = yield* Effect.flatten(
-        threads.readShellSnapshot({ location: "active", worktreePath }),
-      );
+      const snapshot = yield* Effect.flatten(threads.readShellSnapshot({ worktreePath }));
       return {
-        threadIds: snapshot.threads.map((thread) => thread.id),
+        threadIds: [...snapshot.threads, ...snapshot.archivedThreads].map((thread) => thread.id),
         isManagedWorktree:
           (yield* isManagedWorktreePath(worktreePath)) &&
           (yield* ownership.ownerOf(worktreePath)) === null,
