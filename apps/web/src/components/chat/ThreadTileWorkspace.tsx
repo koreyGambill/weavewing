@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -335,6 +336,14 @@ const FLOAT_HANDLES: ReadonlyArray<{
   },
 ];
 
+function cursorMenuAnchor(
+  event: ReactMouseEvent,
+): { readonly getBoundingClientRect: () => DOMRect } | undefined {
+  if (event.clientX <= 0 && event.clientY <= 0) return undefined;
+  const rect = new DOMRect(event.clientX, event.clientY, 0, 0);
+  return { getBoundingClientRect: () => rect };
+}
+
 function TileMenuIconAction({
   label,
   shortcut,
@@ -550,6 +559,7 @@ export function ThreadTileWorkspace(props: {
     groupId: string;
     full?: boolean;
     tabId?: string;
+    anchor?: { readonly getBoundingClientRect: () => DOMRect };
   } | null>(null);
   const skipActionsFinalFocusRef = useRef(false);
   const [renamingTab, setRenamingTab] = useState<{ groupId: string; tabId: string } | null>(null);
@@ -2059,6 +2069,7 @@ export function ThreadTileWorkspace(props: {
                   {(fit, tabAreaRef) => {
                     const foldedTabs = group.tabs.filter((tabId) => !fit.shown.has(tabId));
                     const actionsOpen = openMenu?.kind === "actions" && openMenu.groupId === id;
+                    const menuAnchor = actionsOpen ? openMenu.anchor : undefined;
                     const menuTabId =
                       (actionsOpen ? openMenu.tabId : undefined) ?? group.activeTabId;
                     const showActions = compact || fit.overflow || actionsOpen;
@@ -2080,7 +2091,13 @@ export function ThreadTileWorkspace(props: {
                         aria-label={`Move tile: ${title(group.activeTabId)}`}
                         onContextMenu={(event) => {
                           event.preventDefault();
-                          setOpenMenu({ kind: "actions", groupId: id, full: true });
+                          const anchor = cursorMenuAnchor(event);
+                          setOpenMenu({
+                            kind: "actions",
+                            groupId: id,
+                            full: true,
+                            ...(anchor ? { anchor } : {}),
+                          });
                         }}
                         draggable={!maximized && !group.floating}
                         onClickCapture={(event) => {
@@ -2199,11 +2216,13 @@ export function ThreadTileWorkspace(props: {
                                   onContextMenu={(event) => {
                                     event.preventDefault();
                                     event.stopPropagation();
+                                    const anchor = cursorMenuAnchor(event);
                                     setOpenMenu({
                                       kind: "actions",
                                       groupId: id,
                                       full: true,
                                       tabId,
+                                      ...(anchor ? { anchor } : {}),
                                     });
                                   }}
                                 >
@@ -2520,7 +2539,8 @@ export function ThreadTileWorkspace(props: {
                             </Tooltip>
                           </div>
                           <MenuPopup
-                            align="end"
+                            align={menuAnchor ? "start" : "end"}
+                            anchor={menuAnchor}
                             finalFocus={() => {
                               if (skipActionsFinalFocusRef.current) {
                                 skipActionsFinalFocusRef.current = false;
@@ -2931,7 +2951,13 @@ export function ThreadTileWorkspace(props: {
                   if (!group || event.defaultPrevented || event.target !== event.currentTarget)
                     return;
                   event.preventDefault();
-                  setOpenMenu({ kind: "actions", groupId: group.id, full: true });
+                  const anchor = cursorMenuAnchor(event);
+                  setOpenMenu({
+                    kind: "actions",
+                    groupId: group.id,
+                    full: true,
+                    ...(anchor ? { anchor } : {}),
+                  });
                 }}
                 onFocusCapture={() => {
                   if (group && layout.focusedGroupId !== group.id) activate(group, tabId);

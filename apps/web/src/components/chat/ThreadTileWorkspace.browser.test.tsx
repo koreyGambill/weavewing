@@ -835,9 +835,12 @@ it("themes an individual tile from its context menu and restores inheritance", a
   expect(content).not.toHaveAttribute("data-tile-theme");
   await userEvent.keyboard("{Escape}{Escape}");
 
-  // Renaming a tab works via right-click context menu and via double-clicking the tab name.
+  // Renaming a tab works via right-click context menu (anchored near the cursor) and via double-clicking the tab name.
   const tab = tile.getByRole("tab", { name: "terminal", exact: true });
+  const tabRect = tab.element().getBoundingClientRect();
   await tab.click({ button: "right" });
+  const popupRect = document.querySelector('[data-slot="menu-popup"]')!.getBoundingClientRect();
+  expect(Math.abs(popupRect.left - (tabRect.left + tabRect.width / 2))).toBeLessThan(80);
   await page.getByRole("menuitem", { name: "Rename tab", exact: true }).click();
   const renameInput = page.getByRole("textbox", { name: "Tab name", exact: true });
   await expect.element(renameInput).toBeVisible();
