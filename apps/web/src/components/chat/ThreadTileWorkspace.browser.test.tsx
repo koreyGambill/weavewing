@@ -765,7 +765,27 @@ it("themes an individual tile from its context menu and restores inheritance", a
   const titlebar = tile.getByRole("toolbar", { name: /^Move tile:/ });
   const content = document.querySelector('[data-tile-content="terminal:new-terminal"]')!;
   await titlebar.click({ button: "right" });
-  await userEvent.hover(page.getByRole("menuitem", { name: "Theme", exact: true }));
+  const iconRow = document.querySelector("[data-tile-menu-icon-row]")!;
+  expect(
+    Array.from(iconRow.querySelectorAll('[role="menuitem"]'), (el) =>
+      el.getAttribute("aria-label"),
+    ),
+  ).toEqual([
+    "New tab",
+    "New tile to the right",
+    "New tile below",
+    "Float tile",
+    "Maximize tile",
+    "Minimize tile",
+    "Close all tabs in tile",
+  ]);
+  const textItems = Array.from(
+    document.querySelectorAll('[data-slot="menu-popup"] [role="menuitem"]'),
+  )
+    .filter((el) => !iconRow.contains(el))
+    .map((el) => el.textContent?.trim());
+  expect(textItems.slice(0, 3)).toEqual(["Rename tab", "Tab theme", "Tile theme"]);
+  await userEvent.hover(page.getByRole("menuitem", { name: "Tile theme", exact: true }));
   await page.getByRole("menuitemradio", { name: "Dracula", exact: true }).click();
   await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
   expect(content).toHaveAttribute("data-tile-theme", "dracula");
@@ -806,7 +826,7 @@ it("themes an individual tile from its context menu and restores inheritance", a
   await expect.element(tile).toHaveAttribute("data-tile-theme", "dracula");
   expect(useTerminalThemeMatches.getState()[matchKey]).toBeUndefined();
 
-  await userEvent.hover(page.getByRole("menuitem", { name: "Theme", exact: true }));
+  await userEvent.hover(page.getByRole("menuitem", { name: "Tile theme", exact: true }));
   await expect
     .element(page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }))
     .toBeVisible();

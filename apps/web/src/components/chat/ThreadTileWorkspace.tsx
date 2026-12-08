@@ -42,6 +42,7 @@ import {
   Minus,
   Minimize2,
   MessagesSquare,
+  Palette,
   Pencil,
   PictureInPicture2,
   Plus,
@@ -333,6 +334,32 @@ const FLOAT_HANDLES: ReadonlyArray<{
     }),
   },
 ];
+
+function TileMenuIconAction({
+  label,
+  shortcut,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  shortcut?: string | null | undefined;
+  disabled?: boolean | undefined;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <MenuItem
+      variant="icon"
+      aria-label={label}
+      title={shortcut ? `${label} (${shortcut})` : label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </MenuItem>
+  );
+}
 
 export function ThreadTileWorkspace(props: {
   threadRef: ScopedThreadRef;
@@ -2036,8 +2063,6 @@ export function ThreadTileWorkspace(props: {
                       (actionsOpen ? openMenu.tabId : undefined) ?? group.activeTabId;
                     const showActions = compact || fit.overflow || actionsOpen;
                     const fullActions = actionsOpen && openMenu.full;
-                    const showMenuControl = (key: TileControlKey) =>
-                      fullActions || fit.hiddenControls.has(key);
                     return (
                       <div
                         className="workspace-tile-titlebar flex min-w-0 shrink-0 cursor-grab items-center justify-end gap-0.5 px-0.5 active:cursor-grabbing"
@@ -2504,6 +2529,76 @@ export function ThreadTileWorkspace(props: {
                               return true;
                             }}
                           >
+                            <div
+                              className="flex items-center justify-between gap-0.5 px-0.5 py-0.5"
+                              data-tile-menu-icon-row
+                            >
+                              <TileMenuIconAction
+                                label="New tab"
+                                shortcut={shortcut("workspace.tile.newTab")}
+                                onClick={() => openNewTab(id)}
+                              >
+                                <Plus />
+                              </TileMenuIconAction>
+                              <TileMenuIconAction
+                                label="New tile to the right"
+                                shortcut={shortcut("workspace.tile.splitRight")}
+                                disabled={newTileTooNarrow(layout, id, "horizontal")}
+                                onClick={() => split(group, "horizontal")}
+                              >
+                                <Columns2 />
+                              </TileMenuIconAction>
+                              <TileMenuIconAction
+                                label="New tile below"
+                                shortcut={shortcut("workspace.tile.splitDown")}
+                                disabled={newTileTooNarrow(layout, id, "vertical")}
+                                onClick={() => split(group, "vertical")}
+                              >
+                                <Rows2 />
+                              </TileMenuIconAction>
+                              {!compact && (
+                                <>
+                                  <TileMenuIconAction
+                                    label={group.floating ? "Dock tile" : "Float tile"}
+                                    shortcut={shortcut("workspace.tile.float")}
+                                    disabled={
+                                      (!group.floating && dockedCount < 2) || zoomedIds.has(id)
+                                    }
+                                    onClick={() => toggleFloat(group)}
+                                  >
+                                    <PictureInPicture2 />
+                                  </TileMenuIconAction>
+                                  <TileMenuIconAction
+                                    label={zoomedIds.has(id) ? "Restore tiles" : "Maximize tile"}
+                                    shortcut={shortcut("workspace.tile.maximize")}
+                                    onClick={() =>
+                                      apply({
+                                        type: "maximize",
+                                        groupId: zoomedIds.has(id) ? null : id,
+                                      })
+                                    }
+                                  >
+                                    {zoomedIds.has(id) ? <Minimize2 /> : <Maximize2 />}
+                                  </TileMenuIconAction>
+                                  <TileMenuIconAction
+                                    label="Minimize tile"
+                                    disabled={minimizeDisabled}
+                                    onClick={() => minimize(id)}
+                                  >
+                                    <Minus />
+                                  </TileMenuIconAction>
+                                </>
+                              )}
+                              <TileMenuIconAction
+                                label="Close all tabs in tile"
+                                shortcut={shortcut("workspace.tile.closeAllTabs")}
+                                disabled={groups.length === 1 && blank}
+                                onClick={() => closeTile(id)}
+                              >
+                                <X />
+                              </TileMenuIconAction>
+                            </div>
+                            <MenuSeparator />
                             <MenuItem
                               onClick={() => {
                                 skipActionsFinalFocusRef.current = true;
@@ -2516,7 +2611,10 @@ export function ThreadTileWorkspace(props: {
                               Rename tab
                             </MenuItem>
                             <MenuSub>
-                              <MenuSubTrigger>Tab theme</MenuSubTrigger>
+                              <MenuSubTrigger>
+                                <Palette />
+                                Tab theme
+                              </MenuSubTrigger>
                               <MenuSubPopup>
                                 <MenuRadioGroup
                                   value={
@@ -2530,20 +2628,11 @@ export function ThreadTileWorkspace(props: {
                                 </MenuRadioGroup>
                               </MenuSubPopup>
                             </MenuSub>
-                            {actionsOpen && openMenu.tabId && !lastBlankTab && (
-                              <MenuItem
-                                onClick={() => {
-                                  setOpenMenu(null);
-                                  closeTab(menuTabId);
-                                }}
-                              >
-                                <X />
-                                Close tab
-                              </MenuItem>
-                            )}
-                            <MenuSeparator />
                             <MenuSub>
-                              <MenuSubTrigger>Theme</MenuSubTrigger>
+                              <MenuSubTrigger>
+                                <Palette />
+                                Tile theme
+                              </MenuSubTrigger>
                               <MenuSubPopup>
                                 <MenuRadioGroup
                                   value={tileThemes[id] ?? ""}
@@ -2553,70 +2642,13 @@ export function ThreadTileWorkspace(props: {
                                 </MenuRadioGroup>
                               </MenuSubPopup>
                             </MenuSub>
-                            <MenuItem disabled={minimizeDisabled} onClick={() => minimize(id)}>
-                              <Minus />
-                              Minimize tile
-                            </MenuItem>
+                            <MenuSeparator />
                             {sharedTitlebar ? (
-                              <>
-                                <MenuItem onClick={() => setThreadDetailsOpen(true)}>
-                                  <MessagesSquare />
-                                  Thread details
-                                </MenuItem>
-                                <MenuSeparator />
-                              </>
+                              <MenuItem onClick={() => setThreadDetailsOpen(true)}>
+                                <MessagesSquare />
+                                Thread details
+                              </MenuItem>
                             ) : null}
-                            {!compact && showMenuControl("maximize") && (
-                              <MenuItem
-                                onClick={() =>
-                                  apply({
-                                    type: "maximize",
-                                    groupId: zoomedIds.has(id) ? null : id,
-                                  })
-                                }
-                              >
-                                {zoomedIds.has(id) ? <Minimize2 /> : <Maximize2 />}
-                                {zoomedIds.has(id) ? "Restore tiles" : "Maximize tile"}
-                                <TileMenuShortcut keys={shortcut("workspace.tile.maximize")} />
-                              </MenuItem>
-                            )}
-                            {!compact && showMenuControl("float") && (
-                              <MenuItem
-                                disabled={(!group.floating && dockedCount < 2) || zoomedIds.has(id)}
-                                onClick={() => toggleFloat(group)}
-                              >
-                                <PictureInPicture2 />
-                                {group.floating ? "Dock tile" : "Float tile"}
-                                <TileMenuShortcut keys={shortcut("workspace.tile.float")} />
-                              </MenuItem>
-                            )}
-                            {(compact || showMenuControl("split-down")) && (
-                              <MenuItem
-                                disabled={newTileTooNarrow(layout, id, "vertical")}
-                                onClick={() => split(group, "vertical")}
-                              >
-                                <Rows2 />
-                                New tile below
-                                <TileMenuShortcut keys={shortcut("workspace.tile.splitDown")} />
-                              </MenuItem>
-                            )}
-                            {(compact || showMenuControl("split-right")) && (
-                              <MenuItem
-                                disabled={newTileTooNarrow(layout, id, "horizontal")}
-                                onClick={() => split(group, "horizontal")}
-                              >
-                                <Columns2 />
-                                New tile to the right
-                                <TileMenuShortcut keys={shortcut("workspace.tile.splitRight")} />
-                              </MenuItem>
-                            )}
-                            {(compact || showMenuControl("new-tab")) && (
-                              <MenuItem onClick={() => openNewTab(id)}>
-                                <Plus />
-                                New tab
-                                <TileMenuShortcut keys={shortcut("workspace.tile.newTab")} />
-                              </MenuItem>
-                            )}
                             {(foldedTabs.length > 0 || (fullActions && group.tabs.length > 1)) && (
                               <MenuSub>
                                 <MenuSubTrigger>
@@ -2719,24 +2751,11 @@ export function ThreadTileWorkspace(props: {
                               </MenuItem>
                             ) : null}
                             <MenuSeparator />
-                            <MenuItem
-                              disabled={lastBlankTab}
-                              onClick={() => closeTab(group.activeTabId)}
-                            >
+                            <MenuItem disabled={lastBlankTab} onClick={() => closeTab(menuTabId)}>
                               <X />
                               Close tab
                               <TileMenuShortcut keys={shortcut("workspace.tile.closeTab")} />
                             </MenuItem>
-                            {showMenuControl("close") && (
-                              <MenuItem
-                                disabled={groups.length === 1 && blank}
-                                onClick={() => closeTile(id)}
-                              >
-                                <X />
-                                Close all tabs in tile
-                                <TileMenuShortcut keys={shortcut("workspace.tile.closeAllTabs")} />
-                              </MenuItem>
-                            )}
                           </MenuPopup>
                         </Menu>
                         <TileControl

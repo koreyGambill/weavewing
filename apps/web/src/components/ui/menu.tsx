@@ -124,7 +124,7 @@ function MenuItem({
 }: MenuPrimitive.Item.Props & {
   inset?: boolean;
   density?: "default" | "touch";
-  variant?: "default" | "destructive" | "ghost";
+  variant?: "default" | "destructive" | "ghost" | "icon";
 }) {
   return (
     <MenuPrimitive.Item
@@ -136,6 +136,8 @@ function MenuItem({
             size: "compact",
             className: "h-auto min-h-7 w-full sm:text-xs",
           }),
+        variant === "icon" &&
+          "size-7 min-h-0 justify-center p-0 sm:min-h-0 [&>svg]:mx-0 [&>svg:not([class*='size-'])]:size-3.5 sm:[&>svg:not([class*='size-'])]:size-3.5",
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
       )}
