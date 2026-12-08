@@ -184,6 +184,18 @@ function setup() {
     .mockResolvedValue(AsyncResult.success({ parentPath: "/", entries: [] }));
 }
 
+it("keeps display math with a blank line together while streaming", async () => {
+  setup();
+  settingsOverrides.mathRenderingEnabled = true;
+  const math = "\\[\nx + 1\n\ny + 2\n\\]";
+  const message = `Before the formula.\n\n${math}\n\nAfter.`;
+  await using screen = await renderText("Before the formula.", { isStreaming: true });
+  await screen.rerender(<ChatMarkdown text={message} cwd="/tmp/project" isStreaming />);
+  await expect.element(screen.getByText("After.", { exact: true })).toBeVisible();
+  const formula = screen.container.querySelector("[data-markdown-math=display]");
+  expect(formula?.getAttribute("data-markdown-copy")).toContain("x + 1\n\ny + 2");
+});
+
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
