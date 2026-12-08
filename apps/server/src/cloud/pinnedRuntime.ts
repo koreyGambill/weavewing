@@ -23,6 +23,7 @@ import {
 } from "@weave/shared/cliRelease";
 
 import * as HostProcess from "@weave/shared/HostProcess";
+import * as HttpObservability from "@weave/shared/httpObservability";
 import {
   CLI_COMMAND_NAME,
   LEGACY_CLI_COMMAND_NAME,
@@ -294,6 +295,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
           cause,
         }),
     ),
+    // A mirror's query can sign the download under any name, such as a token or signature.
+    HttpObservability.redactingEveryUrlParam,
   );
 });
 

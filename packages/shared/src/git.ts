@@ -1,3 +1,4 @@
+import { withoutRemoteUrlCredentials } from "./cloneUrl.ts";
 import type {
   BranchNamingOptions,
   VcsRef,
@@ -142,6 +143,8 @@ export function canonicalRepositoryPath(path: string): string {
   return path.split("/").map(canonicalPathSegment).join("/");
 }
 
+const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
+
 function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
   return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
 }
@@ -155,6 +158,7 @@ export function parseGitRemoteRepository(
   value: string,
   options?: { readonly keepGitSuffix?: boolean },
 ): { readonly host: string; readonly path: string } | null {
+  if (GIT_REMOTE_HELPER.test(value)) return null;
   const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
   const normalized = lowerCaseRemote(value, dropSuffix);
 
@@ -198,8 +202,11 @@ export function parseGitRemoteRepository(
  * `repositoryKeyFromRemote` rewrite this, so persisted keys come from that, not from here.
  */
 export function normalizeGitRemoteUrl(value: string): string {
-  const repository = parseGitRemoteRepository(value);
-  return repository === null ? lowerCaseRemote(value) : `${repository.host}/${repository.path}`;
+  const helper = GIT_REMOTE_HELPER.exec(value);
+  if (helper) return `${helper[1]!.toLowerCase()}::${normalizeGitRemoteUrl(helper[2]!)}`;
+  const clean = withoutRemoteUrlCredentials(value);
+  const repository = parseGitRemoteRepository(clean);
+  return repository === null ? lowerCaseRemote(clean) : `${repository.host}/${repository.path}`;
 }
 
 function* gitConfigLines(configText: string) {

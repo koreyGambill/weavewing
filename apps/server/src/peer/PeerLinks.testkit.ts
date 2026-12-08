@@ -193,12 +193,14 @@ export const layerLinkingEnvironment = <E = never>(
   tailscale: TailscaleClient.TailscaleClient["Service"] = tailscaleAbsent,
   /** Server state shared by more than one start of this environment; a fresh folder by default. */
   config = freshServerState,
+  settings = ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
-    Layer.provideMerge(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+    Layer.provideMerge(settings),
     Layer.provideMerge(database),
-    Layer.provide(Layer.mergeAll(secrets, FetchHttpClient.layer)),
+    Layer.provideMerge(secrets),
+    Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeed(TailscaleClient.TailscaleClient, tailscale)),
     // Services that act for this environment, such as delegation, name it too.
     Layer.provideMerge(

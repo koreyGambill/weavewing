@@ -330,3 +330,5 @@ the policy in its own processes, which run as the user, so it stops users from c
 settings in Weavewing but does not stop a user who modifies or replaces Weavewing itself. A version
 from before managed policy ignores it too. To control which builds can run, use your device
 management tool's application controls.
+
+Locking `linkedEnvironmentsEnabled` to `false` pauses existing links and their reachability checks. You can still unlink an environment or revoke its access.

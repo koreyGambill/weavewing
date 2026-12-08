@@ -21,6 +21,7 @@ describe("isSshRemoteUrl", () => {
     "file:///srv/git/repo.git",
     "hg::owner/repo",
     "C:repo.git",
+    "-host:repo.git",
   ])("does not read %s as SSH", (remoteUrl) => {
     expect(isSshRemoteUrl(remoteUrl)).toBe(false);
   });

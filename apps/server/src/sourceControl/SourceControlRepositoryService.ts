@@ -34,7 +34,11 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@weave/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@weave/shared/cloneUrl";
+import {
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  withoutRemoteUrlCredentials,
+} from "@weave/shared/cloneUrl";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -110,23 +114,6 @@ function toRepositoryInfo(
     url: urls.url,
     sshUrl: urls.sshUrl,
   };
-}
-
-// Redact credentials from client clone snapshots; git still receives the credentials.
-function redactRemoteUrl(remoteUrl: string): string {
-  try {
-    const url = new URL(remoteUrl);
-    // Clone URLs have no legitimate query; when one is present it is a token.
-    if (url.username.length === 0 && url.password.length === 0 && url.search.length === 0) {
-      return remoteUrl;
-    }
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    return url.toString();
-  } catch {
-    return remoteUrl;
-  }
 }
 
 // Userinfo can contain @; remove through the last one before the host boundary.
@@ -322,7 +309,7 @@ export const make = Effect.gen(function* () {
 
     return {
       destinationPath: preparedDestination.destinationPath,
-      remoteUrl: redactRemoteUrl(remoteUrl),
+      remoteUrl: withoutRemoteUrlCredentials(remoteUrl),
       cloneUrl: remoteUrl,
       repository,
     } satisfies SourceControlPreparedClone;
@@ -415,7 +402,7 @@ export const make = Effect.gen(function* () {
         httpsUrl === null || !isSshRejection(sshError)
           ? Effect.fail(sshError)
           : runClone(input, prepared.destinationPath, httpsUrl, options).pipe(
-              Effect.as(redactRemoteUrl(httpsUrl)),
+              Effect.as(withoutRemoteUrlCredentials(httpsUrl)),
               Effect.mapError(
                 (httpsError) =>
                   new SourceControlRepositoryError({

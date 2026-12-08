@@ -808,6 +808,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
   );
 
+  it.effect("keeps a saved collector URL when a client echoes its redacted form", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const url = "https://collector.example.test/traces?example=value";
+      const saved = yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: url } });
+      const { observability } = ServerSettingsModule.redactServerSettingsForClient(saved);
+      assert.equal(
+        observability.otlpTracesUrl,
+        "https://collector.example.test/traces?example=REDACTED",
+      );
+      const echoed = yield* serverSettings.updateSettings({ observability });
+      assert.equal(echoed.observability.otlpTracesUrl, url);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("deep merges nested settings updates without dropping siblings", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

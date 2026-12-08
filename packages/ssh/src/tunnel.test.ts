@@ -392,7 +392,11 @@ describe("ssh tunnel scripts", () => {
           assert.include(result.stderr, "download attempt");
           // A bare curl error does not tell the user that weave itself could not be downloaded.
           assert.include(result.stderr, "1.0.0");
-          assert.include(result.stderr, expectedUrl);
+          const shownUrl = new URL(expectedUrl!);
+          shownUrl.pathname = shownUrl.pathname.replace(/\/SHA256SUMS$/, "");
+          shownUrl.search = "";
+          assert.include(result.stderr, shownUrl.toString());
+          assert.notInclude(result.stderr, "?token=");
         } else {
           assert.notInclude(result.stderr, "download attempt");
           assert.include(result.stderr, "has no weave release archive.");
@@ -1550,19 +1554,25 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
-  it.effect.each(["managed", "external"] as const)(
-    "reuses recorded %s server without runtime metadata or an update wait",
-    (recordedKind) =>
-      Effect.gen(function* () {
-        const result = runLauncher(yield* captureLauncher, {
-          marker: { startedAt: 0, expiresAt: 60_000 },
-          recordedKind,
-        });
-        assert.deepEqual(result.output, { remotePort: 5999, serverKind: recordedKind });
-        assert.equal(result.now, 0);
-        assert.isFalse(result.events.some((event) => event.startsWith("kill ")));
-        assert.isFalse(result.events.some((event) => event.startsWith("start ")));
-      }),
+  it.effect("reuses a managed server without waiting for runtime metadata", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        marker: { startedAt: 0, expiresAt: 60_000 },
+        recordedKind: "managed",
+      });
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.equal(result.now, 0);
+      assert.isFalse(result.events.some((event) => event.startsWith("kill ")));
+      assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
+  it.effect("starts a managed server when an external record has no runtime metadata", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, { recordedKind: "external" });
+      assert.equal(result.output?.serverKind, "managed");
+      assert.isTrue(result.events.some((event) => event.startsWith("start ")));
+    }),
   );
 
   it.effect.each([

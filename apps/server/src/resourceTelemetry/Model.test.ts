@@ -111,6 +111,29 @@ function merge(input: {
 }
 
 describe("resource telemetry process model", () => {
+  it("reports bounded process labels even with an older monitor", () => {
+    const { processes } = merge({
+      native: nativeSnapshot(BASE_TIME_MS, [
+        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
+        processSample({
+          pid: 200,
+          ppid: SERVER_PID,
+          startTimeMs: 2_000,
+          name: "git",
+          command: "git status --short",
+        }),
+        processSample({
+          pid: 201,
+          ppid: SERVER_PID,
+          startTimeMs: 3_000,
+          name: "node",
+          command: "node /opt/claude/cli.js --help",
+        }),
+      ]),
+    });
+    expect(processes.map(({ command }) => command)).toEqual(["process-100", "git", "claude"]);
+  });
+
   it("builds complete descendant depths and isolates monitor overhead", () => {
     const result = merge({
       sidecarPid: 900,
