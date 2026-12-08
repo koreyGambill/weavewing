@@ -295,7 +295,7 @@ export function attempt<T>(run: () => T): T | undefined {
 }
 
 /** Whether a range holds a cell. */
-export function contains(range: CellRange, cell: CellAddr) {
+function contains(range: CellRange, cell: CellAddr) {
   return (
     cell.row >= range.top &&
     cell.row <= range.bottom &&
