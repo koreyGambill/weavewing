@@ -1,6 +1,7 @@
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@weave/contracts";
 import type {
   DesktopPreviewFindResultEvent,
   DesktopPreviewRecordingInputEvent,
@@ -22,6 +23,8 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -643,11 +646,12 @@ describe("PreviewManager", () => {
         manager: PreviewManager.PreviewManager["Service"],
         dir: string,
         fs: FileSystem.FileSystem,
-      ) => Effect.Effect<A, E, Scope.Scope>,
+      ) => Effect.Effect<A, E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>,
+      wrapFileSystem: (fs: FileSystem.FileSystem) => FileSystem.FileSystem = (fs) => fs,
     ) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-artifacts-test-" });
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-preview-artifacts-test-" });
         return yield* Effect.gen(function* () {
           const manager = yield* PreviewManager.PreviewManager;
           return yield* use(manager, dir, fs);
@@ -655,7 +659,7 @@ describe("PreviewManager", () => {
           Effect.provide(
             managerLayer("darwin", {
               directory: `${dir}/artifacts`,
-              fileSystem: fs,
+              fileSystem: wrapFileSystem(fs),
             }),
           ),
         );
@@ -699,6 +703,166 @@ describe("PreviewManager", () => {
           });
         }),
       ),
+    );
+
+    effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
+      withArtifactManager((manager, dir, fs) =>
+        Effect.gen(function* () {
+          const outside = `${dir}/outside`;
+          yield* fs.makeDirectory(outside);
+          // The link points at the saved file itself, so only refusing the link can reject it.
+          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+          yield* fs.rename(linked.path, `${dir}/saved-capture`);
+          yield* fs.symlink(`${dir}/saved-capture`, linked.path);
+          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+
+          const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
+          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
+          yield* fs.writeFile(`${outside}/${name}`, new Uint8Array([3]));
+          yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
+          yield* fs.symlink(outside, `${dir}/artifacts`);
+          expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("refuses a saved capture that was truncated after saving", () =>
+      withArtifactManager((manager, _dir, fs) =>
+        Effect.gen(function* () {
+          const recording = yield* manager.saveRecording(
+            "tab_recording",
+            "video/webm",
+            new Uint8Array(10),
+          );
+          yield* fs.truncate(recording.path, 4);
+          expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("binds the capture ID to the file it wrote", () =>
+      withArtifactManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array([1]),
+            );
+            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        // Swaps the path for another file after the bytes are written, before registration.
+        (fs) => ({
+          ...fs,
+          open: (path, options) =>
+            fs.open(path, options).pipe(
+              Effect.map((file) => ({
+                ...file,
+                stat: file.stat,
+                writeAll: (data: Uint8Array) =>
+                  file
+                    .writeAll(data)
+                    .pipe(
+                      Effect.andThen(fs.rename(path, `${path}.written`)),
+                      Effect.andThen(fs.writeFile(path, new Uint8Array([2]))),
+                    ),
+              })),
+            ),
+        }),
+      ),
+    );
+
+    effectIt.effect.each(["screenshot", "recording"] as const)(
+      "fails a %s save whose file does not close, without registering it",
+      (kind) =>
+        withArtifactManager(
+          (manager, dir, fs) =>
+            Effect.gen(function* () {
+              const save =
+                kind === "recording"
+                  ? manager.saveRecording("tab_recording", "video/webm", new Uint8Array([1]))
+                  : Effect.flatMap(setupStill(manager), (still) => still.capture);
+              expect(yield* failureOf(save)).toMatchObject({
+                _tag: "PreviewOperationError",
+                operation:
+                  kind === "recording" ? "saveRecording.writeFile" : "captureScreenshot.writeFile",
+              });
+              const [name] = yield* fs.readDirectory(`${dir}/artifacts`);
+              const artifactId = name!.slice(0, name!.lastIndexOf("."));
+              expect(yield* failureOf(manager.readArtifact(artifactId, 1024))).toMatchObject({
+                _tag: "PreviewArtifactUnavailableError",
+              });
+            }),
+          // Runs before the real close and fails the scope the way a failed close does.
+          (fs) => ({
+            ...fs,
+            open: (path, options) =>
+              fs
+                .open(path, options)
+                .pipe(
+                  Effect.tap(() =>
+                    Effect.addFinalizer(() => Effect.die(new Error("close failed"))),
+                  ),
+                ),
+          }),
+        ),
+    );
+
+    effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "refuses a FIFO put in place of a saved capture without blocking",
+      () =>
+        withArtifactManager((manager, _dir, fs) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array([1]),
+            );
+            yield* fs.remove(recording.path);
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const mkfifo = yield* spawner.spawn(ChildProcess.make("mkfifo", [recording.path]));
+            expect(yield* mkfifo.exitCode).toBe(0);
+            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        ),
+    );
+
+    effectIt.effect(
+      "rejects captures over the requested limit or the app ceiling before reading",
+      () =>
+        withArtifactManager((manager, _dir, fs) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array(10),
+            );
+            expect(yield* failureOf(manager.readArtifact(recording.id, 5))).toMatchObject({
+              _tag: "PreviewArtifactTooLargeError",
+              sizeBytes: 10,
+              maxBytes: 5,
+            });
+            expect(yield* manager.readArtifact(recording.id, 10)).toHaveLength(10);
+
+            yield* fs.truncate(recording.path, PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1);
+            expect(
+              yield* failureOf(manager.readArtifact(recording.id, Number.MAX_SAFE_INTEGER)),
+            ).toMatchObject({
+              _tag: "PreviewArtifactTooLargeError",
+              maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+            });
+          }),
+        ),
     );
   });
 

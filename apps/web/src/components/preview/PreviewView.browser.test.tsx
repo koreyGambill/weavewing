@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
   ThreadId,
+  type DesktopPreviewRecordingArtifact,
 } from "@weave/contracts";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -40,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   servers: [] as PreviewableServer[],
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
+  stopBrowserRecording: vi.fn<() => Promise<DesktopPreviewRecordingArtifact>>(),
+  readArtifact: vi.fn(async (_id: string, _maxBytes: number) => new Uint8Array([1, 2, 3])),
   recordVisitForThread: vi.fn(),
 }));
 
@@ -58,6 +61,8 @@ vi.mock(import("./previewBridge"), async (original) => ({
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
+    readArtifact: mocks.readArtifact,
+    revealArtifact: vi.fn(async () => undefined),
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
@@ -157,6 +162,7 @@ vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
   findActiveBrowserRecordingRuntimeTabId: () => mocks.recordingRuntimeTabId,
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
+  stopBrowserRecording: mocks.stopBrowserRecording,
 }));
 vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
   ...(await original()),
@@ -165,6 +171,12 @@ vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
 vi.mock(import("./usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
+}));
+
+// The saved-capture toast is visible on the route that owns it.
+vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
+  ...(await original()),
+  useThreadRouteTarget: () => ({ kind: "server" as const, threadRef: TEST_THREAD_REF }),
 }));
 
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
@@ -190,6 +202,8 @@ import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
+import { ComposerHandleContext } from "~/composerHandleContext";
+import type { ChatComposerHandle } from "../chat/ChatComposer";
 
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -230,6 +244,7 @@ function setup() {
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
+  mocks.stopBrowserRecording.mockReset();
   mocks.pictureInPicture = false;
   mocks.showEmptyState = false;
   mocks.idleServerTab = false;
@@ -267,6 +282,54 @@ describe("PreviewView", () => {
       await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
     },
   );
+
+  it.each([
+    {
+      reason: "the file limit",
+      limit: { maxBytes: 1024 * 1024 },
+      message: /clip\.webm.*1 MB/,
+    },
+    {
+      reason: "unsupported file attachments",
+      limit: { error: "This server does not support file attachments." },
+      message: "This server does not support file attachments.",
+    },
+    {
+      reason: "an inactive chat",
+      limit: null,
+      message: "Open the chat this capture came from and try again.",
+    },
+  ])("rejects a capture for $reason before reading the bytes", async ({ limit, message }) => {
+    setup();
+    mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
+    mocks.stopBrowserRecording.mockResolvedValue({
+      id: "clip",
+      tabId: TEST_RUNTIME_TAB_ID,
+      path: "/artifacts/clip.webm",
+      mimeType: "video/webm",
+      sizeBytes: 2 * 1024 * 1024,
+      createdAt: "2026-07-27T00:00:00.000Z",
+    });
+    const attachFilesToThread = vi.fn(async () => true);
+    const handle: Partial<ChatComposerHandle> = {
+      attachFilesToThread,
+      attachmentLimitFor: () => limit,
+    };
+    await using _screen = await render(
+      <ComposerHandleContext value={{ current: handle as ChatComposerHandle }}>
+        <ToastProvider timeout={0}>{view()}</ToastProvider>
+      </ComposerHandleContext>,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
+    await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
+    await expect.element(page.getByText(message)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: /^Reveal in / })).toBeEnabled();
+    expect(mocks.readArtifact).not.toHaveBeenCalled();
+    expect(attachFilesToThread).not.toHaveBeenCalled();
+  });
 
   it("shows a desktop navigation before its backend status echo arrives", async () => {
     setup();
