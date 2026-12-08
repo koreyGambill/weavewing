@@ -493,7 +493,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly unloads?: Queue.Queue<string>;
     readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly spawnBeforeOpen?: boolean;
-    readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
     readonly scopeCloseReached?: Deferred.Deferred<void>;
     /** With `hangSessionScopeClose`, the close ends when this completes instead of never. */
     readonly scopeCloseGate?: Deferred.Deferred<void>;
@@ -594,13 +593,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                 }),
               )
             : Stream.fromQueue(events).pipe(
-                Stream.ensuring(
-                  options.eventStreamsEnded === undefined
-                    ? Effect.void
-                    : Queue.offer(options.eventStreamsEnded, input.providerSessionId).pipe(
-                        Effect.asVoid,
-                      ),
-                ),
                 Stream.tap((event) =>
                   Effect.sync(() => {
                     if (event.type === "provider_session.updated") session = event.providerSession;
@@ -696,7 +688,6 @@ function layerTest(input: {
   readonly unloads?: Queue.Queue<string>;
   readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly spawnBeforeOpen?: boolean;
-  readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
   readonly scopeCloseReached?: Deferred.Deferred<void>;
   readonly scopeCloseGate?: Deferred.Deferred<void>;
   readonly pauseReleaseStatusWrite?: {
@@ -756,9 +747,6 @@ function layerTest(input: {
       ...(input.scopeCloseReached === undefined
         ? {}
         : { scopeCloseReached: input.scopeCloseReached }),
-      ...(input.eventStreamsEnded === undefined
-        ? {}
-        : { eventStreamsEnded: input.eventStreamsEnded }),
       ...(input.scopeCloseGate === undefined ? {} : { scopeCloseGate: input.scopeCloseGate }),
     }).pipe(Effect.map(ProviderAdapterRegistry.layerSingle)),
   );
@@ -6317,8 +6305,6 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const pending = yield* Ref.make(true);
-      const probes = yield* Queue.unbounded<boolean>();
-      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -6338,25 +6324,12 @@ it.effect(
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        // Each idle check probes once; a release ends the event stream instead.
-        const nextIdleCheck = TestClock.adjust("1 hour").pipe(
-          Effect.andThen(
-            Effect.raceFirst(
-              Queue.take(probes).pipe(Effect.as("probed" as const)),
-              Queue.take(eventStreamsEnded).pipe(Effect.as("released" as const)),
-            ),
-          ),
-        );
-
-        for (let hour = 0; hour < 5; hour += 1) {
-          assert.equal(yield* nextIdleCheck, "probed");
-        }
+        yield* TestClock.adjust("5 hours");
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
 
         yield* Ref.set(pending, false);
-        assert.equal(yield* nextIdleCheck, "probed");
-        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        yield* TestClock.adjust("1 hour");
         assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       }).pipe(
@@ -6365,10 +6338,7 @@ it.effect(
             state,
             idleTimeoutMs: 60 * 60_000,
             backgroundTasksEndWithProcess: true,
-            hasPendingBackgroundWork: Ref.get(pending).pipe(
-              Effect.tap((value) => Queue.offer(probes, value)),
-            ),
-            eventStreamsEnded,
+            hasPendingBackgroundWork: Ref.get(pending),
           }),
         ),
         Effect.scoped,
