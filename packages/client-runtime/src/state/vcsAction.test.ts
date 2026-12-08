@@ -252,7 +252,7 @@ describe("vcsActionState", () => {
     });
   });
 
-  it.effect("consumes progress through the terminal event and returns its result", () =>
+  it.effect("returns the completed action result when the stream is interrupted", () =>
     Effect.gen(function* () {
       const target = { environmentId, cwd };
       const transportActionId = createVcsActionTransportId(target, actionId);
@@ -283,16 +283,19 @@ describe("vcsActionState", () => {
         },
       ];
 
-      const actual = yield* consumeVcsActionProgress(Stream.fromIterable(events), {
-        target,
-        transportActionId,
-        actionId,
-        action,
-        onProgress: (event) =>
-          Effect.sync(() => {
-            observed.push(event);
-          }),
-      });
+      const actual = yield* consumeVcsActionProgress(
+        Stream.fromIterable(events).pipe(Stream.concat(Stream.fromEffect(Effect.interrupt))),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }),
+        },
+      );
 
       expect(actual).toEqual(result);
       expect(observed.map((event) => event.actionId)).toEqual([actionId, actionId]);
@@ -338,6 +341,26 @@ describe("vcsActionState", () => {
       expect(error).not.toHaveProperty("detail");
       expect(error.message).toBe("Source control action 'commit_push' failed during push.");
       expect(error.message).not.toContain(remoteMessage);
+    }),
+  );
+
+  it.effect("preserves the server error after failed action progress", () =>
+    Effect.gen(function* () {
+      const target = { environmentId, cwd };
+      const transportActionId = createVcsActionTransportId(target, actionId);
+      const error = new Error("Server refused the push.");
+      const actual = yield* consumeVcsActionProgress(
+        Stream.make({
+          actionId: transportActionId,
+          action,
+          cwd,
+          kind: "action_failed",
+          phase: "push",
+          message: error.message,
+        } satisfies GitActionProgressEvent).pipe(Stream.concat(Stream.fail(error))),
+        { target, transportActionId, actionId, action, onProgress: () => Effect.void },
+      ).pipe(Effect.flip);
+      expect(actual).toBe(error);
     }),
   );
 

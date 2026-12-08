@@ -367,6 +367,7 @@ const cleanupFixture = (
     let developmentEnvironmentCheckouts: string[] = [];
     let projectRoots = [repo];
     let editBeforeRemoval = false;
+    let onResolveRemovalRepository = () => {};
     let openSessionCwd: string | null = null;
     let sessionLive = true;
     let sessionLiveChecks = 0;
@@ -386,6 +387,8 @@ const cleanupFixture = (
         execute: (input) =>
           Effect.gen(function* () {
             gitInspections++;
+            if (input.operation === "StorageCleanup.worktreeRepository")
+              onResolveRemovalRepository();
             if (input.args[0] === "status") statusCommands++;
             // Before Git's own clean check: inside `git worktree remove`, or on
             // Windows the same status check the removal makes before deleting.
@@ -588,6 +591,9 @@ const cleanupFixture = (
         threads = next;
       },
       threadBranches: () => threads.map((thread) => thread.branch),
+      setOnResolveRemovalRepository: (hook: () => void) => {
+        onResolveRemovalRepository = hook;
+      },
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
         onLiveCheck = hook;
       },
@@ -1656,8 +1662,8 @@ describe("deleted thread worktrees", () => {
       ...overrides,
     });
 
-  it.effect.each(["no subagents", "native subagent"] as const)(
-    "removes a deleted thread's worktree with %s",
+  it.effect.each(["no subagents", "native subagent", "a thread in a subdirectory"] as const)(
+    "cleans up a deleted thread's worktree with %s",
     (scenario) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
@@ -1668,15 +1674,60 @@ describe("deleted thread worktrees", () => {
         });
         const owner = parent(fixture.worktree);
         fixture.setDeletedThreads([owner]);
-        fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        const shared = scenario === "a thread in a subdirectory";
+        if (shared) {
+          const checkoutPath = `${fixture.worktree}/packages/app`;
+          yield* fixture.fs.makeDirectory(checkoutPath, { recursive: true });
+          yield* fixture.fs.writeFileString(`${checkoutPath}/app.txt`, "app\n");
+          yield* fixture.command(fixture.worktree, ["add", "packages/app"]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "add app"]);
+          const id = ThreadId.make("subdirectory-thread");
+          fixture.setThreads([
+            shell({
+              id,
+              worktreePath: checkoutPath,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+            }),
+          ]);
+        } else {
+          fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        }
         const report = yield* fixture.service.runNow;
-        expect(report.entries[0]).toMatchObject({
+        expect(report.entries.find((entry) => entry.threadId === owner.id)).toMatchObject({
           threadId: owner.id,
-          outcome: "removed",
-          reason: "Thread was deleted",
+          outcome: shared ? "kept" : "removed",
+          reason: shared ? "Shared by 2 threads" : "Thread was deleted",
         });
-        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(shared);
       }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("keeps a worktree when a thread joins during the final Git checks", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: true,
+      });
+      fixture.setPolicy("tracked-changes");
+      const owner = parent(fixture.worktree);
+      const nested = `${fixture.worktree}/nested`;
+      yield* fixture.fs.makeDirectory(nested);
+      yield* fixture.fs.writeFileString(`${nested}/draft.txt`, "draft\n");
+      fixture.setDeletedThreads([owner]);
+      fixture.setThreads([]);
+      fixture.setOnResolveRemovalRepository(() => {
+        fixture.setThreads([shell({ id: ThreadId.make("late-occupant"), worktreePath: nested })]);
+      });
+
+      const report = yield* fixture.service.runNow;
+      expect(report.entries.find((entry) => entry.threadId === owner.id)).toMatchObject({
+        outcome: "kept",
+        reason: "Shared by 2 threads",
+      });
+      expect(yield* fixture.fs.readFileString(`${nested}/draft.txt`)).toBe("draft\n");
+    }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
   it.effect("leaves a deleted owner's subagent on the owner's saved branch", () =>

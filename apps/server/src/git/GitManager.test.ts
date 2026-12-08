@@ -603,6 +603,7 @@ function runStackedAction(
     actionId?: string;
     commitMessage?: string;
     featureBranch?: boolean;
+    expectedBranch?: string;
     filePaths?: readonly string[];
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
@@ -3857,6 +3858,46 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("changes nothing when the confirmed branch is no longer checked out", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("weave-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/moved"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Feature work"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "moved.txt"), "moved\n");
+
+      const { manager } = yield* makeManager();
+      for (const action of ["push", "commit_push"] as const) {
+        const error = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action,
+          expectedBranch: "main",
+        }).pipe(Effect.flip);
+        expect(error.message).toContain("main is no longer checked out.");
+      }
+
+      expect(
+        yield* runGit(repoDir, ["log", "-1", "--pretty=%s"]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        ),
+      ).toBe("Feature work");
+      expect(
+        yield* runGit(remoteDir, ["--git-dir=.", "branch", "--list"]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        ),
+      ).toBe("");
+
+      const result = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "push",
+        expectedBranch: "feature/moved",
+      });
+      expect(result.push.status).toBe("pushed");
+    }),
+  );
+
   it.effect("creates feature branch, commits, and pushes with featureBranch option", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("weave-git-manager-");
@@ -6826,7 +6867,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("preserves an unrelated local branch and upstream that share the fork head name", () =>
+  it.effect("opens a fork PR in its own worktree when another worktree holds its head name", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("weave-git-manager-");
       yield* initRepo(repoDir);
@@ -6848,13 +6889,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       yield* runGit(repoDir, ["worktree", "add", mainWorktreePath, "main"]);
       const localMainBefore = (yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim();
-      // Leave the fork tracking ref stale so an unnecessary fetch would change it.
-      yield* runGit(repoDir, ["update-ref", "refs/remotes/fork-seed/main", localMainBefore]);
-      const trackingRefsBefore = (yield* runGit(repoDir, [
-        "for-each-ref",
-        "--format=%(refname) %(objectname)",
-        "refs/remotes",
-      ])).stdout;
+      const forkHead = (yield* runGit(repoDir, ["rev-parse", "fork-main-collision"])).stdout.trim();
 
       const setupCalls: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput[] = [];
       const { manager } = yield* makeManager({
@@ -6906,21 +6941,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ])).stdout.trim(),
       ).toBe("origin/main");
       expect(result.branch).toBe("weave/pr-94/main");
-      expect(result.worktreePath && NodeFS.realpathSync.native(result.worktreePath)).toBe(
+      expect(result.worktreePath).not.toBeNull();
+      expect(NodeFS.realpathSync.native(result.worktreePath!)).not.toBe(
         NodeFS.realpathSync.native(mainWorktreePath),
       );
-      expect(
-        (yield* runGit(repoDir, [
-          "for-each-ref",
-          "--format=%(refname) %(objectname)",
-          "refs/remotes",
-        ])).stdout,
-      ).toBe(trackingRefsBefore);
+      expect((yield* runGit(result.worktreePath!, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+        forkHead,
+      );
       expect((yield* runGit(mainWorktreePath, ["branch", "--show-current"])).stdout.trim()).toBe(
         "main",
       );
-      expect(result.isOnPullRequestHead).toBe(false);
-      expect(setupCalls).toHaveLength(0);
+      expect(result.isOnPullRequestHead).toBe(true);
+      expect(setupCalls).toHaveLength(1);
 
       yield* (yield* GitVcsDriver.GitVcsDriver).pullCurrentBranch(mainWorktreePath);
       expect((yield* runGit(mainWorktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
@@ -7052,36 +7084,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("rejects worktree prep when the PR head branch is checked out in the main repo", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("weave-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-only"]);
+  it.effect.each([".", "package"] as const)(
+    "rejects worktree prep when the PR head is checked out in the main repo from %s",
+    (projectDir) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("weave-git-manager-");
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-only"]);
 
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 79,
-            title: "Root-only PR",
-            url: "https://github.com/pingdotgg/codething-mvp/pull/79",
-            baseRefName: "main",
-            headRefName: "feature/pr-root-only",
-            state: "open",
+        const cwd = NodePath.join(repoDir, projectDir);
+        NodeFS.mkdirSync(cwd, { recursive: true });
+
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 79,
+              title: "Root-only PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/79",
+              baseRefName: "main",
+              headRefName: "feature/pr-root-only",
+              state: "open",
+            },
           },
-        },
-      });
+        });
 
-      const errorMessage = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "79",
-        mode: "worktree",
-      }).pipe(
-        Effect.flip,
-        Effect.map((error) => error.message),
-      );
+        const errorMessage = yield* preparePullRequestThread(manager, {
+          cwd,
+          reference: "79",
+          mode: "worktree",
+        }).pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
 
-      expect(errorMessage).toContain("already checked out in the main repo");
-    }),
+        expect(errorMessage).toContain("already checked out in the main repo");
+      }),
   );
 
   it.effect("create_pr preserves dirty work on an already pushed branch", () =>

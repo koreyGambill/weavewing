@@ -473,6 +473,9 @@ describe("thread action permissions", () => {
       "removeWorktree",
       "refreshStatus",
     ]);
+    expect(state.requests.find((request) => request.action === "removeWorktree")).toMatchObject({
+      input: { requireUnoccupied: true },
+    });
   });
 
   it("clears the drafts of the side chats deleted with it", async () => {

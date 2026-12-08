@@ -74,6 +74,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>) => Effect.Effect<A, E, R>;
   readonly ownership: WorktreeOwnership;
+  readonly beforeRemove?: Effect.Effect<void, GitCommandError>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -131,6 +132,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       Effect.orElseSucceed(() => false),
     ));
   if (!linked) {
+    yield* input.beforeRemove ?? Effect.void;
     return yield* input.run([
       ...statusConfig,
       "worktree",
@@ -229,6 +231,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   const gitFileContents = yield* fileSystem
     .readFileString(gitFile)
     .pipe(Effect.mapError(() => notAWorktree));
+  yield* input.beforeRemove ?? Effect.void;
   yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
     Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
     Effect.mapError((cause) => refuse(`failed to delete '${worktreePath}'`, cause)),

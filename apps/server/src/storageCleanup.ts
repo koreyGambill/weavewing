@@ -1193,6 +1193,9 @@ const make = Effect.gen(function* () {
       const worktreePath = path.resolve(thread.worktreePath!);
       const worktreeKey = yield* canonical(worktreePath);
       const worktreePaths = [worktreePath, worktreeKey];
+      // Removing the checkout also removes nested workspaces bound to other threads.
+      const nestedOccupants = (keys: ReadonlyArray<string>) =>
+        keys.filter((key) => worktreePaths.some((worktree) => inside(worktree, key))).length;
       const group = groups.get(worktreeKey) ?? [];
       // No project threads have no branch; their folders sit directly in the scratch root.
       const scratch =
@@ -1244,8 +1247,10 @@ const make = Effect.gen(function* () {
         const owner = yield* worktreeOwnership.ownerOf(worktreePath);
         if (owner !== null) return keep(`owned by ${owner}`);
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        if (members.length > 1 && worktreeOwner(members) === undefined)
-          return keep(`shared by ${members.length} threads`);
+        const elsewhere = nestedOccupants(liveKeys);
+        if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined)) {
+          return keep(`shared by ${members.length + elsewhere} threads`);
+        }
         if (project === undefined) return keep("project is unavailable");
         if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings)))
           return keep(waitForStop("thread is running or has pending work"));
@@ -1312,11 +1317,17 @@ const make = Effect.gen(function* () {
           const latestProjects = yield* projectStore.listShells();
           if (yield* containsProjectRoot(worktreePaths, [project, ...latestProjects]))
             return "contains a project checkout";
-          const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+          const bindings = yield* projections.getThreadWorktreePaths({
+            includeArchived: true,
+            includeProjectRoots: true,
+          });
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );
+          const elsewhere = nestedOccupants(bindingKeys);
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
+          if (elsewhere > 0)
+            return `shared by ${latest.length + elsewhere + Number(deleted)} threads`;
           if (yield* hasTerminal(worktreePaths)) return waitForStop("open terminal");
           if (deleted) {
             if (
@@ -1570,8 +1581,6 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const pathReason = yield* worktreePathReason(worktreePath);
             if (pathReason !== null) return keep(pathReason);
-            const blockedWhileMeasuring = yield* blockedSinceCheck();
-            if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
             if (yield* branchChanged(worktreePath, thread.branch))
               return keep("repository or branch changed since check");
             if (
@@ -1589,6 +1598,8 @@ const make = Effect.gen(function* () {
               if (changes !== null) return keep(changes);
             }
             const repository = yield* worktreeRepository(worktreePath);
+            const blockedBeforeRemoval = yield* blockedSinceCheck();
+            if (blockedBeforeRemoval !== null) return keep(blockedBeforeRemoval);
             // Forced removal already discards local files; do not widen its final-check window.
             if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
               yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");

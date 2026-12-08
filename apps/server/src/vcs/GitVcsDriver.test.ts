@@ -2177,6 +2177,49 @@ it.effect("restores a checkpoint before the first commit without staging its fil
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("restores the checkpoint spelling when a case-only rename removes the file", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "weave-case-rename-" });
+    const original = path.join(cwd, "Utils.ts");
+    yield* runGit(cwd, ["init"]);
+    yield* runGit(cwd, ["config", "user.email", "test@example.test"]);
+    yield* runGit(cwd, ["config", "user.name", "Test"]);
+    yield* runGit(cwd, ["config", "core.ignorecase", "true"]);
+    yield* fs.writeFileString(original, "utils\n");
+    yield* runGit(cwd, ["add", "-A"]);
+    yield* runGit(cwd, ["commit", "-m", "initial"]);
+    const checkpointRef = CheckpointRef.make("refs/weave/checkpoints/case-rename");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* runGit(cwd, ["mv", "Utils.ts", "renaming.ts"]);
+    yield* runGit(cwd, ["mv", "renaming.ts", "utils.ts"]);
+    yield* runGit(cwd, ["commit", "-m", "lowercase"]);
+
+    let firstRestore = true;
+    const caseInsensitiveDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          liveProcess.run(input).pipe(
+            Effect.tap(() => {
+              if (!firstRestore || !input.args.includes("restore")) return Effect.void;
+              // Simulate the lowercase removal deleting its uppercase alias on the first pass.
+              firstRestore = false;
+              return fs.remove(original, { force: true }).pipe(Effect.orDie);
+            }),
+          ),
+      }),
+    );
+    assert.isTrue(
+      yield* caseInsensitiveDriver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }),
+    );
+    assert.strictEqual(yield* fs.readFileString(original), "utils\n");
+    assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [".git", "Utils.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores edits to skip-worktree files whose checkpoint content matches HEAD", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

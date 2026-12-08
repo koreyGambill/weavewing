@@ -18,6 +18,8 @@ import {
   type OrchestrationV2ThreadDevelopmentEnvironment,
   type XwingListError,
   type OrchestrationV2WorktreeThreadIds,
+  GitCommandError,
+  type VcsRemoveWorktreeInput,
 } from "@weave/contracts";
 
 import { normalizeProjectPathForComparison, workspaceRelativeFilePath } from "@weave/shared/path";
@@ -31,6 +33,7 @@ import * as Schema from "effect/Schema";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
 
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -104,7 +107,10 @@ export class DevelopmentEnvironments extends Context.Service<
   {
     readonly getWorktreeThreadIds: (input: {
       readonly worktreePath: string;
-    }) => Effect.Effect<OrchestrationV2WorktreeThreadIds, Orchestrator.OrchestratorV2Error>;
+    }) => Effect.Effect<OrchestrationV2WorktreeThreadIds, ProjectionStore.ProjectionStoreV2Error>;
+    readonly removeUnusedWorktree: (
+      input: VcsRemoveWorktreeInput,
+    ) => Effect.Effect<void, GitCommandError>;
     readonly unlink: (
       input: DevelopmentEnvironmentUnlinkInput,
     ) => Effect.Effect<void, DevelopmentEnvironmentPersistenceError>;
@@ -185,17 +191,69 @@ const make = Effect.gen(function* () {
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const ownership = yield* WorktreeRemovalOwnership;
 
+  const readWorktreeOccupants = Effect.fn("DevelopmentEnvironments.readWorktreeOccupants")(
+    function* (worktreePath: string) {
+      const root = yield* canonical(worktreePath);
+      const bindings = yield* projections.getThreadWorktreePaths({
+        includeArchived: true,
+        includeProjectRoots: true,
+      });
+      const byPath = Map.groupBy(bindings, (binding) => binding.worktreePath);
+      const occupiedPaths = yield* Effect.filter(
+        byPath.keys(),
+        (worktreePath) =>
+          canonical(worktreePath).pipe(
+            Effect.map((target) => {
+              const relative = path.relative(root, target);
+              return (
+                relative !== ".." &&
+                !relative.startsWith(`..${path.sep}`) &&
+                !path.isAbsolute(relative)
+              );
+            }),
+          ),
+        { concurrency: 8 },
+      );
+      return occupiedPaths.flatMap((worktreePath) => byPath.get(worktreePath) ?? []);
+    },
+  );
+
   const getWorktreeThreadIds: DevelopmentEnvironments["Service"]["getWorktreeThreadIds"] =
     Effect.fn("DevelopmentEnvironments.getWorktreeThreadIds")(function* ({ worktreePath }) {
-      const snapshot = yield* Effect.flatten(
-        threads.readShellSnapshot({ location: "active", worktreePath }),
-      );
+      const occupants = yield* readWorktreeOccupants(worktreePath);
       return {
-        threadIds: snapshot.threads.map((thread) => thread.id),
+        threadIds: occupants.map(({ threadId }) => threadId),
         isManagedWorktree:
           (yield* isManagedWorktreePath(worktreePath)) &&
           (yield* ownership.ownerOf(worktreePath)) === null,
       };
+    });
+
+  const removeUnusedWorktree: DevelopmentEnvironments["Service"]["removeUnusedWorktree"] =
+    Effect.fn("DevelopmentEnvironments.removeUnusedWorktree")(function* (input) {
+      const root = yield* canonical(path.resolve(input.cwd, input.path));
+      const refuse = (detail: string, cause?: unknown) =>
+        new GitCommandError({
+          operation: "DevelopmentEnvironments.removeUnusedWorktree",
+          command: "git worktree remove",
+          cwd: input.cwd,
+          detail,
+          ...(cause === undefined ? {} : { cause }),
+        });
+      const beforeRemove = Effect.gen(function* () {
+        if (!(yield* isManagedWorktreePath(root))) {
+          return yield* refuse("This checkout is outside the managed worktree directories.");
+        }
+        const occupants = yield* readWorktreeOccupants(root).pipe(
+          Effect.mapError((cause) =>
+            refuse("Could not verify which threads use the worktree.", cause),
+          ),
+        );
+        if (occupants.length > 0) {
+          return yield* refuse("Another thread uses this worktree.");
+        }
+      });
+      yield* withWorkspaceLease(root, git.removeWorktree({ ...input, path: root }, beforeRemove));
     });
 
   const bindLaunch: DevelopmentEnvironments["Service"]["bindLaunch"] = (binding, launch) =>
@@ -541,6 +599,7 @@ const make = Effect.gen(function* () {
     bindLaunch,
     unlink,
     getWorktreeThreadIds,
+    removeUnusedWorktree,
     changeFolder,
     selectCheckout,
     resolveLaunchWorkspace,
