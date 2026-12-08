@@ -535,10 +535,9 @@ function engineStyles(xml: string) {
   const parser = xmlParser();
   let depth = 0;
   parser.on("opentag", (tag) => {
-    if (++depth > 64) throw new Error("This workbook contains excessive XML nesting.");
+    if (++depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
     if (depth !== 2 || !["numFmts", "cellStyleXfs", "cellXfs"].includes(tag.local)) return;
-    if (blocks.has(tag.local))
-      throw new Error("This workbook contains duplicate stylesheet blocks.");
+    if (blocks.has(tag.local)) throw new PreviewError({ code: "workbook-duplicate-styles" });
     blocks.set(tag.local, {
       start: xml.lastIndexOf("<", parser.position - 1),
       end: parser.position,

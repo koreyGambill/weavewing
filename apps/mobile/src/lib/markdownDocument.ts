@@ -13,7 +13,6 @@ import {
   parseMarkdownFileLink,
 } from "@weave/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@weave/shared/path";
-import { hasRightToLeftLetter, textDirection } from "@weave/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -34,7 +33,7 @@ interface MarkdownEdit {
 }
 
 /** remark-parse omits one initial BOM from its source offsets, so they index the text after it. */
-export function splitLeadingBom(markdown: string): readonly [bom: string, source: string] {
+function splitLeadingBom(markdown: string): readonly [bom: string, source: string] {
   return markdown.startsWith("\uFEFF") ? ["\uFEFF", markdown.slice(1)] : ["", markdown];
 }
 
@@ -712,71 +711,4 @@ export function markdownWithFileEmbeds(
   };
   visit(root);
   return { markdown: applyMarkdownEdits(markdown, edits), fileHrefs };
-}
-
-const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
-
-function proseText(node: MarkdownNode): string {
-  if (node.type === "text") return node.value;
-  if (node.type === "inlineCode" || node.type === "code") return " ";
-  if (!("children" in node)) return "";
-  const text = node.children.map(proseText).join("");
-  return node.type === "paragraph" || node.type === "heading" || node.type === "tableCell"
-    ? ` ${text} `
-    : text;
-}
-
-// The native renderer scans inline code too when it picks a paragraph's direction.
-function renderedText(node: MarkdownNode): string {
-  if (node.type === "text" || node.type === "inlineCode") return node.value;
-  if (!("children" in node)) return "";
-  return node.children.map(renderedText).join("");
-}
-
-// A mark inside `[label]` or `<url>` would break the reference or autolink.
-function firstLeafOffset(node: MarkdownNode): number | undefined {
-  if (
-    !("children" in node) ||
-    node.children.length === 0 ||
-    node.type === "link" ||
-    node.type === "linkReference"
-  ) {
-    return node.position?.start.offset;
-  }
-  return firstLeafOffset(node.children[0]!);
-}
-
-/**
- * The native renderer gives each paragraph the direction of its first letter, so an Arabic
- * line that opens with an English name renders left to right. Like the web's
- * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
- * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
- */
-export function markdownWithTextDirection(markdown: string): string {
-  // The parser decodes numeric character references, which can spell right-to-left letters.
-  if (
-    !hasRightToLeftLetter(markdown) &&
-    !(markdown.includes("&#") && hasRightToLeftLetter(decodeHtmlEntities(markdown)))
-  ) {
-    return markdown;
-  }
-  const edits: MarkdownEdit[] = [];
-  for (const block of parse(markdown).children) {
-    if (block.type === "code" || block.type === "html") continue;
-    const direction = textDirection(proseText(block));
-    if (!direction) continue;
-    const mark = (node: MarkdownNode) => {
-      if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
-        const offset = firstLeafOffset(node);
-        const first = renderedText(node).match(/\p{L}/u)?.[0];
-        if (offset !== undefined && first && textDirection(first) !== direction) {
-          edits.push({ start: offset, end: offset, content: DIRECTION_MARK[direction] });
-        }
-        return;
-      }
-      if ("children" in node) node.children.forEach(mark);
-    };
-    mark(block);
-  }
-  return applyMarkdownEdits(markdown, edits);
 }

@@ -8,7 +8,6 @@ import { terminalOutputPlainText } from "@weave/shared/terminalOutput";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
-import { isSignedNumberDisplay } from "./office/sheet-cells";
 import {
   archivePath,
   escape,
@@ -432,18 +431,10 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
   return end;
 }
 
-export type ParsedOdsWorkbook = {
-  readonly type: "ods";
-  readonly sheets: (Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number] & {
-    /** Visible row and column offsets of signed numeric values. */
-    readonly signedNumberColumns: Partial<Record<number, number[]>>;
-  })[];
-};
-
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
-): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
+): Promise<Extract<OfficeWorkerResult, { type: "document" | "ods" }>> {
   markupBytes = 0;
   odfNotes.length = 0;
   const content = await archive.file("content.xml")?.async("uint8array");
@@ -464,12 +455,9 @@ export async function openDocument(
       type: "ods",
       sheets: visible.map((table, index) => {
         const rows: string[][] = [];
-        const signedNumberColumns: Record<number, number[]> = {};
-        const rowIndexes: number[] = [];
         let truncated = false;
-        const pendingEmptyRows: number[] = [];
-        // Calc hides rows and columns whose table:visibility is collapse or filter. The preview drops
-        // them and labels the rest with their real positions, so addresses still match Calc.
+        let pendingEmptyRows = 0;
+        // Calc uses both visibility values for tracks omitted from the preview.
         const shown = (node: XmlNode) =>
           !["collapse", "filter"].includes(node.attrs["table:visibility"]?.trim() ?? "");
         const columnIndexes: number[] = [];
@@ -481,25 +469,16 @@ export async function openDocument(
         };
         // Skip hidden runs without expanding them into individual columns.
         let sourceColumn = 0;
-        let hidesColumns = false;
         for (const column of find(table, "table:table-column")) {
           const end = odsColumnRunEnd(column, sourceColumn);
           if (shown(column)) addVisibleColumns(sourceColumn, end);
-          else hidesColumns = true;
           sourceColumn = end;
         }
         addVisibleColumns(sourceColumn, Number.MAX_SAFE_INTEGER);
-        let sourceRow = 0;
-        let hidesRows = false;
         for (const row of find(table, "table:table-row")) {
-          const firstRow = sourceRow;
-          sourceRow += repeat(row.attrs["table:number-rows-repeated"], Number.MAX_SAFE_INTEGER);
-          if (!shown(row)) {
-            hidesRows = true;
-            continue;
-          }
+          const count = repeat(row.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS + 1);
+          if (!shown(row)) continue;
           const cells: string[] = [];
-          const signedColumns: number[] = [];
           let column = 0;
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
@@ -521,14 +500,7 @@ export async function openDocument(
             const end = odsColumnRunEnd(cell, column);
             if ((columnIndexes[cells.length] ?? Infinity) < end && value.length > 10_000)
               throw new PreviewError({ code: "ods-cell-too-large" });
-            const type = cell.attrs["office:value-type"];
-            const signedNumber =
-              (type === "float" || type === "percentage" || type === "currency") &&
-              isSignedNumberDisplay(value);
-            while ((columnIndexes[cells.length] ?? Infinity) < end) {
-              if (signedNumber) signedColumns.push(cells.length);
-              cells.push(value);
-            }
+            while ((columnIndexes[cells.length] ?? Infinity) < end) cells.push(value);
             if (value && !truncated) {
               // Find the first omitted range whose exclusive end is after this run starts.
               let lower = 0;
@@ -543,37 +515,27 @@ export async function openDocument(
             column = end;
           }
           while (cells.at(-1) === "") cells.pop();
-          const count = Math.min(sourceRow - firstRow, TABLE_PREVIEW_MAX_ROWS + 1);
           if (!cells.length) {
-            for (let i = 0; i < count && pendingEmptyRows.length <= TABLE_PREVIEW_MAX_ROWS; i++)
-              pendingEmptyRows.push(firstRow + i);
+            pendingEmptyRows = Math.min(pendingEmptyRows + count, TABLE_PREVIEW_MAX_ROWS + 1);
             continue;
           }
-          for (const index of pendingEmptyRows) {
-            if (rows.length >= TABLE_PREVIEW_MAX_ROWS) break;
-            rows.push([]);
-            rowIndexes.push(index);
-          }
-          pendingEmptyRows.length = 0;
+          const emptyRows = Math.min(pendingEmptyRows, TABLE_PREVIEW_MAX_ROWS - rows.length);
+          for (let i = 0; i < emptyRows; i++) rows.push([]);
+          pendingEmptyRows = 0;
           if (rows.length + count > TABLE_PREVIEW_MAX_ROWS) truncated = true;
           if (rows.length >= TABLE_PREVIEW_MAX_ROWS) break;
           for (let i = 0; i < count && rows.length < TABLE_PREVIEW_MAX_ROWS; i++) {
             cellBytes += cells.reduce((size, cell) => size + cell.length, 0);
             if (cellBytes > 8 * 1024 * 1024) throw new PreviewError({ code: "ods-too-much-text" });
-            if (signedColumns.length) signedNumberColumns[rows.length] = signedColumns;
             rows.push(cells);
-            rowIndexes.push(firstRow + i);
           }
         }
         return {
           name: table.attrs["table:name"]?.trim() || `Sheet ${index + 1}`,
           rows,
-          signedNumberColumns,
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,
-          rowIndexes: hidesRows ? rowIndexes : undefined,
-          columnIndexes: hidesColumns ? columnIndexes : undefined,
         };
       }),
     };

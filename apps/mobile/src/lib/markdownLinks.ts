@@ -231,7 +231,6 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
   zsh: "bash",
 };
 
-/** Native link and media APIs have no document scheme to inherit from protocol-relative URLs. */
 export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
   const basename = fileBasename(value).replace(POSITION_SUFFIX_PATTERN, "").toLowerCase();
   if (videoMimeType({ name: basename, mimeType: "" }) !== null) return "video";

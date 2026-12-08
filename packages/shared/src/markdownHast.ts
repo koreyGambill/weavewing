@@ -254,7 +254,6 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   },
 } satisfies Schema;
 
-/** Sanitizes one tree with the chat's schema, as the last rehype plugin does. */
 export type ChatMarkdownImageProperties = {
   readonly src?: unknown;
   readonly dataLocalSrc?: unknown;
