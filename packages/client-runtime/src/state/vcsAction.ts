@@ -287,8 +287,8 @@ export function consumeVcsActionProgress<E, R>(
         }
         return input.onProgress(normalized);
       }),
-      Effect.catch((cause) =>
-        terminalEvent?.kind === "action_finished" ? Effect.void : Effect.fail(cause),
+      Effect.catchCause((cause) =>
+        terminalEvent?.kind === "action_finished" ? Effect.void : Effect.failCause(cause),
       ),
       Effect.flatMap(() => {
         if (terminalEvent?.kind === "action_finished") {
