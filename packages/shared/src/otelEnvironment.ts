@@ -360,7 +360,9 @@ export const resolveSignalEndpoint = (
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
       if (url === undefined) return undefined;
-      return { url, export: weave.export, source: url === settingsUrl ? "settings" : "bootstrap" };
+      if (url !== settingsUrl) return { url, export: weave.export, source: "bootstrap" };
+      // Operator headers belong to the operator-configured endpoint.
+      return { url, export: { ...weave.export, headers: undefined }, source: "settings" };
     },
   });
 };

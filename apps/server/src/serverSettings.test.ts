@@ -808,6 +808,77 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
   );
 
+  it.effect("keeps a saved collector URL when a client echoes its redacted form", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const url = "https://collector.example.test/traces?example=value";
+      const saved = yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: url } });
+      const { observability } = ServerSettingsModule.redactServerSettingsForClient(saved);
+      assert.equal(
+        observability.otlpTracesUrl,
+        "https://collector.example.test/traces?example=REDACTED",
+      );
+      const echoed = yield* serverSettings.updateSettings({ observability });
+      assert.equal(echoed.observability.otlpTracesUrl, url);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("preserves untouched collector credentials when editing the URL", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const url =
+        "https://user:example@collector.example.test/traces?key=one%2Btwo&key=three&region=old";
+      const saved = yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: url } });
+      const { otlpTracesUrl } =
+        ServerSettingsModule.redactServerSettingsForClient(saved).observability;
+      const updated = yield* serverSettings.updateSettings({
+        observability: {
+          otlpTracesUrl: otlpTracesUrl
+            .replace("/traces", "/v1/traces")
+            .replace("region=REDACTED", "region=new"),
+        },
+      });
+      assert.equal(
+        updated.observability.otlpTracesUrl,
+        "https://user:example@collector.example.test/v1/traces?key=one%2Btwo&key=three&region=new",
+      );
+
+      const changed = yield* serverSettings.updateSettings({
+        observability: {
+          otlpTracesUrl: "https://another:REDACTED@collector.example.test/v1/traces?key=new",
+        },
+      });
+      assert.equal(
+        changed.observability.otlpTracesUrl,
+        "https://another:example@collector.example.test/v1/traces?key=new",
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("requires new credentials when an edited collector URL changes origin", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const url = "https://collector.example.test/traces?key=value";
+      const saved = yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: url } });
+      const { otlpTracesUrl } =
+        ServerSettingsModule.redactServerSettingsForClient(saved).observability;
+      const result = yield* serverSettings
+        .updateSettings({
+          observability: {
+            otlpTracesUrl: otlpTracesUrl.replace("collector.example.test", "other.example.test"),
+          },
+        })
+        .pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
+      assert.equal((yield* serverSettings.getSettings).observability.otlpTracesUrl, url);
+      const replaced = "https://other.example.test/traces?key=new";
+      const updated = yield* serverSettings.updateSettings({
+        observability: { otlpTracesUrl: replaced },
+      });
+      assert.equal(updated.observability.otlpTracesUrl, replaced);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("deep merges nested settings updates without dropping siblings", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

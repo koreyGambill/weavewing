@@ -19,6 +19,7 @@ import {
 import { describe } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as OtlpEndpointCheck from "./OtlpEndpointCheck.ts";
 
 interface PostedRequest {
@@ -32,6 +33,7 @@ const checkWith = (
   status: number | null,
   overrides: Partial<ServerConfig.ServerConfig["Service"]> = {},
   httpClientLayer?: Layer.Layer<HttpClient.HttpClient>,
+  savedLogsUrl = "",
 ) => {
   const requests: Array<PostedRequest> = [];
   const httpClient = HttpClient.make((request, _url, signal) => {
@@ -59,6 +61,7 @@ const checkWith = (
   const layer = OtlpEndpointCheck.layer.pipe(
     Layer.provide(httpClientLayer ?? Layer.succeed(HttpClient.HttpClient, httpClient)),
     Layer.provide(configLayer),
+    Layer.provide(ServerSettings.layerTest({ observability: { otlpLogsUrl: savedLogsUrl } })),
     Layer.provide(NodeServices.layer),
   );
   return { requests, layer };
@@ -111,6 +114,25 @@ describe("OtlpEndpointCheck", () => {
       assert.strictEqual(result._tag, "Accepted");
       assert.lengthOf(requests, 1);
       assert.isUndefined(requests[0]?.headers.authorization);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("checks the saved URL when the saved and running views redact to the same URL", () => {
+    const running = "https://collector.example.test/logs?tenant=old";
+    const saved = "https://collector.example.test/logs?tenant=new";
+    const { requests, layer } = checkWith(
+      200,
+      {
+        otlpLogsUrl: running,
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-tenant": "old" } },
+      },
+      undefined,
+      saved,
+    );
+    return Effect.gen(function* () {
+      yield* check({ signal: "logs", url: "https://collector.example.test/logs?tenant=REDACTED" });
+      assert.strictEqual(requests[0]?.url, saved);
+      assert.isUndefined(requests[0]?.headers["x-tenant"]);
     }).pipe(Effect.provide(layer));
   });
 

@@ -265,6 +265,43 @@ it.effect("routes peer reads to readers and sees uncommitted link updates", () =
   }),
 );
 
+it.effect("a managed policy pauses an existing peer link and still allows unlinking", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const original = yield* Layer.build(layerLinkingEnvironment(laptop));
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* Context.get(original, PeerLinks.PeerLinks).link({
+        url: b.url,
+        pairingCode: pairing.credential,
+        access: "auto",
+      });
+
+      const policy = { organization: "Example", lockedSettings: ["linkedEnvironmentsEnabled"] };
+      const locked = yield* Layer.build(
+        layerLinkingEnvironment(
+          laptop,
+          Layer.succeed(
+            ServerSecretStore.ServerSecretStore,
+            Context.get(original, ServerSecretStore.ServerSecretStore),
+          ),
+          Layer.succeed(SqlClient.SqlClient, Context.get(original, SqlClient.SqlClient)),
+          undefined,
+          undefined,
+          ServerSettings.layerTest({ linkedEnvironmentsEnabled: false }, policy),
+        ),
+      );
+      const links = Context.get(locked, PeerLinks.PeerLinks);
+      const denied = yield* links.resolve(box.environmentId).pipe(Effect.flip);
+      expect(denied.reason).toBe("disabled");
+      expect(yield* links.list).toMatchObject([
+        { environmentId: box.environmentId, status: "unreachable", lastError: denied.message },
+      ]);
+      expect(yield* links.unlink(box.environmentId)).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("links with a pairing code, and the peer holds its agents to the limits they carry", () =>
   Effect.scoped(
     Effect.gen(function* () {

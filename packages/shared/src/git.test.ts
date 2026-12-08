@@ -17,6 +17,12 @@ import {
 } from "./git.ts";
 
 describe("normalizeGitRemoteUrl", () => {
+  it("keeps the helper name and identifies its repository", () => {
+    expect(normalizeGitRemoteUrl("http::https://code.example.test/team/repo.git")).toBe(
+      "http::code.example.test/team/repo",
+    );
+  });
+
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
     expect(normalizeGitRemoteUrl("git@github.com:T3Tools/T3Code.git")).toBe(
       "github.com/t3tools/t3code",

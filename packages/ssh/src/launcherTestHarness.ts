@@ -77,6 +77,7 @@ export function runLauncher(
     readonly archive?: boolean;
     readonly clearMarkerOnReady?: boolean;
     readonly recordedKind?: "managed" | "external";
+    readonly foreignOwner?: "real" | "effective";
     readonly clockJump?: number;
     readonly readyAt?: number;
     readonly initialPort?: number;
@@ -175,7 +176,17 @@ fi`,
     // The test process stands in for a recorded server; report the serve command it would run.
     executable(
       "ps",
-      `if [ "$*" = "-ww -o args= -p $TEST_SERVER_PID" ]; then
+      `if [ -n "$TEST_FOREIGN_OWNER" ] && [ "$*" = "-o ruid= -o uid= -p $TEST_SERVER_PID" ]; then
+  uid="$(id -u)"
+  foreign="$((uid + 1))"
+  if [ "$TEST_FOREIGN_OWNER" = real ]; then
+    printf '%s %s\\n' "$foreign" "$uid"
+  else
+    printf '%s %s\\n' "$uid" "$foreign"
+  fi
+  exit 0
+fi
+if [ "$*" = "-ww -o args= -p $TEST_SERVER_PID" ]; then
   if [ "$TEST_DESKTOP_SERVER" = 1 ]; then
     printf '/Applications/Weavewing.app/Contents/MacOS/Weavewing app.asar/apps/server/dist/bin.mjs --bootstrap-fd 3\\n'
   else
@@ -265,6 +276,7 @@ ${script}`,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
+        TEST_FOREIGN_OWNER: options.foreignOwner ?? "",
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",

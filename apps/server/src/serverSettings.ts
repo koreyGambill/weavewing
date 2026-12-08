@@ -46,6 +46,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
+import { redactConfiguredUrl } from "@weave/shared/httpObservability";
 import { resolveSymlinkTarget } from "@weave/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@weave/shared/Struct";
@@ -144,7 +145,91 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
       ? { value: "", redacted: secret.redacted || secret.value.length > 0 }
       : { value: secret.value, redacted: false },
   );
-  return { ...redacted, secretProviders: withoutUnknownSecretProviderConfigs(redacted) };
+  return {
+    ...redacted,
+    observability: mapObservabilityUrls(redacted.observability, redactConfiguredUrl),
+    secretProviders: withoutUnknownSecretProviderConfigs(redacted),
+  };
+}
+
+const mapObservabilityUrls = (
+  observability: ServerSettings["observability"],
+  f: (url: string, key: keyof ServerSettings["observability"]) => string,
+): ServerSettings["observability"] => ({
+  otlpTracesUrl: f(observability.otlpTracesUrl, "otlpTracesUrl"),
+  otlpMetricsUrl: f(observability.otlpMetricsUrl, "otlpMetricsUrl"),
+  otlpLogsUrl: f(observability.otlpLogsUrl, "otlpLogsUrl"),
+});
+
+const URL_CREDENTIAL_PLACEHOLDER = "REDACTED";
+
+// Keep the original encoding of each query value, including values in signed URLs.
+const collectorQueryFields = (url: URL) =>
+  url.search
+    .slice(1)
+    .split("&")
+    .map((part) => {
+      const separator = part.indexOf("=");
+      return separator === -1
+        ? { key: part, value: undefined }
+        : { key: part.slice(0, separator), value: part.slice(separator + 1) };
+    });
+
+function restoreCollectorUrl(saved: string, edited: string): string {
+  if (edited === saved || !edited.includes(URL_CREDENTIAL_PLACEHOLDER)) return edited;
+  const redacted = redactConfiguredUrl(saved);
+  if (edited === redacted) return saved;
+  if (redacted === saved) return edited;
+
+  const previous = URL.parse(saved);
+  const next = URL.parse(edited);
+  const missingCredentials = () => new Error("Replace the redacted values in the collector URL.");
+  if (previous === null || next === null) throw missingCredentials();
+
+  const keepUser = next.username === URL_CREDENTIAL_PLACEHOLDER;
+  const keepPassword = next.password === URL_CREDENTIAL_PLACEHOLDER;
+  const query = collectorQueryFields(next);
+  if (
+    !keepUser &&
+    !keepPassword &&
+    !query.some(({ value }) => value === URL_CREDENTIAL_PLACEHOLDER)
+  ) {
+    return edited;
+  }
+  if (previous.origin === "null" || previous.origin !== next.origin) throw missingCredentials();
+
+  if (keepUser) next.username = previous.username;
+  if (keepPassword) next.password = previous.password;
+
+  const savedGroups = Map.groupBy(
+    collectorQueryFields(previous).filter(({ value }) => value !== undefined),
+    ({ key }) => key,
+  );
+  const editedGroups = Map.groupBy(
+    query.filter(({ value }) => value !== undefined),
+    ({ key }) => key,
+  );
+  for (const [key, fields] of editedGroups) {
+    if (!fields.some(({ value }) => value === URL_CREDENTIAL_PLACEHOLDER)) continue;
+    const savedFields = savedGroups.get(key);
+    // A duplicate whose index changed cannot be identified by its redacted value.
+    if (
+      savedFields === undefined ||
+      (savedFields.length > 1 && savedFields.length !== fields.length)
+    ) {
+      throw missingCredentials();
+    }
+    for (const [index, field] of fields.entries()) {
+      if (field.value !== URL_CREDENTIAL_PLACEHOLDER) continue;
+      const savedValue = savedFields[index]?.value;
+      if (savedValue === undefined) throw missingCredentials();
+      field.value = savedValue;
+    }
+  }
+  next.search = query
+    .map(({ key, value }) => (value === undefined ? key : `${key}=${value}`))
+    .join("&");
+  return next.href;
 }
 
 // A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.
@@ -1296,9 +1381,16 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
-        // An older client echoes a reference as the redacted marker; restore it before vetting so
-        // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = yield* update(current);
+        const proposed = yield* update(current);
+        const observability = yield* Effect.try({
+          try: () =>
+            mapObservabilityUrls(proposed.observability, (url, key) =>
+              restoreCollectorUrl(current.observability[key], url),
+            ),
+          catch: (cause) =>
+            new ServerSettingsError({ settingsPath, operation: "normalize", cause }),
+        });
+        const updated = { ...proposed, observability };
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
         if (vetted._tag === "Locked") {

@@ -28,6 +28,7 @@ import {
   type StrokeGeometry,
 } from "@weave/shared/annotationStroke";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
+import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
@@ -428,6 +429,8 @@ function updateSelectedVisual(target: SelectedElement): void {
   target.label.style.transform = `translate(${Math.max(4, rect.x)}px, ${Math.max(4, rect.y - 22)}px)`;
 }
 
+const redactAssetUrls = (text: string): string => withoutPreviewAssetToken(text, location.origin);
+
 function toStackFrame(frame: {
   functionName?: string;
   fileName?: string;
@@ -436,7 +439,7 @@ function toStackFrame(frame: {
 }): PickedElementStackFrame {
   return {
     functionName: frame.functionName ?? null,
-    fileName: frame.fileName ?? null,
+    fileName: frame.fileName === undefined ? null : redactAssetUrls(frame.fileName),
     lineNumber: frame.lineNumber ?? null,
     columnNumber: frame.columnNumber ?? null,
   };
@@ -458,7 +461,7 @@ const HTML_PREVIEW_MAX_CHARS = 500;
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
 async function captureElement(element: Element): Promise<PickedElementPayload> {
   const base = {
-    pageUrl: location.href,
+    pageUrl: redactAssetUrls(location.href),
     pageTitle: document.title?.trim() || null,
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
@@ -472,19 +475,19 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
       const stack = (context.stack ?? []).map(toStackFrame);
       return {
         ...base,
-        selector: context.selector,
-        htmlPreview: context.htmlPreview ?? "",
+        selector: context.selector == null ? null : redactAssetUrls(context.selector),
+        htmlPreview: redactAssetUrls(context.htmlPreview ?? ""),
         componentName: context.componentName,
         source: stack[0] ?? null,
         stack,
-        styles: context.styles ?? "",
+        styles: redactAssetUrls(context.styles ?? ""),
       };
     }
   } catch {}
   return {
     ...base,
     selector: null,
-    htmlPreview: element.outerHTML.slice(0, HTML_PREVIEW_MAX_CHARS),
+    htmlPreview: redactAssetUrls(element.outerHTML).slice(0, HTML_PREVIEW_MAX_CHARS),
     componentName: null,
     source: null,
     stack: [],
@@ -1732,7 +1735,7 @@ function startAnnotation(
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
-          pageUrl: location.href,
+          pageUrl: redactAssetUrls(location.href),
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
           elements,
