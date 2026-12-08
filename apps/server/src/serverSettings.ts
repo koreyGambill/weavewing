@@ -161,18 +161,75 @@ const mapObservabilityUrls = (
   otlpLogsUrl: f(observability.otlpLogsUrl, "otlpLogsUrl"),
 });
 
-/** A client shown a saved OTLP URL redacted can send that form back; it keeps the saved URL. */
-function withEchoedObservabilityUrls(
-  current: ServerSettings,
-  next: ServerSettings,
-): ServerSettings {
-  return {
-    ...next,
-    observability: mapObservabilityUrls(next.observability, (url, key) => {
-      const saved = current.observability[key];
-      return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
-    }),
-  };
+const URL_CREDENTIAL_PLACEHOLDER = "REDACTED";
+
+// Keep the original encoding of each query value, including values in signed URLs.
+const collectorQueryFields = (url: URL) =>
+  url.search
+    .slice(1)
+    .split("&")
+    .map((part) => {
+      const separator = part.indexOf("=");
+      return separator === -1
+        ? { key: part, value: undefined }
+        : { key: part.slice(0, separator), value: part.slice(separator + 1) };
+    });
+
+function restoreCollectorUrl(saved: string, edited: string): string {
+  if (edited === saved || !edited.includes(URL_CREDENTIAL_PLACEHOLDER)) return edited;
+  const redacted = redactConfiguredUrl(saved);
+  if (edited === redacted) return saved;
+  if (redacted === saved) return edited;
+
+  const previous = URL.parse(saved);
+  const next = URL.parse(edited);
+  const missingCredentials = () => new Error("Replace the redacted values in the collector URL.");
+  if (previous === null || next === null) throw missingCredentials();
+
+  const keepUser = next.username === URL_CREDENTIAL_PLACEHOLDER;
+  const keepPassword = next.password === URL_CREDENTIAL_PLACEHOLDER;
+  const query = collectorQueryFields(next);
+  if (
+    !keepUser &&
+    !keepPassword &&
+    !query.some(({ value }) => value === URL_CREDENTIAL_PLACEHOLDER)
+  ) {
+    return edited;
+  }
+  if (previous.origin === "null" || previous.origin !== next.origin) throw missingCredentials();
+
+  if (keepUser) next.username = previous.username;
+  if (keepPassword) next.password = previous.password;
+
+  const savedGroups = Map.groupBy(
+    collectorQueryFields(previous).filter(({ value }) => value !== undefined),
+    ({ key }) => key,
+  );
+  const editedGroups = Map.groupBy(
+    query.filter(({ value }) => value !== undefined),
+    ({ key }) => key,
+  );
+  for (const [key, fields] of editedGroups) {
+    if (!fields.some(({ value }) => value === URL_CREDENTIAL_PLACEHOLDER)) continue;
+    const savedFields = savedGroups.get(key);
+    // A duplicate whose index changed cannot be identified by its redacted value.
+    if (
+      savedFields === undefined ||
+      (savedFields.length > 1 && savedFields.length !== fields.length)
+    ) {
+      throw missingCredentials();
+    }
+    for (const [index, field] of fields.entries()) {
+      if (field.value !== URL_CREDENTIAL_PLACEHOLDER) continue;
+      const savedValue = savedFields[index]?.value;
+      if (savedValue === undefined) throw missingCredentials();
+      field.value = savedValue;
+    }
+  }
+  next.search = query
+    .map(({ key, value }) => (value === undefined ? key : `${key}=${value}`))
+    .join("&");
+  return next.href;
 }
 
 // A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.
@@ -1324,9 +1381,16 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
-        // An older client echoes a reference as the redacted marker; restore it before vetting so
-        // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = withEchoedObservabilityUrls(current, yield* update(current));
+        const proposed = yield* update(current);
+        const observability = yield* Effect.try({
+          try: () =>
+            mapObservabilityUrls(proposed.observability, (url, key) =>
+              restoreCollectorUrl(current.observability[key], url),
+            ),
+          catch: (cause) =>
+            new ServerSettingsError({ settingsPath, operation: "normalize", cause }),
+        });
+        const updated = { ...proposed, observability };
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
         if (vetted._tag === "Locked") {
