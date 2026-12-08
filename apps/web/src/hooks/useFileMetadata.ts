@@ -18,7 +18,7 @@ import { useContext } from "react";
 
 import { useEnvironmentScope } from "../state/session";
 import { projectEnvironment } from "../state/projects";
-import { useEnvironmentQuery } from "../state/query";
+import { useEnvironmentQueryData } from "../state/query";
 import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
 
 export function getFileMetadataQueryAtom(
@@ -59,7 +59,7 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-  return useEnvironmentQuery(
+  return useEnvironmentQueryData(
     environmentId && canRead ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef) : null,
-  ).data;
+  );
 }

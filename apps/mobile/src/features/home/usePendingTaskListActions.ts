@@ -7,7 +7,7 @@ import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   editingQueuedMessageIdsAtom,
-  holdEditingQueuedMessage,
+  holdDeletingQueuedMessage,
   releaseEditingQueuedMessage,
 } from "../../state/use-thread-outbox";
 import { withThreadDismissal } from "./thread-dismissal";
@@ -60,44 +60,35 @@ export function usePendingTaskListActions(
       ]);
       return;
     }
-    Dialog.alert(
-      "Delete pending task?",
-      `“${pendingTask.title}” has not been sent yet and will be removed from the outbox.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => {
-            // Hold delivery from confirmation so reconnects cannot send a task during removal.
-            // The editor can release the shared hold mid-animation; remove edited tasks at once.
-            // Keep an editor's hold unless removal succeeds.
-            const messageId = pendingTask.message.messageId;
-            const heldByEditor = appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId];
-            holdEditingQueuedMessage(messageId);
-            const releaseUnlessEditing = () => {
-              if (!heldByEditor) releaseEditingQueuedMessage(messageId);
-            };
-            const remove = () => removeThreadOutboxMessage(pendingTask.message);
-            void (
-              heldByEditor
-                ? remove()
-                : withThreadDismissal(pendingTask.key, remove, (removed) => removed)
-            )
-              .then((removed) =>
-                removed ? releaseEditingQueuedMessage(messageId) : releaseUnlessEditing(),
-              )
-              .catch((error) => {
-                releaseUnlessEditing();
-                Dialog.alert(
-                  "Could not delete pending task",
-                  error instanceof Error ? error.message : "The pending task could not be removed.",
-                );
-              });
-          },
-        },
-      ],
-    );
+    const messageId = pendingTask.message.messageId;
+    const release = holdDeletingQueuedMessage(messageId);
+    if (release === null) return;
+    Dialog.confirm({
+      title: "Delete pending task?",
+      message: `“${pendingTask.title}” has not been sent yet and will be removed from the outbox.`,
+      confirmText: "Delete",
+      destructive: true,
+      onCancel: release,
+      onConfirm: () => {
+        const heldByEditor = appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId];
+        const remove = () => removeThreadOutboxMessage(pendingTask.message);
+        void (
+          heldByEditor
+            ? remove()
+            : withThreadDismissal(pendingTask.key, remove, (removed) => removed)
+        )
+          .then((removed) => {
+            if (removed) releaseEditingQueuedMessage(messageId);
+          })
+          .catch((error) => {
+            Dialog.alert(
+              "Could not delete pending task",
+              error instanceof Error ? error.message : "The pending task could not be removed.",
+            );
+          })
+          .finally(release);
+      },
+    });
   }, []);
 
   return { openPendingTask, confirmDeletePendingTask };

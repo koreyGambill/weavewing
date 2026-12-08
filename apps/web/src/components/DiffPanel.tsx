@@ -27,7 +27,7 @@ import {
   ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { memo, type MouseEvent, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -123,7 +123,7 @@ const DIFF_FILE_TREE_STORAGE_KEY = "weave.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 
-function DiffFileCollapseToggle({
+const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
   filePath,
   fileKey,
   collapsed,
@@ -133,7 +133,7 @@ function DiffFileCollapseToggle({
   filePath: string;
   fileKey: string;
   collapsed: boolean;
-  load?: () => void;
+  load?: (path: string) => void;
   onToggle: (fileKey: string) => void;
 }) {
   return (
@@ -151,7 +151,7 @@ function DiffFileCollapseToggle({
               return observeIntersection(
                 node,
                 (entry) => {
-                  if (entry.isIntersecting) load();
+                  if (entry.isIntersecting) load(filePath);
                 },
                 { rootMargin: "600px" },
               );
@@ -173,9 +173,9 @@ function DiffFileCollapseToggle({
       <TooltipPopup side="top">{collapsed ? "Expand diff" : "Collapse diff"}</TooltipPopup>
     </Tooltip>
   );
-}
+});
 
-function DiffFileHeaderSuffix({
+const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   filePath,
   workspaceRoot,
   hasStat,
@@ -200,7 +200,7 @@ function DiffFileHeaderSuffix({
       ) : null}
     </>
   );
-}
+});
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;
@@ -1472,7 +1472,7 @@ export default function DiffPanel({
                           {...(fileDiff.cacheKey?.endsWith(":pending") &&
                           !collapsedDiffFileKeys.has(fileKey)
                             ? {
-                                load: () => requestFile(resolveFileDiffPath(fileDiff)),
+                                load: requestFile,
                               }
                             : {})}
                         />

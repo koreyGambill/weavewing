@@ -101,8 +101,9 @@ export function useReviewFilePatches({
     if (queries.some(({ index }) => index === settledFileCount)) return;
     requestFiles(Array.from({ length: 4 }, (_, index) => settledFileCount + index));
   };
-  const requestFile = (path: string) =>
-    requestFiles([files.findIndex((file) => file.path === path)]);
+  const requestFile = useStableCallback((path: string) =>
+    requestFiles([files.findIndex((file) => file.path === path)]),
+  );
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
         const result = patches.get(index);

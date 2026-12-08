@@ -29,8 +29,11 @@ stall after a lost packet.
 
 Probe deadlines cover cases where the host check also goes unanswered. The
 web and desktop foreground probe skips the fresh request because a busy host
-can answer it before a queued probe. A long mobile suspension shortens the
-probe deadline and restarts an in-flight connection attempt.
+can answer it before a queued probe. On mobile resume, a probe still unanswered
+after 150 ms starts a replacement connection beside the live session. The
+supervisor cancels the replacement if the live socket answers first. A long
+suspension also shortens the probe deadline and restarts an in-flight connection
+attempt.
 
 The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes
 connections by environment. An involuntary disconnect retains the registration

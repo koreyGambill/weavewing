@@ -121,6 +121,8 @@ vi.mock("./threads", async () => {
   };
 });
 
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("./session", () => ({
   environmentSession: {},
   readEnvironmentScope: () => harness.canOperate,
@@ -129,8 +131,10 @@ vi.mock("./session", () => ({
 
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
+  const editingQueuedMessageIdsAtom = Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive);
   return {
-    editingQueuedMessageIdsAtom: Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive),
+    editingQueuedMessageIdsAtom,
+    heldQueuedMessageIdsAtom: editingQueuedMessageIdsAtom,
     dispatchingQueuedMessageIdAtom: Atom.make(null).pipe(Atom.keepAlive),
     retryingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
     threadOutboxShellStatusesAtom: Atom.make(new Map()),

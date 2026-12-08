@@ -1,5 +1,11 @@
 import { AuthFilesystemWriteScope, type EnvironmentId } from "@weave/contracts";
-import { type AtomCommandResult, runAtomCommand } from "@weave/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
+import { toastManager } from "~/components/ui/toast";
 import { useEffect } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -30,6 +36,12 @@ export interface FileSaveSessionDeps {
     contents: string,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
+  /** Shows the failure and returns a function that closes it early. */
+  readonly reportFailure: (
+    target: FileSaveTarget,
+    result: AtomCommandResult<unknown, unknown>,
+    onDismissed: () => void,
+  ) => () => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
@@ -51,6 +63,8 @@ interface FileSaveSession {
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
+  // The toast can outlive its save session when the file closes.
+  const visibleFailures = new Map<string, () => void>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
@@ -69,7 +83,19 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         for (const listener of listeners.keys()) listener(target.relativePath, pending);
       },
       persist: (contents) => deps.persist(target, contents),
-      onConfirmed: (contents) => deps.confirm(target, contents),
+      onConfirmed: (contents) => {
+        const dismiss = visibleFailures.get(key);
+        visibleFailures.delete(key);
+        dismiss?.();
+        return deps.confirm(target, contents);
+      },
+      onFailed: (result) => {
+        if (visibleFailures.has(key)) return;
+        const dismiss = deps.reportFailure(target, result, () => {
+          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
+        });
+        visibleFailures.set(key, dismiss);
+      },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
         session.flushingOnRelease = false;
@@ -157,6 +183,19 @@ const fileSaveSessions = createFileSaveSessions({
     }),
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+  reportFailure: (_target, result, onDismissed) => {
+    const error =
+      result._tag === "Failure" && !isAtomCommandInterrupted(result)
+        ? squashAtomCommandFailure(result)
+        : null;
+    const id = toastManager.add({
+      type: "error",
+      title: "Could not save file",
+      description: error instanceof Error ? error.message : "Please try again.",
+      onRemove: onDismissed,
+    });
+    return () => toastManager.close(id);
+  },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
 });

@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext } from "react";
@@ -85,6 +86,33 @@ export function useEnvironmentQuerySelector<A, E, B>(
   const source = useQuerySource(atom);
   const live = useAtomValue(source.subscribed, select);
   return Option.match(source.held, { onNone: () => live, onSome: select });
+}
+
+const queryDataAtoms = new WeakMap<object, Atom.Atom<unknown>>();
+
+function queryData<A, E>(result: AsyncResult.AsyncResult<A, E>): A | null {
+  return AsyncResult.getOrElse(result, () => null);
+}
+
+/** Derives small query results by value, so refetch status changes stay local to the query. */
+export function environmentQueryDataAtom<A, E>(
+  query: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+): Atom.Atom<A | null> {
+  let data = queryDataAtoms.get(query) as Atom.Atom<A | null> | undefined;
+  if (data === undefined) {
+    data = Atom.map(query, queryData).pipe(Atom.withEquality<A | null>(Equal.equals));
+    queryDataAtoms.set(query, data);
+  }
+  return data;
+}
+
+/** Subscribes to data only while preserving the current query deferral policy. */
+export function useEnvironmentQueryData<A, E>(
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
+): A | null {
+  const source = useQuerySource(atom);
+  const live = useAtomValue(environmentQueryDataAtom<A, E>(source.subscribed));
+  return Option.match(source.held, { onNone: () => live, onSome: queryData });
 }
 
 type QueryResultAtom = Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;

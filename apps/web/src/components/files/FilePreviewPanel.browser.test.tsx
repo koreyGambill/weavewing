@@ -99,6 +99,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     isFile: true,
     refresh: vi.fn(),
   }),
+  getProjectFileContents: () => (state.optimistic ?? state.file)?.contents,
   getOptimisticProjectFileQueryData: () => state.optimistic,
   getUnsavedProjectFileQueryData: () => null,
   setProjectFileQueryData: (
@@ -195,6 +196,39 @@ function deepActiveElement() {
 }
 
 describe("source file focus", () => {
+  it.each([false, true])("preserves a disk reload with mixed line endings=%s", async (mixed) => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const editor = () =>
+      document
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>("[data-content]");
+
+    await using screen = await render(file("const server = 1;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    await screen.rerender(
+      file(mixed ? "const server = 2;\r\nconst port = 3;\n" : "const server = 2;\n"),
+    );
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 2"));
+    expect(state.optimistic).toBeNull();
+
+    editor()!.focus();
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    expect(state.optimistic).toBeNull();
+    expect(editor()?.textContent).toContain("server = 2");
+  });
+
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
     const style = document.createElement("style");

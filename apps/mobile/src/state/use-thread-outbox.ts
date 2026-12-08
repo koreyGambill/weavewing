@@ -26,6 +26,32 @@ export const editingQueuedMessageIdsAtom = Atom.make<Readonly<Record<MessageId, 
   Atom.withLabel("mobile:thread-outbox:editing-message-ids"),
 );
 
+const deletingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:thread-outbox:deleting-message-ids"),
+);
+
+/** Delivery stays paused until both the editor and the delete confirmation release the task. */
+export const heldQueuedMessageIdsAtom = Atom.make((get) => ({
+  ...get(editingQueuedMessageIdsAtom),
+  ...get(deletingQueuedMessageIdsAtom),
+})).pipe(Atom.withLabel("mobile:thread-outbox:held-message-ids"));
+
+/** Acquires an independent deletion hold, or returns null when confirmation is already open. */
+export function holdDeletingQueuedMessage(messageId: MessageId): (() => void) | null {
+  const current = appAtomRegistry.get(deletingQueuedMessageIdsAtom);
+  if (current[messageId]) return null;
+  appAtomRegistry.set(deletingQueuedMessageIdsAtom, { ...current, [messageId]: true });
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = { ...appAtomRegistry.get(deletingQueuedMessageIdsAtom) };
+    delete next[messageId];
+    appAtomRegistry.set(deletingQueuedMessageIdsAtom, next);
+  };
+}
+
 export const dispatchingQueuedMessageIdAtom = Atom.make<MessageId | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:thread-outbox:dispatching-message-id"),

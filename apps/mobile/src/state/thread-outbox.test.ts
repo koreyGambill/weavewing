@@ -1356,22 +1356,20 @@ describe("thread outbox", () => {
     ).toBe(true);
   });
 
-  it("retains queued messages when settings synchronization fails before startTurn", () => {
-    const deterministicFailure = new Error("Thread no longer exists");
-
+  it("restores a rejected settings update but retries a transport failure", () => {
     expect(
       resolveThreadOutboxFailureAction({
         stage: "settings-sync",
-        error: deterministicFailure,
-        interrupted: false,
-      }),
-    ).toBe("retry");
-    expect(
-      resolveThreadOutboxFailureAction({
-        stage: "start-turn",
-        error: deterministicFailure,
+        error: new Error("Interaction mode is unavailable"),
         interrupted: false,
       }),
     ).toBe("restore");
+    expect(
+      resolveThreadOutboxFailureAction({
+        stage: "settings-sync",
+        error: new Error("Socket is not connected"),
+        interrupted: false,
+      }),
+    ).toBe("retry");
   });
 });

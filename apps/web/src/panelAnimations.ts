@@ -17,9 +17,10 @@ const PanelAnimationSuppressionContext = createContext(false);
 
 export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
 
-export function usePanelNavigationSuppression(navigationKey: string): boolean {
+/** Holds off panel motion until the rendered route has painted. */
+export function usePanelNavigationSuppression(navigationKey: string, animated: boolean): boolean {
   const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
-  const suppressed = paintedNavigationKey !== navigationKey;
+  const suppressed = animated && paintedNavigationKey !== navigationKey;
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
   useEffect(() => {
