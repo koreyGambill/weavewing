@@ -4800,10 +4800,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           destinationProjectId,
         );
 
-        const cleanup = yield* Effect.flatMap(
-          DevelopmentEnvironments.DevelopmentEnvironments,
-          (environments) => environments.getWorktreeThreadIds({ worktreePath: "/native/worktree" }),
-        ).pipe(Effect.provide(layerEnvironments));
+        const readWorktreeOccupants = (worktreePath: string) =>
+          Effect.flatMap(DevelopmentEnvironments.DevelopmentEnvironments, (environments) =>
+            environments.getWorktreeThreadIds({ worktreePath }),
+          ).pipe(Effect.provide(layerEnvironments));
+        const cleanup = yield* readWorktreeOccupants("/native/worktree");
+        assert.deepEqual((yield* readWorktreeOccupants("/native")).threadIds, [threadId]);
         assert.isFalse(cleanup.isManagedWorktree);
         assert.deepEqual(cleanup.threadIds, [threadId]);
         assert.deepEqual(yield* workspace, {
@@ -4838,6 +4840,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           commandId: CommandId.make("runtime-layer-xwing-archive"),
           threadId,
         });
+
+        assert.deepEqual((yield* readWorktreeOccupants("/unregistered")).threadIds, [threadId]);
 
         const usage = Effect.map(
           projections.listDevelopmentEnvironmentUsage({ threadId }),

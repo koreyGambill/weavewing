@@ -104,7 +104,7 @@ export class DevelopmentEnvironments extends Context.Service<
   {
     readonly getWorktreeThreadIds: (input: {
       readonly worktreePath: string;
-    }) => Effect.Effect<OrchestrationV2WorktreeThreadIds, Orchestrator.OrchestratorV2Error>;
+    }) => Effect.Effect<OrchestrationV2WorktreeThreadIds, ProjectionStore.ProjectionStoreV2Error>;
     readonly unlink: (
       input: DevelopmentEnvironmentUnlinkInput,
     ) => Effect.Effect<void, DevelopmentEnvironmentPersistenceError>;
@@ -187,9 +187,25 @@ const make = Effect.gen(function* () {
 
   const getWorktreeThreadIds: DevelopmentEnvironments["Service"]["getWorktreeThreadIds"] =
     Effect.fn("DevelopmentEnvironments.getWorktreeThreadIds")(function* ({ worktreePath }) {
-      const snapshot = yield* Effect.flatten(threads.readShellSnapshot({ worktreePath }));
+      const root = yield* canonical(worktreePath);
+      const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+      const occupants = yield* Effect.filter(
+        bindings,
+        (binding) =>
+          canonical(binding.worktreePath).pipe(
+            Effect.map((target) => {
+              const relative = path.relative(root, target);
+              return (
+                relative !== ".." &&
+                !relative.startsWith(`..${path.sep}`) &&
+                !path.isAbsolute(relative)
+              );
+            }),
+          ),
+        { concurrency: 8 },
+      );
       return {
-        threadIds: [...snapshot.threads, ...snapshot.archivedThreads].map((thread) => thread.id),
+        threadIds: occupants.map(({ threadId }) => threadId),
         isManagedWorktree:
           (yield* isManagedWorktreePath(worktreePath)) &&
           (yield* ownership.ownerOf(worktreePath)) === null,

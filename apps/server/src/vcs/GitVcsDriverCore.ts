@@ -1,3 +1,4 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Git index swaps require exclusive locks and nanosecond file identity checks.
 import * as NodeFS from "node:fs";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -612,7 +613,7 @@ function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
 // `--short` and `--abbrev-ref` print `heads/<name>` when a tag shares the branch's name, so
 // branch reads take the full ref and strip the prefix themselves.
 function branchNameFromHeadRef(value: string): string | null {
-  const ref = value.trim();
+  const ref = value.replace(/\r?\n$/, "");
   return ref.startsWith("refs/heads/") && ref.length > "refs/heads/".length
     ? ref.slice("refs/heads/".length)
     : null;
@@ -1482,10 +1483,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
-  // T3's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else packs what
-  // background fetches add. A geometric repack merges loose objects and small packs and leaves
-  // a large pack alone, unlike that maintenance's full rewrite. It corrupted repositories before
-  // Git 2.37 and broke on alternates before 2.41; before 2.53 it fails in a partial clone.
+  // Background fetches disable auto maintenance. A geometric repack merges loose objects and
+  // small packs without rewriting the largest pack. Git before 2.41 mishandles alternates.
   const repackFetchedObjects = Effect.fn("GitVcsDriver.repackFetchedObjects")(function* (
     gitCommonDir: string,
   ) {

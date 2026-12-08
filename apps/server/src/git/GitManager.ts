@@ -875,9 +875,11 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
-      ...(branch !== null ? { expectedBranch: branch } : {}),
-    });
+    const result = yield* gitCore.pushCurrentBranch(
+      cwd,
+      branch,
+      branch === null ? undefined : { expectedBranch: branch },
+    );
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
