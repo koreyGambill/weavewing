@@ -768,11 +768,13 @@ it.effect(
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
       assert.equal((yield* Effect.exit(projections.getThreadProjection(threadId)))._tag, "Failure");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET role = 'user' WHERE message_id = 'obsolete'`;
       yield* orchestrator.dispatch({
         type: "queue.resume",
         commandId: CommandId.make("resume-empty-queue"),
         threadId,
       });
+      yield* sql`UPDATE orchestration_v2_projection_messages SET role = 'assistant' WHERE message_id = 'obsolete'`;
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("rename-control"),
@@ -1156,9 +1158,9 @@ it.effect("keeps the store's read failure as the cause when a command projection
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sql = yield* SqlClient.SqlClient;
     const now = DateTime.formatIso(yield* DateTime.now);
-    const unreadableMessage = ThreadId.make("thread:control-unreadable-message");
+    const unreadableQueue = ThreadId.make("thread:control-unreadable-queue");
     const unreadableRequest = ThreadId.make("thread:control-unreadable-request");
-    for (const threadId of [unreadableMessage, unreadableRequest]) {
+    for (const threadId of [unreadableQueue, unreadableRequest]) {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`create:${threadId}`),
@@ -1174,9 +1176,9 @@ it.effect("keeps the store's read failure as the cause when a command projection
         creationSource: "web",
       });
     }
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, NULL, NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('unreadable-run', ${unreadableQueue}, 1, 'codex', 'queued', ${now}, '{}')`;
     yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
       (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
       VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
@@ -1184,7 +1186,7 @@ it.effect("keeps the store's read failure as the cause when a command projection
       {
         type: "queue.resume",
         commandId: CommandId.make("resume-unreadable"),
-        threadId: unreadableMessage,
+        threadId: unreadableQueue,
       },
       {
         type: "thread.user-input.dismiss",
@@ -3507,7 +3509,28 @@ it.effect("queued-message commands read a long thread's history without walking 
         });
       }
     }
-    const activeRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    const activeRun = runs.at(-1)!;
+    const oldRun = runs[0]!;
+    const oldTurnId = ProviderTurnId.make("provider-turn:long-history-reads:old");
+    yield* projections.apply({
+      id: EventId.make("event:long-history-reads:old-turn"),
+      type: "provider-turn.updated",
+      threadId,
+      runId: oldRun.id,
+      occurredAt: now,
+      payload: {
+        id: oldTurnId,
+        providerThreadId,
+        nodeId: oldRun.rootNodeId!,
+        runAttemptId: oldRun.activeAttemptId!,
+        nativeTurnRef: { driver, nativeId: "native:long-history-reads:old", strength: "strong" },
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
     // Stop needs a live provider turn to interrupt.
     yield* projections.apply({
       id: EventId.make("event:long-history-reads:active-turn"),
@@ -3529,11 +3552,19 @@ it.effect("queued-message commands read a long thread's history without walking 
     });
 
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const stopReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
       if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
         statements.push(compiled);
+      }
+      if (
+        /SELECT payload_json\s+FROM orchestration_v2_projection_(runs|messages|provider_turns)\b/.test(
+          compiled[0],
+        )
+      ) {
+        stopReads.push(compiled);
       }
       return Effect.succeed(statement);
     };
@@ -3544,8 +3575,7 @@ it.effect("queued-message commands read a long thread's history without walking 
         for (const { detail } of plan) {
           // A history-sized read: an ordering pass over every message item for a narrowed
           // message read, or a node/turn-item row search bounded by nothing but the thread.
-          // Walking only a covering index's ids reads no payloads. Stop still loads every
-          // message, so its ordering pass is no larger than that read.
+          // Walking only a covering index's ids reads no payloads.
           if (
             (detail.includes("TEMP B-TREE FOR GROUP BY") && query.includes("json_each")) ||
             (/^SEARCH .*(node|turn_item).* \(thread_id=\?\)$/.test(detail) &&
@@ -3615,6 +3645,7 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.cancel")));
+    stopReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "run.interrupt",
@@ -3624,6 +3655,15 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("run.interrupt")));
+    for (const [query, params] of stopReads) {
+      const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
+      for (const row of rows) {
+        assert.notInclude(
+          [oldRun.id, oldRun.userMessageId, oldTurnId],
+          JSON.parse(row.payload_json).id,
+        );
+      }
+    }
 
     const after = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(

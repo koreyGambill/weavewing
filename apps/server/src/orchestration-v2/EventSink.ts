@@ -113,7 +113,7 @@ export interface EventSinkV2Shape {
     source: Stream.Stream<A, E, R>,
     process: (event: A) => Effect.Effect<void, E2, R2>,
     after: Effect.Effect<boolean, E2, R2>,
-    canBatch: Effect.Effect<boolean, never, R2>,
+    canBatch: Effect.Effect<boolean, never, R2> | ((event: A) => Effect.Effect<boolean, never, R2>),
   ) => Effect.Effect<
     void,
     E | E2 | ProviderCommitBatch.CommitBatchError | Schema.SchemaError,
@@ -131,6 +131,8 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
+    /** Return no events unless this holds at commit time. */
+    readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardStaleRequestClosures?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -145,6 +147,7 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
+    readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardStaleRequestClosures?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -552,6 +555,9 @@ const layerBase: Layer.Layer<
       const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
+          if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
+            return { committed: [], outcomes: [] };
+          }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {

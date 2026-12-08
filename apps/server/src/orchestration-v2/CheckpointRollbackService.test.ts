@@ -595,7 +595,10 @@ it.effect.each([{ restoreFiles: true }, { restoreFiles: false }])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const seedRollbackHistory = Effect.gen(function* () {
+const seedRollbackHistory = Effect.fn("test.seedRollbackHistory")(function* (
+  beforeDeletingRefs: CheckpointService.CheckpointServiceV2["Service"]["deleteStaleRefs"] = () =>
+    Effect.void,
+) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
   const threadId = ThreadId.make("rollback-history");
@@ -820,10 +823,14 @@ const seedRollbackHistory = Effect.gen(function* () {
             Effect.sync(() => {
               restored.push(checkpoint.id);
             }),
-          deleteStaleRefs: ({ checkpoints }) =>
-            Effect.sync(() => {
-              deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
-            }),
+          deleteStaleRefs: (input) =>
+            beforeDeletingRefs(input).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  deletedRefs.push(...input.checkpoints.map((checkpoint) => checkpoint.id));
+                }),
+              ),
+            ),
         }),
         Layer.mock(EventSink.EventSinkV2)({
           write: ({ events }) =>
@@ -855,7 +862,7 @@ const seedRollbackHistory = Effect.gen(function* () {
       ),
     ),
   );
-  const rollback = (ordinal: number) =>
+  const rollback = (ordinal: number, restoreFiles = true) =>
     Effect.gen(function* () {
       const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
       yield* service.execute({
@@ -863,6 +870,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         providerThreadId,
         scopeId,
         checkpointId: checkpointId(ordinal),
+        restoreFiles,
       });
     }).pipe(Effect.provide(serviceLayer));
 
@@ -886,7 +894,7 @@ it.layer(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMe
   (it) => {
     it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
       Effect.gen(function* () {
-        const history = yield* seedRollbackHistory;
+        const history = yield* seedRollbackHistory();
         const sql = yield* SqlClient.SqlClient;
         const { threadId, runId, nodeId, checkpointId } = history;
         yield* sql`
@@ -945,11 +953,53 @@ it.layer(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMe
       }),
     );
 
+    it.effect.each([false, true])(
+      "commits a conversation-only rewind before clearing stale refs (cleanup fails: %s)",
+      (cleanupFails) =>
+        Effect.gen(function* () {
+          const cleanupStarted = yield* Deferred.make<void>();
+          const releaseCleanup = yield* Deferred.make<void>();
+          const history = yield* seedRollbackHistory(({ scope, checkpoints }) =>
+            Deferred.succeed(cleanupStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseCleanup)),
+              Effect.andThen(
+                cleanupFails
+                  ? Effect.fail(
+                      new CheckpointService.CheckpointDeleteStaleRefsError({
+                        scopeId: scope.id,
+                        checkpointIds: checkpoints.map((checkpoint) => checkpoint.id),
+                        cause: new Error("Ref deletion failed."),
+                      }),
+                    )
+                  : Effect.void,
+              ),
+            ),
+          );
+          const rollback = yield* history.rollback(2, false).pipe(Effect.forkChild);
+          yield* Deferred.await(cleanupStarted);
+
+          const { runs } = yield* history.store.getThreadRecords(history.threadId, ["runs"]);
+          assert.sameMembers(
+            runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+            [3, 4, 5, 6, 7].map(history.runId),
+          );
+          assert.isEmpty(history.deletedRefs);
+          assert.isEmpty(history.restored);
+
+          yield* Deferred.succeed(releaseCleanup, undefined);
+          yield* Fiber.join(rollback);
+          assert.sameMembers(
+            history.deletedRefs,
+            cleanupFails ? [] : [3, 4, 5, 6].map(history.checkpointId),
+          );
+        }),
+    );
+
     it.effect(
       "rewinds stopped runs repeatedly without counting discarded provider turns again",
       () =>
         Effect.gen(function* () {
-          const history = yield* seedRollbackHistory;
+          const history = yield* seedRollbackHistory();
           yield* history.rollback(5);
           yield* history.rollback(2);
           yield* history.rollback(0);

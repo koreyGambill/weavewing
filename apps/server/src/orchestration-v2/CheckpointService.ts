@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@weave/contracts";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
@@ -289,6 +291,26 @@ export const layer: Layer.Layer<
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
 
+    const captureTimeouts = yield* Cache.make<string, number>({
+      capacity: 128,
+      timeToLive: "5 minutes",
+      lookup: () => Effect.succeed(0),
+    });
+    const recordCaptureResult = <A, E extends { readonly _tag: string }, R>(
+      cwd: string,
+      effect: Effect.Effect<A, E, R>,
+    ) =>
+      effect.pipe(
+        Effect.tap(() => Cache.invalidate(captureTimeouts, cwd)),
+        Effect.tapError((error) =>
+          error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
+            ? Cache.get(captureTimeouts, cwd).pipe(
+                Effect.flatMap((count) => Cache.set(captureTimeouts, cwd, count + 1)),
+              )
+            : Cache.invalidate(captureTimeouts, cwd),
+        ),
+      );
+
     // A failed probe is an operational error, not proof that the workspace has no repository.
     const probeRepository = (scope: OrchestrationV2CheckpointScope) =>
       checkpointStore.isGitRepository(scope.cwd).pipe(
@@ -303,8 +325,13 @@ export const layer: Layer.Layer<
         ),
       );
 
-    const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = (input) =>
-      withWorkspaceLock(
+    const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
+      "CheckpointService.captureBaseline",
+    )(function* (input) {
+      // A folder with repeated failures can hold the lock throughout another Git timeout.
+      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
+      if (Option.isSome(timeouts) && timeouts.value >= 2) return;
+      return yield* withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
           if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) {
@@ -323,17 +350,12 @@ export const layer: Layer.Layer<
             return;
           }
 
-          yield* checkpointStore
-            .captureCheckpoint({
-              cwd: input.scope.cwd,
-              checkpointRef,
-            })
-            .pipe(
-              Effect.timeout(BASELINE_CAPTURE_BUDGET),
-              Effect.catchTags({
-                VcsUnsupportedOperationError: () => Effect.void,
-              }),
-            );
+          yield* recordCaptureResult(
+            input.scope.cwd,
+            checkpointStore
+              .captureCheckpoint({ cwd: input.scope.cwd, checkpointRef })
+              .pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)),
+          ).pipe(Effect.catchTags({ VcsUnsupportedOperationError: () => Effect.void }));
         }),
       ).pipe(
         Effect.mapError(
@@ -345,6 +367,7 @@ export const layer: Layer.Layer<
             }),
         ),
       );
+    });
 
     const materializeBaselineCheckpoint: CheckpointServiceV2Shape["materializeBaselineCheckpoint"] =
       (input) =>
@@ -445,25 +468,26 @@ export const layer: Layer.Layer<
             });
           }
 
-          const capture = yield* checkpointStore
-            .captureCheckpoint({
+          const capture = yield* recordCaptureResult(
+            input.scope.cwd,
+            checkpointStore.captureCheckpoint({
               cwd: input.scope.cwd,
               checkpointRef,
               ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
-            })
-            .pipe(
-              Effect.map((range) => ({ status: "ready" as const, range })),
-              Effect.catchTags({
-                VcsUnsupportedOperationError: () => Effect.succeed({ status: "missing" as const }),
-              }),
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration V2 checkpoint capture failed", {
-                  scopeId: input.scope.id,
-                  checkpointRef,
-                  cause: String(cause),
-                }).pipe(Effect.as({ status: "error" as const })),
-              ),
-            );
+            }),
+          ).pipe(
+            Effect.map((range) => ({ status: "ready" as const, range })),
+            Effect.catchTags({
+              VcsUnsupportedOperationError: () => Effect.succeed({ status: "missing" as const }),
+            }),
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                scopeId: input.scope.id,
+                checkpointRef,
+                cause: String(cause),
+              }).pipe(Effect.as({ status: "error" as const })),
+            ),
+          );
 
           if (capture.status !== "ready") {
             return makeCheckpoint({

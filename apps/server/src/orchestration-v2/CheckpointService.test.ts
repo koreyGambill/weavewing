@@ -179,6 +179,76 @@ it.effect(
     }),
 );
 
+it.effect("skips a baseline behind a busy capture after repeated workspace timeouts", () =>
+  Effect.gen(function* () {
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:busy-workspace"),
+      threadId: ThreadId.make("thread:busy-workspace"),
+      runId: RunId.make("run:busy-workspace"),
+      nodeId: NodeId.make("node:busy-workspace"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:busy-workspace"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/busy",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const attempts = yield* Ref.make(0);
+    const captureStarted = yield* Deferred.make<void>();
+    const timeout = new VcsProcessTimeoutError({
+      operation: "test.capture",
+      command: "git",
+      cwd: scope.cwd,
+      timeoutMs: 30_000,
+    });
+    const testLayer = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeCrypto.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            captureCheckpoint: () =>
+              Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+                Effect.flatMap((count) =>
+                  count < 3
+                    ? Effect.fail(timeout)
+                    : Deferred.succeed(captureStarted, undefined).pipe(
+                        Effect.andThen(Effect.never),
+                      ),
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const capture = checkpoints.capture({
+        scope,
+        ordinalWithinScope: 1,
+        runId: scope.runId!,
+        nodeId: scope.nodeId!,
+        appRunOrdinal: 1,
+        capturedAt: scope.createdAt,
+      });
+      assert.strictEqual((yield* capture).status, "error");
+      assert.strictEqual((yield* capture).status, "error");
+      yield* capture.pipe(Effect.forkChild);
+      yield* Deferred.await(captureStarted);
+      const baseline = yield* checkpoints
+        .captureBaseline({ scope, ordinalWithinScope: 0 })
+        .pipe(Effect.timeout("1 second"), Effect.result, Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual((yield* Fiber.join(baseline))._tag, "Success");
+      assert.strictEqual(yield* Ref.get(attempts), 3);
+    }).pipe(Effect.provide(testLayer));
+  }),
+);
+
 it.effect("records a repository probe failure as an error checkpoint, not a missing one", () =>
   Effect.gen(function* () {
     const scope: OrchestrationV2CheckpointScope = {
