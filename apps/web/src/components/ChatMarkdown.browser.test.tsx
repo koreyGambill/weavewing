@@ -10,7 +10,10 @@ import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
-import { remarkEnableOrderedListNumbers } from "@weave/shared/markdownPipeline";
+import {
+  CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+  remarkEnableOrderedListNumbers,
+} from "@weave/shared/markdownPipeline";
 import { setMarkdownTaskChecked } from "@weave/shared/markdownTaskList";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
@@ -184,6 +187,18 @@ function setup() {
     .mockResolvedValue(AsyncResult.success({ parentPath: "/", entries: [] }));
 }
 
+it("keeps display math with a blank line together while streaming", async () => {
+  setup();
+  settingsOverrides.mathRenderingEnabled = true;
+  const math = "\\[\nx + 1\n\ny + 2\n\\]";
+  const message = `Before the formula.\n\n${math}\n\nAfter.`;
+  await using screen = await renderText("Before the formula.", { isStreaming: true });
+  await screen.rerender(<ChatMarkdown text={message} cwd="/tmp/project" isStreaming />);
+  await expect.element(screen.getByText("After.", { exact: true })).toBeVisible();
+  const formula = screen.container.querySelector("[data-markdown-math=display]");
+  expect(formula?.getAttribute("data-markdown-copy")).toContain("x + 1\n\ny + 2");
+});
+
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
@@ -290,6 +305,22 @@ it("keeps decimal markers in nested user lists while documents keep their counte
   expect(
     [...preview!.querySelectorAll("ol")].map((list) => getComputedStyle(list).listStyleType),
   ).toEqual(["decimal", "lower-alpha", "lower-roman"]);
+});
+
+it("keeps user message indentation visible and out of text selection", async () => {
+  setup();
+  await using screen = await renderText("first line\n  second line", {
+    lineBreaks: true,
+    parseRawHtml: false,
+    className: "user-message-markdown",
+    extraRemarkPlugins: CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+  });
+  const indentation = screen.container.querySelector<HTMLElement>("[data-leading-whitespace]")!;
+  const range = document.createRange();
+  range.selectNodeContents(indentation);
+
+  expect(range.getBoundingClientRect().width).toBeGreaterThan(0);
+  expect(getComputedStyle(indentation).userSelect).toBe("none");
 });
 
 it("shows unavailable audio when a workspace embed has no thread", async () => {
@@ -620,6 +651,25 @@ describe("ChatMarkdown relative file links", () => {
     container.querySelector<HTMLAnchorElement>(".chat-markdown-file-link")!;
   const metadata = (kind: "file" | "directory" | null) =>
     AsyncResult.success({ entries: [kind === null ? null : { kind }] });
+
+  it("opens a sandbox file link from its chip", async () => {
+    setup();
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+    await using screen = await renderText("[a.ts](sandbox:/tmp/project/a.ts)", { threadRef });
+
+    await expect
+      .element(screen.getByRole("link", { name: "a.ts" }))
+      .toHaveAttribute("href", "/tmp/project/a.ts");
+    await act(async () => chip(screen.container).click());
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(
+      threadRef,
+      "a.ts",
+      expect.anything(),
+      "tile-2",
+    );
+  });
 
   it("shows the absolute path only after the tooltip's read finds a file there", async () => {
     setup();

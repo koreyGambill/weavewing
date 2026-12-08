@@ -70,5 +70,21 @@
   "7e4d81ca21a72019": "Confirmation avant de désépingler",
   "1d5052cbe70d0b28": "Confirmation de l'archivage",
   "d5dd27a4eb853248": "Confirmation de la suppression",
-  "86b43caa9ff41ea2": "Raccourci Quitter"
+  "86b43caa9ff41ea2": "Raccourci Quitter",
+  "7841f029ad83593d": "Impossible d’ajouter à la discussion",
+  "4952f87dc98191a7": "La pièce jointe est indisponible.",
+  "68883cb3342998e5": "Reconnectez-vous à l’environnement et réessayez.",
+  "122b9cea7561b102": "Impossible de charger le fichier. Réessayez.",
+  "9aa9e74a3b7eee91": "Ajouter à la discussion",
+  "46f943a30e259620": "Audio indisponible. Ouvrir {name}",
+  "e2cf6b944d1d095d": "Audio indisponible. Réessayer {name}",
+  "f08fb460ad4617d6": "Chargement de {name}",
+  "f7913e5d92ae8b24": "Mettre {name} en pause",
+  "43bb969fde6c51c4": "Lire {name}",
+  "1ce5e7df99e1c4ec": "Audio indisponible. Ouvrez le fichier ou relancez la lecture.",
+  "1dfcf82916a57623": "Réessayer {name}",
+  "601807baf4e25b94": "Aperçu de {name}",
+  "42a02a4b27828027": "Indisponible",
+  "24de858bbcf05f40": "Diapositive {number}",
+  "b24ff54bb0dc7317": "Page {number}"
 }

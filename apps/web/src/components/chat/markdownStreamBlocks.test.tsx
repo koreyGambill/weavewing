@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
+import { rehypeHeadingIds } from "./markdownFragments";
 import { splitMarkdownBlocks } from "./markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
@@ -14,7 +15,7 @@ const html = (source: string) =>
   renderToStaticMarkup(
     <ReactMarkdown
       remarkPlugins={[remarkAssistantInsights, ...CHAT_MARKDOWN_REMARK_PLUGINS]}
-      rehypePlugins={CHAT_MARKDOWN_REHYPE_PLUGINS}
+      rehypePlugins={[...CHAT_MARKDOWN_REHYPE_PLUGINS, rehypeHeadingIds]}
     >
       {source}
     </ReactMarkdown>,
@@ -29,6 +30,7 @@ describe("splitMarkdownBlocks", () => {
     "1. first\n\n2. second\n\nText\n\n3) restarted",
     "Intro.\n\n- one\n\n- two\n\nLead-in\n- tight\n\n- loose\n\n1. ordered",
     "```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\nafter\n\n~~~\nx\n\n~~~~\n\ny\n~~~\n\nend",
+    "## Step 1: Install\n\n## Step 1: Install\n\n[second](#step-1-install-1)",
     "> quote\n\n> another quote\n\n> [!NOTE]\n> alert",
     "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter the table.",
     "para\n\n    indented code\n\nnext",
@@ -40,9 +42,9 @@ describe("splitMarkdownBlocks", () => {
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
-      const blocks = splitMarkdownBlocks(source);
-      expect(blocks?.join("")).toBe(source);
-      expect(blocks!.map(html).join("")).toBe(html(source));
+      const blocks = splitMarkdownBlocks(source) ?? [source];
+      expect(blocks.join("")).toBe(source);
+      expect(blocks.map(html).join("")).toBe(html(source));
     }
   });
 
@@ -61,6 +63,8 @@ describe("splitMarkdownBlocks", () => {
     "<details>\n\nbody\n\n</details>",
     ":::note\n\ncontent\n\n:::",
     "$$\na\n\nb\n$$",
+    "\\[\nx\n\ny\n\\]",
+    "> [ref]: /later\n\n[ref]",
     "a\r\n\r\nb",
   ])("keeps text with document-wide syntax whole: %j", (text) => {
     expect(splitMarkdownBlocks(text)).toBeNull();

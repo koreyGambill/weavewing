@@ -70,5 +70,21 @@
   "7e4d81ca21a72019": "Confirmação ao desafixar",
   "1d5052cbe70d0b28": "Confirmação ao arquivar",
   "d5dd27a4eb853248": "Confirmação ao excluir",
-  "86b43caa9ff41ea2": "Atalho de saída"
+  "86b43caa9ff41ea2": "Atalho de saída",
+  "7841f029ad83593d": "Não foi possível adicionar ao chat",
+  "4952f87dc98191a7": "O anexo não está disponível.",
+  "68883cb3342998e5": "Reconecte-se ao ambiente e tente novamente.",
+  "122b9cea7561b102": "Não foi possível carregar o arquivo. Tente novamente.",
+  "9aa9e74a3b7eee91": "Adicionar ao chat",
+  "46f943a30e259620": "Áudio indisponível. Abrir {name}",
+  "e2cf6b944d1d095d": "Áudio indisponível. Tentar {name} novamente",
+  "f08fb460ad4617d6": "Carregando {name}",
+  "f7913e5d92ae8b24": "Pausar {name}",
+  "43bb969fde6c51c4": "Reproduzir {name}",
+  "1ce5e7df99e1c4ec": "Áudio indisponível. Abra o arquivo ou tente reproduzir novamente.",
+  "1dfcf82916a57623": "Tentar {name} novamente",
+  "601807baf4e25b94": "Pré-visualizar {name}",
+  "42a02a4b27828027": "Indisponível",
+  "24de858bbcf05f40": "Slide {number}",
+  "b24ff54bb0dc7317": "Página {number}"
 }

@@ -169,7 +169,7 @@ describe("document preview contents", () => {
     (fallback) => {
       const result = openRtf(bytes(String.raw`{\rtf1{\*\unknown\u945` + fallback + "}Hello}"));
       if (result.type !== "document") throw new Error("Expected document");
-      expect(result.pages[0]!.html).toBe("<p>Hello</p>");
+      expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>Hello</p>");
     },
   );
 
@@ -228,9 +228,9 @@ Third}`;
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.navigation).toBe("page");
     expect(result.pages.map((page) => page.html)).toEqual([
-      "<p><strong>First</strong></p>",
-      "<p><strong>Second</strong></p>",
-      "<p>Third</p>",
+      "<p data-rtf-whitespace><strong>First</strong></p>",
+      "<p data-rtf-whitespace><strong>Second</strong></p>",
+      "<p data-rtf-whitespace>Third</p>",
     ]);
     expect(() => openRtf(bytes(String.raw`{\rtf1 ` + String.raw`\page`.repeat(501) + "}"))).toThrow(
       "500 pages",
@@ -244,7 +244,7 @@ Third}`;
     input[input.indexOf(65)] = 0xc0;
     const result = openRtf(input.buffer);
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe("<p>А А<br>あ</p>");
+    expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>А А<br>あ</p>");
     expect(() => openRtf(bytes(String.raw`{\rtf1\ansicpg99999 text}`))).toThrow("code page");
   });
 

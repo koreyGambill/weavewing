@@ -88,6 +88,7 @@ export function useComposerAttachmentIntake(input: {
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
+    focus?: boolean,
   ) => boolean;
 }) {
   const {
@@ -125,6 +126,7 @@ export function useComposerAttachmentIntake(input: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
+      readonly focus?: boolean;
     },
   ): Promise<boolean> => {
     if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
@@ -232,6 +234,8 @@ export function useComposerAttachmentIntake(input: {
         insertedAny = insertAttachmentReferences(
           storedFiles.map(fileContextReference),
           options?.selection,
+          undefined,
+          options?.focus,
         );
       }
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
@@ -337,6 +341,7 @@ export function useComposerAttachmentIntake(input: {
           storedImages.map(imageContextReference),
           undefined,
           pendingInsertion,
+          options?.focus,
         ) || insertedAny;
     }
     // Only failures are reported here. Success must not pass `null`: by

@@ -239,3 +239,60 @@ it("requests current dimensions after resizing and scrolling away and back befor
   });
   expect(onError).not.toHaveBeenCalled();
 });
+
+it("keeps keyboard jumps and pointer selection on the visible cells of merges", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sample" sheetId="1" r:id="sheet"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row r="1"><c r="B1"><v>42</v></c></row><row r="3" hidden="1"><c r="A3"><v>99</v></c></row><row r="4"><c r="E4"><v>7</v></c></row></sheetData><mergeCells><mergeCell ref="B1:E1"/><mergeCell ref="A3:A4"/></mergeCells></worksheet>',
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes,
+      view: { hiddenGridlines: [], themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError: (error) => {
+        throw error;
+      },
+    }),
+    { container },
+  );
+  const grid = screen.getByRole("grid", { name: "Sample" });
+  await expect.element(grid).toBeVisible();
+  const root = grid.element();
+  const canvas = root.querySelector("canvas")!;
+  await vi.waitFor(() => {
+    const red = canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0]!;
+    expect(red).toBeGreaterThan(0);
+    expect(red).toBeLessThan(255);
+  });
+  const pressRight = (modifiers: KeyboardEventInit) =>
+    act(() =>
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", ...modifiers })),
+    );
+  await pressRight({ shiftKey: true });
+  expect(root.getAttribute("aria-activedescendant")).toBe("office-cell-0-1");
+  await pressRight({ ctrlKey: true });
+  expect.soft(root.getAttribute("aria-activedescendant")).toBe("office-cell-0-1");
+
+  const rect = root.getBoundingClientRect();
+  using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});
+  using _release = vi.spyOn(root, "releasePointerCapture").mockImplementation(() => {});
+  const pointer = { pointerId: 1, clientX: rect.left + 64, clientY: rect.top + 70, button: 0 };
+  await act(() => {
+    root.dispatchEvent(new PointerEvent("pointerdown", pointer));
+    root.dispatchEvent(new PointerEvent("pointerup", pointer));
+  });
+  expect(root.getAttribute("aria-activedescendant")).toBe("office-cell-3-0");
+});

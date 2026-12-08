@@ -1,3 +1,5 @@
+import { useGT } from "gt-react";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { filePreviewDelimiter } from "@weave/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
@@ -13,6 +15,7 @@ import {
 import {
   ChevronRightIcon,
   DownloadIcon,
+  MessageSquarePlusIcon,
   Trash2Icon,
   WrapTextIcon,
   XIcon,
@@ -35,7 +38,7 @@ import { cn } from "~/lib/utils";
 
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
-import { AudioPreview } from "./AudioPreview";
+import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { downloadSignedAsset, saveFileBlob } from "../media/mediaContent";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
@@ -106,9 +109,11 @@ export function AttachmentFilePreview(props: {
   htmlRender?: boolean;
   threadRef?: ScopedThreadRef;
   origin?: string;
+  onAttachFile?: AttachPreviewFile | undefined;
   onRemove?: () => void;
   onClose?: () => void;
 }) {
+  const gt = useGT();
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
@@ -144,6 +149,7 @@ export function AttachmentFilePreview(props: {
   );
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
   const [saving, setSaving] = useState(false);
+  const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [rendered, setRendered] = useState(true);
@@ -237,6 +243,23 @@ export function AttachmentFilePreview(props: {
     (content !== null || streamsText) &&
     !(delimiter && rendered) &&
     !((kind === "markdown" || kind === "mermaid") && rendered);
+
+  const attachFile = props.onAttachFile;
+  const addToDraft = () => {
+    if (!attachFile) return;
+    setAttaching(true);
+    void attachFile(async () => {
+      let blob = props.file;
+      if (!blob) {
+        const target = await prepareDownload();
+        if (!target) throw new Error(gt("Reconnect to the environment and try again."));
+        const response = await fetch(target);
+        if (!response.ok) throw new Error(gt("The file could not be loaded. Try again."));
+        blob = await response.blob();
+      }
+      return new File([blob], props.name, { type: props.mimeType || blob.type });
+    }).finally(() => setAttaching(false));
+  };
 
   const save = () => {
     setSaving(true);
@@ -342,7 +365,7 @@ export function AttachmentFilePreview(props: {
               : undefined
       }
     />
-  ) : kind === "audio" ? (
+  ) : kind === "audio" && browserCanPlayAudio(props) ? (
     <AudioPreview src={url} name={props.name} onError={() => setError("Unable to load audio.")} />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
@@ -452,6 +475,11 @@ export function AttachmentFilePreview(props: {
             onPress={save}
           >
             <DownloadIcon className="size-3.5" />
+          </FileSurfaceAction>
+        ) : null}
+        {attachFile && url ? (
+          <FileSurfaceAction label={gt("Add to chat")} disabled={attaching} onPress={addToDraft}>
+            <MessageSquarePlusIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {props.onRemove ? (

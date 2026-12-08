@@ -1,3 +1,4 @@
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@weave/shared/image";
 import {
   formatFilePathForClipboard,
   type MediaActionId,
@@ -25,7 +26,7 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, downloadSignedAsset, readMediaPng } from "./mediaContent";
+import { downloadMedia, downloadSignedAsset, readMediaBlob, readMediaPng } from "./mediaContent";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -120,7 +121,16 @@ export function useMediaActions(source: MediaActionSource) {
       new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
     ]);
   };
-  return { save, copyImage, canReadMedia, assertCanReadMedia };
+  const readAttachmentFile = async () => {
+    const blob = await readMediaBlob(await actionUrl());
+    const type = blob.type.split(";", 1)[0]?.trim() ?? "";
+    const imageType =
+      source.kind === "image" && (!type || GENERIC_MIME_TYPES.has(type))
+        ? imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
+        : null;
+    return new File([blob], mediaFileName(source), { type: imageType ?? type });
+  };
+  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 export function MediaActions({

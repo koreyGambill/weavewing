@@ -46,8 +46,24 @@ const formattedDocumentPolicy = {
     "dt",
     "dd",
     "img",
+    "ruby",
+    "rt",
+    "rp",
   ],
-  ALLOWED_ATTR: ["src", "alt", "colspan", "rowspan", "data-odf-whitespace"],
+  ADD_ATTR: (attribute: string, tag: string) => attribute === "type" && tag === "ol",
+  ALLOWED_ATTR: [
+    "src",
+    "alt",
+    "colspan",
+    "rowspan",
+    "start",
+    "reversed",
+    "value",
+    "data-odf-whitespace",
+    "data-odf-normal-weight",
+    "data-odf-normal-style",
+    "data-rtf-whitespace",
+  ],
 };
 
 const markupPolicy = {
@@ -76,7 +92,7 @@ export function sanitizeDocumentHtml(source: string, markup = false): string {
   });
   const imageSource = markup
     ? /^data:image\//i
-    : /^data:image\/(png|jpeg|gif|webp);base64,[a-z\d+/]*={0,2}$/i;
+    : /^data:image\/(png|jpeg|gif|webp);base64,[a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2}$/i;
   for (const image of fragment.querySelectorAll("img")) {
     if (!imageSource.test(image.getAttribute("src") ?? "")) image.remove();
     image.removeAttribute("srcset");
@@ -118,7 +134,7 @@ export default function DocumentPages(props: {
   const { maxHeight } = props;
   const measureOutput = props.output === true && !props.markup;
   const html = sanitizeDocumentHtml(props.html, props.markup);
-  const documentCss = `html{background:${colors[0]}}body{color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif;box-sizing:border-box;margin:${props.output ? "0" : "20px auto"};padding:${props.output ? "16px" : "32px"};width:${props.output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${props.output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace]{white-space:pre-wrap}*{scrollbar-width:thin}${props.output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
+  const documentCss = `html{background:${colors[0]}}body{color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif;box-sizing:border-box;margin:${props.output ? "0" : "20px auto"};padding:${props.output ? "16px" : "32px"};width:${props.output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${props.output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}[data-odf-normal-weight]{font-weight:400}[data-odf-normal-style]{font-style:normal}*{scrollbar-width:thin}${props.output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
   const srcDoc = artifactHtmlDocument(html, resolvedTheme, {
     stylesheet: props.markup ? "body{display:flow-root}" : documentCss,
     allowEmbeddedFonts: props.markup === true,
