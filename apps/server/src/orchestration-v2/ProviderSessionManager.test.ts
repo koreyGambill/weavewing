@@ -517,10 +517,12 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       ? Effect.succeed(true)
       : Deferred.succeed(options.scopeCloseReached, undefined)
     ).pipe(
-      Effect.andThen(
+      Effect.flatMap((first) =>
         options.scopeCloseGate === undefined
           ? Effect.never
-          : Deferred.await(options.scopeCloseGate),
+          : first
+            ? Deferred.await(options.scopeCloseGate)
+            : Effect.void,
       ),
     ),
   );
