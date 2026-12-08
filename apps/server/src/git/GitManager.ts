@@ -3199,12 +3199,12 @@ export const make = Effect.gen(function* () {
   });
 
   // Some hosts only switch branches on checkout; use the existing lossless refresh to advance them.
-  const moveToPullRequestHead = (cwd: string, headSha: string | undefined) =>
+  const moveToPullRequestHead = (cwd: string, branch: string, headSha: string | undefined) =>
     headSha === undefined || !/^[0-9a-f]{7,64}$/i.test(headSha)
       ? Effect.succeed(false)
       : gitCore.resolveCommit({ cwd, revision: headSha }).pipe(
           Effect.flatMap(({ commitSha }) =>
-            gitCore.refreshCheckedOutBranch({ cwd, targetCommit: commitSha }),
+            gitCore.refreshCheckedOutBranch({ cwd, branch, targetCommit: commitSha }),
           ),
           Effect.map((refreshed) => refreshed.onTarget),
           Effect.orElseSucceed(() => false),
@@ -3242,7 +3242,6 @@ export const make = Effect.gen(function* () {
     }
     return yield* Effect.gen(function* () {
       const normalizedReference = normalizePullRequestReference(input.reference);
-      const rootWorktreePath = yield* canonicalizeExistingPath(input.cwd);
       const pullRequestSummary = yield* (yield* sourceControlProvider(input.cwd)).getChangeRequest({
         cwd: input.cwd,
         reference: normalizedReference,
@@ -3269,23 +3268,15 @@ export const make = Effect.gen(function* () {
           pullRequest,
           branch,
           worktreePath: null,
-          isOnPullRequestHead: yield* moveToPullRequestHead(input.cwd, pullRequestSummary.headSha),
+          isOnPullRequestHead: yield* moveToPullRequestHead(
+            input.cwd,
+            branch,
+            pullRequestSummary.headSha,
+          ),
         };
       }
 
-      const ensureExistingWorktreeUpstream = Effect.fn("ensureExistingWorktreeUpstream")(function* (
-        worktreePath: string,
-      ) {
-        const details = yield* gitCore.statusDetails(worktreePath);
-        yield* configurePullRequestHeadUpstream(
-          worktreePath,
-          {
-            ...pullRequest,
-            ...toPullRequestHeadRemoteInfo(pullRequestSummary),
-          },
-          details.branch ?? pullRequest.headBranch,
-        );
-      });
+      const rootWorktreePath = yield* checkoutRoot(input.cwd);
 
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
@@ -3311,27 +3302,20 @@ export const make = Effect.gen(function* () {
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
         worktreePath: string,
-        checkedOutBranch: string,
       ) {
-        if (checkedOutBranch !== localPullRequestBranch) {
-          // Bare-name matches may be unrelated local branches; preserve their work and tracking config.
-          return {
-            pullRequest,
-            branch: localPullRequestBranch,
-            worktreePath,
-            isOnPullRequestHead: false,
-          };
-        }
-
         // Capture upstream before its forced fetch so rewritten heads remain distinguishable from local commits.
         const upstreamCommitBeforeFetch = yield* gitCore
-          .resolveCommit({ cwd: worktreePath, revision: "@{upstream}" })
+          .resolveCommit({ cwd: worktreePath, revision: `${localPullRequestBranch}@{upstream}` })
           .pipe(
             Effect.map((resolved) => resolved.commitSha),
             Effect.orElseSucceed(() => null),
           );
 
-        yield* ensureExistingWorktreeUpstream(worktreePath);
+        yield* configurePullRequestHeadUpstream(
+          worktreePath,
+          pullRequestWithRemoteInfo,
+          localPullRequestBranch,
+        );
 
         // The pull request's own ref, because it is the only thing that certainly names its
         // head. The branch's upstream does not: configuring it is best-effort, so a branch cut
@@ -3344,7 +3328,16 @@ export const make = Effect.gen(function* () {
           // happened to be cut from.
           Effect.catch(() =>
             Effect.gen(function* () {
-              const details = yield* gitCore.statusDetails(worktreePath);
+              const details = yield* gitCore.statusDetailsRemote(worktreePath, {
+                refreshUpstream: false,
+              });
+              if (details.branch !== localPullRequestBranch) {
+                return yield* new GitManagerError({
+                  operation: "preparePullRequestThread",
+                  cwd: worktreePath,
+                  detail: "The checkout switched branches during pull request refresh.",
+                });
+              }
               if (
                 details.upstreamRef === null ||
                 !details.upstreamRef.endsWith(`/${pullRequest.headBranch}`)
@@ -3364,6 +3357,7 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((target) =>
             gitCore.refreshCheckedOutBranch({
               cwd: worktreePath,
+              branch: localPullRequestBranch,
               targetCommit: target.commitSha,
               resetWhenHeadCommit: upstreamCommitBeforeFetch,
             }),
@@ -3394,43 +3388,26 @@ export const make = Effect.gen(function* () {
       });
 
       const findLocalHeadBranch = Effect.fn("findLocalHeadBranch")(function* (cwd: string) {
-        for (const [index, name] of [
-          ...new Set([localPullRequestBranch, pullRequest.headBranch]),
-        ].entries()) {
-          let cursor: number | undefined;
-          do {
-            const result = yield* gitCore.listRefs({
-              cwd,
-              refKind: "local",
-              query: name,
-              cursor,
-              refresh: index === 0 && cursor === undefined,
-            });
-            for (const branch of result.refs) {
-              if (branch.name !== name) {
-                continue;
-              }
-              if (name === localPullRequestBranch) {
-                return branch;
-              }
-              if (branch.worktreePath) {
-                const worktreePath = yield* canonicalizeExistingPath(branch.worktreePath);
-                if (worktreePath !== rootWorktreePath) {
-                  return branch;
-                }
-              }
-            }
-            cursor = result.nextCursor ?? undefined;
-          } while (cursor !== undefined);
-        }
-
+        let cursor: number | undefined;
+        do {
+          const result = yield* gitCore.listRefs({
+            cwd,
+            refKind: "local",
+            query: localPullRequestBranch,
+            cursor,
+            refresh: cursor === undefined,
+          });
+          const branch = result.refs.find((ref) => ref.name === localPullRequestBranch);
+          if (branch) return branch;
+          cursor = result.nextCursor ?? undefined;
+        } while (cursor !== undefined);
         return null;
       });
 
       // Claim the branch before refreshing, but initialize submodules only after selecting its head.
       const refreshNewWorktree = Effect.fn("refreshNewWorktree")(function* (cwd: string) {
         const upstreamCommitBeforeFetch = yield* gitCore
-          .resolveCommit({ cwd, revision: "@{upstream}" })
+          .resolveCommit({ cwd, revision: `${localPullRequestBranch}@{upstream}` })
           .pipe(
             Effect.map((resolved) => resolved.commitSha),
             Effect.orElseSucceed(() => null),
@@ -3454,7 +3431,7 @@ export const make = Effect.gen(function* () {
               }),
           ),
           Effect.catch(() =>
-            gitCore.resolveCommit({ cwd, revision: "@{upstream}" }).pipe(
+            gitCore.resolveCommit({ cwd, revision: `${localPullRequestBranch}@{upstream}` }).pipe(
               Effect.filterOrFail(
                 (resolved) => resolved.commitSha === pullRequestSummary.headSha,
                 () =>
@@ -3492,6 +3469,7 @@ export const make = Effect.gen(function* () {
         return yield* gitCore
           .refreshCheckedOutBranch({
             cwd,
+            branch: localPullRequestBranch,
             targetCommit: target.commitSha,
             resetWhenHeadCommit: publishedHead ? headCommit : upstreamCommitBeforeFetch,
           })
@@ -3526,10 +3504,7 @@ export const make = Effect.gen(function* () {
         existingBranchBeforeFetch?.worktreePath &&
         existingBranchBeforeFetchPath !== rootWorktreePath
       ) {
-        return yield* reuseExistingWorktree(
-          existingBranchBeforeFetch.worktreePath,
-          existingBranchBeforeFetch.name,
-        );
+        return yield* reuseExistingWorktree(existingBranchBeforeFetch.worktreePath);
       }
       if (existingBranchBeforeFetchPath === rootWorktreePath) {
         return yield* new GitManagerError({
@@ -3584,10 +3559,7 @@ export const make = Effect.gen(function* () {
         existingBranchAfterFetch?.worktreePath &&
         existingBranchAfterFetchPath !== rootWorktreePath
       ) {
-        return yield* reuseExistingWorktree(
-          existingBranchAfterFetch.worktreePath,
-          existingBranchAfterFetch.name,
-        );
+        return yield* reuseExistingWorktree(existingBranchAfterFetch.worktreePath);
       }
       if (existingBranchAfterFetchPath === rootWorktreePath) {
         return yield* new GitManagerError({
@@ -3599,7 +3571,11 @@ export const make = Effect.gen(function* () {
       }
 
       const worktree = yield* createPullRequestWorktree();
-      yield* ensureExistingWorktreeUpstream(worktree.worktree.path);
+      yield* configurePullRequestHeadUpstream(
+        worktree.worktree.path,
+        pullRequestWithRemoteInfo,
+        worktree.worktree.refName,
+      );
       yield* maybeRunSetupScript(worktree.worktree.path);
 
       return {
@@ -3629,14 +3605,19 @@ export const make = Effect.gen(function* () {
     );
   }, asUserAction);
 
+  const checkoutRoot = Effect.fn("GitManager.checkoutRoot")(function* (cwd: string) {
+    const { stdout } = yield* gitCore.execute({
+      operation: "GitManager.checkoutRoot",
+      cwd,
+      args: ["rev-parse", "--show-toplevel"],
+    });
+    return yield* canonicalizeExistingPath(stdout.replace(/\r?\n$/, ""));
+  });
+
   const assertFeatureCheckoutIdle = Effect.fn("GitManager.assertFeatureCheckoutIdle")(function* (
     cwd: string,
   ) {
     const operation = "GitManager.assertFeatureCheckoutIdle";
-    const checkoutRoot = (workspace: string) =>
-      gitCore
-        .execute({ operation, cwd: workspace, args: ["rev-parse", "--show-toplevel"] })
-        .pipe(Effect.map(({ stdout }) => stdout.replace(/\r?\n$/, "")));
     const root = yield* checkoutRoot(cwd);
     const checkoutPaths = [...new Set([root, cwd])];
     const busy = yield* Effect.gen(function* () {
