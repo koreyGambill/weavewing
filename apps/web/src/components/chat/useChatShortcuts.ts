@@ -88,7 +88,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     let cachedContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
-    const readContext = () => (cachedContext ??= input.getShortcutContext(event.target));
+    const readContext = () => {
+      if (cachedContext === undefined) cachedContext = input.getShortcutContext(event.target);
+      return cachedContext;
+    };
 
     if (!inSideChatPane && ownsShortcut(event.target) && shouldTypeToFocusComposer(event)) {
       const context = readContext();
