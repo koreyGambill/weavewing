@@ -82,7 +82,11 @@ export function useComposerAttachmentIntake(input: {
   readonly countReservedAttachments: () => number;
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
+  /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
+  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+    readonly addedIds: ReadonlyArray<string>;
+    readonly committedIds: ReadonlyArray<string>;
+  };
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
@@ -119,15 +123,17 @@ export function useComposerAttachmentIntake(input: {
     names: new Set(),
   });
 
-  const addComposerAttachments = async (
+  /** Resolves with whether inline references were inserted and how many attachments the draft took. */
+  const stageComposerAttachments = async (
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
     },
-  ): Promise<boolean> => {
-    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
+  ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
+    const notStaged = { inserted: false, staged: 0 };
+    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return notStaged;
     if (
       pendingUserInputs.length > 0 &&
       (!supportsQuestionAttachments ||
@@ -138,7 +144,7 @@ export function useComposerAttachmentIntake(input: {
         type: "error",
         title: "This question cannot accept attachments.",
       });
-      return false;
+      return notStaged;
     }
     // Captured before the awaits below: the user may switch threads while a
     // large image is being compressed, and the attachments and errors belong
@@ -225,9 +231,12 @@ export function useComposerAttachmentIntake(input: {
     }
     setThreadError(threadId, error);
     let insertedAny = false;
+    let stagedCount = 0;
     if (acceptedFiles.length > 0) {
-      const storedIds = new Set(addComposerFilesToDraft(acceptedFiles));
+      const { addedIds, committedIds } = addComposerFilesToDraft(acceptedFiles);
+      const storedIds = new Set(addedIds);
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
+      stagedCount = committedIds.length;
       if (storedFiles.length > 0) {
         insertedAny = insertAttachmentReferences(
           storedFiles.map(fileContextReference),
@@ -246,7 +255,7 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
-    if (acceptedImages.length === 0) return insertedAny;
+    if (acceptedImages.length === 0) return { inserted: insertedAny, staged: stagedCount };
 
     // The store drops a repeated image only after compressing it, so a likely repeat prepares
     // without a tile instead of flashing one. Only the store decides it is a duplicate.
@@ -307,7 +316,7 @@ export function useComposerAttachmentIntake(input: {
     );
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, -stillPreparingIds.size);
-    if (questionDiscarded) return false;
+    if (questionDiscarded) return { inserted: insertedAny, staged: stagedCount };
     const nextImages: ComposerImageAttachment[] = compressed
       .filter(({ id }) => stillPreparingIds.has(id))
       .map(({ id, file }) => ({
@@ -327,6 +336,7 @@ export function useComposerAttachmentIntake(input: {
           : [],
     );
     const storedImages = nextImages.filter((image) => storedImageIds.has(image.id));
+    stagedCount += storedImages.length;
     // The draft may be gone by now; revoking a URL the store already revoked is harmless.
     for (const image of nextImages) {
       if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
@@ -350,8 +360,13 @@ export function useComposerAttachmentIntake(input: {
     if (compressionError !== undefined) {
       setThreadError(threadId, compressionError);
     }
-    return insertedAny;
+    return { inserted: insertedAny, staged: stagedCount };
   };
+
+  const addComposerAttachments = async (
+    files: File[],
+    options?: Parameters<typeof stageComposerAttachments>[1],
+  ): Promise<boolean> => (await stageComposerAttachments(files, options)).inserted;
 
   const removeComposerImage = (imageId: string) => {
     if (removePreparingComposerImages(attachmentTargetKey, new Set([imageId])).size > 0) {
@@ -460,6 +475,7 @@ export function useComposerAttachmentIntake(input: {
 
   return {
     addComposerAttachments,
+    stageComposerAttachments,
     removeComposerImage,
     foldPastedText,
   };

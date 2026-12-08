@@ -210,16 +210,18 @@ const layerBrowserSession = Layer.succeed(
   }),
 );
 
-const layerEnvironment = Layer.succeed(
-  DesktopEnvironment.DesktopEnvironment,
-  DesktopEnvironment.DesktopEnvironment.of({
-    browserArtifactsDir: "/tmp/weave/dev/browser-artifacts",
-    dirname: "/tmp/weave/desktop",
-    path: {
-      join: (...parts: ReadonlyArray<string>) => parts.join("/"),
-    },
-  } as DesktopEnvironment.DesktopEnvironment["Service"]),
-);
+const environmentLayer = (browserArtifactsDir = "/tmp/weave/dev/browser-artifacts") =>
+  Layer.succeed(
+    DesktopEnvironment.DesktopEnvironment,
+    DesktopEnvironment.DesktopEnvironment.of({
+      browserArtifactsDir,
+      dirname: "/tmp/weave/desktop",
+      path: {
+        join: (...parts: ReadonlyArray<string>) => parts.join("/"),
+      },
+    } as DesktopEnvironment.DesktopEnvironment["Service"]),
+  );
+const layerEnvironment = environmentLayer();
 
 const layerFileSystem = FileSystem.layerNoop({
   makeDirectory: (path) =>
@@ -230,9 +232,21 @@ const layerFileSystem = FileSystem.layerNoop({
     Effect.sync(() => {
       writeFile(path, data);
     }),
+  open: (path) =>
+    Effect.succeed({
+      writeAll: (data: Uint8Array) =>
+        Effect.sync(() => {
+          writeFile(path, data);
+        }),
+      stat: Effect.succeed({ type: "File", dev: 1n, ino: Option.some(1n) }),
+    } as unknown as FileSystem.File),
 });
 
-const managerLayer = (platform: NodeJS.Platform = "darwin") =>
+// A real artifact directory, when given, swaps the stubbed file system for a real one.
+const managerLayer = (
+  platform: NodeJS.Platform = "darwin",
+  artifacts?: { readonly directory: string; readonly fileSystem: FileSystem.FileSystem },
+) =>
   PreviewManager.layer.pipe(
     Layer.provideMerge(
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
@@ -250,8 +264,14 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
         attachGuest: () => () => {},
       }),
     ),
-    Layer.provideMerge(layerEnvironment),
-    Layer.provideMerge(layerFileSystem),
+    Layer.provideMerge(
+      artifacts === undefined ? layerEnvironment : environmentLayer(artifacts.directory),
+    ),
+    Layer.provideMerge(
+      artifacts === undefined
+        ? layerFileSystem
+        : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
+    ),
     Layer.provideMerge(Path.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
@@ -615,6 +635,71 @@ describe("PreviewManager", () => {
     writeClipboard.mockClear();
     createFromPath.mockClear();
     webviewSend.mockClear();
+  });
+
+  describe("readArtifact", () => {
+    const withArtifactManager = <A, E>(
+      use: (
+        manager: PreviewManager.PreviewManager["Service"],
+        dir: string,
+        fs: FileSystem.FileSystem,
+      ) => Effect.Effect<A, E, Scope.Scope>,
+    ) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-artifacts-test-" });
+        return yield* Effect.gen(function* () {
+          const manager = yield* PreviewManager.PreviewManager;
+          return yield* use(manager, dir, fs);
+        }).pipe(
+          Effect.provide(
+            managerLayer("darwin", {
+              directory: `${dir}/artifacts`,
+              fileSystem: fs,
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+    const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
+      Effect.exit(effect).pipe(
+        Effect.map((exit) => {
+          expect(Exit.isFailure(exit)).toBe(true);
+          return Exit.isFailure(exit)
+            ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+            : undefined;
+        }),
+      );
+
+    effectIt.effect("reads saved screenshots and recordings back by id, repeatedly", () =>
+      withArtifactManager((manager) =>
+        Effect.gen(function* () {
+          const recording = yield* manager.saveRecording(
+            "tab_recording",
+            "video/webm",
+            new Uint8Array([1, 2, 3]),
+          );
+          const still = yield* setupStill(manager);
+          const screenshot = yield* still.capture;
+
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(Buffer.from(yield* manager.readArtifact(screenshot.id, 1024)).toString()).toBe(
+            "fresh-png",
+          );
+          expect(yield* failureOf(manager.readArtifact(recording.id, 2))).toMatchObject({
+            _tag: "PreviewArtifactTooLargeError",
+          });
+          expect(yield* failureOf(manager.readArtifact(recording.path, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
   });
 
   effectIt.effect("preserves recording artifacts saved in the same millisecond", () =>
