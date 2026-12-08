@@ -263,6 +263,7 @@ const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
 
 export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
+  readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
@@ -1321,6 +1322,63 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleMinimapRefresh();
   };
 
+  const pendingHistoryRequest = useRef<{ readonly threadKey: string } | null>(null);
+  const historyCursor = historyControls?.historyCursor;
+  const historyLoading = historyControls?.loading;
+  const historyError = historyControls?.error;
+  const syncHistoryScroll = useEffectEvent(
+    (snapshot: {
+      readonly threadKey: string;
+      readonly loading: boolean | undefined;
+      readonly cursor: string | null | undefined;
+      readonly error: string | null | undefined;
+      readonly restoring: boolean;
+    }) => {
+      if (
+        snapshot.loading !== true ||
+        pendingHistoryRequest.current?.threadKey !== snapshot.threadKey
+      ) {
+        pendingHistoryRequest.current = null;
+      }
+      viewportRef.current?.resetUserScrollIntent();
+    },
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- inputs from before a restore or page transition must not drive its scroll corrections
+  useLayoutEffect(() => {
+    syncHistoryScroll({
+      threadKey: listIdentityKey,
+      loading: historyLoading,
+      cursor: historyCursor,
+      error: historyError,
+      restoring: restoringThreadPosition,
+    });
+  }, [historyCursor, historyError, historyLoading, listIdentityKey, restoringThreadPosition]);
+  const prefetchEarlierHistory = useStableCallback((scrollNode: HTMLElement) => {
+    if (
+      pendingHistoryRequest.current !== null ||
+      !historyControls?.hasMoreHistory ||
+      historyControls.loading ||
+      historyControls.error !== null ||
+      historyControls.historyCursor === null ||
+      restoringThreadPosition ||
+      !findListReady ||
+      findActive ||
+      citationPositioning ||
+      listRef.current?.getState().data !== rows ||
+      scrollNode.scrollTop > scrollNode.clientHeight / 2
+    ) {
+      return;
+    }
+    const request = { threadKey: listIdentityKey };
+    pendingHistoryRequest.current = request;
+    viewportRef.current?.resetUserScrollIntent();
+    const settle = () => {
+      if (pendingHistoryRequest.current !== request) return;
+      pendingHistoryRequest.current = null;
+      viewportRef.current?.resetUserScrollIntent();
+    };
+    void historyControls.onLoadEarlier().then(settle, settle);
+  });
   const measureTimelineGutter = (viewportElement: HTMLElement) => {
     const viewportWidth = viewportElement.getBoundingClientRect().width;
     const contentWidth =
@@ -1535,13 +1593,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const scrollNode: HTMLElement | null = list?.getScrollableNode() ?? null;
     registerTimeline?.(scrollNode);
     const viewport = scrollNode
-      ? attachTimelineViewport(scrollNode, (frame) => {
-          const rowId = frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-          if (rowId && list) {
-            list.cancelScroll();
-            list.anchorVisibleContent({ key: rowId });
-          }
-        })
+      ? attachTimelineViewport(
+          scrollNode,
+          (frame) => {
+            const rowId =
+              frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+            if (rowId && list) {
+              list.cancelScroll();
+              list.anchorVisibleContent({ key: rowId });
+            }
+          },
+          () => prefetchEarlierHistory(scrollNode),
+        )
       : null;
     viewportRef.current = viewport;
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
