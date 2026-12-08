@@ -3507,7 +3507,9 @@ it.effect("queued-message commands read a long thread's history without walking 
         });
       }
     }
-    const activeRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    const activeRun = runs.at(-1)!;
+    const oldMessageId = runs[0]!.userMessageId;
     // Stop needs a live provider turn to interrupt.
     yield* projections.apply({
       id: EventId.make("event:long-history-reads:active-turn"),
@@ -3529,11 +3531,15 @@ it.effect("queued-message commands read a long thread's history without walking 
     });
 
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const messageReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
       if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
         statements.push(compiled);
+      }
+      if (/SELECT payload_json\s+FROM orchestration_v2_projection_messages\b/.test(compiled[0])) {
+        messageReads.push(compiled);
       }
       return Effect.succeed(statement);
     };
@@ -3615,6 +3621,7 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.cancel")));
+    messageReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "run.interrupt",
@@ -3624,6 +3631,10 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("run.interrupt")));
+    for (const [query, params] of messageReads) {
+      const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
+      assert.isFalse(rows.some((row) => JSON.parse(row.payload_json).id === oldMessageId));
+    }
 
     const after = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(
