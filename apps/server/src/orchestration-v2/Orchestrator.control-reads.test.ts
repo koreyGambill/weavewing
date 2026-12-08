@@ -3511,7 +3511,26 @@ it.effect("queued-message commands read a long thread's history without walking 
     }
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
     const activeRun = runs.at(-1)!;
-    const oldMessageId = runs[0]!.userMessageId;
+    const oldRun = runs[0]!;
+    const oldTurnId = ProviderTurnId.make("provider-turn:long-history-reads:old");
+    yield* projections.apply({
+      id: EventId.make("event:long-history-reads:old-turn"),
+      type: "provider-turn.updated",
+      threadId,
+      runId: oldRun.id,
+      occurredAt: now,
+      payload: {
+        id: oldTurnId,
+        providerThreadId,
+        nodeId: oldRun.rootNodeId!,
+        runAttemptId: oldRun.activeAttemptId!,
+        nativeTurnRef: { driver, nativeId: "native:long-history-reads:old", strength: "strong" },
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
     // Stop needs a live provider turn to interrupt.
     yield* projections.apply({
       id: EventId.make("event:long-history-reads:active-turn"),
@@ -3533,15 +3552,19 @@ it.effect("queued-message commands read a long thread's history without walking 
     });
 
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
-    const messageReads: typeof statements = [];
+    const stopReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
       if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
         statements.push(compiled);
       }
-      if (/SELECT payload_json\s+FROM orchestration_v2_projection_messages\b/.test(compiled[0])) {
-        messageReads.push(compiled);
+      if (
+        /SELECT payload_json\s+FROM orchestration_v2_projection_(runs|messages|provider_turns)\b/.test(
+          compiled[0],
+        )
+      ) {
+        stopReads.push(compiled);
       }
       return Effect.succeed(statement);
     };
@@ -3552,8 +3575,7 @@ it.effect("queued-message commands read a long thread's history without walking 
         for (const { detail } of plan) {
           // A history-sized read: an ordering pass over every message item for a narrowed
           // message read, or a node/turn-item row search bounded by nothing but the thread.
-          // Walking only a covering index's ids reads no payloads. Stop still loads every
-          // message, so its ordering pass is no larger than that read.
+          // Walking only a covering index's ids reads no payloads.
           if (
             (detail.includes("TEMP B-TREE FOR GROUP BY") && query.includes("json_each")) ||
             (/^SEARCH .*(node|turn_item).* \(thread_id=\?\)$/.test(detail) &&
@@ -3623,7 +3645,7 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.cancel")));
-    messageReads.length = 0;
+    stopReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "run.interrupt",
@@ -3633,9 +3655,14 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("run.interrupt")));
-    for (const [query, params] of messageReads) {
+    for (const [query, params] of stopReads) {
       const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
-      assert.isFalse(rows.some((row) => JSON.parse(row.payload_json).id === oldMessageId));
+      for (const row of rows) {
+        assert.notInclude(
+          [oldRun.id, oldRun.userMessageId, oldTurnId],
+          JSON.parse(row.payload_json).id,
+        );
+      }
     }
 
     const after = yield* projections.getThreadProjection(threadId);
