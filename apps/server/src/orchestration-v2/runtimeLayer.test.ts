@@ -4525,9 +4525,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let busyTerminalCheckout: string | null | undefined;
         const holds: Array<{ readonly id: string; readonly owner: string; readonly key: string }> =
           [];
+        const managedWorktree = "/native/repo/worktree";
+        const occupantProject = ProjectId.make("runtime-layer-removal-project");
+        const occupantId = ThreadId.make("runtime-layer-removal-occupant");
+        yield* seedProject({
+          projectId: occupantProject,
+          title: "Nested checkout project",
+          workspaceRoot: `${managedWorktree}/nested`,
+          defaultModelSelection: null,
+          createdAt: "2026-11-07T00:00:00.000Z",
+        });
+        let removalRan = false;
         const layerEnvironments = DevelopmentEnvironments.layer.pipe(
           Layer.provide(layerServerConfig),
-          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(ServerSettings.layerTest({ worktreesDirectory: "/native" })),
           Layer.provide(layerPlatformTest),
           Layer.provide(
             Layer.mock(WorkspacePaths.WorkspacePaths)({
@@ -4536,6 +4547,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
           Layer.provide(
             Layer.mock(GitVcsDriver.GitVcsDriver)({
+              removeWorktree: (_input, beforeRemove) =>
+                Effect.gen(function* () {
+                  yield* orchestrator
+                    .dispatch({
+                      type: "thread.create",
+                      commandId: CommandId.make("runtime-layer-removal-occupant"),
+                      createdBy: "user",
+                      creationSource: "web",
+                      threadId: occupantId,
+                      projectId: occupantProject,
+                      title: "Late occupant",
+                      modelSelection,
+                      runtimeMode: "full-access",
+                      interactionMode: "default",
+                      branch: null,
+                      worktreePath: null,
+                    })
+                    .pipe(Effect.orDie);
+                  yield* beforeRemove ?? Effect.void;
+                  removalRan = true;
+                }),
               execute: ({ operation, cwd }) =>
                 Effect.succeed({
                   exitCode: ChildProcessSpawner.ExitCode(0),
@@ -4808,6 +4840,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.deepEqual((yield* readWorktreeOccupants("/native")).threadIds, [threadId]);
         assert.isFalse(cleanup.isManagedWorktree);
         assert.deepEqual(cleanup.threadIds, [threadId]);
+        assert.deepEqual(yield* readWorktreeOccupants(managedWorktree), {
+          threadIds: [],
+          isManagedWorktree: true,
+        });
+        const removalError = yield* Effect.flatMap(
+          DevelopmentEnvironments.DevelopmentEnvironments,
+          (environments) =>
+            environments.removeUnusedWorktree({
+              cwd: "/native/repo",
+              path: managedWorktree,
+              requireUnoccupied: true,
+              force: true,
+            }),
+        ).pipe(Effect.provide(layerEnvironments), Effect.flip);
+        assert.propertyVal(removalError, "detail", "Another thread uses this worktree.");
+        assert.isFalse(removalRan);
+        assert.deepEqual((yield* readWorktreeOccupants(managedWorktree)).threadIds, [occupantId]);
+
         assert.deepEqual(yield* workspace, {
           worktreePath: "/native/worktree",
           xwingEnvironmentId: null,

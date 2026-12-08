@@ -1317,7 +1317,10 @@ const make = Effect.gen(function* () {
           const latestProjects = yield* projectStore.listShells();
           if (yield* containsProjectRoot(worktreePaths, [project, ...latestProjects]))
             return "contains a project checkout";
-          const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+          const bindings = yield* projections.getThreadWorktreePaths({
+            includeArchived: true,
+            includeProjectRoots: true,
+          });
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );
@@ -1578,8 +1581,6 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const pathReason = yield* worktreePathReason(worktreePath);
             if (pathReason !== null) return keep(pathReason);
-            const blockedWhileMeasuring = yield* blockedSinceCheck();
-            if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
             if (yield* branchChanged(worktreePath, thread.branch))
               return keep("repository or branch changed since check");
             if (
@@ -1597,6 +1598,8 @@ const make = Effect.gen(function* () {
               if (changes !== null) return keep(changes);
             }
             const repository = yield* worktreeRepository(worktreePath);
+            const blockedBeforeRemoval = yield* blockedSinceCheck();
+            if (blockedBeforeRemoval !== null) return keep(blockedBeforeRemoval);
             // Forced removal already discards local files; do not widen its final-check window.
             if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
               yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");

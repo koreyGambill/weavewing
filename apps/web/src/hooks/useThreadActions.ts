@@ -638,6 +638,7 @@ export function useThreadActions() {
             cwd: threadProject.workspaceRoot,
             path: orphanedWorktreePath,
             force: true,
+            requireUnoccupied: true,
           },
         })
       : AsyncResult.failure(

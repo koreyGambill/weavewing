@@ -1718,6 +1718,41 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps staging that lands after refresh begins", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin"]);
+      const startingHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const external = yield* GitVcsDriver.GitVcsDriver;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("--is-ancestor")) {
+            yield* fs
+              .writeFileString(path.join(cwd, "staged.txt"), "terminal edit\n")
+              .pipe(Effect.orDie);
+            yield* external
+              .execute({ operation: "test.stage", cwd, args: ["add", "staged.txt"] })
+              .pipe(Effect.orDie);
+          }
+          return yield* delegate.spawn(command);
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const result = yield* driver.refreshCheckedOutBranch({
+        cwd,
+        branch: initialBranch,
+        targetCommit: remoteHead,
+      });
+      assert.deepStrictEqual(result, { headCommit: startingHead, moved: false, onTarget: false });
+      assert.equal(yield* git(cwd, ["show", ":staged.txt"]), "terminal edit");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["pull", "read-tree"] as const)(
     "lets a slow %s checkout finish instead of killing it at 30 seconds",
     (subcommand) =>
@@ -7658,6 +7693,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps worktree files when the final removal guard refuses", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "guarded");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "guarded",
+        });
+        yield* writeTextFile(worktreePath, "draft.txt", "draft\n");
+
+        const refusal = new GitCommandError({
+          operation: "test.worktreeGuard",
+          command: "git worktree remove",
+          cwd,
+          detail: "Another thread uses this worktree.",
+        });
+        const error = yield* driver
+          .removeWorktree({ cwd, path: worktreePath, force: true }, Effect.fail(refusal))
+          .pipe(Effect.flip);
+
+        assert.strictEqual(error, refusal);
+        assert.equal(yield* fs.readFileString(path.join(worktreePath, "draft.txt")), "draft\n");
+      }),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "removes a worktree whose .git file git-annex replaced with a symlink, keeping the symlink when refused",
       () =>
@@ -8436,28 +8502,50 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("stops a selected-file commit when another process holds the index lock", () =>
+    it.effect("preserves terminal staging when the initial index lock blocks the commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         yield* writeTextFile(cwd, "a.txt", "a\n");
-        yield* writeTextFile(cwd, "staged.txt", "staged\n");
-        yield* git(cwd, ["add", "staged.txt"]);
+        yield* writeTextFile(cwd, "terminal.txt", "terminal edit\n");
+        const fs = yield* FileSystem.FileSystem;
         const lockPath = (yield* Path.Path).join(cwd, ".git", "index.lock");
-        yield* (yield* FileSystem.FileSystem).writeFileString(lockPath, "");
-        const { driver } = yield* makeDriverReleasingLock(
-          (args) => args.includes("reset"),
-          lockPath,
+        yield* fs.writeFileString(lockPath, "");
+        const external = yield* GitVcsDriver.GitVcsDriver;
+        const releaseAndStage = fs
+          .remove(lockPath, { force: true })
+          .pipe(
+            Effect.andThen(
+              external.execute({ operation: "test.stage", cwd, args: ["add", "terminal.txt"] }),
+            ),
+          );
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (!ChildProcess.isStandardCommand(command) || !command.args.includes("reset"))
+              return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap((code) =>
+                  code === 0 ? Effect.void : releaseAndStage.pipe(Effect.orDie),
+                ),
+              ),
+            });
+          }),
         );
-
-        const error = yield* driver
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        yield* driver
           .commit(cwd, "Add a", "", { stage: { filePaths: ["a.txt"] } })
           .pipe(Effect.flip);
-
-        assert.equal(error.operation, "GitVcsDriver.commit.reset");
+        // A refused exclusive lock leaves the terminal's lock for its writer to finish.
+        if (yield* fs.exists(lockPath)) yield* releaseAndStage;
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
-        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "staged.txt");
+        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "terminal.txt");
       }),
     );
 
@@ -9892,6 +9980,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "refs/heads/upstream/",
           ]),
           "",
+        );
+      }),
+    );
+
+    it.effect("refuses a branch-pinned push when upstream has no explicit destination", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const remote = yield* makeTmpDir();
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", initialBranch]);
+        yield* git(cwd, [
+          "config",
+          "remote.origin.fetch",
+          `+refs/heads/${initialBranch}:refs/heads/cached`,
+        ]);
+        yield* git(cwd, ["fetch", "origin"]);
+        yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
+        yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
+        yield* git(cwd, ["config", "push.default", "current"]);
+        const remoteHead = yield* git(remote, [
+          "--git-dir=.",
+          "rev-parse",
+          `refs/heads/${initialBranch}`,
+        ]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "local"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const error = yield* driver
+          .pushCurrentBranch(cwd, initialBranch, { expectedBranch: initialBranch })
+          .pipe(Effect.flip);
+        assert.include(error.detail, "Could not resolve where to push");
+        assert.equal(
+          yield* git(remote, ["--git-dir=.", "rev-parse", `refs/heads/${initialBranch}`]),
+          remoteHead,
         );
       }),
     );
