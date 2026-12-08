@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   deleteSelectedThreadEntries,
   filterSidebarAutomationThreads,
+  filterSidebarRemoteSubagentThreads,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
   orderItemsByPreferredIds,
@@ -1056,6 +1057,42 @@ describe("filterSidebarAutomationThreads", () => {
       "automation",
       "person",
     ]);
+  });
+});
+
+describe("remote subagent thread filter", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const remoteEnvironmentId = EnvironmentId.make("env-remote");
+  const remoteSubagent = {
+    environmentId,
+    id: ThreadId.make("remote-subagent"),
+    delegatedFrom: {
+      environmentId: remoteEnvironmentId,
+      threadId: ThreadId.make("remote-parent"),
+      title: "Remote parent",
+    },
+  };
+  const person = { environmentId, id: ThreadId.make("person"), delegatedFrom: null };
+  const openRemoteSubagent = scopedThreadKey(scopeThreadRef(environmentId, remoteSubagent.id));
+  const openPerson = scopedThreadKey(scopeThreadRef(environmentId, person.id));
+  const ids = (threads: ReadonlyArray<{ id: string }>) => threads.map((thread) => thread.id);
+
+  it("hides remote subagents by default (even when open), shows all, or isolates them", () => {
+    expect(ids(filterSidebarRemoteSubagentThreads([remoteSubagent, person], "hide", null))).toEqual(
+      ["person"],
+    );
+    expect(
+      ids(filterSidebarRemoteSubagentThreads([remoteSubagent, person], "hide", openRemoteSubagent)),
+    ).toEqual(["person"]);
+    expect(ids(filterSidebarRemoteSubagentThreads([remoteSubagent, person], "show", null))).toEqual(
+      ["remote-subagent", "person"],
+    );
+    expect(ids(filterSidebarRemoteSubagentThreads([remoteSubagent, person], "only", null))).toEqual(
+      ["remote-subagent"],
+    );
+    expect(
+      ids(filterSidebarRemoteSubagentThreads([remoteSubagent, person], "only", openPerson)),
+    ).toEqual(["remote-subagent", "person"]);
   });
 });
 

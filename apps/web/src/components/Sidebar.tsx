@@ -196,8 +196,10 @@ import {
 import {
   applySidebarThreadDrop,
   isSidebarAutomationThreadShown,
+  isSidebarRemoteSubagentThreadShown,
   isSidebarV2VisibleThread,
   SidebarAutomationThreadFilter,
+  SidebarRemoteSubagentFilter,
   groupSidebarThreadsByProject,
   moveSidebarFolders,
   groupSidebarThreadFamilies,
@@ -458,6 +460,13 @@ const AUTOMATION_FILTER_SUFFIX: Record<SidebarAutomationThreadFilter, string> = 
   hide: " (automation threads hidden)",
   only: " (automation threads only)",
 };
+const REMOTE_SUBAGENT_FILTER_KEY = "weave:sidebar:remote-subagents";
+const REMOTE_SUBAGENT_FILTER_SUFFIX: Record<SidebarRemoteSubagentFilter, string> = {
+  hide: "",
+  show: " (remote subagents shown)",
+  only: " (remote subagents only)",
+};
+const EMPTY_DELEGATED_UNDER_PARENT: ReadonlySet<string> = new Set();
 
 type SidebarOptimisticDrop = {
   readonly key: string;
@@ -481,6 +490,7 @@ interface SidebarThreadPartitionInput {
   // Snooze wakes need a second-precise tick as well as the minute clock.
   readonly clockKey: string;
   readonly automationFilter: SidebarAutomationThreadFilter;
+  readonly remoteSubagentFilter: SidebarRemoteSubagentFilter;
   readonly labelFilter: string | null;
   readonly routeRowThreadKey: string | null;
   /** The servers chosen in the filter, or null for every server. */
@@ -558,6 +568,7 @@ function useSidebarThreads(input: {
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly automationFilter: SidebarAutomationThreadFilter;
+  readonly remoteSubagentFilter: SidebarRemoteSubagentFilter;
   readonly labelFilter: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
@@ -597,6 +608,7 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
     folderThreadOrder,
     automationFilter,
+    remoteSubagentFilter,
     labelFilter,
     groupByLabel,
     renamingGroupId,
@@ -639,6 +651,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     clockKey: `${nowMinute}:${snoozeWakeClock}`,
     automationFilter,
+    remoteSubagentFilter,
     labelFilter,
     routeRowThreadKey,
     environmentScope,
@@ -753,6 +766,7 @@ function useSidebarThreads(input: {
             hideEmptyGroups:
               scopedProjectKeys !== null ||
               automationFilter === "only" ||
+              remoteSubagentFilter === "only" ||
               environmentScope !== null,
             keepGroupId: renamingGroupId,
             threadOrder,
@@ -930,12 +944,19 @@ function useSidebarThreads(input: {
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const { threads, scopedProjectKeys, delegatedUnderParent, serverConfigs, optimisticDrop } = input;
   const preciseNow = new Date().toISOString();
-  // One pass over every thread: project scope, automation filter and computer filter together.
+  const effectiveDelegatedUnderParent =
+    input.remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT;
+  // One pass over every thread: project scope, automation, remote subagent and computer filters together.
   const visible = threads.filter(
     (thread) =>
-      isSidebarV2VisibleThread(thread, scopedProjectKeys, delegatedUnderParent) &&
+      isSidebarV2VisibleThread(thread, scopedProjectKeys, effectiveDelegatedUnderParent) &&
       (input.labelFilter === null || thread.tags?.includes(input.labelFilter) === true) &&
       isSidebarAutomationThreadShown(thread, input.automationFilter, input.routeRowThreadKey) &&
+      isSidebarRemoteSubagentThreadShown(
+        thread,
+        input.remoteSubagentFilter,
+        input.routeRowThreadKey,
+      ) &&
       isSidebarComputerThreadShown(thread, input.environmentScope, input.routeRowThreadKey),
   );
   const pinned: EnvironmentThreadShell[] = [];
@@ -1424,6 +1445,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     "show",
     SidebarAutomationThreadFilter,
   );
+  const [remoteSubagentFilter, setRemoteSubagentFilter] = useLocalStorage(
+    REMOTE_SUBAGENT_FILTER_KEY,
+    "hide",
+    SidebarRemoteSubagentFilter,
+  );
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
@@ -1557,8 +1583,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeKeyInPlace,
     isSearching: isSearchingThreads,
     scopedProjectKeys: chosenScopeProjectKeys,
-    delegatedUnderParent,
-    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+    delegatedUnderParent:
+      remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT,
+    findThread: (key) =>
+      threads.find(
+        (candidate) =>
+          threadShellKey(candidate) === key &&
+          isSidebarRemoteSubagentThreadShown(candidate, remoteSubagentFilter, routeRowThreadKey),
+      ),
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
@@ -1790,6 +1822,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     automationFilter,
+    remoteSubagentFilter,
     labelFilter,
     groupByLabel: groupBy === "label",
     environmentScope,
@@ -4042,7 +4075,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 .filter((server) => environmentScope.has(server.environmentId))
                                 .map((server) => server.label)
                                 .join(", ")}`
-                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}`}
+                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${REMOTE_SUBAGENT_FILTER_SUFFIX[remoteSubagentFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}`}
                       />
                     }
                   >
@@ -4069,6 +4102,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       <ListFilterIcon className="size-4" />
                     )}
                     {automationFilter === "show" &&
+                    remoteSubagentFilter === "hide" &&
                     environmentScope === null &&
                     labelFilter === null ? null : (
                       <span
@@ -4312,6 +4346,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const next = value[0];
                           if (next === "show" || next === "hide" || next === "only") {
                             setAutomationFilter(next);
+                          }
+                        }}
+                      >
+                        <Toggle value="show">Show</Toggle>
+                        <Toggle value="hide">Hide</Toggle>
+                        <Toggle value="only">Only</Toggle>
+                      </ToggleGroup>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
+                      <span
+                        id="sidebar-remote-subagent-filter-label"
+                        className="text-xs text-muted-foreground"
+                      >
+                        Remote subagents
+                      </span>
+                      <ToggleGroup
+                        aria-labelledby="sidebar-remote-subagent-filter-label"
+                        size="segmented-compact"
+                        value={[remoteSubagentFilter]}
+                        onValueChange={(value) => {
+                          const next = value[0];
+                          if (next === "show" || next === "hide" || next === "only") {
+                            setRemoteSubagentFilter(next);
                           }
                         }}
                       >

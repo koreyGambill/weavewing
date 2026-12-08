@@ -655,6 +655,42 @@ export function filterSidebarAutomationThreads<
   return threads.filter((thread) => isSidebarAutomationThreadShown(thread, filter, openThreadKey));
 }
 
+export const SidebarRemoteSubagentFilter = Schema.Literals(["show", "hide", "only"]);
+export type SidebarRemoteSubagentFilter = typeof SidebarRemoteSubagentFilter.Type;
+
+/**
+ * Applies the viewer's remote-subagent filter to sidebar rows.
+ * By default (`"hide"`), cross-environment delegated subagents stay out of the sidebar even when
+ * their parent environment is offline. `"show"` surfaces them alongside normal threads; `"only"`
+ * isolates them while keeping the open thread reachable.
+ */
+export function isSidebarRemoteSubagentThreadShown(
+  thread: Pick<SidebarThreadSummary, "environmentId" | "id" | "delegatedFrom">,
+  filter: SidebarRemoteSubagentFilter,
+  openThreadKey: string | null,
+): boolean {
+  const isRemoteSubagent = thread.delegatedFrom !== null;
+  if (filter === "show") return true;
+  if (filter === "hide") return !isRemoteSubagent;
+  return (
+    isRemoteSubagent ||
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === openThreadKey
+  );
+}
+
+export function filterSidebarRemoteSubagentThreads<
+  T extends Pick<SidebarThreadSummary, "environmentId" | "id" | "delegatedFrom">,
+>(
+  threads: readonly T[],
+  filter: SidebarRemoteSubagentFilter,
+  openThreadKey: string | null,
+): readonly T[] {
+  if (filter === "show") return threads;
+  return threads.filter((thread) =>
+    isSidebarRemoteSubagentThreadShown(thread, filter, openThreadKey),
+  );
+}
+
 export { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 
 export function buildBulkTitleRegenerationContextMenuItem(input: {

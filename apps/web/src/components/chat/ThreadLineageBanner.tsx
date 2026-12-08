@@ -3,6 +3,7 @@ import { ArrowLeftIcon, BotIcon, GitBranchIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { ThreadGlyph } from "../ThreadGlyph";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DelegateRoleChip } from "./DelegateRoleChip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -46,17 +47,12 @@ export function ThreadLineageBanner({
       className={cn(
         "flex shrink-0 flex-wrap items-center justify-between gap-2 border-t-2 border-b px-3 py-1.5 text-xs text-foreground",
         isSubagent
-          ? "border-t-warning border-b-warning/40 bg-warning/15"
-          : "border-t-info border-b-info/40 bg-info/15",
+          ? "border-t-warning border-b-warning/40 bg-warning-surface"
+          : "border-t-info border-b-info/40 bg-info/8 dark:bg-info/16",
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-bold tracking-wider uppercase",
-            isSubagent ? "bg-warning text-warning-foreground" : "bg-info text-info-foreground",
-          )}
-        >
+        <Badge variant={isSubagent ? "warning-outline" : "info-outline"} size="default">
           {isSubagent ? (
             provider ? (
               <ProviderInstanceIcon
@@ -76,7 +72,7 @@ export function ThreadLineageBanner({
             <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
           )}
           {isSubagent ? "Subagent" : "Fork"}
-        </span>
+        </Badge>
         <ThreadGlyph
           threadId={threadId}
           seed={glyphSeed}
