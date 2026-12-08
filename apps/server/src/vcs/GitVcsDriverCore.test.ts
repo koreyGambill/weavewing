@@ -3655,6 +3655,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews only the untracked file inside a sparse-index cone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "included/tracked.ts", "inside\n");
+        yield* writeTextFile(cwd, "excluded/tracked.ts", "outside\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add sparse directories"]);
+        yield* git(cwd, ["sparse-checkout", "set", "--cone", "--sparse-index", "included"]);
+        yield* writeTextFile(cwd, "included/new.ts", "inside the cone\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(source.files, [
+          {
+            path: "included/new.ts",
+            previousPath: null,
+            changeType: "new",
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
+      }),
+    );
+
     it.effect("detects an unstaged rename with edits without mutating a split index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -8221,11 +8248,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const selected = "sub/dir/a.txt";
           yield* writeTextFile(repository, selected, "a\n");
           yield* writeTextFile(repository, "b.txt", "b\n");
+          yield* git(repository, ["add", "b.txt"]);
 
           const context = yield* driver.prepareCommitContext(cwd, [selected]);
           assert.include(context?.stagedSummary ?? "", "a.txt");
           assert.notInclude(context?.stagedSummary ?? "", "b.txt");
-          assert.equal(yield* git(repository, ["diff", "--cached", "--name-only"]), "");
+          assert.equal(yield* git(repository, ["diff", "--cached", "--name-only"]), "b.txt");
 
           const commit = yield* driver.commit(cwd, "Add a", "", {
             stage: { filePaths: [selected] },
@@ -8237,7 +8265,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             selected,
           );
           const status = yield* git(repository, ["status", "--porcelain"]);
-          assert.include(status, "?? b.txt");
+          assert.include(status, "A  b.txt");
           assert.notInclude(status, "a.txt");
         }),
     );
@@ -8646,6 +8674,71 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "Cannot commit with unresolved merge conflicts in README.md. Resolve them, then commit.",
         );
       }),
+    );
+
+    it.effect.each([
+      { name: "the repository root", project: "" },
+      { name: "a subdirectory", project: "nested" },
+    ])(
+      "keeps a file another process stages while a hook rejects a commit of $name",
+      ({ project }) =>
+        Effect.gen(function* () {
+          const root = yield* makeTmpDir();
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = path.join(root, project);
+          const selected = path.join(project, "selected");
+          yield* writeTextFile(root, "notes", "baseline\n");
+          yield* writeTextFile(root, selected, "baseline\n");
+          yield* initRepoWithCommit(root);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(root, selected, "original staged content\n");
+          yield* git(root, ["add", "--", selected]);
+          yield* writeTextFile(root, selected, "working copy for attempted commit\n");
+          // Git releases the index lock before pre-commit, so a terminal can stage while it runs.
+          yield* writeTextFile(
+            root,
+            ".git/hooks/pre-commit",
+            [
+              "#!/bin/sh",
+              "unset GIT_INDEX_FILE",
+              "echo 'separately staged while checks ran' > notes",
+              "git add -- notes || exit 2",
+              "echo 'still editing' > notes",
+              "exit 1",
+              "",
+            ].join("\n"),
+          );
+          yield* fs.chmod(path.join(root, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(root, ["rev-parse", "HEAD"]);
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(root, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(root, ["show", ":notes"]), "separately staged while checks ran");
+          assert.equal(yield* git(root, ["show", `:${selected}`]), "original staged content");
+        }),
+    );
+
+    it.effect(
+      "leaves nothing staged when a hook rejects the first commit of a new repository",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* git(cwd, ["init"]);
+          yield* git(cwd, ["config", "user.email", "test@test.com"]);
+          yield* git(cwd, ["config", "user.name", "Test"]);
+          yield* writeTextFile(cwd, "initial.txt", "hello\n");
+          yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? initial.txt");
+        }),
     );
 
     const commitWithHooks = (hooks: Record<string, string>) =>

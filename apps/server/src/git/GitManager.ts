@@ -875,7 +875,9 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch);
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      ...(branch !== null ? { expectedBranch: branch } : {}),
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -2532,11 +2534,17 @@ export const make = Effect.gen(function* () {
             },
           }
         : null;
-    const { commitSha } = yield* gitCore.commit(cwd, suggestion.subject, suggestion.body, {
-      timeoutMs: COMMIT_TIMEOUT_MS,
-      stage: filePaths ? { filePaths } : {},
-      ...(commitProgress ? { progress: commitProgress } : {}),
-    });
+    const { commitSha, indexSyncFailed } = yield* gitCore.commit(
+      cwd,
+      suggestion.subject,
+      suggestion.body,
+      {
+        expectedBranch: branch,
+        timeoutMs: COMMIT_TIMEOUT_MS,
+        stage: filePaths ? { filePaths } : {},
+        ...(commitProgress ? { progress: commitProgress } : {}),
+      },
+    );
     if (currentHookName !== null) {
       yield* emit({
         kind: "hook_finished",
@@ -2550,6 +2558,7 @@ export const make = Effect.gen(function* () {
       status: "created" as const,
       commitSha,
       subject: suggestion.subject,
+      indexSyncFailed,
     };
   });
 
@@ -2584,20 +2593,27 @@ export const make = Effect.gen(function* () {
   const runPrStep = Effect.fn("runPrStep")(function* (
     settings: SourceControlTextGenerationSettings,
     cwd: string,
-    fallbackBranch: string | null,
+    expectedBranch: string | null,
     threadId: ThreadId | undefined,
     emit: GitActionProgressEmitter,
     pushRemoteRef?: { readonly remoteName: string; readonly upstreamRef: string },
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-    const details = yield* gitCore.statusDetails(cwd);
-    const branch = details.branch ?? fallbackBranch;
+    const details = yield* gitCore.statusDetailsRemote(cwd, { refreshUpstream: false });
+    const branch = details.branch;
     if (!branch) {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
         detail: "Cannot create a pull request from detached HEAD.",
+      });
+    }
+    if (branch !== expectedBranch) {
+      return yield* new GitManagerError({
+        operation: "runPrStep",
+        cwd,
+        detail: `${expectedBranch} is no longer checked out. No pull request was created.`,
       });
     }
     if (!details.hasUpstream) {
@@ -2639,7 +2655,7 @@ export const make = Effect.gen(function* () {
       label: `Generating ${terms.shortLabel} content...`,
     });
     const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef);
-    const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef);
+    const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef, `refs/heads/${branch}`);
     const policy = yield* resolveStylePolicy(cwd, settings);
     const changeRequestTemplate =
       settings.style.followChangeRequestTemplates && provider.readChangeRequestTemplate
@@ -3613,6 +3629,64 @@ export const make = Effect.gen(function* () {
     );
   }, asUserAction);
 
+  const assertFeatureCheckoutIdle = Effect.fn("GitManager.assertFeatureCheckoutIdle")(function* (
+    cwd: string,
+  ) {
+    const operation = "GitManager.assertFeatureCheckoutIdle";
+    const checkoutRoot = (workspace: string) =>
+      gitCore
+        .execute({ operation, cwd: workspace, args: ["rev-parse", "--show-toplevel"] })
+        .pipe(Effect.map(({ stdout }) => stdout.replace(/\r?\n$/, "")));
+    const root = yield* checkoutRoot(cwd);
+    const checkoutPaths = [...new Set([root, cwd])];
+    const busy = yield* Effect.gen(function* () {
+      const projectsInCheckout = yield* Effect.filter(
+        yield* projects.listShells(),
+        ({ workspaceRoot }) =>
+          checkoutRoot(workspaceRoot).pipe(
+            Effect.map((projectRoot) => projectRoot === root),
+            Effect.orElseSucceed(() => false),
+          ),
+        { concurrency: 4 },
+      );
+      const snapshots = yield* Effect.all(
+        [
+          ...checkoutPaths.map((worktreePath) => threads.getShellSnapshot({ worktreePath })),
+          ...projectsInCheckout.map(({ id }) => threads.getShellSnapshot({ projectId: id })),
+        ],
+        { concurrency: 4 },
+      );
+      const projectIds = new Set(projectsInCheckout.map(({ id }) => id));
+      return snapshots
+        .flatMap(({ threads, archivedThreads }) => [...threads, ...archivedThreads])
+        .find(
+          (thread) =>
+            thread.activityRunStatus != null &&
+            (thread.worktreePath === null
+              ? projectIds.has(thread.projectId)
+              : checkoutPaths.includes(thread.worktreePath)),
+        );
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GitManagerError({
+            operation,
+            cwd,
+            detail: "Could not check whether another thread is using this checkout.",
+            cause,
+          }),
+      ),
+    );
+    if (busy) {
+      return yield* new GitManagerError({
+        operation,
+        cwd,
+        detail:
+          "A thread is still working in this checkout. Wait for it to finish or use a separate worktree.",
+      });
+    }
+  });
+
   const runFeatureBranchStep = Effect.fn("runFeatureBranchStep")(function* (
     settings: SourceControlTextGenerationSettings,
     cwd: string,
@@ -3620,6 +3694,10 @@ export const make = Effect.gen(function* () {
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
+    const startPoint =
+      branch === null
+        ? (yield* gitCore.resolveCommit({ cwd, revision: "HEAD" })).commitSha
+        : `refs/heads/${branch}`;
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
       branch,
@@ -3640,7 +3718,20 @@ export const make = Effect.gen(function* () {
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
-    yield* gitCore.createRef({ cwd, refName: resolvedBranch });
+    yield* assertFeatureCheckoutIdle(cwd);
+    const checkout = yield* gitCore.statusDetailsRemote(cwd, { refreshUpstream: false });
+    if (
+      checkout.branch !== branch ||
+      (branch === null &&
+        (yield* gitCore.resolveCommit({ cwd, revision: "HEAD" })).commitSha !== startPoint)
+    ) {
+      return yield* new GitManagerError({
+        operation: "runFeatureBranchStep",
+        cwd,
+        detail: `${branch ?? "The starting commit"} is no longer checked out. Nothing was changed.`,
+      });
+    }
+    yield* gitCore.createRef({ cwd, refName: resolvedBranch, startPoint });
     yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch }));
 
     return {
@@ -3660,6 +3751,13 @@ export const make = Effect.gen(function* () {
         GitManagerServiceError
       > {
         const initialStatus = yield* gitCore.statusDetails(input.cwd);
+        if (input.expectedBranch !== undefined && input.expectedBranch !== initialStatus.branch) {
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: `${input.expectedBranch} is no longer checked out. Nothing was changed.`,
+          });
+        }
         const wantsCommit = isCommitAction(input.action);
         const upToDateBranch =
           input.action === "create_pr" &&
@@ -3787,7 +3885,7 @@ export const make = Effect.gen(function* () {
           );
         }
 
-        const commit = commitAction
+        const commitStep = commitAction
           ? yield* Ref.set(currentPhase, Option.some("commit")).pipe(
               Effect.flatMap(() =>
                 runCommitStep(
@@ -3804,6 +3902,8 @@ export const make = Effect.gen(function* () {
               ),
             )
           : { status: "skipped_not_requested" as const };
+
+        const { indexSyncFailed, ...commit } = { indexSyncFailed: false, ...commitStep };
 
         const push = wantsPush
           ? yield* progress
@@ -3842,7 +3942,7 @@ export const make = Effect.gen(function* () {
               )
           : { status: "skipped_not_requested" as const };
 
-        const toast = yield* buildCompletionToast(input.cwd, {
+        const completionToast = yield* buildCompletionToast(input.cwd, {
           action: input.action,
           branch: branchStep,
           commit,
@@ -3850,6 +3950,13 @@ export const make = Effect.gen(function* () {
           pr,
         });
 
+        const toast = indexSyncFailed
+          ? {
+              ...completionToast,
+              description:
+                "Git could not update its index after the commit. Check git status before your next commit.",
+            }
+          : completionToast;
         const result = {
           action: input.action,
           branch: branchStep,

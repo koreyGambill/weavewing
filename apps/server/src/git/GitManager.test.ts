@@ -603,6 +603,7 @@ function runStackedAction(
     actionId?: string;
     commitMessage?: string;
     featureBranch?: boolean;
+    expectedBranch?: string;
     filePaths?: readonly string[];
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
@@ -3854,6 +3855,46 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       expect(statusStdout).toContain("b.txt");
       expect(statusStdout).not.toContain("a.txt");
+    }),
+  );
+
+  it.effect("changes nothing when the confirmed branch is no longer checked out", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("weave-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/moved"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Feature work"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "moved.txt"), "moved\n");
+
+      const { manager } = yield* makeManager();
+      for (const action of ["push", "commit_push"] as const) {
+        const error = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action,
+          expectedBranch: "main",
+        }).pipe(Effect.flip);
+        expect(error.message).toContain("main is no longer checked out.");
+      }
+
+      expect(
+        yield* runGit(repoDir, ["log", "-1", "--pretty=%s"]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        ),
+      ).toBe("Feature work");
+      expect(
+        yield* runGit(remoteDir, ["--git-dir=.", "branch", "--list"]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        ),
+      ).toBe("");
+
+      const result = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "push",
+        expectedBranch: "feature/moved",
+      });
+      expect(result.push.status).toBe("pushed");
     }),
   );
 

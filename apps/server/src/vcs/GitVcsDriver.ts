@@ -170,6 +170,7 @@ export interface GitCommitProgress {
 }
 
 export interface GitCommitOptions {
+  readonly expectedBranch?: string | null;
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
   readonly stage?: { readonly filePaths?: readonly string[] };
@@ -230,6 +231,7 @@ export interface GitResolveCommitResult {
 }
 
 export interface GitRefreshCheckedOutBranchInput {
+  readonly branch?: string;
   cwd: string;
   targetCommit: string;
   /** Pre-fetch upstream commit; resetting away is safe only if HEAD stayed here. */
@@ -351,11 +353,11 @@ export class GitVcsDriver extends Context.Service<
       subject: string,
       body: string,
       options?: GitCommitOptions,
-    ) => Effect.Effect<{ commitSha: string }, GitCommandError>;
+    ) => Effect.Effect<{ commitSha: string; indexSyncFailed?: boolean }, GitCommandError>;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,
-      options?: { readonly remoteName?: string | null },
+      options?: { readonly remoteName?: string | null; readonly expectedBranch?: string },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
@@ -365,6 +367,7 @@ export class GitVcsDriver extends Context.Service<
     readonly readRangeContext: (
       cwd: string,
       baseRef: string,
+      headRef?: string,
     ) => Effect.Effect<GitRangeContext, GitCommandError>;
     readonly getReviewBranchCommits: (
       input: ReviewBranchCommitsInput,
@@ -471,7 +474,7 @@ export class GitVcsDriver extends Context.Service<
       input: GitRenameBranchInput,
     ) => Effect.Effect<GitRenameBranchResult, GitCommandError>;
     readonly createRef: (
-      input: VcsCreateRefInput,
+      input: VcsCreateRefInput & { readonly startPoint?: string },
     ) => Effect.Effect<VcsCreateRefResult, GitCommandError>;
     readonly switchRef: (
       input: VcsSwitchRefInput,

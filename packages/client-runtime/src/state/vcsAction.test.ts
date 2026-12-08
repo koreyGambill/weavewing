@@ -252,7 +252,7 @@ describe("vcsActionState", () => {
     });
   });
 
-  it.effect("consumes progress through the terminal event and returns its result", () =>
+  it.effect("returns the completed action result when the connection drops", () =>
     Effect.gen(function* () {
       const target = { environmentId, cwd };
       const transportActionId = createVcsActionTransportId(target, actionId);
@@ -283,16 +283,19 @@ describe("vcsActionState", () => {
         },
       ];
 
-      const actual = yield* consumeVcsActionProgress(Stream.fromIterable(events), {
-        target,
-        transportActionId,
-        actionId,
-        action,
-        onProgress: (event) =>
-          Effect.sync(() => {
-            observed.push(event);
-          }),
-      });
+      const actual = yield* consumeVcsActionProgress(
+        Stream.fromIterable(events).pipe(Stream.concat(Stream.fail("connection lost"))),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }),
+        },
+      );
 
       expect(actual).toEqual(result);
       expect(observed.map((event) => event.actionId)).toEqual([actionId, actionId]);
