@@ -716,58 +716,188 @@ describe("MessagesTimeline work rows", () => {
   );
 });
 
+function historyScrollFixture() {
+  const props = baseProps();
+  const entries = Array.from({ length: 30 }, (_, index) =>
+    message(`Message ${index} ${"conversation ".repeat(80)}`, {}, `history-${index}`),
+  );
+  const onLoadEarlier = vi.fn(async () => {});
+  const timeline = ({
+    items = entries,
+    threadKey = props.routeThreadKey,
+    history = {},
+  }: {
+    items?: Entry[];
+    threadKey?: string;
+    history?: Partial<NonNullable<TimelineProps["historyControls"]>>;
+  } = {}) => (
+    <MessagesTimeline
+      {...props}
+      routeThreadKey={threadKey}
+      timelineEntries={items}
+      historyControls={{
+        hasMoreHistory: true,
+        historyCursor: "first",
+        loading: false,
+        error: null,
+        onLoadEarlier,
+        ...history,
+      }}
+    />
+  );
+  return { props, entries, timeline, onLoadEarlier };
+}
+
+function pendingHistoryLoad() {
+  let finish = () => {};
+  const promise = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  return { promise, finish };
+}
+
+function historyWheelUp(viewport: HTMLElement) {
+  viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+}
+
+function setHistoryScrollTop(viewport: HTMLElement, top: number) {
+  viewport.scrollTop = top;
+  viewport.dispatchEvent(new Event("scroll"));
+}
+
 describe("MessagesTimeline messages", () => {
-  it("fetches the next earlier page as the reader scrolls up", async () => {
-    const props = baseProps();
-    const entries = Array.from({ length: 30 }, (_, index) =>
-      message(`Message ${index} ${"conversation ".repeat(80)}`, {}, `older-${index}`),
-    );
-    const loadEarlier = vi.fn(async () => {});
-    const timeline = (cursor: string, items: Entry[]) => (
-      <MessagesTimeline
-        {...props}
-        timelineEntries={items}
-        historyControls={{
-          hasMoreHistory: true,
-          historyCursor: cursor,
-          loading: false,
-          error: null,
-          onLoadEarlier: loadEarlier,
-        }}
-      />
-    );
-    await using screen = await renderElement(timeline("first", entries));
+  it("fetches a single earlier page per upward gesture across prepend layout", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const load = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValueOnce(load.promise);
+    await using screen = await renderElement(timeline());
     const viewport = props.listRef.current!.getScrollableNode()!;
     await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
-    expect(loadEarlier).toHaveBeenCalledTimes(0);
+    expect(onLoadEarlier).toHaveBeenCalledTimes(0);
 
     await act(() => {
-      viewport.scrollTop = 100;
-      viewport.dispatchEvent(new Event("scroll"));
-      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
-      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+      historyWheelUp(viewport);
+      setHistoryScrollTop(viewport, 100);
+      historyWheelUp(viewport);
+      historyWheelUp(viewport);
     });
-    await vi.waitFor(() => expect(loadEarlier).toHaveBeenCalledTimes(1));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(timeline({ history: { loading: true } }));
+    await act(() => historyWheelUp(viewport));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
 
     const older = Array.from({ length: 15 }, (_, index) =>
       message(`Earlier ${index} ${"history ".repeat(80)}`, {}, `previous-${index}`),
     );
-    await screen.rerender(timeline("second", [...older, ...entries]));
+    await act(() => load.finish());
+    await screen.rerender(
+      timeline({ items: [...older, ...entries], history: { historyCursor: "second" } }),
+    );
     await vi.waitFor(() => {
       expect(props.listRef.current!.getState().indexByKey("entry-previous-0")).toBe(0);
       expect(viewport.scrollTop).toBeGreaterThan(600);
     });
-    expect(loadEarlier).toHaveBeenCalledTimes(1);
+    await act(() => setHistoryScrollTop(viewport, 250));
+    await act(() => setHistoryScrollTop(viewport, 100));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
 
-    await act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    await act(() => {
-      viewport.scrollTop = 100;
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    await vi.waitFor(() => expect(loadEarlier).toHaveBeenCalledTimes(2));
+    await act(() => historyWheelUp(viewport));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps history requests separate from animated row reveals", async () => {
+    const { props, timeline, onLoadEarlier } = historyScrollFixture();
+    await using _screen = await renderElement(timeline());
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+
+    await act(async () => {
+      await list.scrollToIndex({ index: 0, animated: true });
+    });
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(100));
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    await act(() => historyWheelUp(viewport));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears scroll intent and an interrupted history request when changing threads", async () => {
+    const { props, timeline, onLoadEarlier } = historyScrollFixture();
+    const interrupted = pendingHistoryLoad();
+    const retry = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValueOnce(interrupted.promise).mockReturnValueOnce(retry.promise);
+    await using screen = await renderElement(timeline());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    await act(() => {
+      setHistoryScrollTop(viewport, 100);
+      historyWheelUp(viewport);
+    });
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+    await act(() => {
+      setHistoryScrollTop(viewport, 900);
+      historyWheelUp(viewport);
+    });
+
+    const other = `${props.routeThreadKey}-other`;
+    rememberTimelinePosition(
+      other,
+      { rowId: "entry-history-0", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    await screen.rerender(timeline({ threadKey: other }));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(100));
+    await act(() => viewport.dispatchEvent(new Event("scroll")));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(timeline());
+    expect(props.listRef.current!.getScrollableNode()).toBe(viewport);
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    // The reader can interrupt a restore that is still waiting on row measurements.
+    await act(() => historyWheelUp(viewport));
+    await act(() => {
+      setHistoryScrollTop(viewport, 100);
+      historyWheelUp(viewport);
+    });
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+    await act(() => {
+      interrupted.finish();
+      retry.finish();
+    });
+  });
+
+  it.each(["an error clears", "the snapshot restores an earlier cursor"])(
+    "accepts an upward retry on the same cursor after %s",
+    async (reason) => {
+      const { props, timeline, onLoadEarlier } = historyScrollFixture();
+      const load = pendingHistoryLoad();
+      onLoadEarlier.mockReturnValueOnce(load.promise);
+      await using screen = await renderElement(timeline());
+      const viewport = props.listRef.current!.getScrollableNode()!;
+      await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+      await act(() => {
+        setHistoryScrollTop(viewport, 0);
+        historyWheelUp(viewport);
+      });
+      expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+      const history =
+        reason === "an error clears"
+          ? { error: "Connection lost" }
+          : { historyCursor: "new-snapshot" };
+      await screen.rerender(timeline({ history: { loading: true } }));
+      await screen.rerender(timeline({ history }));
+      if (history.error) await act(() => historyWheelUp(viewport));
+      expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+      await screen.rerender(timeline());
+      await act(() => historyWheelUp(viewport));
+      expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+      await act(() => load.finish());
+    },
+  );
 
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();

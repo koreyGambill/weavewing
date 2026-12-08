@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -78,6 +78,46 @@ describe("attachTimelineViewport", () => {
     viewport.dispose();
     resize(800);
     expect(sources).toEqual(["command", "command"]);
+  });
+
+  it("keeps an armed upward gesture from treating layout shrinkage or navigation as input", async () => {
+    // A plain scroller; the viewport needs no routes.
+    await using screen = await render(
+      <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
+        <div data-testid="content" style={{ height: 1200 }} />
+      </div>,
+      { router: false },
+    );
+    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    const content = screen.getByTestId("content").element() as HTMLElement;
+    timeline.scrollTop = 180;
+    const onUserScrollUp = vi.fn();
+    const viewport = attachTimelineViewport(timeline, undefined, onUserScrollUp);
+    using _viewport = { [Symbol.dispose]: viewport.dispose };
+
+    const wheelUp = () => timeline.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+    const scroll = (top: number) => {
+      timeline.scrollTop = top;
+      timeline.dispatchEvent(new Event("scroll"));
+    };
+
+    wheelUp();
+    content.style.height = "1100px";
+    // A row shrinking above the viewport can pull its anchor up with it.
+    scroll(80);
+    expect(onUserScrollUp).toHaveBeenCalledTimes(1);
+
+    scroll(500);
+    wheelUp();
+    viewport.navigate({ releasesFollow: true });
+    scroll(50);
+    expect(onUserScrollUp).toHaveBeenCalledTimes(2);
+
+    scroll(500);
+    wheelUp();
+    using _hold = { [Symbol.dispose]: viewport.holdProgrammaticScroll() };
+    scroll(50);
+    expect(onUserScrollUp).toHaveBeenCalledTimes(3);
   });
 
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {

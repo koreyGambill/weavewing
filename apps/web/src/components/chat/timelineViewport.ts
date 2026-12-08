@@ -52,6 +52,8 @@ export interface TimelineViewport {
   /** Every consumer hears the same navigation, in subscription order. */
   readonly subscribe: (listener: (navigation: TimelineNavigation) => void) => () => void;
   readonly navigate: (options: { readonly releasesFollow: boolean }) => void;
+  /** Drops input and rebases scroll measurement across thread and layout changes. */
+  readonly resetUserScrollIntent: () => void;
   /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
@@ -75,6 +77,7 @@ const SCROLLBAR_IDLE_MS = 160;
 export function attachTimelineViewport(
   scrollNode: HTMLElement,
   onFrameResize?: (frame: HTMLIFrameElement) => void,
+  onUserScrollUp?: () => void,
 ): TimelineViewport & {
   readonly dispose: () => void;
 } {
@@ -82,26 +85,74 @@ export function attachTimelineViewport(
   const followReleasedListeners = new Set<() => void>();
   let programmaticHolds = 0;
   let scrollbarIdleTimer: number | undefined;
-  const hideScrollbar = () => scrollNode.removeAttribute("data-timeline-scrolling");
+  let upwardIntent = false;
+  let scrollbarPointer: number | undefined;
+  let touchY: number | undefined;
+  const scrollPosition = () => ({ top: scrollNode.scrollTop, height: scrollNode.scrollHeight });
+  const scrolledUp = createUpwardScrollDetector(scrollPosition());
+  const resetUserScrollIntent = () => {
+    upwardIntent = false;
+    scrollbarPointer = undefined;
+    touchY = undefined;
+    scrolledUp({ ...scrollPosition(), programmatic: true });
+  };
+  const scheduleScrollIdle = () => {
+    window.clearTimeout(scrollbarIdleTimer);
+    scrollbarIdleTimer = window.setTimeout(() => {
+      scrollNode.removeAttribute("data-timeline-scrolling");
+      upwardIntent = false;
+    }, SCROLLBAR_IDLE_MS);
+  };
+  const trackDirection = (direction: TimelineScrollDirection) => {
+    if (!onUserScrollUp) return;
+    upwardIntent = direction === "up" && programmaticHolds === 0;
+    if (upwardIntent) {
+      scrolledUp({ ...scrollPosition(), programmatic: true });
+      scheduleScrollIdle();
+      // Upward input can arrive when the scroll node is already at its top edge.
+      onUserScrollUp();
+    }
+  };
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
   const handleWheel = (event: WheelEvent) => {
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
-    emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
+    const direction = event.deltaY < 0 ? "up" : "down";
+    emit({ source: "wheel", direction });
+    trackDirection(direction);
   };
-  const handleTouchMove = () => emit({ source: "touch" });
+  const singleTouchY = (event: TouchEvent) =>
+    event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+  const handleTouchStart = (event: TouchEvent) => {
+    resetUserScrollIntent();
+    touchY = singleTouchY(event);
+  };
+  const handleTouchMove = (event: TouchEvent) => {
+    emit({ source: "touch" });
+    const previous = touchY;
+    touchY = singleTouchY(event);
+    if (previous === undefined || touchY === undefined) return;
+    const delta = previous - touchY;
+    if (isTimelineScrollTarget(event.target, scrollNode, delta)) {
+      trackDirection(delta < 0 ? "up" : "down");
+    }
+  };
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
   // also targets it, so only a press at its trailing edge counts.
-  const handlePointerDown = (event: PointerEvent) =>
-    emit({
-      source: "pointer",
-      onScrollbar:
-        event.target === scrollNode &&
-        scrollNode.getBoundingClientRect().right - event.clientX <=
-          Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
-    });
+  const handlePointerDown = (event: PointerEvent) => {
+    const onScrollbar =
+      event.target === scrollNode &&
+      scrollNode.getBoundingClientRect().right - event.clientX <=
+        Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth);
+    resetUserScrollIntent();
+    if (onScrollbar && event.button === 0) scrollbarPointer = event.pointerId;
+    emit({ source: "pointer", onScrollbar });
+  };
+  const handlePointerEnd = (event: PointerEvent) => {
+    if (scrollbarPointer === event.pointerId) scrollbarPointer = undefined;
+  };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
@@ -127,13 +178,8 @@ export function attachTimelineViewport(
       return;
     }
     emit({ source: "key", key: event.key, direction });
+    trackDirection(direction);
   };
-  // Input inside an embedded frame reaches none of the listeners above, but
-  // its scroll still chains out to the timeline.
-  const scrolledUp = createUpwardScrollDetector({
-    top: scrollNode.scrollTop,
-    height: scrollNode.scrollHeight,
-  });
   // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
   // the reader's: the browser clamps scrollTop when content briefly shrinks.
   const frameHasInput = () =>
@@ -142,24 +188,23 @@ export function attachTimelineViewport(
       scrollNode.contains(document.activeElement));
   const handleScroll = () => {
     scrollNode.toggleAttribute("data-timeline-scrolling", true);
-    window.clearTimeout(scrollbarIdleTimer);
-    scrollbarIdleTimer = window.setTimeout(hideScrollbar, SCROLLBAR_IDLE_MS);
+    scheduleScrollIdle();
+    const position = scrollPosition();
     if (
-      scrolledUp({
-        top: scrollNode.scrollTop,
-        height: scrollNode.scrollHeight,
-        programmatic: programmaticHolds > 0,
-      }) &&
-      frameHasInput() &&
+      scrolledUp({ ...position, programmatic: programmaticHolds > 0 }) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
-        contentLength: scrollNode.scrollHeight,
-        scroll: scrollNode.scrollTop,
+        contentLength: position.height,
+        scroll: position.top,
         scrollLength: scrollNode.clientHeight,
       }) === false
     ) {
-      emit({ source: "scroll" });
+      if (upwardIntent || scrollbarPointer !== undefined) onUserScrollUp?.();
+      if (frameHasInput()) emit({ source: "scroll" });
     }
+  };
+  const handleScrollEnd = () => {
+    upwardIntent = false;
   };
   const frameHeights = new WeakMap<HTMLIFrameElement, number>();
   const handleFrameResize = (event: MessageEvent) => {
@@ -172,6 +217,7 @@ export function attachTimelineViewport(
     const previous = frameHeights.get(frame);
     frameHeights.set(frame, height);
     if (previous !== undefined && previous !== height && document.activeElement === frame) {
+      resetUserScrollIntent();
       emit({ source: "command", releasesFollow: true });
       onFrameResize?.(frame);
     }
@@ -179,9 +225,13 @@ export function attachTimelineViewport(
   // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
   window.addEventListener("message", handleFrameResize, true);
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
+  scrollNode.addEventListener("scrollend", handleScrollEnd, { passive: true });
   scrollNode.addEventListener("wheel", handleWheel, { passive: true });
+  scrollNode.addEventListener("touchstart", handleTouchStart, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
+  window.addEventListener("pointerup", handlePointerEnd, true);
+  window.addEventListener("pointercancel", handlePointerEnd, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown });
   return {
     scrollNode,
@@ -189,8 +239,13 @@ export function attachTimelineViewport(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    navigate: ({ releasesFollow }) => emit({ source: "command", releasesFollow }),
+    navigate: ({ releasesFollow }) => {
+      resetUserScrollIntent();
+      emit({ source: "command", releasesFollow });
+    },
+    resetUserScrollIntent,
     holdProgrammaticScroll: () => {
+      resetUserScrollIntent();
       programmaticHolds += 1;
       let released = false;
       return () => {
@@ -208,14 +263,18 @@ export function attachTimelineViewport(
     },
     dispose: () => {
       window.removeEventListener("message", handleFrameResize, true);
+      window.removeEventListener("pointerup", handlePointerEnd, true);
+      window.removeEventListener("pointercancel", handlePointerEnd, true);
       listeners.clear();
       followReleasedListeners.clear();
       scrollNode.removeEventListener("scroll", handleScroll);
+      scrollNode.removeEventListener("scrollend", handleScrollEnd);
       scrollNode.removeEventListener("wheel", handleWheel);
+      scrollNode.removeEventListener("touchstart", handleTouchStart);
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
       window.clearTimeout(scrollbarIdleTimer);
-      hideScrollbar();
+      scrollNode.removeAttribute("data-timeline-scrolling");
       unregisterKeyDown();
     },
   };
