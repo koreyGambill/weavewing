@@ -313,6 +313,7 @@ export default function PdfViewer(props: {
     )
       .then(async (bytes) => {
         controller.signal.throwIfAborted();
+        setRetrying(false);
         task = openPdf(bytes);
         const document = await task.promise;
         if (document.numPages > MAX_PAGES)
@@ -334,7 +335,6 @@ export default function PdfViewer(props: {
                 (_, index) => sizes[index] ?? first.height / first.width,
               ),
         );
-        setRetrying(false);
         setPdf(document);
       })
       .catch((cause: unknown) => {
@@ -611,7 +611,7 @@ export default function PdfViewer(props: {
           <FileSurfaceFailure
             message={error}
             onRetry={() => {
-              scroll.current?.focus();
+              scroll.current?.focus({ preventScroll: true });
               setError(null);
               setPdf(null);
               setRetrying(true);
