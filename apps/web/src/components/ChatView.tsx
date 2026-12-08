@@ -241,7 +241,7 @@ import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { WORKSPACE_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
@@ -3645,11 +3645,12 @@ export default function ChatView(props: ChatViewProps) {
         data-chat-header
         data-sidebar-resize-width="left"
         className={cn(
-          "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+          "relative [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+          tiledWorkspace ? "bg-transparent" : "bg-background",
           isElectron
             ? cn(
                 "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
-                reserveTitleBarControlInset && "wco:pr-(--workspace-native-controls-inset)",
+                reserveTitleBarControlInset && "wco:pr-(--workspace-controls-right)",
               )
             : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
           WORKSPACE_TITLEBAR_INSET_CLASS,
@@ -4608,7 +4609,7 @@ export default function ChatView(props: ChatViewProps) {
             }
             header={conversationHeader}
             sharedTitlebar={
-              isElectron && !embedded
+              isElectron && isMacPlatform(navigator.platform) && !embedded
                 ? {
                     title: activeThread.title,
                     glyphSeed: activeThreadShell?.glyphSeed,

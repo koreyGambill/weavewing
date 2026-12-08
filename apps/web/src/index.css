@@ -189,14 +189,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
 
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
-  --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
+  --workspace-topbar-height: max(32px, env(titlebar-area-height, 32px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
   --workspace-controls-left: calc(env(titlebar-area-x, 0px) + 0.25rem);
   --workspace-tools-controls-right: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.5rem
   );
   --workspace-native-controls-inset: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.5rem
   );
 }
 
@@ -2814,6 +2814,10 @@ code {
   border-start-start-radius: var(--workspace-overlay-radius);
   border-end-start-radius: var(--workspace-overlay-radius);
   background: var(--workspace-canvas-base);
+}
+.wco .workspace-tools-rail {
+  top: var(--workspace-topbar-height);
+  padding-block-start: var(--spacing);
 }
 [data-tool-sidebar-layout]:has(> .workspace-tools-panel:not([data-side-area-floating]))
   > .workspace-tools-rail {

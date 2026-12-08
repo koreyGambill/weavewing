@@ -608,10 +608,19 @@ function SideArea({
       ?.querySelector("[data-sidebar-control]");
     const controls = panel.parentElement?.querySelector("[data-workspace-global-controls]");
     const update = () => {
+      const panelRect = panel.getBoundingClientRect();
+      const navigationRect = navigation?.getBoundingClientRect();
+      const controlsRect = controls?.getBoundingClientRect();
+      const topbarBottom = Math.max(navigationRect?.bottom ?? 0, controlsRect?.bottom ?? 0);
+      if (panelRect.top >= topbarBottom) {
+        panel.style.setProperty("--side-area-header-left", "0px");
+        panel.style.setProperty("--side-area-header-right", "0px");
+        return;
+      }
       const start = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
       const end = start + panel.offsetWidth;
-      const left = (navigation?.getBoundingClientRect().right ?? start) - start;
-      const right = end - (controls?.getBoundingClientRect().left ?? end);
+      const left = (navigationRect?.right ?? start) - start;
+      const right = end - (controlsRect?.left ?? end);
       panel.style.setProperty("--side-area-header-left", `${Math.max(0, left)}px`);
       panel.style.setProperty("--side-area-header-right", `${Math.max(0, right)}px`);
     };
@@ -675,7 +684,10 @@ function SideArea({
           : // Above a tile's browser page, which paints at z-30 from the app root.
             "right-0 bottom-0 z-[31]",
         !floating && wide && motion.active && "workspace-tools-slide",
-        !floating && (wide ? "top-0" : "top-[var(--workspace-topbar-height)]"),
+        !floating &&
+          (wide
+            ? "top-0 wco:top-[var(--workspace-topbar-height)]"
+            : "top-[var(--workspace-topbar-height)]"),
         wide && !maximized && "popover-elevation",
         !floating && besideStrip && "right-[var(--side-area-strip-width)]",
         // The tiles under the panel take a view dragged from its grip.
@@ -708,7 +720,7 @@ function SideArea({
           wide && !floating
             ? "workspace-tools-titlebar h-[var(--workspace-topbar-height)]"
             : "h-10 pe-2 ps-1.5",
-          wide && maximized && isElectron && "drag-region",
+          wide && maximized && isElectron && "drag-region wco:[-webkit-app-region:no-drag]",
         )}
       >
         {wide ? (

@@ -1872,6 +1872,7 @@ export function ThreadTileWorkspace(props: {
           "min-h-0 min-w-0 flex-1 overflow-x-auto",
           paddedTiles && "py-0.75",
           paddedTiles && sharedTitlebarEnabled && "[.electron-macos_&]:pt-0",
+          paddedTiles && "wco:pt-0",
         )}
       >
         <div
