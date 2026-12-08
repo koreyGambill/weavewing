@@ -753,7 +753,10 @@ describe("MessagesTimeline messages", () => {
       message(`Earlier ${index} ${"history ".repeat(80)}`, {}, `previous-${index}`),
     );
     await screen.rerender(timeline("second", [...older, ...entries]));
-    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    await vi.waitFor(() => {
+      expect(props.listRef.current!.getState().indexByKey("entry-previous-0")).toBe(0);
+      expect(viewport.scrollTop).toBeGreaterThan(600);
+    });
     expect(loadEarlier).toHaveBeenCalledTimes(1);
 
     await act(() => {

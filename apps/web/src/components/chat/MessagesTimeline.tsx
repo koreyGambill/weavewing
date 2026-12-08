@@ -1586,14 +1586,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }
     });
     let previousTop = scrollNode?.scrollTop ?? 0;
-    let previousHeight = scrollNode?.scrollHeight ?? 0;
     const handleHistoryScroll = () => {
       if (!scrollNode) return;
-      const { scrollTop, scrollHeight } = scrollNode;
-      const movedUp = scrollHeight === previousHeight && scrollTop < previousTop;
-      previousTop = scrollTop;
-      previousHeight = scrollHeight;
-      if (movedUp) prefetchEarlierHistory(scrollNode);
+      const top = scrollNode.scrollTop;
+      const movedUp = top < previousTop;
+      previousTop = top;
+      // At the end, content shrinking can move the offset up without reader input.
+      if (movedUp && top + scrollNode.clientHeight < scrollNode.scrollHeight - 1) {
+        prefetchEarlierHistory(scrollNode);
+      }
     };
     scrollNode?.addEventListener("scroll", handleHistoryScroll, { passive: true });
     let contentSizeFrame: number | null = null;
