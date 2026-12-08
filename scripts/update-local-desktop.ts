@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalConsole:off globalDate:off globalTimers:off - The detached worker runs under Electron without repository dependencies.
-import { defaultHomeDirName } from "@weave/shared/weaveHome";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -11,6 +10,22 @@ import * as NodeUtil from "node:util";
 import * as NodeURL from "node:url";
 
 /** Local installs update through desktop-install and must never poll a public release feed. */
+// Duplicated from packages/shared/src/weaveHome.ts because this file runs standalone as worker.mjs without node_modules.
+function defaultHomeDirName(exists: (relativePath: string) => boolean): string {
+  if (exists(".weave")) return ".weave";
+  if (exists(".t3/userdata")) return ".t3";
+  return ".weave";
+}
+
+export function parseMonitorSourceRef(raw: string, sourceFile: string): string {
+  const value = raw.trim();
+  if (/^(?:weavewing-)?v\d[\w.+-]*$/.test(value)) return `refs/tags/${value}`;
+  if (/^[0-9a-f]{7,40}$/.test(value)) return value;
+  throw new Error(
+    `${sourceFile} must contain the release tag or commit SHA the monitors came from.`,
+  );
+}
+
 export function localDesktopBuildEnvironment(env: NodeJS.ProcessEnv) {
   const inherited = Object.fromEntries(
     [
@@ -546,17 +561,23 @@ export async function runtimeHealth(home: string, digest: string, environmentId?
       NodeFS.readFileSync(NodePath.join(home, "userdata/server-runtime.json"), "utf8"),
     );
     const executable = NodeFS.realpathSync(`/proc/${runtime.pid}/exe`);
-    const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
-    if (executable !== expected) return { healthy: false };
+    const expectedWeave = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
+    const expectedLegacy = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "t3");
+    const expected =
+      executable === expectedWeave
+        ? expectedWeave
+        : executable === expectedLegacy
+          ? expectedLegacy
+          : null;
+    if (expected === null) return { healthy: false };
     const identity =
       environmentId ??
       NodeFS.readFileSync(NodePath.join(home, "userdata/environment-id"), "utf8").trim();
-    const descriptor = await fetch(
-      `http://127.0.0.1:${runtime.port}/.well-known/weave/environment`,
-      {
-        signal: AbortSignal.timeout(1000),
-      },
-    )
+    const descriptorPath =
+      expected === expectedWeave ? "/.well-known/weave/environment" : "/.well-known/t3/environment";
+    const descriptor = await fetch(`http://127.0.0.1:${runtime.port}${descriptorPath}`, {
+      signal: AbortSignal.timeout(1000),
+    })
       .then(async (response) => (response.ok ? response.json() : null))
       .catch(() => null);
     const descriptorId =
@@ -1506,10 +1527,9 @@ async function main() {
     );
   const monitorTagFile = NodePath.join(values["linux-monitor-dir"]!, "source-tag");
   const monitorTag = NodeFS.readFileSync(monitorTagFile, "utf8").trim();
-  if (!/^v\d[\w.+-]*$/.test(monitorTag))
-    throw new Error(`${monitorTagFile} must contain the release tag the monitors came from.`);
-  await git("rev-parse", "--verify", "--quiet", `refs/tags/${monitorTag}^{commit}`);
-  await git("diff", "--exit-code", `refs/tags/${monitorTag}`, "--", "native/resource-monitor");
+  const monitorRef = parseMonitorSourceRef(monitorTag, monitorTagFile);
+  await git("rev-parse", "--verify", "--quiet", `${monitorRef}^{commit}`);
+  await git("diff", "--exit-code", monitorRef, "--", "native/resource-monitor");
   NodeFS.mkdirSync(output, { mode: 0o700, recursive: true });
   helperReceiptDirectory = NodePath.join(output, "helpers");
   recordHelper(process.pid, "driver");

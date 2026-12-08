@@ -27,6 +27,7 @@ import {
   captureLocalLinks,
   checkLocalLink,
   installedReceiptPath,
+  parseMonitorSourceRef,
   selectUpdatePath,
   publishUpdateMarker,
   restoreCommandShim,
@@ -226,7 +227,7 @@ it.skipIf(!hasProcfs)(
   "requires the expected runtime executable and original environment identity",
   async () => {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-runtime-"));
-    const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/t3");
+    const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/weave");
     NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
     NodeFS.mkdirSync(NodePath.join(home, "userdata"));
     NodeFS.copyFileSync(process.execPath, runtime);
@@ -277,7 +278,7 @@ it.skipIf(!hasProcfs).each([false, true])(
   "stops the captured runtime with bounded grace (force=%s)",
   async (force) => {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-stop-"));
-    const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/t3");
+    const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/weave");
     NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
     NodeFS.mkdirSync(NodePath.join(home, "userdata"));
     NodeFS.copyFileSync(process.execPath, runtime);
@@ -976,4 +977,18 @@ it("leaves the WSL command alone when no snapshot was taken", () => {
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("accepts upstream tags, weavewing release tags, and commit SHAs in source-tag", () => {
+  expect(parseMonitorSourceRef("v0.1.10-nightly.20261115.4736\n", "source-tag")).toBe(
+    "refs/tags/v0.1.10-nightly.20261115.4736",
+  );
+  expect(parseMonitorSourceRef("weavewing-v0.2.0-nightly.20261206.1", "source-tag")).toBe(
+    "refs/tags/weavewing-v0.2.0-nightly.20261206.1",
+  );
+  expect(parseMonitorSourceRef("7a25336753", "source-tag")).toBe("7a25336753");
+  expect(() => parseMonitorSourceRef("--all", "source-tag")).toThrow(
+    "source-tag must contain the release tag or commit SHA the monitors came from.",
+  );
+  expect(() => parseMonitorSourceRef("main", "source-tag")).toThrow();
 });
