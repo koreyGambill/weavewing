@@ -7,6 +7,7 @@ import {
 import {
   type AtomCommand,
   type AtomCommandResult,
+  executeAtomQuery,
   runAtomCommand,
 } from "@weave/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@weave/client-runtime/state/threads";
@@ -47,6 +48,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { gitEnvironment } from "./git";
@@ -88,7 +90,7 @@ import {
 } from "./use-composer-drafts";
 import {
   dispatchingQueuedMessageIdAtom,
-  editingQueuedMessageIdsAtom,
+  heldQueuedMessageIdsAtom,
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
 } from "./use-thread-outbox";
@@ -131,13 +133,7 @@ function logThreadOutboxDeliveryFailure(input: {
     interrupted: input.interrupted,
   });
   const details = { ...input.context, stage: input.stage, action };
-  const ordinaryTransportRetry =
-    action === "retry" &&
-    !isRpcClientDecodeDefect(input.error) &&
-    (input.interrupted ||
-      input.stage !== "settings-sync" ||
-      shouldRetryThreadOutboxDelivery(input.error));
-  if (ordinaryTransportRetry) {
+  if (action === "retry" && !isRpcClientDecodeDefect(input.error)) {
     threadOutboxDebug.log("queued message delivery failed", details);
   } else {
     console.warn("[thread-outbox] queued message delivery failed", details);
@@ -231,7 +227,7 @@ export async function prepareQueuedMessageAttachments(queuedMessage: QueuedThrea
     attachments: queuedMessage.attachments,
     supportsImageUploads: true,
     persistUploadedReferences: async (draftAttachments) => {
-      if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+      if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
         return "abandon";
       }
       const updatedMessage = { ...queuedMessage, attachments: draftAttachments };
@@ -281,7 +277,7 @@ export async function completeQueuedMessageDelivery(
       });
     });
     // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
-    if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+    if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
       return "edited";
     }
     retainAcknowledgedThreadMessage(
@@ -290,7 +286,7 @@ export async function completeQueuedMessageDelivery(
     const removed = await removeThreadOutboxMessage(
       queuedMessage,
       deliveryRevision,
-      () => !appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId],
+      () => !appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId],
     );
     if (!removed) {
       forgetAcknowledgedThreadMessage(queuedMessage);
@@ -351,7 +347,7 @@ export async function recoverEditedCreationAfterDelivery(
     return true;
   }
   const keptRevision = threadOutboxRevision(kept.messageId);
-  if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[kept.messageId]) {
+  if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[kept.messageId]) {
     return true;
   }
   const draftKey = scopedThreadKey(kept.environmentId, kept.threadId);
@@ -362,7 +358,7 @@ export async function recoverEditedCreationAfterDelivery(
       context: kept.context,
       attachments: [],
     });
-    if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[kept.messageId]) {
+    if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[kept.messageId]) {
       return true;
     }
     if (threadOutboxRevision(kept.messageId) !== keptRevision) {
@@ -387,14 +383,14 @@ export async function recoverEditedCreationAfterDelivery(
     console.warn("[thread-outbox] could not hand an edited pending task to the composer", error);
     return false;
   }
-  if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[kept.messageId]) {
+  if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[kept.messageId]) {
     return true;
   }
   try {
     return await removeThreadOutboxMessage(
       kept,
       keptRevision,
-      () => !appAtomRegistry.get(editingQueuedMessageIdsAtom)[kept.messageId],
+      () => !appAtomRegistry.get(heldQueuedMessageIdsAtom)[kept.messageId],
     );
   } catch (error) {
     console.warn("[thread-outbox] could not remove recovered pending task", error);
@@ -411,16 +407,16 @@ export async function restoreRejectedQueuedMessage(
   let rollback: { readonly snapshot: ComposerDraft; readonly merged: ComposerDraft } | null = null;
   try {
     if (
-      appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId] ||
+      appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId] ||
       !(await confirmThreadOutboxMessageQueued(queuedMessage)) ||
-      appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]
+      appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]
     ) {
       return "deferred";
     }
     const revision = threadOutboxRevision(queuedMessage.messageId);
 
     await waitForComposerDraftsLoaded();
-    if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+    if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
       return "deferred";
     }
     const originalDraft = getComposerDraftSnapshot(draftKey);
@@ -456,7 +452,7 @@ export async function restoreRejectedQueuedMessage(
       mergedDraft = getComposerDraftSnapshot(draftKey);
       rollback = { snapshot: originalDraft, merged: mergedDraft };
     }
-    if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+    if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
       withdrawError();
       await undoComposerDraftMerge(draftKey, originalDraft, mergedDraft);
       return "deferred";
@@ -489,9 +485,9 @@ export async function restoreRejectedQueuedMessage(
     rollback = { snapshot: originalDraft, merged: restoredDraft };
     await flushComposerDrafts();
     if (
-      appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId] ||
+      appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId] ||
       !(await confirmThreadOutboxMessageQueued(queuedMessage)) ||
-      appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]
+      appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]
     ) {
       withdrawError();
       await undoComposerDraftMerge(draftKey, originalDraft, restoredDraft);
@@ -501,7 +497,7 @@ export async function restoreRejectedQueuedMessage(
       !(await removeThreadOutboxMessage(
         queuedMessage,
         revision,
-        () => !appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId],
+        () => !appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId],
       ))
     ) {
       withdrawError();
@@ -611,7 +607,7 @@ const deliveryInputsAtom = Atom.make((get) => {
   }
   return {
     dispatchingQueuedMessageId: get(dispatchingQueuedMessageIdAtom),
-    editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
+    heldQueuedMessageIds: get(heldQueuedMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
@@ -813,7 +809,7 @@ export function createThreadOutboxDelivery(): {
       );
       return restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
     }
-    // The server would refuse this mode in settings sync, which retries forever; stop first.
+    // The server would refuse this mode in settings sync; stop before sending it.
     const runtimeModeDenial = managedRuntimeModeDenial(
       serverConfig.managedPolicy,
       settings.runtimeMode,
@@ -849,7 +845,11 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(interactionResult)) {
-        reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
+        if (!hasAccess()) return true;
+        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
+        if (failure?.action === "restore") {
+          return restoreQueuedMessage(queuedMessage, failure.message);
+        }
         return false;
       }
     }
@@ -866,7 +866,7 @@ export function createThreadOutboxDelivery(): {
       prepared = preparedResult.prepared;
       persistedMessage = preparedResult.persistedMessage;
       deliveryRevision = preparedResult.deliveryRevision;
-      if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+      if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
         await preserveUploadedAttachmentsForEditor(queuedMessage, preparedResult.persistedMessage);
         return true;
       }
@@ -1049,7 +1049,7 @@ export function createThreadOutboxDelivery(): {
       prepared = preparedResult.prepared;
       persistedMessage = preparedResult.persistedMessage;
       deliveryRevision = preparedResult.deliveryRevision;
-      if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+      if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
         await preserveUploadedAttachmentsForEditor(queuedMessage, preparedResult.persistedMessage);
         return true;
       }
@@ -1106,6 +1106,10 @@ export function createThreadOutboxDelivery(): {
       });
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision) || !hasAccess())
         return true;
+      if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+        await preserveUploadedAttachmentsForEditor(queuedMessage, persistedMessage);
+        return true;
+      }
       const failure = reportCommandFailure(queuedMessage, checkout, "start-turn");
       if (failure?.action === "retry") return false;
       if (failure?.action === "restore")
@@ -1177,7 +1181,7 @@ export function createThreadOutboxDelivery(): {
       deliveredSequence(deliveryResult),
     );
     if (outcome === "edited") {
-      if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId]) {
+      if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[queuedMessage.messageId]) {
         return true;
       }
       return recoverEditedCreationAfterDelivery(persistedMessage);
@@ -1212,7 +1216,7 @@ export function createThreadOutboxDelivery(): {
   function drainPass(): void {
     const {
       dispatchingQueuedMessageId,
-      editingQueuedMessageIds,
+      heldQueuedMessageIds,
       queuedMessagesByThreadKey,
       shellStatuses,
       threads,
@@ -1270,7 +1274,7 @@ export function createThreadOutboxDelivery(): {
         );
         return;
       }
-      if (editingQueuedMessageIds[messageId]) {
+      if (heldQueuedMessageIds[messageId]) {
         continue;
       }
       const blockedRecovery = blockedRecoveries.get(messageId);
@@ -1383,7 +1387,7 @@ export function createThreadOutboxDelivery(): {
         settle(
           messageId,
           confirmThreadOutboxMessageQueued(nextQueuedMessage).then((queued) =>
-            !queued || appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId]
+            !queued || appAtomRegistry.get(heldQueuedMessageIdsAtom)[messageId]
               ? true
               : restoreQueuedMessage(nextQueuedMessage, attachmentError),
           ),
@@ -1406,8 +1410,12 @@ export function createThreadOutboxDelivery(): {
       }
 
       beginDispatchingQueuedMessage(messageId);
-      const removeQueuedMessage = (warning: string) =>
-        removeThreadOutboxMessage(nextQueuedMessage).then(
+      const removeQueuedMessage = (warning: string, revision?: number) =>
+        removeThreadOutboxMessage(
+          nextQueuedMessage,
+          revision,
+          () => !appAtomRegistry.get(heldQueuedMessageIdsAtom)[messageId],
+        ).then(
           () => true,
           (error) => {
             console.warn(warning, {
@@ -1420,12 +1428,12 @@ export function createThreadOutboxDelivery(): {
           },
         );
       // Confirm durability before sending; optimistic enqueue can still roll back on write failure.
-      const delivery = confirmThreadOutboxMessageQueued(nextQueuedMessage).then((queued) => {
+      const delivery = confirmThreadOutboxMessageQueued(nextQueuedMessage).then(async (queued) => {
         if (!queued) {
           return true;
         }
         // Re-check editor ownership after confirmation; return true to defer without failure backoff.
-        if (appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId]) {
+        if (appAtomRegistry.get(heldQueuedMessageIdsAtom)[messageId]) {
           return true;
         }
         if (deliveryAction === "send") {
@@ -1443,18 +1451,45 @@ export function createThreadOutboxDelivery(): {
             return true;
           }
         }
-        return deliveryAction === "remove"
-          ? creation !== undefined
-            ? // Edited since launch, or launched before a restart that lost the revision: hand it back.
-              recoverEditedCreationAfterDelivery(nextQueuedMessage)
-            : removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread")
-          : creation !== undefined
-            ? creationProjectCwd !== null
-              ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
-              : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project")
-            : thread !== undefined
-              ? sendQueuedMessage(nextQueuedMessage, thread)
-              : Promise.resolve(false);
+        if (deliveryAction === "remove") {
+          if (creation !== undefined) return recoverEditedCreationAfterDelivery(nextQueuedMessage);
+          const revision = threadOutboxRevision(messageId);
+          // Both archives and deletes leave the shell. The metadata lookup includes archives.
+          const metadata = await executeAtomQuery(
+            appAtomRegistry,
+            orchestrationEnvironment.threadLinkMetadata({
+              environmentId: nextQueuedMessage.environmentId,
+              input: { threadIds: [nextQueuedMessage.threadId] },
+            }),
+            { refresh: true, reportFailure: false },
+          );
+          if (!AsyncResult.isSuccess(metadata)) return false;
+          if (
+            appAtomRegistry.get(heldQueuedMessageIdsAtom)[messageId] ||
+            !isQueuedMessagePayloadCurrent(nextQueuedMessage, revision) ||
+            findThread(
+              appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+              nextQueuedMessage,
+            )
+          ) {
+            return true;
+          }
+          return metadata.value[nextQueuedMessage.threadId] !== undefined
+            ? restoreQueuedMessage(
+                nextQueuedMessage,
+                "Archived threads can't receive messages. Unarchive the thread to send this.",
+              )
+            : removeQueuedMessage(
+                "[thread-outbox] failed to remove message for a missing thread",
+                revision,
+              );
+        }
+        if (creation !== undefined) {
+          return creationProjectCwd !== null
+            ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
+            : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project");
+        }
+        return thread !== undefined ? sendQueuedMessage(nextQueuedMessage, thread) : false;
       });
       settle(messageId, delivery);
       return;

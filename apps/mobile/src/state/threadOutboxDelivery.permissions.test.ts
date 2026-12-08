@@ -8,7 +8,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
 
@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   } | null,
   start: vi.fn(),
   metadata: vi.fn(),
+  linkMetadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
   prepare: vi.fn(),
@@ -105,6 +106,9 @@ vi.mock("./threads", async () => {
     environmentThreadDetails: { stateAtom: () => Atom.make(null) },
   };
 });
+vi.mock("./orchestration", () => ({
+  orchestrationEnvironment: { threadLinkMetadata: state.linkMetadata },
+}));
 vi.mock("./git", () => ({ gitEnvironment: { preparePullRequestThread: state.checkout } }));
 vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "abcd" }));
@@ -133,12 +137,10 @@ vi.mock("./thread-outbox-removal", () => ({
   removeThreadOutboxMessage: (message: QueuedThreadMessage, revision?: number) =>
     state.manager.remove(message, revision),
 }));
-vi.mock("./use-thread-outbox", async () => {
+vi.mock("./use-thread-outbox", async (original) => {
   const { Atom } = await import("effect/reactivity");
   return {
-    editingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
-    dispatchingQueuedMessageIdAtom: Atom.make<MessageId | null>(null).pipe(Atom.keepAlive),
-    retryingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
+    ...(await original<typeof import("./use-thread-outbox")>()),
     threadOutboxShellStatusesAtom: Atom.make(new Map([["secondary", "live"]])),
   };
 });
@@ -164,7 +166,12 @@ vi.mock("./use-composer-drafts", async () => {
 import { appAtomRegistry } from "./atom-registry";
 import { environmentSession } from "./session";
 import { updateComposerDraftSettings } from "./use-composer-drafts";
-import { dispatchingQueuedMessageIdAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdAtom,
+  editingQueuedMessageIdsAtom,
+  holdDeletingQueuedMessage,
+  releaseEditingQueuedMessage,
+} from "./use-thread-outbox";
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
@@ -231,6 +238,7 @@ beforeEach(() => {
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+  state.linkMetadata.mockReset().mockImplementation(() => Atom.make(AsyncResult.success({})));
   state.start.mockResolvedValue(AsyncResult.success({}));
   state.prepare.mockReset().mockImplementation(async ({ attachments }) => ({
     status: "ready",
@@ -330,6 +338,32 @@ describe("queued PR checkout", () => {
     expect(remaining()).toEqual([queued]);
   });
 
+  it("keeps a pending PR task unsent while deletion is confirmed after checkout", async () => {
+    setOperateGrant("secondary", true);
+    const queued = queuedPullRequest();
+    await state.manager.enqueue(queued);
+    const started = Promise.withResolvers<void>();
+    const checkout =
+      Promise.withResolvers<AsyncResult.AsyncResult<typeof preparedCheckout, Error>>();
+    state.checkout.mockImplementationOnce(() => {
+      started.resolve();
+      return checkout.promise;
+    });
+    const drained = runDrain();
+    await started.promise;
+    appAtomRegistry.set(editingQueuedMessageIdsAtom, { [queued.messageId]: true });
+    const release = holdDeletingQueuedMessage(queued.messageId)!;
+    using _confirm = { [Symbol.dispose]: release };
+    expect(holdDeletingQueuedMessage(queued.messageId)).toBeNull();
+    releaseEditingQueuedMessage(queued.messageId);
+    checkout.resolve(AsyncResult.success(preparedCheckout));
+    await drained;
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([queued]);
+    await state.manager.remove(queued);
+    expect(remaining()).toEqual([]);
+  });
+
   it("does not launch a stale task edited while the PR checkout was running", async () => {
     setOperateGrant("secondary", true);
     const queued = queuedPullRequest();
@@ -404,6 +438,40 @@ describe("queued task operation access", () => {
     expect(confirm).toHaveBeenCalledOnce();
     await delivered.promise.finally(release);
     expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
+  it.each([true, false])(
+    "keeps a missing thread's follow-up only if it was archived (%s)",
+    async (archived) => {
+      setOperateGrant("secondary", true);
+      const queued = message();
+      appAtomRegistry.set(state.threadShells, []);
+      state.linkMetadata.mockReturnValueOnce(
+        Atom.make(
+          AsyncResult.success(
+            archived ? { [queued.threadId]: { title: "Archived thread", projectId: null } } : {},
+          ),
+        ),
+      );
+      await state.manager.enqueue(queued);
+      await runDrain();
+      expect(state.start).not.toHaveBeenCalled();
+      expect(remaining()).toEqual([]);
+      expect(state.draftText.includes(queued.text)).toBe(archived);
+    },
+  );
+
+  it("restores a follow-up when its interaction mode is rejected", async () => {
+    setOperateGrant("secondary", true);
+    const queued = message({ interactionMode: "plan" });
+    state.interaction.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Interaction mode is unavailable"))),
+    );
+    await state.manager.enqueue(queued);
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.draftText).toContain(queued.text);
     expect(remaining()).toEqual([]);
   });
 
