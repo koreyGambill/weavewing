@@ -385,9 +385,6 @@ export const layer: Layer.Layer<
               providerThreadTurns,
             });
       if (input.restoreFiles !== false) yield* checkpoints.restore({ scope, checkpoint });
-      if (staleCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleCheckpoints });
-      }
 
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(
@@ -462,6 +459,18 @@ export const layer: Layer.Layer<
           yield* eventSink.write({ events });
         }),
       );
+
+      // Capture can hold the workspace lock. Publish the rewind before waiting for ref cleanup.
+      if (staleCheckpoints.length > 0) {
+        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleCheckpoints }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Rewind kept stale checkpoint refs", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
     });
 
     return CheckpointRollbackServiceV2.of({
