@@ -1567,6 +1567,20 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
+  it.effect.each(["real", "effective"] as const)(
+    "starts a new server when the recorded server has a different %s UID",
+    (foreignOwner) =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* captureLauncher, {
+          initialPort: 4888,
+          readyAt: 0,
+          foreignOwner,
+        });
+        assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+        assert.isFalse(result.events.some((event) => event.startsWith("probe 4888 ")));
+      }),
+  );
+
   it.effect("starts a managed server when an external record has no runtime metadata", () =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, { recordedKind: "external" });
