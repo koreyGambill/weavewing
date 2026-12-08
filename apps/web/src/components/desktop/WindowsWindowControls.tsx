@@ -94,13 +94,13 @@ export function WindowsWindowControls() {
       data-windows-window-controls=""
       role="group"
       aria-label="Window controls"
-      className="pointer-events-auto fixed top-[var(--workspace-controls-top)] right-2 z-[60] flex h-[var(--workspace-topbar-height)] items-center gap-0.5 [-webkit-app-region:no-drag]"
+      className="pointer-events-auto fixed top-[var(--workspace-controls-top)] right-[var(--workspace-windows-controls-right,0.5rem)] z-[60] flex h-[var(--workspace-topbar-height)] items-center gap-0.5 [-webkit-app-region:no-drag]"
     >
       <button
         type="button"
         aria-label="Minimize"
         onClick={() => void window.desktopBridge?.minimizeWindow?.()}
-        className="flex h-5 w-[22px] items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <svg
           viewBox="0 0 10 10"
@@ -117,7 +117,7 @@ export function WindowsWindowControls() {
         type="button"
         aria-label={maximized ? "Restore" : "Maximize"}
         onClick={() => void window.desktopBridge?.toggleMaximizeWindow?.()}
-        className="flex h-5 w-[22px] items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <svg
           viewBox="0 0 10 10"
@@ -141,7 +141,7 @@ export function WindowsWindowControls() {
         type="button"
         aria-label="Close"
         onClick={() => void window.desktopBridge?.closeWindow?.()}
-        className="flex h-5 w-[22px] items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <svg
           viewBox="0 0 10 10"
