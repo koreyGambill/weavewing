@@ -350,14 +350,14 @@ describe("vcsActionState", () => {
       const transportActionId = createVcsActionTransportId(target, actionId);
       const error = new Error("Server refused the push.");
       const actual = yield* consumeVcsActionProgress(
-        Stream.make<GitActionProgressEvent>({
+        Stream.make({
           actionId: transportActionId,
           action,
           cwd,
           kind: "action_failed",
           phase: "push",
           message: error.message,
-        }).pipe(Stream.concat(Stream.fail(error))),
+        } satisfies GitActionProgressEvent).pipe(Stream.concat(Stream.fail(error))),
         { target, transportActionId, actionId, action, onProgress: () => Effect.void },
       ).pipe(Effect.flip);
       expect(actual).toBe(error);
