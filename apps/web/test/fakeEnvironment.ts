@@ -604,6 +604,7 @@ export function installFakeEnvironment(
     readonly acceptCommands?: boolean;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
+    readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
@@ -632,7 +633,8 @@ export function installFakeEnvironment(
     options?.rewindToReply ||
     options?.messageBookmarks ||
     options?.contextCarry ||
-    options?.contextCarrySummary
+    options?.contextCarrySummary ||
+    options?.fileAttachmentMaxBytes !== undefined
   ) {
     baseServerConfig = {
       ...baseServerConfig,
@@ -642,6 +644,9 @@ export function installFakeEnvironment(
           ...baseServerConfig.environment.capabilities,
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
+          ...(options.fileAttachmentMaxBytes === undefined
+            ? {}
+            : { fileAttachments: { maxUploadBytes: options.fileAttachmentMaxBytes } }),
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
           ...(options.contextCarry ? { contextCarry: true } : {}),
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),

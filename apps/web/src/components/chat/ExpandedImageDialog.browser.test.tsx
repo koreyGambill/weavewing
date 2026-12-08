@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { SnapShotSource } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { useCommandPalettePopupMount } from "../../commandPaletteStore";
 import type { ComposerImageAttachment } from "../../composerDraftStore";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
@@ -39,6 +41,11 @@ function ImagePreviewOpener() {
   );
 }
 
+function PalettePopupMarker() {
+  useCommandPalettePopupMount();
+  return null;
+}
+
 describe("ExpandedImageDialog", () => {
   it.each([
     { opener: "mouse", focusVisible: false },
@@ -63,7 +70,7 @@ describe("ExpandedImageDialog", () => {
     expect(opener.element().matches(":focus-visible")).toBe(c.focusVisible);
   });
 
-  it("keeps preview controls fixed while drawing and saves the flattened pixels", async () => {
+  it("keeps preview controls fixed while adding freehand, arrow and text marks", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 320;
     canvas.height = 200;
@@ -84,22 +91,25 @@ describe("ExpandedImageDialog", () => {
     const save = vi.fn(async (_image: ComposerImageAttachment, edited: File | null) =>
       edited ? { ...image, file: edited, previewUrl: await readFileAsDataUrl(edited) } : null,
     );
-    await using _screen = await render(
-      <ExpandedImageDialog
-        preview={{
-          images: [
-            { src, name: image.name, edit: { image, save } },
-            { src: PIXEL, name: "other.png" },
-          ],
-          index: 0,
-        }}
-        onClose={() => {}}
-      />,
-      {
-        // The draft gallery has no links or route context.
-        router: false,
-      },
+    const gallery = (extra?: ReactNode) => (
+      <>
+        <ExpandedImageDialog
+          preview={{
+            images: [
+              { src, name: image.name, edit: { image, save } },
+              { src: PIXEL, name: "other.png" },
+            ],
+            index: 0,
+          }}
+          onClose={() => {}}
+        />
+        {extra}
+      </>
     );
+    await using screen = await render(gallery(), {
+      // The draft gallery has no links or route context.
+      router: false,
+    });
     const markup = page.getByRole("button", { name: "Mark up image" });
     const next = page.getByRole("button", { name: "Next media" });
     const viewport = page.getByRole("region", { name: "shot.png, zoomable image" });
@@ -118,6 +128,74 @@ describe("ExpandedImageDialog", () => {
       targetPosition: { x: 170, y: 50 },
     });
     await expect.element(page.getByRole("button", { name: "Undo stroke" })).toBeEnabled();
+    const arrow = page.getByRole("button", { name: "Draw an arrow (A)" });
+    await userEvent.keyboard("{Shift>}A{/Shift}");
+    await expect.element(arrow).toHaveAttribute("aria-pressed", "false");
+    await userEvent.keyboard("A");
+    await expect.element(arrow).toHaveAttribute("aria-pressed", "true");
+    await userEvent.dragAndDrop(surface, surface, {
+      sourcePosition: { x: 30, y: 90 },
+      targetPosition: { x: 170, y: 90 },
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Add a text label (T)" }));
+    await userEvent.click(surface, { position: { x: 40, y: 125 } });
+    const label = page.getByRole("textbox", { name: "Text label" });
+    await userEvent.type(label, "Discard");
+    const dialog = page.getByRole("dialog", { name: "Expanded image preview" }).element();
+    await screen.rerender(
+      gallery(
+        createPortal(
+          <>
+            <input aria-label="Overlay input" />
+            <textarea aria-label="Overlay textarea" />
+            <select aria-label="Overlay select">
+              <option>First</option>
+            </select>
+            <div role="textbox" aria-label="Overlay editor" contentEditable />
+          </>,
+          dialog,
+        ),
+      ),
+    );
+    for (const control of [
+      page.getByRole("textbox", { name: "Overlay input" }),
+      page.getByRole("textbox", { name: "Overlay textarea" }),
+      page.getByRole("combobox", { name: "Overlay select" }),
+      page.getByRole("textbox", { name: "Overlay editor" }),
+    ]) {
+      await act(() => (control.element() as HTMLElement).focus());
+      await expect.element(control).toHaveFocus();
+      await userEvent.keyboard("a{Enter}{Escape}");
+      await expect.element(label).toHaveValue("Discard");
+      await expect.element(arrow).toHaveAttribute("aria-pressed", "false");
+      expect(save).not.toHaveBeenCalled();
+    }
+
+    await screen.rerender(gallery(<PalettePopupMarker />));
+    const done = page.getByRole("button", { name: "Done", exact: true });
+    await act(() => (done.element() as HTMLElement).focus());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(label).toHaveValue("Discard");
+    await userEvent.keyboard("a");
+    await expect.element(label).toHaveValue("Discard");
+    await expect.element(arrow).toHaveAttribute("aria-pressed", "false");
+
+    await screen.rerender(gallery());
+    await act(() => (label.element() as HTMLElement).focus());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(label).not.toBeInTheDocument();
+    await expect.element(surface).toBeVisible();
+    await userEvent.click(surface, { position: { x: 40, y: 125 } });
+    await userEvent.type(label, "Check this");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(surface.getByText("Check this")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Undo stroke" }));
+    await expect.element(surface.getByText("Check this")).not.toBeInTheDocument();
+    await userEvent.click(surface, { position: { x: 40, y: 125 } });
+    await userEvent.type(label, "Check this");
+    await userEvent.click(page.getByRole("button", { name: "Blue", exact: true }));
+    await expect.element(surface.getByText("Check this")).toHaveAttribute("fill", "#3b82f6");
     await userEvent.click(page.getByRole("button", { name: "Done", exact: true }));
     await expect.element(markup).toHaveFocus();
     const edited = save.mock.calls[0]?.[1];
@@ -127,6 +205,11 @@ describe("ExpandedImageDialog", () => {
       context.drawImage(bitmap, 0, 0);
       expect([...context.getImageData(90, 50, 1, 1).data]).toEqual([239, 68, 68, 255]);
       expect([...context.getImageData(90, 70, 1, 1).data]).toEqual([255, 255, 255, 255]);
+      expect([...context.getImageData(90, 90, 1, 1).data]).toEqual([239, 68, 68, 255]);
+      expect(context.getImageData(150, 82, 13, 4).data.some((channel) => channel < 255)).toBe(true);
+      expect(context.getImageData(40, 125, 140, 30).data.some((channel) => channel < 255)).toBe(
+        true,
+      );
     } finally {
       bitmap.close();
     }

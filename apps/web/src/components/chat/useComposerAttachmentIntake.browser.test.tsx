@@ -96,7 +96,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
       composerImagesRef.current.length + getPreparingComposerImages(target).length,
     addComposerImage: (image) => addImages([image]),
     addComposerImagesToDraft: addImages,
-    addComposerFilesToDraft: () => [],
+    addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
   } satisfies IntakeInput;
@@ -180,7 +180,7 @@ it.each(["thread", "session"] as const)(
       countReservedAttachments: () => getPreparingComposerImages(targetKey).length,
       addComposerImage: (image) => store.addImages(target, [image]),
       addComposerImagesToDraft: (images) => store.addImages(target, images),
-      addComposerFilesToDraft: () => [],
+      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
       removeComposerImageFromDraft: (id) => store.removeImage(target, id),
       insertAttachmentReferences: () => false,
     } satisfies IntakeInput;
