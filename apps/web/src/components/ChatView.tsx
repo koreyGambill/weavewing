@@ -3658,7 +3658,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadDelegateRole: activeThreadShell?.delegateRole,
     activeProject: activeProject ?? null,
     parentThreadLink: headerParentThreadLink,
-    onBringBack: canBringBackFork ? () => void bringForkBack() : undefined,
     onOpenThread: onOpenRelatedThreadStable,
     rightPanelOpen: false,
     onOpenSideChat: sideChatsOffered && sideChat.available ? openSideChatStable : undefined,
