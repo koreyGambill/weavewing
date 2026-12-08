@@ -843,7 +843,7 @@ function DropdownWorkspaceTabs({
           </div>
         ))}
       </div>
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:h-0.5 [.electron-macos_&]:[--terminal-session-tab-height:18px]">
+      <div className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:h-0.5 [.electron-macos_&]:[--terminal-session-tab-height:18px] [.electron-windows-custom-titlebar_&]:[--terminal-session-tab-height:18px]">
         {tabs.map((tab, index) => {
           const theme = themes.find((entry) => entry.id === tab.themeId);
           const colors = theme
