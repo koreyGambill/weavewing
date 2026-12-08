@@ -1,9 +1,5 @@
 import * as HostProcess from "@weave/shared/HostProcess";
-import {
-  defaultHomeDirName,
-  LEGACY_HOME_DIR_NAME,
-  WEAVE_HOME_DIR_NAME,
-} from "@weave/shared/weaveHome";
+import { DEFAULT_HOME_CHECK_PATHS, defaultHomeDirName } from "@weave/shared/weaveHome";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -60,7 +56,7 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
   if (!home) return yield* resolveBaseDir(undefined);
   const fs = yield* FileSystem.FileSystem;
   const existing = new Set<string>();
-  for (const relative of [WEAVE_HOME_DIR_NAME, `${LEGACY_HOME_DIR_NAME}/userdata`]) {
+  for (const relative of DEFAULT_HOME_CHECK_PATHS) {
     if (yield* fs.exists(path.join(home, relative)).pipe(Effect.orElseSucceed(() => false)))
       existing.add(relative);
   }

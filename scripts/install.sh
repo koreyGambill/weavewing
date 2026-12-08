@@ -25,7 +25,7 @@ tag_prefix="weavewing-v"
 base_url="${WEAVE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 # A home from before the rename (~/.t3) stays in use until `weavewing migrate-home` copies it.
 default_home="$HOME/.weave"
-if [ ! -d "$default_home" ] && [ -d "$HOME/.t3/userdata" ]; then default_home="$HOME/.t3"; fi
+if [ ! -d "$default_home/userdata" ] && [ -d "$HOME/.t3/userdata" ]; then default_home="$HOME/.t3"; fi
 weave_home="${WEAVE_HOME:-${T3CODE_HOME:-$default_home}}"
 case "$weave_home" in
   /*) ;;

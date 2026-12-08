@@ -347,7 +347,7 @@ export const buildWslRuntimeInstallScript = (
     'runtime_parent="$HOME/.weave/wsl-runtime"',
     'server_home="$HOME/.weave"',
     // A home from before the rename stays in use until `weavewing migrate-home` copies it.
-    'if [ ! -d "$server_home" ] && [ -d "$HOME/.t3/userdata" ]; then server_home="$HOME/.t3"; fi',
+    'if [ ! -d "$server_home/userdata" ] && [ -d "$HOME/.t3/userdata" ]; then server_home="$HOME/.t3"; fi',
     `if [ -s "$server_home/${stateDirectory}/environment-id" ]; then`,
     `  printf 'environmentId:%s\\n' "$(cat "$server_home/${stateDirectory}/environment-id")"`,
     "fi",

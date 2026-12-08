@@ -634,7 +634,7 @@ LAUNCHER_ID="\${2:-}"
 STATE_DIR="$HOME/.weave/ssh-launch/$STATE_KEY"
 DEFAULT_SERVER_HOME="$HOME/.weave"
 # A home from before the rename stays in use until \`weavewing migrate-home\` copies it.
-if [ ! -d "$DEFAULT_SERVER_HOME" ] && [ -d "$HOME/.t3/userdata" ]; then DEFAULT_SERVER_HOME="$HOME/.t3"; fi
+if [ ! -d "$DEFAULT_SERVER_HOME/userdata" ] && [ -d "$HOME/.t3/userdata" ]; then DEFAULT_SERVER_HOME="$HOME/.t3"; fi
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
@@ -1067,7 +1067,7 @@ const REMOTE_PAIRING_SCRIPT = `set -eu
 STATE_DIR="$HOME/.weave/ssh-launch/@@WEAVE_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/.weave"
 # A home from before the rename stays in use until \`weavewing migrate-home\` copies it.
-if [ ! -d "$DEFAULT_SERVER_HOME" ] && [ -d "$HOME/.t3/userdata" ]; then DEFAULT_SERVER_HOME="$HOME/.t3"; fi
+if [ ! -d "$DEFAULT_SERVER_HOME/userdata" ] && [ -d "$HOME/.t3/userdata" ]; then DEFAULT_SERVER_HOME="$HOME/.t3"; fi
 RUNNER_FILE="$STATE_DIR/run-weave.sh"
 mkdir -p "$STATE_DIR"
 cat >"$RUNNER_FILE" <<'SH'

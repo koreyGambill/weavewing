@@ -12,9 +12,26 @@ import * as NodeURL from "node:url";
 /** Local installs update through desktop-install and must never poll a public release feed. */
 // Duplicated from packages/shared/src/weaveHome.ts because this file runs standalone as worker.mjs without node_modules.
 function defaultHomeDirName(exists: (relativePath: string) => boolean): string {
-  if (exists(".weave")) return ".weave";
+  if (exists(".weave/userdata")) return ".weave";
   if (exists(".t3/userdata")) return ".t3";
   return ".weave";
+}
+
+function defaultWindowsUserdata(): string {
+  const home = NodeOS.homedir();
+  return NodePath.join(
+    home,
+    defaultHomeDirName((relative) => NodeFS.existsSync(NodePath.join(home, relative))),
+    "userdata",
+  );
+}
+
+/**
+ * Post-rebrand WSL runtimes and command shims live under `$HOME/.weave` even while a pre-migration
+ * install keeps its `userdata` under `$HOME/.t3`.
+ */
+function weaveRuntimeHome(home: string): string {
+  return NodePath.basename(home) === ".t3" ? NodePath.join(NodePath.dirname(home), ".weave") : home;
 }
 
 export function parseMonitorSourceRef(raw: string, sourceFile: string): string {
@@ -472,7 +489,8 @@ export function publishUpdateMarker(home: string, now = Date.now()) {
   return { published: true, expiresAt };
 }
 
-const commandShimPath = (home: string) => NodePath.join(home, "command", "weavewing");
+const commandShimPath = (home: string) =>
+  NodePath.join(weaveRuntimeHome(home), "command", "weavewing");
 const fileSha256 = (file: string) =>
   NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
 
@@ -517,7 +535,12 @@ export async function verifyCommandShim(
   digest: string,
   publish: () => Promise<unknown>,
 ) {
-  const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
+  const expected = NodePath.join(
+    weaveRuntimeHome(home),
+    "wsl-runtime",
+    `sha256-${digest}`,
+    "weave",
+  );
   let retried = false;
   let publishError: string | undefined;
   if (commandTarget(home) !== expected) {
@@ -561,20 +584,30 @@ export async function runtimeHealth(home: string, digest: string, environmentId?
       NodeFS.readFileSync(NodePath.join(home, "userdata/server-runtime.json"), "utf8"),
     );
     const executable = NodeFS.realpathSync(`/proc/${runtime.pid}/exe`);
-    const expectedWeave = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
+    const expectedWeaveRuntime = NodePath.join(
+      weaveRuntimeHome(home),
+      "wsl-runtime",
+      `sha256-${digest}`,
+      "weave",
+    );
+    const expectedLocalWeave = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
     const expectedLegacy = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "t3");
     const expected =
-      executable === expectedWeave
-        ? expectedWeave
-        : executable === expectedLegacy
-          ? expectedLegacy
-          : null;
+      executable === expectedWeaveRuntime
+        ? expectedWeaveRuntime
+        : executable === expectedLocalWeave
+          ? expectedLocalWeave
+          : executable === expectedLegacy
+            ? expectedLegacy
+            : null;
     if (expected === null) return { healthy: false };
     const identity =
       environmentId ??
       NodeFS.readFileSync(NodePath.join(home, "userdata/environment-id"), "utf8").trim();
     const descriptorPath =
-      expected === expectedWeave ? "/.well-known/weave/environment" : "/.well-known/t3/environment";
+      expected === expectedLegacy
+        ? "/.well-known/t3/environment"
+        : "/.well-known/weave/environment";
     const descriptor = await fetch(`http://127.0.0.1:${runtime.port}${descriptorPath}`, {
       signal: AbortSignal.timeout(1000),
     })
@@ -887,7 +920,7 @@ async function worker(mode: string, configFile: string, extra: string[]) {
   ) {
     const windows = mode.endsWith("-windows");
     const userdata = windows
-      ? (config.windowsUserdata ?? NodePath.join(NodeOS.homedir(), ".weave/userdata"))
+      ? (config.windowsUserdata ?? defaultWindowsUserdata())
       : NodePath.join(config.wslHome, "userdata");
     if (mode.startsWith("capture")) return captureLocalLinks(userdata);
     return checkLocalLink(
@@ -923,7 +956,7 @@ async function worker(mode: string, configFile: string, extra: string[]) {
   }
   if (mode === "backup-windows")
     return backupState(
-      config.windowsUserdata ?? NodePath.join(NodeOS.homedir(), ".weave/userdata"),
+      config.windowsUserdata ?? defaultWindowsUserdata(),
       NodePath.join(config.windowsBackupRoot, "backup-windows"),
       config.backupTimeoutMs,
     );

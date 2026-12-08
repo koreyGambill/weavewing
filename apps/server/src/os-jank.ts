@@ -1,9 +1,5 @@
 import * as HostProcess from "@weave/shared/HostProcess";
-import {
-  defaultHomeDirName,
-  LEGACY_HOME_DIR_NAME,
-  WEAVE_HOME_DIR_NAME,
-} from "@weave/shared/weaveHome";
+import { DEFAULT_HOME_CHECK_PATHS, defaultHomeDirName } from "@weave/shared/weaveHome";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -240,7 +236,7 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
     const home = yield* HostProcess.HomeDirectory;
     const fs = yield* FileSystem.FileSystem;
     const existing = new Set<string>();
-    for (const relative of [WEAVE_HOME_DIR_NAME, `${LEGACY_HOME_DIR_NAME}/userdata`]) {
+    for (const relative of DEFAULT_HOME_CHECK_PATHS) {
       if (yield* fs.exists(join(home, relative)).pipe(Effect.orElseSucceed(() => false)))
         existing.add(relative);
     }

@@ -24,7 +24,7 @@ $tagPrefix = "weavewing-v"
 $baseUrl = if ($env:WEAVE_RELEASE_BASE_URL) { $env:WEAVE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 # A home from before the rename (~\.t3) stays in use until `weavewing migrate-home` copies it.
 $defaultHome = Join-Path $HOME ".weave"
-if (-not (Test-Path $defaultHome) -and (Test-Path (Join-Path $HOME ".t3\userdata"))) { $defaultHome = Join-Path $HOME ".t3" }
+if (-not (Test-Path (Join-Path $defaultHome "userdata")) -and (Test-Path (Join-Path $HOME ".t3\userdata"))) { $defaultHome = Join-Path $HOME ".t3" }
 $weaveHome = if ($env:WEAVE_HOME) { $env:WEAVE_HOME } elseif ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { $defaultHome }
 $binDir = if ($env:WEAVE_INSTALL_BIN_DIR) { $env:WEAVE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Absolute, so PATH never gets a folder that changes with the working directory.

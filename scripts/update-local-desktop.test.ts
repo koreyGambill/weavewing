@@ -992,3 +992,54 @@ it("accepts upstream tags, weavewing release tags, and commit SHAs in source-tag
   );
   expect(() => parseMonitorSourceRef("main", "source-tag")).toThrow();
 });
+
+it.skipIf(!hasProcfs)(
+  "verifies a .weave runtime and command shim while a pre-migration install keeps userdata in .t3",
+  async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-t3-home-"));
+    const legacyHome = NodePath.join(root, ".t3");
+    const weaveHome = NodePath.join(root, ".weave");
+    const runtime = NodePath.join(weaveHome, "wsl-runtime/sha256-fixture/weave");
+    const shim = NodePath.join(weaveHome, "command/weavewing");
+    NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
+    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(legacyHome, "userdata"), { recursive: true });
+    NodeFS.copyFileSync(process.execPath, runtime);
+    NodeFS.writeFileSync(shim, `#!/bin/sh\napp='${runtime}'\nexec "$app" "$@"\n`, { mode: 0o755 });
+    const child = NodeChildProcess.spawn(
+      runtime,
+      ["-e", 'process.stdin.resume(); process.stdout.write("ready")'],
+      { stdio: "pipe" },
+    );
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout!.once("data", () => resolve());
+        child.once("error", reject);
+      });
+      NodeFS.writeFileSync(
+        NodePath.join(legacyHome, "userdata/server-runtime.json"),
+        JSON.stringify({ pid: child.pid, port: 3774 }),
+      );
+      NodeFS.writeFileSync(NodePath.join(legacyHome, "userdata/environment-id"), "original");
+      using _fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(Response.json({ environmentId: "original" }));
+      expect(await runtimeHealth(legacyHome, "fixture", "original")).toMatchObject({
+        healthy: true,
+        pid: child.pid,
+        environmentId: "original",
+        commandMatches: true,
+      });
+      expect(await verifyCommandShim(legacyHome, "fixture", async () => {})).toMatchObject({
+        matches: true,
+        retried: false,
+        target: runtime,
+      });
+    } finally {
+      child.stdin!.end();
+      await exited;
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

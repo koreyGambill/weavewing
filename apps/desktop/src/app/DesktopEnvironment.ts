@@ -17,11 +17,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
-import {
-  defaultHomeDirName,
-  LEGACY_HOME_DIR_NAME,
-  WEAVE_HOME_DIR_NAME,
-} from "@weave/shared/weaveHome";
+import { DEFAULT_HOME_CHECK_PATHS, defaultHomeDirName } from "@weave/shared/weaveHome";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import { APP_BASE_NAME } from "./DesktopBranding.ts";
@@ -159,7 +155,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const config = yield* DesktopConfig.DesktopConfig;
   const homeDirectory = input.homeDirectory;
   const existingHomePaths = new Set<string>();
-  for (const relative of [WEAVE_HOME_DIR_NAME, `${LEGACY_HOME_DIR_NAME}/userdata`]) {
+  for (const relative of DEFAULT_HOME_CHECK_PATHS) {
     if (
       yield* fs.exists(path.join(homeDirectory, relative)).pipe(Effect.orElseSucceed(() => false))
     )
