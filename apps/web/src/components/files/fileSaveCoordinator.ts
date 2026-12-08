@@ -7,6 +7,7 @@ export interface FileSaveCoordinatorOptions<A, E> {
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
   readonly onConfirmed: (contents: string) => boolean | void;
+  readonly onFailed?: (result: AtomCommandResult<A, E>) => void;
   /** Called when a write pass ends with nothing further scheduled. */
   readonly onSettled?: () => void;
 }
@@ -20,6 +21,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private saving = false;
   private disposed = false;
   private flushing = false;
+  private retryFailedWrite = false;
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {}
 
@@ -41,11 +43,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   flush(): void {
     this.clearTimer();
     this.flushing = true;
+    if (this.saving) this.retryFailedWrite = true;
     void this.persistLatest();
   }
 
   dispose(): void {
     this.disposed = true;
+    if (this.saving) this.retryFailedWrite = true;
     this.clearTimer();
     if (this.latestRevision > 0) void this.persistLatest();
   }
@@ -80,10 +84,15 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     if (succeeded) {
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
+    } else {
+      this.options.onFailed?.(result);
     }
 
     this.saving = false;
-    if (revision === this.latestRevision) {
+    const wroteLatest = revision === this.latestRevision;
+    const retry = wroteLatest && this.retryFailedWrite && !succeeded;
+    if (wroteLatest) this.retryFailedWrite = false;
+    if (wroteLatest && !retry) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();
       return;
@@ -102,6 +111,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private settle(): void {
     this.flushing = false;
+    this.retryFailedWrite = false;
     this.options.onSettled?.();
   }
 }
