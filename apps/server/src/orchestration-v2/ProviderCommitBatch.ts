@@ -285,8 +285,12 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     source: Stream.Stream<A, E, R>,
     process: (event: A) => Effect.Effect<void, E2, R2>,
     after: Effect.Effect<boolean, E2, R2>,
-    canBatch: Effect.Effect<boolean, never, R2> = Effect.succeed(true),
+    /** A snapshot that does not batch runs in order like a control, outside the shared commit. */
+    canBatch:
+      | Effect.Effect<boolean, never, R2>
+      | ((event: A) => Effect.Effect<boolean, never, R2>) = Effect.succeed(true),
   ) {
+    const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
     if (!enabled)
       return yield* source.pipe(
         Stream.mapEffect((event) => process(event).pipe(Effect.andThen(after))),
@@ -311,7 +315,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           let check = false;
           if (signal._tag === "End") reply = Effect.succeed(true);
           else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
-          else if (isSnapshot(signal.event) && (yield* canBatch)) {
+          else if (isSnapshot(signal.event) && (yield* batches(signal.event))) {
             const bytes = Buffer.byteLength(yield* encodeQueue(signal.event));
             reply = yield* enqueue(
               process(signal.event).pipe(Effect.as(false)),
