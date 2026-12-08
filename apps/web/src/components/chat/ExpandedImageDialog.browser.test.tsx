@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { SnapShotSource } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { useCommandPalettePopupMount } from "../../commandPaletteStore";
 import type { ComposerImageAttachment } from "../../composerDraftStore";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
@@ -37,6 +39,11 @@ function ImagePreviewOpener() {
       )}
     </>
   );
+}
+
+function PalettePopupMarker() {
+  useCommandPalettePopupMount();
+  return null;
 }
 
 describe("ExpandedImageDialog", () => {
@@ -84,22 +91,25 @@ describe("ExpandedImageDialog", () => {
     const save = vi.fn(async (_image: ComposerImageAttachment, edited: File | null) =>
       edited ? { ...image, file: edited, previewUrl: await readFileAsDataUrl(edited) } : null,
     );
-    await using _screen = await render(
-      <ExpandedImageDialog
-        preview={{
-          images: [
-            { src, name: image.name, edit: { image, save } },
-            { src: PIXEL, name: "other.png" },
-          ],
-          index: 0,
-        }}
-        onClose={() => {}}
-      />,
-      {
-        // The draft gallery has no links or route context.
-        router: false,
-      },
+    const gallery = (extra?: ReactNode) => (
+      <>
+        <ExpandedImageDialog
+          preview={{
+            images: [
+              { src, name: image.name, edit: { image, save } },
+              { src: PIXEL, name: "other.png" },
+            ],
+            index: 0,
+          }}
+          onClose={() => {}}
+        />
+        {extra}
+      </>
     );
+    await using screen = await render(gallery(), {
+      // The draft gallery has no links or route context.
+      router: false,
+    });
     const markup = page.getByRole("button", { name: "Mark up image" });
     const next = page.getByRole("button", { name: "Next media" });
     const viewport = page.getByRole("region", { name: "shot.png, zoomable image" });
@@ -132,6 +142,47 @@ describe("ExpandedImageDialog", () => {
     await userEvent.click(surface, { position: { x: 40, y: 125 } });
     const label = page.getByRole("textbox", { name: "Text label" });
     await userEvent.type(label, "Discard");
+    const dialog = page.getByRole("dialog", { name: "Expanded image preview" }).element();
+    await screen.rerender(
+      gallery(
+        createPortal(
+          <>
+            <input aria-label="Overlay input" />
+            <textarea aria-label="Overlay textarea" />
+            <select aria-label="Overlay select">
+              <option>First</option>
+            </select>
+            <div role="textbox" aria-label="Overlay editor" contentEditable />
+          </>,
+          dialog,
+        ),
+      ),
+    );
+    for (const control of [
+      page.getByRole("textbox", { name: "Overlay input" }),
+      page.getByRole("textbox", { name: "Overlay textarea" }),
+      page.getByRole("combobox", { name: "Overlay select" }),
+      page.getByRole("textbox", { name: "Overlay editor" }),
+    ]) {
+      await act(() => (control.element() as HTMLElement).focus());
+      await expect.element(control).toHaveFocus();
+      await userEvent.keyboard("a{Enter}{Escape}");
+      await expect.element(label).toHaveValue("Discard");
+      await expect.element(arrow).toHaveAttribute("aria-pressed", "false");
+      expect(save).not.toHaveBeenCalled();
+    }
+
+    await screen.rerender(gallery(<PalettePopupMarker />));
+    const done = page.getByRole("button", { name: "Done", exact: true });
+    await act(() => (done.element() as HTMLElement).focus());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(label).toHaveValue("Discard");
+    await userEvent.keyboard("a");
+    await expect.element(label).toHaveValue("Discard");
+    await expect.element(arrow).toHaveAttribute("aria-pressed", "false");
+
+    await screen.rerender(gallery());
+    await act(() => (label.element() as HTMLElement).focus());
     await userEvent.keyboard("{Escape}");
     await expect.element(label).not.toBeInTheDocument();
     await expect.element(surface).toBeVisible();

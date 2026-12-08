@@ -9,8 +9,10 @@ import { EraserIcon, MoveUpRightIcon, PencilIcon, TypeIcon, Undo2Icon } from "lu
 import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { isEditableFocused } from "../../lib/editableFocus";
 import { createCanvas, encodeCanvas } from "../../lib/imageCompression";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -313,14 +315,28 @@ export function ImageAnnotationOverlay({
   }
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || saving) return;
-    if (event.key === "Escape" && labelDraft && !isContextMenuOpen()) {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      saving ||
+      isCommandPaletteOpen() ||
+      isContextMenuOpen()
+    ) {
+      return;
+    }
+    const editable = isEditableFocused(event.target);
+    if (
+      event.key === "Escape" &&
+      labelDraft &&
+      (!editable || event.target === labelInput.current)
+    ) {
       event.preventDefault();
       event.stopPropagation();
       cancelLabel();
       return;
     }
-    if (event.target instanceof HTMLInputElement || isContextMenuOpen()) return;
+    if (editable) return;
     const key = event.key.toLowerCase();
     const isMac = isMacPlatform(navigator.platform);
     const mod = isMac ? event.metaKey : event.ctrlKey;
@@ -502,6 +518,7 @@ export function ImageAnnotationOverlay({
               setLabelDraft({ ...labelDraft, input, mark });
             }}
             onKeyDown={(event) => {
+              if (isCommandPaletteOpen() || isContextMenuOpen()) return;
               event.stopPropagation();
               if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== "Enter")
                 return;

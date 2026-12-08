@@ -16,7 +16,9 @@ import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
+import { isEditableFocused } from "../../lib/editableFocus";
 import {
   SnapShotAccessibilityData,
   SnapShotContentsButton,
@@ -205,8 +207,12 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       open
       onOpenChange={(open, eventDetails) => {
         if (open) return;
-        // Escape belongs to an open context menu first.
-        if (eventDetails.reason === "escape-key" && isContextMenuOpen()) {
+        if (
+          eventDetails.reason === "escape-key" &&
+          (isContextMenuOpen() ||
+            isCommandPaletteOpen() ||
+            (editing && isEditableFocused(eventDetails.event.target)))
+        ) {
           eventDetails.cancel();
           return;
         }
