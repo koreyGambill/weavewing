@@ -1186,7 +1186,7 @@ it("toggles the strip separately from the floating panel", async () => {
   await userEvent.click(toggle);
   await expect.element(toolbar).not.toBeInTheDocument();
   await expect.element(panel).not.toBeInTheDocument();
-  expect(widthOf("[data-thread-tiling]")).toBe(narrowWidth + 44);
+  expect(widthOf("[data-thread-tiling]")).toBe(narrowWidth + 34);
   await userEvent.click(toggle);
   await expect.element(toolbar).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();

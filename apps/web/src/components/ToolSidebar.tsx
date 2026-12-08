@@ -150,7 +150,7 @@ import {
 export const SIDE_AREA_SETTLE_MS = 250;
 const SIDE_AREA_COVER_VARIABLE = "--side-area-cover-right";
 /** The strip's width with icons only, and with each view's name beside its icon. */
-const STRIP_WIDTH_PX = 44;
+const STRIP_WIDTH_PX = 34;
 const EXPANDED_STRIP_WIDTH_PX = 176;
 // Popups and dialogs portal outside the side area, and the drop-down terminal sits beside it;
 // using any of them is not a click outside it.
@@ -436,7 +436,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         data-workspace-global-controls=""
         className={cn(
           "pointer-events-auto fixed top-[var(--workspace-controls-top)] right-[var(--workspace-tools-controls-right)] z-[32] flex h-[var(--workspace-topbar-height)] items-center [-webkit-app-region:no-drag]",
-          isWide && "right-[calc(var(--workspace-tools-controls-right)-0.25rem)]",
+          isWide && "right-[var(--workspace-tools-controls-wide-right)]",
           mobileSidebarSheetMounted && "hidden",
         )}
       >
