@@ -1,7 +1,7 @@
-import { createOfflineOutbox, type OfflineSubmission } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { CommandId, EnvironmentId } from "@t3tools/contracts";
+import { createOfflineOutbox, type OfflineSubmission } from "@weave/client-runtime/state/threads";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "@weave/client-runtime/rpc";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import type { CommandId, EnvironmentId } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

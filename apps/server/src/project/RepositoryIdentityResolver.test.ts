@@ -29,7 +29,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-test-",
+        prefix: "weave-repository-identity-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -57,7 +57,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-userless-remote-test-",
+        prefix: "weave-repository-identity-userless-remote-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -76,7 +76,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-azure-git-suffix-test-",
+        prefix: "weave-repository-identity-azure-git-suffix-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -100,12 +100,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-partial-clone-test-",
+        prefix: "weave-repository-identity-partial-clone-test-",
       });
 
       yield* git(cwd, ["init"]);
       yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
-      yield* git(cwd, ["remote", "set-url", "--push", "origin", "git@github.com:T3Tools/push.git"]);
+      yield* git(cwd, ["remote", "set-url", "--push", "origin", "git@github.com:Weave/push.git"]);
       yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
       yield* git(cwd, ["config", "remote.origin.partialclonefilter", "blob:none"]);
 
@@ -124,7 +124,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-spaced-url-test-",
+        prefix: "weave-repository-identity-spaced-url-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -144,7 +144,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-nested-root-test-",
+          prefix: "weave-repository-identity-nested-root-test-",
         });
         const repoRoot = path.join(tempDir, rootName);
         const nestedWorkspace = path.join(repoRoot, "packages", "web");
@@ -174,10 +174,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const checkout = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-checkout-",
+          prefix: "weave-repository-identity-checkout-",
         });
         const root = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-bare-",
+          prefix: "weave-repository-identity-bare-",
         });
         const bareGitDir = layout === "dot-bare" ? path.join(root, ".bare") : root;
 
@@ -228,10 +228,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-non-git-",
+          prefix: "weave-repository-identity-non-git-",
         });
         const gitDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-no-remote-",
+          prefix: "weave-repository-identity-no-remote-",
         });
 
         yield* git(gitDir, ["init"]);
@@ -264,10 +264,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const localOnlyDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-local-remote-",
+        prefix: "weave-repository-identity-local-remote-",
       });
       const mixedDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-mixed-remote-",
+        prefix: "weave-repository-identity-mixed-remote-",
       });
 
       yield* git(localOnlyDir, ["init"]);
@@ -293,31 +293,31 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-origin-test-",
+          prefix: "weave-repository-identity-origin-test-",
         });
 
         yield* git(cwd, ["init"]);
         if (change === "replace") {
-          yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/previous.git"]);
+          yield* git(cwd, ["remote", "add", "origin", "git@github.com:Weave/previous.git"]);
         }
 
         const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const initialIdentity = yield* resolver.resolve(cwd);
         expect(initialIdentity?.canonicalKey).toBe(
-          change === "add" ? undefined : "github.com/t3tools/previous",
+          change === "add" ? undefined : "github.com/weave/previous",
         );
 
         yield* git(cwd, [
           "remote",
           change === "add" ? "add" : "set-url",
           "origin",
-          "git@github.com:julius/t3code.git",
+          "git@github.com:julius/weave.git",
         ]);
         expect(yield* resolver.resolve(cwd)).toEqual(initialIdentity);
         const identity = yield* resolver.resolve(cwd, { refresh: true });
 
         expect(identity?.locator.remoteName).toBe("origin");
-        expect(identity?.canonicalKey).toBe("github.com/julius/t3code");
+        expect(identity?.canonicalKey).toBe("github.com/julius/weave");
         expect(yield* resolver.resolve(cwd)).toEqual(identity);
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
@@ -326,22 +326,22 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-fork-test-",
+        prefix: "weave-repository-identity-fork-test-",
       });
 
       yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/t3code-fork.git"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/weave-fork.git"]);
       yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/t3code.git"]);
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
 
       expect(identity).toMatchObject({
-        canonicalKey: "github.com/julius/t3code-fork",
+        canonicalKey: "github.com/julius/weave-fork",
         locator: { remoteName: "origin" },
-        displayName: "julius/t3code-fork",
+        displayName: "julius/weave-fork",
         owner: "julius",
-        name: "t3code-fork",
+        name: "weave-fork",
       });
       expect(identity?.origin).toBeUndefined();
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
@@ -351,11 +351,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-gh-default-test-",
+        prefix: "weave-repository-identity-gh-default-test-",
       });
 
       yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/t3code-fork.git"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/weave-fork.git"]);
       yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/t3code.git"]);
       yield* git(cwd, ["config", "remote.upstream.gh-resolved", "base"]);
 
@@ -364,7 +364,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
       expect(identity?.canonicalKey).toBe("github.com/t3tools/t3code");
       expect(identity?.locator.remoteName).toBe("upstream");
-      expect(identity?.origin?.canonicalKey).toBe("github.com/julius/t3code-fork");
+      expect(identity?.origin?.canonicalKey).toBe("github.com/julius/weave-fork");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
@@ -372,7 +372,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-gh-parent-test-",
+        prefix: "weave-repository-identity-gh-parent-test-",
       });
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const resolveFresh = () => resolver.resolve(cwd, { refresh: true });
@@ -413,14 +413,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-gh-default-git-dir-",
+        prefix: "weave-repository-identity-gh-default-git-dir-",
       });
       const other = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-inherited-git-dir-",
+        prefix: "weave-repository-identity-inherited-git-dir-",
       });
 
       yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/t3code-fork.git"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/weave-fork.git"]);
       yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/t3code.git"]);
       yield* git(cwd, ["config", "remote.upstream.gh-resolved", "base"]);
       yield* git(other, ["init"]);
@@ -441,20 +441,20 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-nested-group-test-",
+        prefix: "weave-repository-identity-nested-group-test-",
       });
 
       yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@gitlab.com:T3Tools/platform/t3code.git"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@gitlab.com:Weave/platform/weave.git"]);
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
 
       expect(identity).not.toBeNull();
-      expect(identity?.canonicalKey).toBe("gitlab.com/t3tools/platform/t3code");
-      expect(identity?.displayName).toBe("T3Tools/platform/t3code");
-      expect(identity?.owner).toBe("T3Tools");
-      expect(identity?.name).toBe("t3code");
+      expect(identity?.canonicalKey).toBe("gitlab.com/weave/platform/weave");
+      expect(identity?.displayName).toBe("Weave/platform/weave");
+      expect(identity?.owner).toBe("Weave");
+      expect(identity?.name).toBe("weave");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 });

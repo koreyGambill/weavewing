@@ -21,7 +21,7 @@ import {
   toCanonicalThemeColor,
 } from "./themePalette";
 
-const THEME_STORAGE_KEY = "t3code:theme";
+const THEME_STORAGE_KEY = "weave:theme";
 const DEFAULT_DARK_CHROME = getDefaultThemeColors("dark").chrome;
 
 const bootScript = (() => {
@@ -43,6 +43,7 @@ function runBootScript(options: {
   storage?: Record<string, string>;
   storageThrows?: boolean;
   prefersDark: boolean;
+  localStorage?: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
 }): BootResult {
   const classes = new Set<string>();
   const bootVariables: Record<string, string> = {};
@@ -76,7 +77,7 @@ function runBootScript(options: {
     querySelectorAll: (selector: string) => (selector === 'meta[name="theme-color"]' ? [meta] : []),
   };
   const fakeWindow = {
-    localStorage: {
+    localStorage: options.localStorage ?? {
       getItem: (key: string): string | null => {
         if (options.storageThrows) throw new Error("storage blocked");
         return options.storage?.[key] ?? null;
@@ -262,6 +263,34 @@ describe("index.html boot script", () => {
     },
   ];
 
+  it("moves keys saved before the Weave rename to their weave names, never over a newer value", () => {
+    const data = new Map([
+      ["t3code:theme", "grove"],
+      ["t3.sidebar", "open"],
+      ["t3code:kept", "old"],
+      ["weave:kept", "new"],
+      ["unrelated", "x"],
+    ]);
+    runBootScript({
+      prefersDark: false,
+      localStorage: {
+        get length() {
+          return data.size;
+        },
+        key: (index) => [...data.keys()][index] ?? null,
+        getItem: (key) => data.get(key) ?? null,
+        setItem: (key, value) => void data.set(key, value),
+        removeItem: (key) => void data.delete(key),
+      },
+    });
+    expect(Object.fromEntries(data)).toEqual({
+      "weave:theme": "grove",
+      "weave.sidebar": "open",
+      "weave:kept": "new",
+      unrelated: "x",
+    });
+  });
+
   it.each(parityCases)("matches the runtime appearance: $name", ({ storage, prefersDark }) => {
     const boot = runBootScript({ storage, prefersDark });
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
@@ -375,7 +404,7 @@ describe("index.html boot script", () => {
     const storage = {
       [THEME_STORAGE_KEY]: "t3-chat",
       [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-      "t3code:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
+      "weave:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
     };
 
     const dark = runBootScript({ storage, prefersDark: true });
@@ -398,7 +427,7 @@ describe("index.html boot script", () => {
       storage: {
         [THEME_STORAGE_KEY]: "gone-theme",
         [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-        "t3code:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
+        "weave:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
       },
       prefersDark: true,
     });

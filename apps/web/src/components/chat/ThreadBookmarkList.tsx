@@ -1,5 +1,5 @@
-import type { MessageFollowUp, ScopedThreadRef } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { MessageFollowUp, ScopedThreadRef } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 
 import { BookmarkNoteText, BookmarkToggles } from "../reviews/FollowUps";
 import { bookmarkKey, bookmarkText, isBookmarkTodo } from "../reviews/bookmarks.logic";

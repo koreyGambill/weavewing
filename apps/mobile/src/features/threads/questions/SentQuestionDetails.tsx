@@ -1,8 +1,8 @@
 import {
   sentAnswerChosenOptionIds,
   threadQuestionStatus,
-} from "@t3tools/client-runtime/state/thread-questions";
-import type { ArtifactAnswerContextRecord, WaitingItemContextRecord } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-questions";
+import type { ArtifactAnswerContextRecord, WaitingItemContextRecord } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
@@ -45,7 +45,7 @@ export function SentQuestionDetails(props: {
   return (
     <View className="gap-3">
       <View className="flex-row flex-wrap items-center gap-2">
-        <Text className="font-t3-bold text-sm text-foreground-muted">
+        <Text className="font-weave-bold text-sm text-foreground-muted">
           {question.id} · {question.kind === "task" ? "Task" : "Question"}
         </Text>
         {question.state === "replaced" && question.replacedBy !== null ? (
@@ -54,7 +54,7 @@ export function SentQuestionDetails(props: {
           <StatusBadge status={threadQuestionStatus(question, undefined)} />
         )}
       </View>
-      <Text selectable className="font-t3-bold text-base text-foreground">
+      <Text selectable className="font-weave-bold text-base text-foreground">
         {question.prompt}
       </Text>
       {question.details ? (

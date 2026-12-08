@@ -5,19 +5,17 @@ import {
   type WaitingCounts,
   type WaitingItemKind,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "qa", "task"];
+const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
 
 export const WAITING_KIND_LABEL: Record<WaitingItemKind, { one: string; many: string }> = {
   question: { one: "question", many: "questions" },
-  qa: { one: "change to check", many: "changes to check" },
   task: { one: "task", many: "tasks" },
 };
 
 export const WAITING_KIND_HEADING: Record<WaitingItemKind, string> = {
   question: "Questions",
-  qa: "QA",
   task: "Tasks",
 };
 
@@ -123,15 +121,5 @@ export function waitingRowNote(row: WaitingItemSummary): string | null {
   if (row.sent === true) return "Answer queued";
   if (row.state === "deferred") return "Deferred";
   if (row.state === "discussing") return "Discussing";
-  if (row.state === "problem") return "Agent fixing";
   return null;
-}
-
-/** `landingId/changeId` back into its parts; null for a key without a change id. */
-export function qaKeyParts(
-  key: string,
-): { readonly landingId: string; readonly changeId: string } | null {
-  const slash = key.indexOf("/");
-  if (slash <= 0 || slash === key.length - 1) return null;
-  return { landingId: key.slice(0, slash), changeId: key.slice(slash + 1) };
 }

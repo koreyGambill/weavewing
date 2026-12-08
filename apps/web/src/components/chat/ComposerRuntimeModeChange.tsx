@@ -1,9 +1,9 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import type { RuntimeMode, ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { useSyncExternalStore } from "react";
 

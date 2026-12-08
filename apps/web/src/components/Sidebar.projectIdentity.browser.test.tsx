@@ -6,7 +6,7 @@ import {
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -154,7 +154,7 @@ const projects: Project[] = [
     id: ProjectId.make("proj-scratch-linux"),
     environmentId: LINUX,
     title: "No project",
-    workspaceRoot: "/home/devbox/.t3/scratch",
+    workspaceRoot: "/home/devbox/.weave/scratch",
     repositoryIdentity: null,
     faviconPath: null,
     projectIcon: { kind: "lucide", name: "message-square-dashed", color: "gray" },
@@ -278,7 +278,7 @@ function setupMocks(primaryEnvironmentId: EnvironmentId) {
         {
           homeDirectory: "/Users/alex",
           scratchWorkspaceRoot: "/Users/alex/code",
-          legacyScratchWorkspaceRoot: "/Users/alex/.t3/scratch",
+          legacyScratchWorkspaceRoot: "/Users/alex/.weave/scratch",
           settings: { scratchStartDirectory: "~/code" },
           environment: { capabilities: { projectOrganization: true } },
         },
@@ -288,7 +288,7 @@ function setupMocks(primaryEnvironmentId: EnvironmentId) {
         {
           homeDirectory: "/home/devbox",
           scratchWorkspaceRoot: "/home/devbox/code",
-          legacyScratchWorkspaceRoot: "/home/devbox/.t3/scratch",
+          legacyScratchWorkspaceRoot: "/home/devbox/.weave/scratch",
           settings: { scratchStartDirectory: "~/code" },
           environment: { capabilities: { projectOrganization: true } },
         },
@@ -304,7 +304,7 @@ describe("sidebar cross-machine project identity", () => {
   it("renders the same icon and short label on thread rows across machines", async () => {
     await page.viewport(380, 620);
     const previousSettings = getClientSettings();
-    localStorage.setItem("t3code:sidebar:group-by:v1", JSON.stringify("named"));
+    localStorage.setItem("weave:sidebar:group-by:v1", JSON.stringify("named"));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     setupMocks(LINUX);
     try {
@@ -339,7 +339,7 @@ describe("sidebar cross-machine project identity", () => {
       expect(codeLaptopRow?.textContent).toContain("code");
       expect(codeLaptopRow?.textContent).not.toContain("No project");
     } finally {
-      localStorage.removeItem("t3code:sidebar:group-by:v1");
+      localStorage.removeItem("weave:sidebar:group-by:v1");
       __setClientSettingsForTests(previousSettings);
     }
   });
@@ -352,7 +352,7 @@ describe("sidebar cross-machine project identity", () => {
     async ({ primary }) => {
       await page.viewport(380, 620);
       const previousSettings = getClientSettings();
-      localStorage.setItem("t3code:sidebar:group-by:v1", JSON.stringify("project"));
+      localStorage.setItem("weave:sidebar:group-by:v1", JSON.stringify("project"));
       __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
       setupMocks(primary);
       try {
@@ -384,7 +384,7 @@ describe("sidebar cross-machine project identity", () => {
         );
         expect(weavewingFolder?.querySelector("img")?.getAttribute("src")).toBe(MARK_DATA_URL);
       } finally {
-        localStorage.removeItem("t3code:sidebar:group-by:v1");
+        localStorage.removeItem("weave:sidebar:group-by:v1");
         __setClientSettingsForTests(previousSettings);
       }
     },

@@ -1,23 +1,23 @@
 import ChatMarkdown from "../ChatMarkdown";
 import { SenderCard } from "./SenderCard";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { deriveThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
+import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import type {
   ChatAttachment as ContractChatAttachment,
   EnvironmentId,
   MessageId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   nonUserMessageOrigin,
   resolveUserMessagePresentation,
-} from "@t3tools/client-runtime/user-message";
+} from "@weave/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
@@ -40,8 +40,7 @@ import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from ".
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { GuestMessageName } from "./guestMessageStyle";
+import type { TimestampFormat } from "@weave/contracts/settings";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -134,7 +133,7 @@ export function QueuedRunsControl({
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
   const items = [
-    ...queued.map(({ run, text, attachments, context, ...entry }, serverIndex) => ({
+    ...queued.map(({ run, text, attachments, ...entry }, serverIndex) => ({
       key: run.id,
       message: entry.message,
       runId: run.id,
@@ -144,8 +143,6 @@ export function QueuedRunsControl({
       switchesProvider: entry.switchesProvider,
       serverIndex,
       text,
-      // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-      editable: context?.guest === undefined,
       attachments,
       thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
         const previewUrl = queuedImageUrlById.get(attachment.id);
@@ -167,7 +164,6 @@ export function QueuedRunsControl({
       switchesProvider: false,
       serverIndex: null,
       text: message.text,
-      editable: true,
       attachments: [] as ReadonlyArray<ContractChatAttachment>,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
       pending: true,
@@ -218,7 +214,6 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !latest ||
-        latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
@@ -347,7 +342,6 @@ export function QueuedRunsControl({
                           aria-label="Edit queued message"
                           disabled={
                             item.runId === null ||
-                            !item.editable ||
                             busyRunId !== null ||
                             props.editBlockedReason !== null
                           }
@@ -461,12 +455,9 @@ function QueuedMessage(props: {
   const origin = props.message ? nonUserMessageOrigin(props.message) : null;
   return (
     <>
-      {attribution === "t3code" ? (
+      {attribution === "weave" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">Sent by {APP_BASE_NAME}</p>
       ) : null}
-      {presentation?.guestName === undefined ? null : (
-        <GuestMessageName name={presentation.guestName} />
-      )}
       {origin ? (
         <SenderCard
           text={props.previewText}
@@ -483,9 +474,7 @@ function QueuedMessage(props: {
             "flex min-w-0 max-w-[80%] flex-col rounded-2xl border border-dashed text-sm",
             props.isEditing
               ? "border-primary/60 text-foreground"
-              : attribution === "guest"
-                ? "border-guest/50 text-muted-foreground"
-                : "border-muted-foreground/40 text-muted-foreground",
+              : "border-muted-foreground/40 text-muted-foreground",
             fold === null && "px-3 py-2",
             fold !== null && expanded && "w-full",
           )}

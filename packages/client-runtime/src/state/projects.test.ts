@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -18,10 +18,10 @@ describe("isScratchProject", () => {
     },
   );
 
-  it("treats ~/code as a normal project while keeping ~/.t3/scratch and unrenamed No project as scratch", () => {
+  it("treats ~/code as a normal project while keeping ~/.weave/scratch and unrenamed No project as scratch", () => {
     const config = {
       scratchWorkspaceRoot: "/Users/alex/code",
-      legacyScratchWorkspaceRoot: "/Users/alex/.t3/scratch",
+      legacyScratchWorkspaceRoot: "/Users/alex/.weave/scratch",
     };
     expect(
       isScratchProject(
@@ -48,7 +48,7 @@ describe("isScratchProject", () => {
     expect(
       isScratchProject(
         {
-          workspaceRoot: "/Users/alex/.t3/scratch",
+          workspaceRoot: "/Users/alex/.weave/scratch",
           title: "No project",
           hasCustomTitle: false,
           repositoryIdentity: null,
@@ -59,7 +59,7 @@ describe("isScratchProject", () => {
     expect(
       isScratchProject(
         {
-          workspaceRoot: "/Users/alex/.t3/scratch",
+          workspaceRoot: "/Users/alex/.weave/scratch",
           title: "Scratchpad",
           hasCustomTitle: true,
           repositoryIdentity: null,
@@ -100,7 +100,7 @@ describe("home-relative non-repository matching", () => {
     expect(
       deriveEnvironmentHomeDirectory({
         homeDirectory: "/Users/alex",
-        legacyScratchWorkspaceRoot: "/opt/worker-one/.t3/scratch",
+        legacyScratchWorkspaceRoot: "/opt/worker-one/.weave/scratch",
       }),
     ).toBe("/Users/alex");
     expect(
@@ -110,25 +110,25 @@ describe("home-relative non-repository matching", () => {
     ).toBe("/home/devbox");
     expect(
       deriveEnvironmentHomeDirectory({
-        legacyScratchWorkspaceRoot: "/opt/worker-one/.t3/scratch",
-        keybindingsConfigPath: "/opt/worker-one/.t3/keybindings.json",
+        legacyScratchWorkspaceRoot: "/opt/worker-one/.weave/scratch",
+        keybindingsConfigPath: "/opt/worker-one/.weave/keybindings.json",
       }),
     ).toBeNull();
     expect(
       deriveEnvironmentHomeDirectory({
         scratchWorkspaceRoot: "/Users/alex/code",
-        legacyScratchWorkspaceRoot: "/Users/alex/.t3/scratch",
+        legacyScratchWorkspaceRoot: "/Users/alex/.weave/scratch",
         settings: { scratchStartDirectory: "~/code" },
       }),
     ).toBeNull();
     expect(
       deriveEnvironmentHomeDirectory({
-        legacyScratchWorkspaceRoot: "/home/devbox/.t3/userdata/scratch",
+        legacyScratchWorkspaceRoot: "/home/devbox/.weave/userdata/scratch",
       }),
     ).toBeNull();
     expect(
       deriveEnvironmentHomeDirectory({
-        keybindingsConfigPath: "C:\\Users\\alex\\.t3\\keybindings.json",
+        keybindingsConfigPath: "C:\\Users\\alex\\.weave\\keybindings.json",
       }),
     ).toBeNull();
   });

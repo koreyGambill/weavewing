@@ -4,7 +4,7 @@ import {
   isWindowsAbsolutePath,
   normalizeProjectPathForDispatch,
   workspaceRelativeFilePath,
-} from "@t3tools/shared/path";
+} from "@weave/shared/path";
 
 import { isListableHostFolder, joinHostPath } from "./filePath";
 

@@ -33,8 +33,8 @@ import {
   XwingStartAppInput,
   XwingStopAppInput,
   XwingUnavailableError,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import { isServerRuntimeEnvKey } from "../runtimeEnvironment.ts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -278,7 +278,7 @@ export class XwingOperations extends Context.Service<
       input: XwingListAppCommandsInput,
     ) => Effect.Effect<ReadonlyArray<XwingAppCommand>, XwingOperationError>;
   }
->()("t3/xwing/XwingOperations") {}
+>()("weave/xwing/XwingOperations") {}
 
 // How older Xwing rejects commands and flags this service relies on.
 const UNSUPPORTED = /unknown (env|app) command|unknown flag "--sessions"/;

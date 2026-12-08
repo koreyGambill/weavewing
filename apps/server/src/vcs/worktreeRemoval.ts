@@ -1,5 +1,5 @@
-import { GitCommandError } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { GitCommandError } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,13 +11,13 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface WorktreeOwnership {
-  /** Names who owns a checkout T3 must never remove with Git, or null when T3 may. */
+  /** Names who owns a checkout Weave must never remove with Git, or null when Weave may. */
   readonly ownerOf: (worktreePath: string) => Effect.Effect<string | null>;
 }
 
 /** Read once by each remover; the server supplies the checkouts Xwing owns. */
 export class WorktreeRemovalOwnership extends Context.Reference<WorktreeOwnership>(
-  "t3/vcs/WorktreeRemovalOwnership",
+  "weave/vcs/WorktreeRemovalOwnership",
   { defaultValue: () => ({ ownerOf: () => Effect.succeed(null) }) },
 ) {}
 
@@ -176,7 +176,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
     return yield* notAWorktree;
-  // Git counts the file's existence as a lock. T3 passes at most one
+  // Git counts the file's existence as a lock. Weave passes at most one
   // `--force`, which never removes a locked worktree. Anything but a
   // confirmed absence refuses.
   const lockFile = path.join(adminDir, "locked");

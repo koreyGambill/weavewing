@@ -18,7 +18,8 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
   ),
   runSetupScript: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Default true. T3 worktrees only; an Xwing environment runs Xwing's installs.",
+      description:
+        "Default true. Weave worktrees only; an Xwing environment runs Xwing's installs.",
     }),
   ),
   continuationPrompt: Schema.optional(
@@ -34,7 +35,7 @@ const { continuationPrompt: _continuationPrompt, ...handoffFields } =
 
 /**
  * A person's request to move a stopped thread into a new worktree on a new branch, through the
- * same steps as the `t3_worktree_handoff` agent tool. The thread waits for its next message.
+ * same steps as the `weave_worktree_handoff` agent tool. The thread waits for its next message.
  */
 export const ThreadWorktreeHandoffInput = Schema.Struct({
   threadId: ThreadId,
@@ -93,7 +94,7 @@ export const WorktreeMcpStatusResult = Schema.Struct({
   branch: Schema.NullOr(TrimmedNonEmptyString),
   projectWorkspaceRoot: TrimmedNonEmptyString,
   defaultStartFromOrigin: Schema.Boolean.annotate({
-    description: "`startFromOrigin` default for `t3_worktree_handoff`.",
+    description: "`startFromOrigin` default for `weave_worktree_handoff`.",
   }),
 });
 export type WorktreeMcpStatusResult = typeof WorktreeMcpStatusResult.Type;

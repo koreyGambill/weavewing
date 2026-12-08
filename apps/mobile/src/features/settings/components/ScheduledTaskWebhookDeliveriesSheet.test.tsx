@@ -6,7 +6,7 @@ import {
   type ScheduledTaskGetWebhookDeliveryResult,
   type ScheduledTaskListWebhookDeliveriesResult,
   type ScheduledTaskWebhookDelivery,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";

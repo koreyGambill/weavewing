@@ -1,14 +1,14 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron, isSecretsFeatureEnabled } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@weave/contracts";
+import type { EnvironmentId } from "@weave/contracts";
+import type { EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
 import {
   sourceControlClients,
   type SourceControlDefinition,
-} from "@t3tools/client-runtime/source-control-clients";
-import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+} from "@weave/client-runtime/source-control-clients";
+import { DEFAULT_KEYBINDINGS } from "@weave/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
@@ -39,7 +39,7 @@ export type SettingsPath =
   | "/settings/connections"
   | "/settings/privacy"
   | "/settings/secrets"
-  | "/settings/status-sources"
+  | "/settings/calendar"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -65,14 +65,12 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretsFeatureOnly?: boolean;
-  readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
   readonly localEnvironmentOnly?: boolean;
   readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
-  readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
@@ -82,13 +80,11 @@ export interface SettingsSearchItem {
 
 export interface SettingsSearchAvailability {
   readonly localEnvironmentDisabled?: boolean;
-  readonly hasCloudPublicConfig: boolean;
   readonly hasEnvironment: boolean;
   readonly hasProviderSettingsEnvironment: boolean;
   readonly canManageLocalBackend: boolean;
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
-  readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
@@ -117,7 +113,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/connections": msg("Environments"),
   "/settings/privacy": msg("Privacy"),
   "/settings/secrets": msg("Secrets"),
-  "/settings/status-sources": msg("Status sources"),
+  "/settings/calendar": msg("Calendar"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -165,7 +161,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     paths: [
       "/settings/privacy",
       "/settings/connections",
-      "/settings/status-sources",
+      "/settings/calendar",
       ...(isSecretsFeatureEnabled ? (["/settings/secrets"] as const) : []),
     ],
   },
@@ -248,11 +244,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "status-sources",
-    title: "Status sources",
-    to: "/settings/status-sources",
+    id: "calendar-subscriptions",
+    title: "Calendar subscriptions",
+    to: "/settings/calendar",
     scope: "environment",
-    searchTerms: ["external tools stormwing health checks webhook command alerts snooze favicon"],
+    searchTerms: [
+      "calendar agenda events ical ics webcal google outlook icloud subscribe secret address feed",
+    ],
   },
   {
     id: "storage-worktree-keep-when",
@@ -495,16 +493,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Waiting-on-you cards",
     to: "/settings/threads",
     scope: "environment",
-    searchTerms: [
-      "question answer decision qa check landed change task todo waiting strip count sidebar defer",
-    ],
-  },
-  {
-    id: "evidence-prompt",
-    title: "Ask agents to record landed work",
-    to: "/settings/threads",
-    scope: "environment",
-    searchTerms: ["evidence record landed merge exempt done prompt qa"],
+    searchTerms: ["question answer decision task todo waiting strip count sidebar defer"],
   },
   {
     id: "snooze-limited-threads",
@@ -517,12 +506,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Resume after usage limits",
     to: "/settings/threads",
     searchTerms: ["usage quota rate limit reset recover continue"],
-  },
-  {
-    id: "working-shelf",
-    title: msg("Working section"),
-    to: "/settings/general",
-    searchTerms: ["hide fold running monitoring threads inbox sidebar shelf"],
   },
   {
     id: "sidebar-details-line",
@@ -569,13 +552,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
     ],
-  },
-  {
-    id: "guest-links",
-    title: "Guest links",
-    to: "/settings/labs",
-    scope: "environment",
-    searchTerms: ["beta share guest invite link teammate watch t3 connect tunnel"],
   },
   {
     id: "linked-environments-beta",
@@ -880,7 +856,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Submodules",
     to: "/settings/worktrees",
     scope: "project-defaults",
-    searchTerms: ["git submodule init recursive top-level none worktree t3.json"],
+    searchTerms: ["git submodule init recursive top-level none worktree weave.json"],
   },
   {
     id: "start-from-origin",
@@ -974,7 +950,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "cli-command",
     title: "weavewing command",
     to: "/settings/about",
-    searchTerms: ["cli terminal shell path install command line t3"],
+    searchTerms: ["cli terminal shell path install command line weave"],
     desktopOnly: true,
   },
   {
@@ -1342,7 +1318,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "project-actions",
     title: "Actions",
     to: "/settings/projects",
-    searchTerms: ["commands scripts setup run dev server checkout worktree t3.json import"],
+    searchTerms: ["commands scripts setup run dev server checkout worktree weave.json import"],
   },
   {
     id: "environment-icon",
@@ -1363,7 +1339,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Privacy",
     to: "/settings/privacy",
     targetId: "connections-environment",
-    searchTerms: ["outbound data remote devices relay sharing"],
+    searchTerms: ["outbound data remote devices sharing"],
   },
   {
     id: "what-weavewing-sends",
@@ -1403,40 +1379,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     windowsOnly: true,
     localBackendManagementOnly: true,
     wslAvailableOnly: true,
-  },
-  {
-    id: "t3-connect",
-    localEnvironmentOnly: true,
-    title: "T3 Connect",
-    to: "/settings/privacy",
-    searchTerms: ["managed tunnel cloud other devices remote tunnels limit t3 chat"],
-    desktopOnly: true,
-    cloudOnly: true,
-  },
-  {
-    id: "connect-device-approval",
-    title: "Require approval for new devices",
-    to: "/settings/privacy",
-    searchTerms: ["t3 connect devices approve deny trust revoke pairing code security account"],
-    cloudOnly: true,
-    managedTunnelOnly: true,
-  },
-  {
-    id: "hold-webhooks-while-offline",
-    localEnvironmentOnly: true,
-    title: "Hold webhooks while offline",
-    to: "/settings/privacy",
-    searchTerms: ["webhook automations offline queue mailbox t3 connect"],
-    cloudOnly: true,
-    managedTunnelOnly: true,
-  },
-  {
-    id: "publish-agent-activity",
-    localEnvironmentOnly: true,
-    title: "Publish agent activity",
-    to: "/settings/privacy",
-    searchTerms: ["mobile push notifications live activities cloud tunnel"],
-    cloudOnly: true,
   },
   {
     id: "connections-environment",
@@ -1540,7 +1482,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/connections": "connections",
   "/settings/privacy": "connections",
   "/settings/secrets": null,
-  "/settings/status-sources": "environment",
+  "/settings/calendar": "environment",
   "/settings/scheduled-tasks": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
@@ -1662,7 +1604,6 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
-      (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
@@ -1670,7 +1611,6 @@ export function filterAvailableSettingsSearchItems(
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
-      (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&

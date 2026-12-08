@@ -1,7 +1,7 @@
-import { migrateSidebarRowItems } from "@t3tools/contracts/settings";
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { migrateSidebarRowItems } from "@weave/contracts/settings";
+import { ClientSettingsSchema, type ClientSettings } from "@weave/contracts";
+import { fromLenientJson } from "@weave/shared/schemaJson";
+import { resolveSymlinkTarget } from "@weave/shared/symlink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -71,7 +71,7 @@ export class DesktopClientSettings extends Context.Service<
       settings: ClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
   }
->()("@t3tools/desktop/settings/DesktopClientSettings") {}
+>()("@weave/desktop/settings/DesktopClientSettings") {}
 
 const readClientSettings = (
   fileSystem: FileSystem.FileSystem,

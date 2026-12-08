@@ -1,4 +1,4 @@
-import { MAX_SAVED_TILE_GROUPS, type SavedTileLayout } from "@t3tools/contracts";
+import { MAX_SAVED_TILE_GROUPS, type SavedTileLayout } from "@weave/contracts";
 import { useId, useState } from "react";
 
 import { Button } from "../ui/button";

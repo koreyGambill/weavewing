@@ -1,4 +1,4 @@
-import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts";
+import type { TextGeneratorKind, TextGeneratorModel } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -95,7 +95,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
     Effect.mapError(
       (cause) =>
         new TextGeneratorRequestError({
-          detail: `${label} returned a reply T3 Code couldn't read.`,
+          detail: `${label} returned a reply Weavewing couldn't read.`,
           cause,
         }),
     ),

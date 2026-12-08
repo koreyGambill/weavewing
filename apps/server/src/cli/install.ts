@@ -1,6 +1,6 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CLI_COMMAND_NAME, CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
-import { pathSetupCommand } from "@t3tools/shared/shell";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { CLI_COMMAND_NAME, CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
+import { pathSetupCommand } from "@weave/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,7 +33,7 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   }
 }
 
-/** `<T3 home>/runtime/<store>/<version>/t3`, where the install scripts and npm launcher unpack, in either store. */
+/** `<Weave home>/runtime/<store>/<version>/weave`, where the install scripts and npm launcher unpack, in either store. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
@@ -63,7 +63,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
     return yield* new CliInstallError({
-      reason: `Only a ${CLI_COMMAND_NAME} the install script set up can install itself. Run the install script (${CLI_INSTALL_GUIDE_URL}), or use Settings in the Weavewing desktop app. A release archive unpacked anywhere else runs in place as its \`t3\` executable.`,
+      reason: `Only a ${CLI_COMMAND_NAME} the install script set up can install itself. Run the install script (${CLI_INSTALL_GUIDE_URL}), or use Settings in the Weavewing desktop app. A release archive unpacked anywhere else runs in place as its \`weave\` executable.`,
     });
   }
   const { executable, runtimeDir } = runtime.value;
@@ -75,13 +75,13 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
   const binDir = path.resolve(
-    environment.T3CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
+    environment.WEAVE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
   );
   const name = windows ? `${CLI_COMMAND_NAME}.cmd` : CLI_COMMAND_NAME;
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
-  // Resolve fully so a link through a symlinked T3 home still counts as ours; a dangling one
+  // Resolve fully so a link through a symlinked Weave home still counts as ours; a dangling one
   // (a pruned version) falls back to its own text.
   // Either store: only this command's own launchers are named weavewing, in a store or not.
   const storeDirs: Array<string> = [];
@@ -271,7 +271,7 @@ export const isForegroundPs = (output: string) => {
 };
 
 /**
- * A background job (`npx t3 serve &`) that reads the terminal is stopped by the shell, so only
+ * A background job (`weavewing serve &`) that reads the terminal is stopped by the shell, so only
  * the terminal's foreground process group may prompt. Unknown counts as background.
  */
 export const inTerminalForeground = Effect.gen(function* () {
@@ -299,7 +299,7 @@ export const inTerminalForeground = Effect.gen(function* () {
 
 /**
  * Before a command run through npx, pnpm dlx, or bunx at a terminal, asks to install the `weavewing`
- * command. Yes is the default. No, no answer, or a failed install is saved in the T3 home until
+ * command. Yes is the default. No, no answer, or a failed install is saved in the Weave home until
  * the next minor release. Returns false when the user quits the prompt, so the command does not run.
  */
 export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E2, R2>(input: {
@@ -341,6 +341,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
     ...launchers.split(/\r?\n/).filter(Boolean),
     // The desktop app's launchers: the one it puts on PATH, and the internal one older apps linked.
     path.join(path.dirname(runtimeDir), "command", names[0]!),
+    // Desktop apps keep linking this launcher under its pre-rename name (see DesktopCliShim).
     path.join(path.dirname(runtimeDir), "bin", windows ? "t3.cmd" : "t3"),
     ...(environment.PATH ?? environment.Path ?? "")
       .split(windows ? ";" : ":")

@@ -2,8 +2,8 @@ import {
   latestProviderTurnForAttempt,
   type MessageId,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import { isBufferedProviderNotification } from "@t3tools/shared/queuedRunOrder";
+} from "@weave/contracts";
+import { isBufferedProviderNotification } from "@weave/shared/queuedRunOrder";
 
 export { isBufferedProviderNotification };
 

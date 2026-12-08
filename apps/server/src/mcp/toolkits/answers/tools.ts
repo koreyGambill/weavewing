@@ -3,7 +3,7 @@ import {
   TrackedAnswerMore,
   TrackedAnswerText,
   TrackedAskId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 

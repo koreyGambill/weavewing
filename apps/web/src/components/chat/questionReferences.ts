@@ -1,9 +1,9 @@
-import type { MessageId, OrchestrationMessageContext } from "@t3tools/contracts";
+import type { MessageId, OrchestrationMessageContext } from "@weave/contracts";
 import {
   sentContextBlocks,
   sentMessageContext,
   threadQuestionReferenceMode,
-} from "@t3tools/shared/sentContext";
+} from "@weave/shared/sentContext";
 
 /** A sent user message that answers or comments on a question. */
 export interface QuestionReference {

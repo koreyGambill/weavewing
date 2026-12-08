@@ -9,8 +9,8 @@ import {
   type XwingEnvironmentDetail,
   type XwingEnvironmentSummary,
   type XwingRepositoryDetail,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ArrowLeftIcon, Boxes, PlusIcon, TerminalSquareIcon } from "lucide-react";

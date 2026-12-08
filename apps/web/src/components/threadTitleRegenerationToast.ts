@@ -1,9 +1,9 @@
-import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts";
+import type { ThreadTitleRegenerationOutcome } from "@weave/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 
 import { stackedThreadToast } from "./ui/toast";
 

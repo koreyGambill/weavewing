@@ -184,7 +184,7 @@ export class HandoffBlobs extends Context.Service<
       HandoffBlobError | PlatformError.PlatformError
     >;
   }
->()("t3/peer/HandoffBlobs") {}
+>()("weave/peer/HandoffBlobs") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -396,7 +396,7 @@ const make = Effect.gen(function* () {
   const pack: HandoffBlobs["Service"]["pack"] = Effect.fn("HandoffBlobs.pack")(function* <E>(
     source: Stream.Stream<Uint8Array, E>,
   ) {
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-pack-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-handoff-pack-" });
     const target = path.join(directory, "blob.zst");
     const hash = NodeCrypto.createHash("sha256");
     let sizeBytes = 0;

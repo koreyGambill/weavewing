@@ -74,7 +74,7 @@ definePipeline({
       logged(ctx, checkout(ctx), name, argv);
 
     const electron = p
-      .job("electron", (ctx) => run(ctx, "electron", ["vp", "run", "--filter", "@t3tools/desktop", "ensure:electron"]))
+      .job("electron", (ctx) => run(ctx, "electron", ["vp", "run", "--filter", "@weave/desktop", "ensure:electron"]))
       .inline()
       .cores(1);
 
@@ -85,10 +85,10 @@ definePipeline({
     });
     lint.step("knip", (ctx) => run(ctx, "knip", ["vp", "run", "knip:check"]));
     lint.step("graphql-github", (ctx) =>
-      run(ctx, "graphql-github", ["vp", "run", "--filter", "@t3tools/source-control-github", "generate", "--check"]),
+      run(ctx, "graphql-github", ["vp", "run", "--filter", "@weave/source-control-github", "generate", "--check"]),
     );
     lint.step("graphql-server", (ctx) =>
-      run(ctx, "graphql-server", ["vp", "run", "--filter", "t3", "generate", "--check"]),
+      run(ctx, "graphql-server", ["vp", "run", "--filter", "weave", "generate", "--check"]),
     );
     lint.step("check", (ctx) => run(ctx, "check", ["vp", "check"]));
 

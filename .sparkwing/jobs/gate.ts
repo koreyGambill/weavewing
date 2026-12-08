@@ -50,7 +50,7 @@ function pipelineDepsMatchLockfile(root: string): boolean {
 const CHECK_CHANGED_CONCURRENCY = String(GATE_CORES);
 
 /** The environment check:changed runs with, which the key covers. */
-const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, T3CODE_THREAD_ID: "" };
+const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, WEAVE_THREAD_ID: "" };
 const checksEnv = (co: Checkout) => ({ ...process.env, ...co.env, ...checkChangedEnv });
 
 definePipeline({
@@ -60,7 +60,7 @@ definePipeline({
     "The exit code is the verdict. Resubmitting identical content against the same base, from any checkout run " +
     "with the same -C, returns the recorded pass without a new log; a tree edited during the run fails instead of passing. " +
     "The key does not read installed package files or files under ignored build, cache and state directories " +
-    "(dist, dist-*, target, .t3, .alchemy, .turbo, .cache, *.tsbuildinfo): after editing inside node_modules run " +
+    "(dist, dist-*, target, .weave, .alchemy, .turbo, .cache, *.tsbuildinfo): after editing inside node_modules run " +
     "vp i, and run a check that reads the others with --no-memo.",
   args: [
     ...checkoutArgs,

@@ -6,7 +6,6 @@ import {
   ModelSelection,
   NodeId,
   NonNegativeInt,
-  ProjectId,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -16,9 +15,9 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -142,13 +141,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     reason: Schema.optional(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("message-summary.generate"), messageId: MessageId }),
-  /** Sends the done prompt whose claim committed with this effect; the message id makes it once. */
-  Schema.Struct({
-    type: Schema.Literal("evidence-prompt.deliver"),
-    projectId: ProjectId,
-    messageId: MessageId,
-    text: Schema.String,
-  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -165,7 +157,6 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-title.generate",
   "delegated-tasks.stop",
   "message-summary.generate",
-  "evidence-prompt.deliver",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 /**
@@ -175,6 +166,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
 const RETIRED_EFFECT_TYPES = [
   "development-environment.release-holds",
   "development-environment.register-hold",
+  "evidence-prompt.deliver",
 ] as const;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -292,7 +284,7 @@ export interface EffectOutboxV2Shape {
 }
 
 export class EffectOutboxV2 extends Context.Service<EffectOutboxV2, EffectOutboxV2Shape>()(
-  "t3/orchestration-v2/EffectOutbox/EffectOutboxV2",
+  "weave/orchestration-v2/EffectOutbox/EffectOutboxV2",
 ) {}
 
 type EffectRow = {

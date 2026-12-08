@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, HostPressureLevel } from "@t3tools/contracts";
+import type { EnvironmentId, HostPressureLevel } from "@weave/contracts";
 
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { formatBytes } from "../../lib/formatBytes";

@@ -110,18 +110,27 @@ They do not execute NSIS registration because it could replace an existing app.
 ## CLI names
 
 The install scripts and desktop app put `weavewing` on PATH. Releases publish
-`t3-<version>-<platform>-<arch>` archives, `SHA256SUMS`, and a `t3` executable
-(`t3.exe` on Windows) at the archive root. Released `t3 update` commands request
-those archive names. The background service, WSL and downloaded SSH runtimes
+`weave-<version>-<platform>-<arch>` archives, `SHA256SUMS`, and a `weave` executable
+(`weave.exe` on Windows) at the archive root. `weavewing update` requests those
+archive names. The background service, WSL and downloaded SSH runtimes
 run the archive executable by path. SSH also recognizes both generations of the
 desktop launcher.
+
+TEMPORARY: `build-cli-archive.ts --legacy-t3-copy` also writes the same build as
+`t3-<version>-<platform>-<arch>` with a `t3` executable, and the release attaches,
+checksums and smoke-tests those copies too (`cliArchives` in `.sparkwing/lib/release.ts`).
+Releases from before the Weave rename update by downloading exactly the `t3-*` names.
+Keep them for exactly one release after the rename, then drop the copies, the flag and
+`cliArchives`' second name. Remove the other old-name fallbacks in the same change: hidden
+`t3_*` tools, `T3CODE_*` variables, `t3code://`, `t3.json`, old git keys and cookie names,
+the old policy paths, the legacy peer-link id and `/.well-known/t3/environment`.
 
 New downloads go to `<home>/runtime/weavewing-versions` because upstream's
 `runtime/versions` can hold its build of the same version. Older service launchers
 and downgrades below the running version use the
 [legacy runtime location](../user/install.md#command-name-and-release-archives).
 
-The Sparkwing release builds the npm package `t3` only to copy its migration
+The Sparkwing release builds the npm package `weave` only to copy its migration
 number into `release-metadata.json`, and never publishes it, because `t3` on npm is
 upstream's. `node scripts/build-npm-launcher.ts --version <version> --package weavewing`
 builds a `weavewing` package that downloads this repository's releases, for local

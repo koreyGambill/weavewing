@@ -1,8 +1,9 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { DelegateRoleChip } from "./chat/DelegateRoleChip";
 import { Link } from "@tanstack/react-router";
-import { AuthOrchestrationReadScope, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationReadScope, ThreadId, type ScopedThreadRef } from "@weave/contracts";
+import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -186,7 +187,7 @@ const useLinkPreferences = create(
       setSort: (sort) => set({ sort }),
     }),
     // The retired Marks panel's key, so its column choices carry over.
-    { name: "t3-workspace-mark-columns" },
+    { name: "weave-workspace-mark-columns" },
   ),
 );
 
@@ -1071,7 +1072,7 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
               <span>
                 v{latest?.version ?? 1} · {artifact.format === "html" ? "HTML" : "Markdown"}
                 {latest
-                  ? ` · ${formatElapsedDurationLabel(latest.createdAt, Date.parse(`${nowMinute}:00.000Z`))}`
+                  ? ` · ${formatElapsedDurationLabel(latest.createdAt, minuteTickMs(nowMinute))}`
                   : ""}
               </span>
               {unanswered ? (

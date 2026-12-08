@@ -1,6 +1,6 @@
-import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import type { RuntimeSubagent } from "@weave/client-runtime/state/subagentRuntime";
+import { isOrchestrationV2WorkActive } from "@weave/contracts";
+import { deriveSubagentElapsedMs } from "@weave/shared/orchestrationTiming";
 import { tickTextContent } from "~/lib/tickTextContent";
 
 function formatElapsedSeconds(totalSeconds: number): string {

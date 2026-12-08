@@ -1,7 +1,7 @@
 import { type CSSProperties } from "react";
 
 import { observeVisibleAnimation } from "../lib/visibleAnimation";
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
 export function ThreadGlyph({
   threadId,

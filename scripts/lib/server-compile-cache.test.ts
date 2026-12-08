@@ -28,7 +28,7 @@ it.each([
       ],
       {
         encoding: "utf8",
-        env: { ...process.env, T3CODE_DESKTOP_UNTRUSTED_BUNDLE: untrusted ? "true" : "" },
+        env: { ...process.env, WEAVE_DESKTOP_UNTRUSTED_BUNDLE: untrusted ? "true" : "" },
       },
     );
     expect(result.status, result.stderr).toBe(0);
@@ -50,7 +50,7 @@ it.each([
 ])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, ...layout }) => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-hook-cache-")),
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-hook-cache-")),
   );
   try {
     const resources = NodePath.join(root, layout.resources);
@@ -119,7 +119,7 @@ it.each([
 
 it("rejects ambiguous bundled server entries before importing them", async () => {
   const { spawnSync } = await import("node:child_process");
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-ambiguous-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cache-ambiguous-"));
   try {
     const dist = NodePath.join(root, "app.asar/apps/server/dist");
     NodeFS.mkdirSync(dist, { recursive: true });
@@ -155,7 +155,7 @@ it("rejects ambiguous bundled server entries before importing them", async () =>
 it("reclaims only AppImage cache directories linked to gone mounts", async () => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-reclaim-")),
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cache-reclaim-")),
   );
   try {
     const resources = NodePath.join(root, ".mount_live/resources");
@@ -220,7 +220,7 @@ it("reclaims only AppImage cache directories linked to gone mounts", async () =>
 
 it("seeds relocated cache entries without allowing writes into shipped resources", () => {
   const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prepared-test-")),
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-prepared-test-")),
   );
   try {
     const prepared = NodePath.join(root, "resources", "server-compile-cache");
@@ -269,7 +269,7 @@ it.each(["app", "server"])(
     const { spawnSync } = await import("node:child_process");
     const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
     const root = NodeFS.realpathSync(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-engine-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cache-engine-")),
     );
     const run = (code: string) => {
       const env = {
@@ -333,7 +333,7 @@ it.each(["app", "server"])(
 );
 
 it("prunes only stale recognized non-active compile cache directories and rejects symlinked roots", () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-prune-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cache-prune-"));
   try {
     const stale = NodePath.join(root, "deadbeef");
     const active = NodePath.join(root, "cafebabe");
@@ -361,7 +361,7 @@ it("prunes only stale recognized non-active compile cache directories and reject
     NodeFS.utimesSync(NodePath.join(foreign, "notes.txt"), oldSec, oldSec);
     NodeFS.utimesSync(foreign, oldSec, oldSec);
 
-    const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-outside-"));
+    const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cache-outside-"));
     try {
       const outsideEntry = NodePath.join(outside, "deadbeef");
       NodeFS.mkdirSync(NodePath.join(outsideEntry, "engine-v1"), { recursive: true });

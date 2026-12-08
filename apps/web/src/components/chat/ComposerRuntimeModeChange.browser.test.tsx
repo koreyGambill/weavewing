@@ -1,6 +1,6 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
+import { EnvironmentId, type RuntimeMode, ThreadId } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";

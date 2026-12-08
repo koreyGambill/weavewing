@@ -1,4 +1,4 @@
-import type { ThroughputGates, ThroughputLandings, ThroughputSummary } from "@t3tools/contracts";
+import type { ThroughputGates, ThroughputLandings, ThroughputSummary } from "@weave/contracts";
 
 /** How often an open, visible Throughput view refetches. */
 export const THROUGHPUT_REFRESH_MS = 60_000;

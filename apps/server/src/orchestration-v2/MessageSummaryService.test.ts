@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
-import { decodeProviderReplayNdjson } from "@t3tools/provider-testing/replayTranscript";
+import { decodeProviderReplayNdjson } from "@weave/provider-testing/replayTranscript";
 import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
@@ -12,7 +12,7 @@ import {
   TextGenerationError,
   ThreadId,
   type TurnOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -32,7 +32,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const projectId = ProjectId.make("project:message-summary");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
@@ -291,7 +291,7 @@ it.effect("uses the thread model and native boundary without creating a thread",
       raw.slice(0, raw.indexOf('{"type":"expect_outbound","label":"session.fork"')),
     ).pipe(Effect.flatMap(ClaudeOrchestratorReplayHarness.decodeTranscript));
     const { harness, assertComplete } = makeClaudeRestartReplayHarness(transcript);
-    const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-summary-native-" });
+    const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "weave-summary-native-" });
     const database = SqlitePersistence.layerMemory;
     const generate = vi.fn<
       NonNullable<TextGeneration.TextGeneration["Service"]["generateNativeHandoffSummary"]>

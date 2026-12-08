@@ -1,4 +1,4 @@
-import type { ListItem, ThreadArtifactMetadata, ThreadId, ThreadMark } from "@t3tools/contracts";
+import type { ListItem, ThreadArtifactMetadata, ThreadId, ThreadMark } from "@weave/contracts";
 import { canOpenMarkdownExternalUrl } from "../../../lib/markdownExternalUrl";
 import { answerArtifactView } from "../waiting/answerArtifact.logic";
 

@@ -1,4 +1,4 @@
-import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
+import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import {
   type ThreadLinkedPullRequest,
   type TurnOrigin,
@@ -33,10 +33,9 @@ import {
   type ThreadId,
   type ThreadEnvMode,
   type UploadChatAttachment,
-  type GuestMessageId,
-} from "@t3tools/contracts";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+} from "@weave/contracts";
+import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2PendingBackgroundWork";
+import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -156,7 +155,7 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
-  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
+  readonly limitRecovery?: import("@weave/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly glyphSeed?: number;
   readonly modelSelection?: ModelSelection;
@@ -207,8 +206,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly role: "user";
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
-    readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+    readonly context?: import("@weave/contracts").OrchestrationMessageContext;
+    readonly idleCompaction?: import("@weave/contracts").OrchestrationV2IdleCompaction;
   };
   readonly modelSelection?: ModelSelection;
   readonly titleSeed?: string;
@@ -249,7 +248,7 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly answers: ProviderUserInputAnswers;
-  readonly attachmentsByQuestionId?: import("@t3tools/contracts").UserInputAttachments;
+  readonly attachmentsByQuestionId?: import("@weave/contracts").UserInputAttachments;
 }
 
 export interface DismissThreadUserInputInput extends ThreadCommandInput {
@@ -316,7 +315,7 @@ export interface EditQueuedRunInput extends ThreadCommandInput {
   readonly edit?: {
     readonly messageId: MessageId;
     readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
+    readonly context?: import("@weave/contracts").OrchestrationMessageContext;
   };
 }
 
@@ -523,13 +522,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 });
 
 function simpleThreadCommand(
-  type:
-    | "thread.archive"
-    | "thread.unarchive"
-    | "thread.settle"
-    | "thread.pin"
-    | "thread.unpin"
-    | "thread.guest-share.close",
+  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
   input: ThreadCommandInput,
 ) {
   return allocateCommandId(input).pipe(
@@ -547,21 +540,6 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
   });
 });
-
-export type CloseGuestShareInput = ThreadCommandInput;
-export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
-  input: CloseGuestShareInput,
-) {
-  return yield* simpleThreadCommand("thread.guest-share.close", input);
-});
-
-export interface ResolveGuestMessageInput extends ThreadCommandInput {
-  readonly guestMessageId: GuestMessageId;
-  readonly decision: "send" | "dismiss";
-  readonly creationSource?: "web" | "mobile";
-  /** What a provider switch carries, as for `startThreadTurn`. */
-  readonly contextCarry?: OrchestrationV2ContextCarry;
-}
 
 /**
  * Every client send names its carry, so a send that shows no chooser still carries what the chooser
@@ -594,36 +572,6 @@ function sentContextCarry(
       : {}),
   };
 }
-/** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
-export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (
-  input: ResolveGuestMessageInput,
-) {
-  const commandId = yield* allocateCommandId(input);
-  if (input.decision === "dismiss") {
-    return yield* dispatch({
-      type: "thread.guest-message.dismiss",
-      commandId,
-      threadId: input.threadId,
-      guestMessageId: input.guestMessageId,
-    });
-  }
-  const carryFields = sentContextCarry(yield* getInitialServerConfig(), input.contextCarry);
-  return yield* dispatch({
-    type: "message.dispatch",
-    origin: { kind: "user" },
-    commandId,
-    threadId: input.threadId,
-    messageId: MessageId.make(commandId),
-    guestMessageId: input.guestMessageId,
-    text: "",
-    attachments: [],
-    ...carryFields,
-    dispatchMode: { type: "queue_after_active" },
-    createdBy: "user",
-    creationSource: input.creationSource ?? "web",
-  });
-});
-
 export const archiveThread = Effect.fn("EnvironmentCommands.archiveThread")(function* (
   input: ArchiveThreadInput,
 ) {

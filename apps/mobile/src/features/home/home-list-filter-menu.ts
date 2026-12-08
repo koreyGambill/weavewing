@@ -1,5 +1,5 @@
-import { threadLabelAccent } from "@t3tools/client-runtime/state/sidebar-grouping";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
+import type { EnvironmentId } from "@weave/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 

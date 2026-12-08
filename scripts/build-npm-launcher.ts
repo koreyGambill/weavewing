@@ -11,13 +11,13 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 import {
   CLI_COMMAND_NAME,
   RELEASE_REPOSITORY,
   RELEASE_TAG_PREFIX,
-} from "@t3tools/shared/releaseIdentity";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+} from "@weave/shared/releaseIdentity";
+import { fromJsonStringPretty } from "@weave/shared/schemaJson";
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 import { windowsSystemTar } from "./lib/windows-tar.ts";
@@ -27,7 +27,7 @@ import { windowsSystemTar } from "./lib/windows-tar.ts";
  * migration number. `weavewing` is this fork's own build: the `weavewing` command, downloading
  * this repository's releases. Building it publishes nothing.
  */
-export const NPM_LAUNCHER_PACKAGE_NAMES = ["t3", CLI_COMMAND_NAME] as const;
+export const NPM_LAUNCHER_PACKAGE_NAMES = ["weave", CLI_COMMAND_NAME] as const;
 export type NpmLauncherPackageName = (typeof NPM_LAUNCHER_PACKAGE_NAMES)[number];
 
 const encodePackageJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
@@ -42,13 +42,13 @@ export class NpmLauncherCommandFailedError extends Schema.TaggedError<NpmLaunche
 }
 
 /**
- * engines requires import.meta.dirname and fetch. `t3code` is read back by
+ * engines requires import.meta.dirname and fetch. `weave` is read back by
  * npmReleaseDatabaseMigration, and its `release` tells the launcher where the fork's archives are.
  */
 export function npmLauncherPackageManifest(
   version: string,
   databaseMigration: number,
-  packageName: NpmLauncherPackageName = "t3",
+  packageName: NpmLauncherPackageName = "weave",
 ) {
   const shared = {
     name: packageName,
@@ -58,13 +58,13 @@ export function npmLauncherPackageManifest(
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
   };
-  if (packageName === "t3") {
+  if (packageName === "weave") {
     return {
       ...shared,
       description:
-        "T3 Code CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
+        "Weavewing CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
       repository: serverPackageJson.repository,
-      t3code: { databaseMigration },
+      weave: { databaseMigration },
     };
   }
   return {
@@ -76,7 +76,7 @@ export function npmLauncherPackageManifest(
       url: `https://github.com/${RELEASE_REPOSITORY}`,
       directory: "apps/server",
     },
-    t3code: {
+    weave: {
       databaseMigration,
       release: {
         repository: RELEASE_REPOSITORY,
@@ -106,7 +106,7 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   readonly outputDir: string;
   readonly packageName?: NpmLauncherPackageName;
 }) {
-  const packageName = input.packageName ?? "t3";
+  const packageName = input.packageName ?? "weave";
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -127,7 +127,7 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
     )}\n`,
   );
   const bin = path.join(stageDir, "bin", `${packageName}.mjs`);
-  yield* fs.copyFile(path.join(sourceDir, "t3.mjs"), bin);
+  yield* fs.copyFile(path.join(sourceDir, "weave.mjs"), bin);
   yield* fs.chmod(bin, 0o755);
   // Legacy background services still enter the npm package through this path.
   yield* fs.writeFileString(
@@ -169,9 +169,9 @@ const command = Command.make(
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("npm-packages")),
     packageName: Flag.Literals("package", NPM_LAUNCHER_PACKAGE_NAMES).pipe(
       Flag.withDescription(
-        "Package to build: t3, the release pipelines' package, or weavewing, this fork's own command, which is built locally and not published.",
+        "Package to build: weave, the release pipelines' package, or weavewing, this fork's own command, which is built locally and not published.",
       ),
-      Flag.withDefault("t3"),
+      Flag.withDefault("weave"),
     ),
   },
   buildNpmLauncher,

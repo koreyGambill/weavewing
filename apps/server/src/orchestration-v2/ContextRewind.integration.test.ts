@@ -10,10 +10,10 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+} from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -89,7 +89,7 @@ const transcript = (promptUuid: string) =>
       type: "assistant",
       message: {
         id: "msg_2",
-        content: [{ type: "tool_use", id: "t2", name: "mcp__t3-code__context_rewind" }],
+        content: [{ type: "tool_use", id: "t2", name: "mcp__weave__context_rewind" }],
       },
     },
   ]
@@ -106,7 +106,9 @@ const runRewindScenario = (options: { readonly continuationBlocked: boolean }) =
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* checkpointWorkspace("context-rewind");
-    const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-context-rewind-" });
+    const configDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "weave-context-rewind-",
+    });
     const projectDir = path.join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
     yield* fileSystem.makeDirectory(projectDir, { recursive: true });
     const processes: Array<{

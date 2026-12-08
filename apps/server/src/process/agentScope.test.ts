@@ -5,8 +5,8 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { AgentScope } from "@weave/shared/AgentScope";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -95,14 +95,14 @@ const withFakeSystemd = <A, E>(
   } = {},
 ) =>
   Effect.gen(function* () {
-    const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
+    const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-agent-scope-"));
     for (const name of ["systemd-run", "systemctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
     const ownCgroup = NodePath.join(bin, "self-cgroup");
     const underManager = (uid: number) =>
-      `/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/t3.scope`;
+      `/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/weave.scope`;
     NodeFS.writeFileSync(
       ownCgroup,
       {
@@ -239,7 +239,7 @@ const withFakeSystemd = <A, E>(
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-scope-" }).pipe(
+      ServerConfig.layerTest(process.cwd(), { prefix: "weave-agent-scope-" }).pipe(
         Layer.provideMerge(NodeServices.layer),
       ),
     ),
@@ -408,7 +408,7 @@ describe("AgentScope service", () => {
             "--user",
             "set-property",
             "--runtime",
-            "app-t3code-agents.slice",
+            "app-weave-agents.slice",
             expect.stringMatching(/^MemoryHigh=\d+$/),
             expect.stringMatching(/^MemoryMax=\d+$/),
           ],
@@ -416,7 +416,7 @@ describe("AgentScope service", () => {
             "--user",
             "set-property",
             "--runtime",
-            "app-t3code.slice",
+            "app-weave.slice",
             "CPUWeight=10",
             "IOWeight=10",
             "TasksMax=25%",
@@ -434,7 +434,7 @@ describe("AgentScope service", () => {
         const memoryLimits = () =>
           calls
             .filter(
-              ([, verb, , slice]) => verb === "set-property" && slice === "app-t3code-agents.slice",
+              ([, verb, , slice]) => verb === "set-property" && slice === "app-weave-agents.slice",
             )
             .map((args) => args.slice(4));
         yield* launch;
@@ -582,7 +582,7 @@ describe("AgentScope service", () => {
               name: "terminal",
               survivesRestart: true,
             });
-            expect(sliceOf(terminal)).toBe("app-t3code-agents.slice");
+            expect(sliceOf(terminal)).toBe("app-weave-agents.slice");
             expect(stopsOf(calls)).toHaveLength(stopFails ? 2 : 1);
           }),
         { leftovers: true, stopFails },

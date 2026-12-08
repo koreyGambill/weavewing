@@ -1,9 +1,8 @@
-import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
+import { type DesktopWslState, EnvironmentId } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { presentClientLabel } from "~/connection/clientMetadata";
 import {
   applyWslEnableSelection,
-  connectDeviceName,
-  describeConnectDeviceClient,
   isProtectedPairingEndpoint,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
@@ -95,20 +94,12 @@ it.each([
 
 describe("session client labels", () => {
   it("names stored desktop and web sessions by this app's brand", () => {
-    expect(connectDeviceName({ client: { label: "T3 Code Desktop", deviceType: "desktop" } })).toBe(
-      "Weavewing Desktop",
-    );
-    expect(
-      describeConnectDeviceClient({
-        client: { label: "T3 Code Web", deviceType: "desktop", os: "macOS" },
-      }),
-    ).toBe("Weavewing Web · macOS");
+    expect(presentClientLabel("Weavewing Desktop")).toBe("Weavewing Desktop");
+    expect(presentClientLabel("Weavewing Web")).toBe("Weavewing Web");
   });
 
   it("shows any other label as the device sent it", () => {
-    expect(connectDeviceName({ client: { label: "Pixel 9", deviceType: "mobile" } })).toBe(
-      "Pixel 9",
-    );
+    expect(presentClientLabel("Pixel 9")).toBe("Pixel 9");
   });
 });
 
@@ -123,10 +114,10 @@ describe("togglePairingScopeSelection", () => {
     },
     {
       label: "drops terminal:operate when terminal:read is cleared",
-      current: ["terminal:read", "terminal:operate", "relay:read"],
+      current: ["terminal:read", "terminal:operate", "orchestration:read"],
       scope: "terminal:read",
       checked: false,
-      expected: ["relay:read"],
+      expected: ["orchestration:read"],
     },
     {
       label: "keeps terminal:read when terminal:operate is cleared",

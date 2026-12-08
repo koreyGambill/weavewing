@@ -1,16 +1,16 @@
 # Building the mobile Screens dependency
 
 The mobile v5 stack uses a committed tarball from the
-[T3 Screens fork](https://github.com/pingdotgg/react-native-screens/tree/t3-v5.0.0-t3.58).
+[Weave Screens fork](https://github.com/pingdotgg/react-native-screens/tree/t3-v5.0.0-t3.58).
 The fork owns the integration changes; the app does not patch this package.
 Each archive includes compiled JavaScript, declarations, native source and
 `t3-fork.json` recording its version, source commit and upstream base.
 
 To reproduce an archive, use Node 24 and the repository's pinned Yarn from a
-clean fork checkout at the source commit recorded in its `t3-fork.json`:
+clean fork checkout at the source commit recorded in its `weave-fork.json`:
 
 ```sh
-yarn --cwd /tmp/t3-screens-fork pack:t3 /absolute/path/to/t3code/apps/mobile/deps
+yarn --cwd /tmp/weave-screens-fork pack:t3 /absolute/path/to/weave/apps/mobile/deps
 ```
 
 For an update, sync the fork's `main` with upstream, merge it and the required

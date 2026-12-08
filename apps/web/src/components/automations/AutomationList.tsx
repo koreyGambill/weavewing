@@ -1,10 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
-import type { AutomationThreadContext } from "@t3tools/client-runtime/automations";
-import {
-  scheduledTaskEventProjectIds,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { AutomationThreadContext } from "@weave/client-runtime/automations";
+import { scheduledTaskEventProjectIds, type EnvironmentId, type ProjectId } from "@weave/contracts";
 import { PlusIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -158,7 +154,7 @@ function AutomationRow({
   const lit = task.enabled && !offHere && !completed;
   const switchRef = useRef<HTMLButtonElement>(null);
   const refocusSwitch = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Moving the row to the other section re-inserts its DOM node, which drops focus; the switch that moved it takes focus back.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Moving the row to the other section re-inserts its DOM node, which drops focus; the switch that moved it takes focus back.
   useLayoutEffect(() => {
     if (!refocusSwitch.current) return;
     refocusSwitch.current = false;
@@ -175,10 +171,7 @@ function AutomationRow({
   ]
     .filter(Boolean)
     .join(" · ");
-  const event =
-    task.schedule.type === "event" && task.schedule.event !== "status_transition"
-      ? task.schedule
-      : null;
+  const event = task.schedule.type === "event" ? task.schedule : null;
   const eventThreads = event?.threadIds ?? [];
   const eventProjects = event === null ? [] : scheduledTaskEventProjectIds(event);
   const scopeLabel =

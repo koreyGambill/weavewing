@@ -6,7 +6,7 @@ import {
   TurnItemId,
   ProviderInstanceId,
   type ThreadInsights,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -95,7 +95,7 @@ it("filters observed activity and distinguishes known instruction estimates from
           {
             key: "workspace",
             label: "Workspace instructions",
-            category: "t3",
+            category: "weave",
             bytes: 400,
             estimatedTokens: 100,
           },

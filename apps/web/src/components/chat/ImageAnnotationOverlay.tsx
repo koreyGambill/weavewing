@@ -3,7 +3,7 @@ import {
   openStrokePath,
   startStroke,
   type StrokeGeometry,
-} from "@t3tools/shared/annotationStroke";
+} from "@weave/shared/annotationStroke";
 import { EraserIcon, PencilIcon, Undo2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -96,7 +96,7 @@ export function ImageAnnotationOverlay({
   const activeStroke = useRef<ActiveStroke | null>(null);
   const drawRef = useRef<HTMLButtonElement>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus into the toolbar when its portal mounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves focus into the toolbar when its portal mounts
   useEffect(() => {
     drawRef.current?.focus({ preventScroll: true });
   }, []);

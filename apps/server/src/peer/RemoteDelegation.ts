@@ -20,7 +20,7 @@ import {
   repositoryGroupingKeyOf,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -36,7 +36,7 @@ import * as Tool from "effect/ai/Tool";
 import {
   subagentReportText,
   withExecutedModelNote,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@weave/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -65,7 +65,7 @@ const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 const FOLLOW_MAX_DEFECTS = 3;
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
-  "t3/peer/RemoteDelegation/FollowRetrySchedule",
+  "weave/peer/RemoteDelegation/FollowRetrySchedule",
   {
     defaultValue: () =>
       Schedule.exponential(Duration.seconds(2)).pipe(
@@ -104,7 +104,7 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A `t3_thread_send` there that started or queued a run on the thread of
+     * A `weave_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
      * finished child here, that run is a new task, whose id the send returns.
      * Any other send is returned as it came.
@@ -146,7 +146,7 @@ export class RemoteDelegation extends Context.Service<
       task: OrchestrationV2Subagent,
     ) => Effect.Effect<OrchestratorMcpThreadProgress | null>;
   }
->()("t3/peer/RemoteDelegation") {}
+>()("weave/peer/RemoteDelegation") {}
 
 /** The other side refused because the thread there runs above this caller's modes. */
 const isModeRefusal = (error: OrchestratorMcpFailure) =>
@@ -207,7 +207,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity is a one-minute cache that reads blank when
-    // cold, so resolve it here, as the other side's t3_project_list does.
+    // cold, so resolve it here, as the other side's weave_project_list does.
     const repository =
       here === undefined ? null : yield* repositoryIdentities.resolve(here.workspaceRoot);
     if (repository === null) {
@@ -217,7 +217,7 @@ const make = Effect.gen(function* () {
       });
     }
     const matches = yield* listMatchingLinkedProjects(repository, (cursor) =>
-      forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
+      forwarding.call(scope, ProjectToolkit.tools.weave_project_list, environmentId, {
         cursor,
         limit: 100,
       }),
@@ -227,7 +227,7 @@ const make = Effect.gen(function* () {
       code: "invalid_request",
       message:
         matches.length === 0
-          ? `No project there has this repository (${repositoryGroupingKeyOf(repository)}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(repository)}). Pass target.projectId; weave_project_list with this environmentId lists them. To bring the repository there, use weave_project_clone and then weave_project_create with this environmentId.`
           : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
@@ -303,7 +303,7 @@ const make = Effect.gen(function* () {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
+            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use weave_thread_launch with environmentId and a worktree workspaceStrategy.',
         });
       }
       // The provider and model inherit as they do for a task here. Another
@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding.call(
         scope,
-        ProjectToolkit.tools.t3_thread_launch,
+        ProjectToolkit.tools.weave_thread_launch,
         target.environmentId,
         {
           projectId,

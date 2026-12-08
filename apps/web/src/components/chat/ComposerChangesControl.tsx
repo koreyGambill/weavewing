@@ -1,7 +1,7 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount } from "@weave/client-runtime/diff-count";
 import { useEnvironmentQuery } from "../../state/query";
 import type { vcsEnvironment } from "../../state/vcs";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { useBranchChangesTotals } from "../useBranchChangesTotals";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";

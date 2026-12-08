@@ -1,6 +1,6 @@
 import { createContext, useContext, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import type { DetailsHostKind } from "../ToolSidebar.logic";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 

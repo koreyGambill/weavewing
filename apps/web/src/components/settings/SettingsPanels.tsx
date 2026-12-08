@@ -12,11 +12,11 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   collectFollowUpProviders,
   resolveFollowUpBehavior,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@weave/client-runtime/state/composer-dispatch";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
@@ -29,12 +29,12 @@ import {
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
-} from "@t3tools/contracts/settings";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@weave/contracts/settings";
+import { desktopUpdateChannelOf } from "@weave/shared/cliRelease";
+import { createModelSelection, pickModelSelection } from "@weave/shared/model";
+import { resolvePastedPath } from "@weave/shared/path";
 import * as Equal from "effect/Equal";
-import { followsThreadTextGeneration } from "@t3tools/shared/serverSettings";
+import { followsThreadTextGeneration } from "@weave/shared/serverSettings";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
@@ -117,7 +117,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { searchableSetting, type SettingsSearchItemId } from "./settingsSearch";
-import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
+import { nativeLanguageName, SYSTEM_LANGUAGE } from "@weave/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
@@ -921,37 +921,6 @@ export function GeneralSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
-          }
-        />
-        <SettingsRow
-          {...setting("working-shelf")}
-          description={
-            <T>
-              Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
-            </T>
-          }
-          resetAction={
-            settings.sidebarWorkingShelfEnabled !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
-              <SettingResetButton
-                label="working section"
-                onClick={() =>
-                  updateSettings({
-                    sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.sidebarWorkingShelfEnabled}
-              onCheckedChange={(checked) =>
-                updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
-              }
-              aria-label={gt("Working section")}
-            />
           }
         />
         <SidebarRowSettings />
@@ -1900,7 +1869,7 @@ export function ThreadsSettingsPanel() {
           <SettingsRow
             serverScoped
             {...searchableSetting("waiting-cards")}
-            description="Show agents' questions, landed changes to check and your tasks as cards, in a strip above the composer and as a count per thread. Agents get question tools when they next start."
+            description="Show agents' questions and your tasks as cards, in a strip above the composer and as a count per thread. Agents get question tools when they next start."
             settingKeys={["waitingCardsEnabled"]}
             control={
               <ScopedSwitch
@@ -1910,22 +1879,6 @@ export function ThreadsSettingsPanel() {
                   updateSettings({ waitingCardsEnabled: Boolean(checked) })
                 }
                 aria-label="Waiting-on-you cards"
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("evidence-prompt")}
-            description="When an agent's turn lands work on the target branch that no evidence covers, ask it once to record evidence or say why none is needed."
-            settingKeys={["evidencePromptEnabled"]}
-            control={
-              <ScopedSwitch
-                settingKeys={["evidencePromptEnabled"]}
-                checked={settings.evidencePromptEnabled}
-                onCheckedChange={(checked) =>
-                  updateSettings({ evidencePromptEnabled: Boolean(checked) })
-                }
-                aria-label="Ask agents to record landed work"
               />
             }
           />

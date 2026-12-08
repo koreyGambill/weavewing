@@ -2,10 +2,11 @@ import type {
   EnvironmentId,
   Notification,
   NotificationId,
+  ScheduledTaskId,
   ThreadId,
   WaitingCounts,
   WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -25,7 +26,6 @@ const OTHER_ENV = "env-b" as EnvironmentId;
 
 const counts = (partial: Partial<WaitingCounts>): WaitingCounts => ({
   question: 0,
-  qa: 0,
   task: 0,
   discussing: 0,
   liveQuestions: 0,
@@ -61,7 +61,7 @@ describe("selectWaitingThreads", () => {
   it("counts threads from exact counts, newest change first, whatever the listed rows say", () => {
     const result = selectWaitingThreads(
       [
-        thread("old", 1, counts({ qa: 40, live: 40 }), { waiting: [row("qa", "QA1")] }),
+        thread("old", 1, counts({ task: 40, live: 40 }), { waiting: [row("task", "T40")] }),
         thread("new", 3, counts({ question: 1, task: 2, live: 3 })),
         // Listed rows that the exact counts no longer count do not make a thread wait.
         thread("stale", 2, counts({}), { waiting: [row("task", "T1")] }),
@@ -69,11 +69,30 @@ describe("selectWaitingThreads", () => {
       [ENV],
     );
     expect(ids(result.waiting)).toEqual(["new", "old"]);
-    expect(result.waiting[1]!.counts).toEqual([{ kind: "qa", count: 40 }]);
+    expect(result.waiting[1]!.counts).toEqual([{ kind: "task", count: 40 }]);
     expect(result.waiting[0]!.counts).toEqual([
       { kind: "question", count: 1 },
       { kind: "task", count: 2 },
     ]);
+  });
+
+  it("names the first open items the user has not answered, so a row says what it waits on", () => {
+    const result = selectWaitingThreads(
+      [
+        thread("t", 1, counts({ question: 4, live: 4 }), {
+          waiting: [
+            row("question", "Q1", "settled"),
+            { ...row("question", "Q2"), sent: true },
+            row("question", "Q3"),
+            row("task", "T4"),
+            row("question", "Q5"),
+            row("question", "Q6"),
+          ],
+        }),
+      ],
+      [ENV],
+    );
+    expect(result.waiting[0]!.items.map((item) => item.ref)).toEqual(["Q3", "T4", "Q5"]);
   });
 
   it("lists a thread only being discussed as waiting on the agent, not on the user", () => {
@@ -86,7 +105,7 @@ describe("selectWaitingThreads", () => {
   });
 
   it("reads counts an older build wrote as the strip does: rows stand in for discussions", () => {
-    const older: WaitingCounts = { question: 0, qa: 0, task: 0 };
+    const older: WaitingCounts = { question: 0, task: 0 };
     const result = selectWaitingThreads(
       [
         thread("older", 1, older, { waiting: [row("question", "Q1", "discussing")] }),
@@ -102,9 +121,9 @@ describe("selectWaitingThreads", () => {
   it("leaves out archived threads and environments with waiting cards off", () => {
     const result = selectWaitingThreads(
       [
-        thread("archived", 1, counts({ qa: 1 }), { archivedAt: "2026-01-01T00:00:00.000Z" }),
-        thread("off", 1, counts({ qa: 1 }), { environmentId: OTHER_ENV }),
-        thread("on", 1, counts({ qa: 1 })),
+        thread("archived", 1, counts({ task: 1 }), { archivedAt: "2026-01-01T00:00:00.000Z" }),
+        thread("off", 1, counts({ task: 1 }), { environmentId: OTHER_ENV }),
+        thread("on", 1, counts({ task: 1 })),
       ],
       [ENV],
     );
@@ -118,7 +137,7 @@ const notification = (id: string, partial: Partial<Notification> = {}): Notifica
   updatedAt: "2026-01-01T00:00:00.000Z",
   severity: "warning",
   title: `Alert ${id}`,
-  source: { kind: "status-source", sourceId: "ci" },
+  source: { kind: "automation", scheduledTaskId: "task-ci" as ScheduledTaskId, runId: "run-1" },
   threadId: null,
   projectId: null,
   readAt: null,
@@ -196,7 +215,7 @@ describe("waitingRowState", () => {
     unreadCount,
     items: [],
   });
-  const waiting = selectWaitingThreads([thread("t1", 1, counts({ qa: 1 }))], [ENV]);
+  const waiting = selectWaitingThreads([thread("t1", 1, counts({ task: 1 }))], [ENV]);
 
   it("hides the row and its palette entry with waiting cards off, whatever is unread", () => {
     expect(waitingRowState(NO_WAITING_THREADS, [inbox(ENV, 3)], [])).toBeNull();
@@ -216,7 +235,7 @@ describe("waitingListNote", () => {
     expect(waitingListNote(NO_WAITING_THREADS, 0, 2)).toBe("2 unread in Inbox");
     expect(waitingListNote(NO_WAITING_THREADS, 1, 2)).toBeNull();
     expect(
-      waitingListNote(selectWaitingThreads([thread("t1", 1, counts({ qa: 1 }))], [ENV]), 0, 2),
+      waitingListNote(selectWaitingThreads([thread("t1", 1, counts({ task: 1 }))], [ENV]), 0, 2),
     ).toBeNull();
   });
 });

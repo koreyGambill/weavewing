@@ -1,5 +1,5 @@
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { isAbsolutePath } from "@t3tools/shared/path";
+import { resolvePathLinkTarget } from "@weave/shared/fileLinks";
+import { isAbsolutePath } from "@weave/shared/path";
 
 const POSITION_SUFFIX = /:\d+(?::\d+|-\d+)?$/;
 

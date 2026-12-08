@@ -14,14 +14,14 @@ import {
   type ThreadQuestion,
   type RuntimeMode,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   v2Now,
   v2Projection,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
-import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
+import type { PendingThreadRequests } from "@weave/client-runtime/state/thread-requests";
+import { sendApprovalFeedback } from "@weave/client-runtime/state/thread-requests";
 import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -218,8 +218,8 @@ vi.mock("../lib/commandMetadata", () => ({
 vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
-import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { Alert } from "react-native";
 import { appAtomRegistry } from "./atom-registry";
 import { setThreadComposerError, threadComposerErrorsAtom } from "./thread-composer-error";

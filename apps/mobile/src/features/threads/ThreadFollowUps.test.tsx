@@ -4,7 +4,7 @@ import {
   MessageId,
   ThreadId,
   type MessageFollowUp,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";

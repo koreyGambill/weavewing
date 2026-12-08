@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 
 import { summarizeThreadProgress } from "./threadProgress.ts";

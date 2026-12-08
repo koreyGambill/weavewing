@@ -2,7 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";

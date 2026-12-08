@@ -1,4 +1,4 @@
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
@@ -13,14 +13,9 @@ const THREAD_VIEW_IDS = [
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
-  "alerts",
-  "waiting",
   "inbox",
   "pull-requests",
-  "evidence",
-  "automations",
   "calendar",
-  "status",
   "throughput",
   "work-map",
   "usage",
@@ -38,20 +33,26 @@ export type ViewId = ThreadViewId | GlobalViewId;
 export const VIEW_IDS: ReadonlyArray<ViewId> = [...THREAD_VIEW_IDS, ...GLOBAL_VIEW_IDS];
 
 const DEFAULT_TOOL_ORDER: ReadonlyArray<ViewId> = [
-  "alerts",
-  "waiting",
+  "inbox",
   ...THREAD_VIEW_IDS,
-  ...GLOBAL_VIEW_IDS.filter((id) => id !== "alerts" && id !== "waiting" && id !== "settings"),
+  ...GLOBAL_VIEW_IDS.filter((id) => id !== "inbox" && id !== "settings"),
 ];
 
 function restoreToolOrder(value: unknown): ReadonlyArray<ViewId> {
   if (!Array.isArray(value)) return DEFAULT_TOOL_ORDER;
   const known = new Set<unknown>(DEFAULT_TOOL_ORDER);
   const ordered = new Set<ViewId>();
-  for (const id of value) {
-    if (typeof id === "string" && isViewId(id) && known.has(id)) ordered.add(id);
+  for (const stored of value) {
+    // A merged view's slot goes to the view that now holds it, such as Alerts to Inbox.
+    const id = migrateViewId(stored);
+    if (id !== null && known.has(id)) ordered.add(id);
   }
-  return [...new Set([...ordered, ...DEFAULT_TOOL_ORDER])];
+  return inboxFirst([...new Set([...ordered, ...DEFAULT_TOOL_ORDER])]);
+}
+
+/** The Inbox is the most important view, so it always leads the strip. */
+function inboxFirst(order: ReadonlyArray<ViewId>): ReadonlyArray<ViewId> {
+  return order[0] === "inbox" ? order : ["inbox", ...order.filter((id) => id !== "inbox")];
 }
 
 export function fitToolRail(count: number, height: number, buttonHeight: number, gap: number) {
@@ -63,18 +64,13 @@ export function fitToolRail(count: number, height: number, buttonHeight: number,
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Questions",
-  evidence: "Evidence",
   artifacts: "Artifacts",
   links: "Links",
   activity: "Activity",
   details: "Details",
-  automations: "Automations",
-  alerts: "Alerts",
-  waiting: "Waiting on you",
   inbox: "Inbox",
   "pull-requests": "Pull requests",
   calendar: "Calendar",
-  status: "Status",
   throughput: "Throughput",
   "work-map": "Work map",
   usage: "Usage",
@@ -116,6 +112,7 @@ const PersistedSideArea = Schema.Struct({
   locked: Schema.NullOr(ScopedThreadRef),
   threadView: Schema.optionalKey(Schema.String),
   stripVisible: Schema.optionalKey(Schema.Boolean),
+  stripExpanded: Schema.optionalKey(Schema.Boolean),
   hidden: Schema.optionalKey(Schema.Unknown),
   toolOrder: Schema.optionalKey(Schema.Unknown),
 });
@@ -130,6 +127,8 @@ const LegacyToolSidebar = Schema.Struct({
 export interface SideAreaState {
   readonly open: boolean;
   readonly stripVisible: boolean;
+  /** The strip shows each view's name beside its icon. */
+  readonly stripExpanded: boolean;
   readonly view: ViewId;
   readonly width: number;
   /** Stays open through thread switches and outside clicks; the content still follows. */
@@ -153,6 +152,7 @@ export interface SideAreaState {
 export const INITIAL_SIDE_AREA: SideAreaState = {
   open: false,
   stripVisible: true,
+  stripExpanded: false,
   view: "details",
   width: 300,
   pinned: false,
@@ -176,6 +176,7 @@ export interface SideAreaContext {
 export type SideAreaAction =
   | { type: "toggle" }
   | { type: "toggleStrip" }
+  | { type: "toggleStripLabels" }
   | { type: "pressStripView"; view: ViewId }
   /**
    * Opens on `view`. A request with `thread` follows that thread when it is already selected
@@ -244,6 +245,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
     return {
       open,
       stripVisible: current.value.stripVisible ?? INITIAL_SIDE_AREA.stripVisible,
+      stripExpanded: current.value.stripExpanded ?? INITIAL_SIDE_AREA.stripExpanded,
       view,
       width: clampSideAreaWidth(width),
       pinned,
@@ -263,9 +265,8 @@ export function restoreSideArea(value: unknown): SideAreaState {
     const { visible, activeTool, width } = legacy.value;
     return {
       ...INITIAL_SIDE_AREA,
-      // A visible strip with no page open becomes an open panel on Status, the strip's live tool.
       open: visible,
-      view: activeTool ?? (visible ? "status" : INITIAL_SIDE_AREA.view),
+      view: activeTool === "calendar" ? "calendar" : INITIAL_SIDE_AREA.view,
       width: clampSideAreaWidth(width),
     };
   }
@@ -285,6 +286,13 @@ const RETIRED_VIEWS: Partial<
   marks: { view: "links", section: "links:links" },
   ticket: { view: "links", section: "links:links" },
   context: { view: "details", section: "details:inspect" },
+  // Automations moved into the Calendar view.
+  automations: { view: "calendar" },
+  // Status sources were removed; their alerts landed in the inbox.
+  status: { view: "inbox" },
+  // Alerts and Waiting on you merged into the Inbox as tabs.
+  alerts: { view: "inbox" },
+  waiting: { view: "inbox" },
 };
 
 /** A section of a merged view, named `<view>:<section>`. */
@@ -293,7 +301,6 @@ export type ViewSectionId =
   | "links:links"
   | "links:threads"
   | "activity:runs"
-  | "activity:landings"
   | "details:thread"
   | "details:environments"
   | "details:inspect";
@@ -334,7 +341,7 @@ export function storedViewId(view: ViewId, section: ViewSectionId | null = null)
 
 /** Older builds open Inbox for views introduced after their panel IDs. */
 export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) {
-  if (view === "waiting" || view === "alerts" || view === "throughput" || view === "work-map") {
+  if (view === "throughput" || view === "work-map") {
     return { view: "inbox", selectedView: view };
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
@@ -369,7 +376,7 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
   if (!(old.has("links") || old.has("marks") || old.has("ticket")) || !old.has("related")) {
     mapped.delete("links");
   }
-  if (!old.has("timeline") || !old.has("evidence")) {
+  if (!old.has("timeline")) {
     mapped.delete("activity");
   }
   if (
@@ -449,6 +456,8 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         maximized: false,
         floating: false,
       };
+    case "toggleStripLabels":
+      return { ...state, stripExpanded: !state.stripExpanded };
     case "pressStripView":
       return state.open && state.view === action.view
         ? { ...state, stripVisible: true, open: false, maximized: false, floating: false }
@@ -528,7 +537,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
       const toolOrder = [...state.toolOrder];
       toolOrder.splice(from, 1);
       toolOrder.splice(to, 0, action.view);
-      return { ...state, toolOrder };
+      return { ...state, toolOrder: inboxFirst(toolOrder) };
     }
     case "pin":
       return { ...state, pinned: !state.pinned };

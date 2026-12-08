@@ -1,5 +1,5 @@
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
+import { type EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
+import type { EnvironmentThreadStatus } from "@weave/client-runtime/state/threads";
 
 export type ThreadContentPresentation =
   | { readonly kind: "ready" }

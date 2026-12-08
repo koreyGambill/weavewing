@@ -1,7 +1,7 @@
 import type { DraftId } from "~/composerDraftStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { useRef } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -12,10 +12,10 @@ import { seedDraftModelSelection } from "~/lib/seedDraftModelSelection";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@weave/client-runtime/state/project-grouping";
 import { useProjects, waitForProject } from "~/state/entities";
 import { defaultPlaceUpdate } from "~/lib/defaultPlace.logic";
-import { getAddProjectInitialQuery } from "@t3tools/client-runtime/operations/projects";
+import { getAddProjectInitialQuery } from "@weave/client-runtime/operations/projects";
 import { useEnvironments } from "~/state/environments";
 
 type Project = ReturnType<typeof useProjects>[number];

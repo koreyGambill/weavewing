@@ -9,7 +9,7 @@ import {
   ThreadHandoffWorkspaceReceipt,
   type ThreadId,
   XwingEnvironmentPullResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -129,7 +129,7 @@ export class HandoffImportRecords extends Context.Service<
       receipt: ThreadHandoffRecordsReceipt,
     ) => Effect.Effect<void, PlatformError.PlatformError>;
   }
->()("t3/peer/HandoffImportRecords") {}
+>()("weave/peer/HandoffImportRecords") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;

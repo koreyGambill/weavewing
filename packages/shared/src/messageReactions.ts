@@ -1,4 +1,4 @@
-import type { TurnOrigin } from "@t3tools/contracts";
+import type { TurnOrigin } from "@weave/contracts";
 
 export type MessageReaction = "ack";
 

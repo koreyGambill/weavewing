@@ -1,4 +1,4 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@weave/shared/speech";
 import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
@@ -9,10 +9,10 @@ import {
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
-} from "@t3tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import type { SpeechTranscriptionOptions, SpeechStreamText } from "@t3tools/contracts";
-import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
+} from "@weave/client-runtime/voice-input";
+import type { PreparedConnection } from "@weave/client-runtime/connection";
+import type { SpeechTranscriptionOptions, SpeechStreamText } from "@weave/contracts";
+import type { CloudSpeechModelId, CloudSpeechProvider } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 import { createBrowserPcmCapture } from "./browserPcmCapture";

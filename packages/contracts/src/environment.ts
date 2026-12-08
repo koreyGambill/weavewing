@@ -7,6 +7,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
+  LiteralsWithLegacy,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
@@ -14,9 +15,9 @@ import { SourceControlProviderKind } from "./sourceControl.ts";
 export const ORCHESTRATION_PROTOCOL_VERSION = 2;
 export const ORCHESTRATION_PROTOCOL_VERSION_TEXT = "2";
 export const ORCHESTRATION_PROTOCOL_QUERY_PARAM = "orchestrationProtocol";
-export const ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
+export const ORCHESTRATION_PROTOCOL_HEADER = "x-weave-orchestration-protocol";
 
-/** Wire shapes a client understands, comma-separated; a client that omits one gets the older shape. */
+/** Wire shapes a client understands, comma-separated. Only older servers read it, giving a client that omits one the older shape. */
 export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
 /** Secret fields may hold a secret provider reference instead of a string. */
 export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
@@ -82,9 +83,9 @@ const InstalledPath = Schema.String.check(Schema.isNonEmpty());
 export const ServerInstallation = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["npx", "pnpm-dlx", "bunx"]) }),
   Schema.Struct({ kind: Schema.Literal("npm-global"), prefix: TrimmedNonEmptyString }),
-  // A launcher (script, or a legacy symlink) into a downloaded runtime, as the install script and `t3 update` leave.
+  // A launcher (script, or a legacy symlink) into a downloaded runtime, as the install script and `weavewing update` leave.
   Schema.Struct({
-    kind: Schema.Literal("t3-launcher"),
+    kind: LiteralsWithLegacy(["weave-launcher"], { "t3-launcher": "weave-launcher" }),
     launcher: InstalledPath,
     baseDir: InstalledPath,
   }),
@@ -106,10 +107,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   rewindToReply: Schema.optionalKey(Schema.Literal(true)),
   /** Serves `orchestration.rewindWithSummary`; hide the action where it is absent. */
   rewindWithSummary: Schema.optionalKey(Schema.Literal(true)),
-  statusSources: Schema.optionalKey(Schema.Boolean),
-  /** Status sources take `shared` and mirror what linked environments share. */
-  statusSourceSharing: Schema.optionalKey(Schema.Boolean),
-  statusSourceOrder: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `calendar.*` methods and the `calendar_agenda` tool; hide Calendar where absent. */
+  calendarSubscriptions: Schema.optionalKey(Schema.Boolean),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),
@@ -139,7 +138,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   sideChatAutoContext: Schema.optionalKey(Schema.Boolean),
   /** Side chats can fork from an assistant selection and can contain side chats. */
   anchoredSideChats: Schema.optionalKey(Schema.Boolean),
-  reviewArtifacts: Schema.optionalKey(Schema.Boolean),
   workspaceVersion: Schema.optionalKey(Schema.Literal(2)),
   vcsBranchStatus: Schema.optionalKey(Schema.Boolean),
   /** Every protocol-2 server sends this; older mobile builds still read it. */
@@ -200,9 +198,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   serverInstallation: ForwardCompatibleOptional(ServerInstallation),
   serverSelfUpdateProgress: Schema.optionalKey(Schema.Boolean),
   serverUpdateStaging: Schema.optionalKey(Schema.Boolean),
-  serverUpdateThreadContinuation: Schema.optionalKey(Schema.Boolean),
-  /** Only explicit false skips Live Activity seeding; older servers may still publish. */
-  agentActivityPublishing: Schema.optionalKey(Schema.Boolean),
   projectCloneTracking: Schema.optionalKey(Schema.Boolean),
   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
   projectOrganization: Schema.optionalKey(Schema.Boolean),
@@ -234,7 +229,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Names a fork by its own origin (`repositoryGroupingKeyOf`). Another machine matches its
       projects to this one's repositories only when it is set. */
   forkAwareRepositoryIdentity: Schema.optionalKey(Schema.Boolean),
-  /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
+  /** Server's `/mcp` narrows an OAuth client's modes from `Weave-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */
   mcpModeLimitHeader: Schema.optionalKey(Schema.Boolean),
@@ -244,8 +239,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkFence: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
   mcpApprovalCodes: Schema.optionalKey(Schema.Boolean),
-  /** Agent sign-ins on its T3 Connect address are approved on the hosted app, without a code. */
-  mcpHostedApproval: Schema.optionalKey(Schema.Boolean),
   /** Server answers server.prepareTriage. */
   triage: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `{ type: "once" }` scheduled tasks; older servers reject them on save. */
@@ -263,10 +256,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   contextCarryMoves: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
-  /** Server answers notifications.* and agents can call `t3_notify`. */
+  /** Server answers notifications.* and agents can call `weave_notify`. */
   notifications: Schema.optionalKey(Schema.Boolean),
-  /** Server answers evidence.* and agents can call `evidence_record`. */
-  evidence: Schema.optionalKey(Schema.Boolean),
   idleWorkCheckins: Schema.optionalKey(Schema.Boolean),
   /** Server records automation runs and answers scheduledTasks.listRuns. */
   automations: Schema.optionalKey(Schema.Boolean),

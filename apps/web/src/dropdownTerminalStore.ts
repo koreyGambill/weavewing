@@ -1,4 +1,4 @@
-import { DROPDOWN_TERMINAL_THREAD_ID, type EnvironmentId } from "@t3tools/contracts";
+import { DROPDOWN_TERMINAL_THREAD_ID, type EnvironmentId } from "@weave/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -143,7 +143,7 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
       toggleExpanded: () => set((state) => ({ expanded: !state.expanded })),
     }),
     {
-      name: "t3code:dropdown-terminal-tabs",
+      name: "weave:dropdown-terminal-tabs",
       version: 1,
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),

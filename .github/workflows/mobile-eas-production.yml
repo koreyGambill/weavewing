@@ -149,7 +149,7 @@ jobs:
           cache: true
           run-install: |
             args:
-              - --filter=@t3tools/mobile...
+              - --filter=@weave/mobile...
 
       - name: Expose pnpm
         if: steps.expo-token.outputs.present == 'true'
@@ -177,18 +177,6 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
         run: |
           eas env:pull production --non-interactive
-          # EAS commands skip dotenv, and the Android fingerprint hashes this
-          # file. Without it every merge misses the build's hash and rebuilds.
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { parseEnv } from "node:util";
-          const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
-          if (!googleServicesFile) {
-            throw new Error("T3CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the production environment");
-          }
-          appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
-          NODE
 
       - name: Apply manual version override
         if: steps.version_app_token.outcome == 'success'
@@ -211,10 +199,10 @@ jobs:
             const path = "apps/mobile/app.config.ts";
             const source = fs.readFileSync(path, "utf8");
             const next = source.replace(
-              /^(  version: repoEnv\.T3CODE_MOBILE_VERSION \?\? ")[^"]+(".*)$/m,
+              /^(  version: repoEnv\.WEAVE_MOBILE_VERSION \?\? ")[^"]+(".*)$/m,
               `$1${process.env.RELEASE_VERSION}$2`,
             );
-            if (next === source && !source.includes(`  version: repoEnv.T3CODE_MOBILE_VERSION ?? "${process.env.RELEASE_VERSION}"`)) {
+            if (next === source && !source.includes(`  version: repoEnv.WEAVE_MOBILE_VERSION ?? "${process.env.RELEASE_VERSION}"`)) {
               throw new Error("Could not update app version");
             }
             fs.writeFileSync(path, next);
@@ -240,8 +228,8 @@ jobs:
           MOBILE_BUILD_PROFILE: ${{ inputs.profile || 'production' }}
         run: |
           if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T3CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T3CODE_MOBILE_VERSION')"
-            export T3CODE_MOBILE_VERSION
+            WEAVE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.WEAVE_MOBILE_VERSION')"
+            export WEAVE_MOBILE_VERSION
           fi
           version="$(npx expo config --json --type public | jq -r '.version')"
           {
@@ -270,8 +258,8 @@ jobs:
           MOBILE_BUILD_PROFILE: ${{ inputs.profile || 'production' }}
         run: |
           if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T3CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T3CODE_MOBILE_VERSION')"
-            export T3CODE_MOBILE_VERSION
+            WEAVE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.WEAVE_MOBILE_VERSION')"
+            export WEAVE_MOBILE_VERSION
           fi
           version="$(npx expo config --json --type public | jq -r '.version')"
           hash="$(eas fingerprint:generate --platform ios --environment production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.hash | select(type == "string" and length > 0)')"
@@ -331,8 +319,8 @@ jobs:
           OTA_MESSAGE: ${{ inputs.message || format('Production OTA ({0})', github.sha) }}
         run: |
           if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T3CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T3CODE_MOBILE_VERSION')"
-            export T3CODE_MOBILE_VERSION
+            WEAVE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.WEAVE_MOBILE_VERSION')"
+            export WEAVE_MOBILE_VERSION
           fi
           eas update \
             --channel production \
@@ -358,10 +346,10 @@ jobs:
           for target in ios:production ios:testflight android:production; do
             platform="${target%%:*}"
             profile="${target#*:}"
-            unset T3CODE_MOBILE_VERSION
+            unset WEAVE_MOBILE_VERSION
             if [ "$profile" = "testflight" ]; then
-              T3CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T3CODE_MOBILE_VERSION')"
-              export T3CODE_MOBILE_VERSION
+              WEAVE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.WEAVE_MOBILE_VERSION')"
+              export WEAVE_MOBILE_VERSION
             fi
             version="$(npx expo config --json --type public | jq -r '.version')"
             # eas-cli prints an environment-loaded notice to stdout before the
@@ -504,7 +492,7 @@ jobs:
           fetch-depth: 0
 
       # Dependency scripts and the build run in this job; only Record build gets a token.
-      # persist-credentials: false would clean up via `git submodule foreach`, which fails on .repos gitlinks.
+      # persist-credentials: false would clean up via `git submodule foreach`, which fails on the .repos gitlinks older revisions carry.
       - name: Drop checkout credentials
         run: |
           git config --local --unset-all http.https://github.com/.extraheader || true
@@ -532,7 +520,7 @@ jobs:
       - name: Prepare build directories
         if: steps.record.outputs.built != 'true'
         run: |
-          cache="$HOME/.cache/t3-android-store"
+          cache="$HOME/.cache/weave-android-store"
           {
             echo "GRADLE_USER_HOME=$cache/gradle"
             echo "CCACHE_DIR=$cache/ccache"
@@ -554,7 +542,7 @@ jobs:
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
           key: ${{ github.repository }}-android-store-build
-          path: ~/.cache/t3-android-store
+          path: ~/.cache/weave-android-store
 
       - name: Configure Gradle and ccache
         if: steps.record.outputs.built != 'true'
@@ -584,7 +572,7 @@ jobs:
       # scripts: some download native assets that the build's fingerprint check hashes.
       - name: Install mobile dependencies
         if: steps.record.outputs.built != 'true'
-        run: pnpm install --frozen-lockfile --prefer-offline --filter=@t3tools/mobile...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter=@weave/mobile...
 
       - name: Setup Java
         if: steps.record.outputs.built != 'true'
@@ -606,16 +594,6 @@ jobs:
         working-directory: apps/mobile
         run: |
           eas env:pull production --non-interactive
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { parseEnv } from "node:util";
-          const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
-          if (!googleServicesFile) {
-            throw new Error("T3CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the production environment");
-          }
-          appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
-          NODE
 
       - name: Build
         if: steps.record.outputs.built != 'true'
@@ -625,8 +603,8 @@ jobs:
           # hook needs these to upload the bundle's source map.
           MOBILE_SOURCEMAPS_R2: ${{ secrets.MOBILE_SOURCEMAPS_R2 }}
         run: |
-          eas build --local --platform android --profile production --non-interactive --output "$RUNNER_TEMP/t3code.aab"
-          abis="$(unzip -Z1 "$RUNNER_TEMP/t3code.aab" | sed -n 's|^base/lib/\([^/]*\)/.*|\1|p' | sort -u | paste -sd, -)"
+          eas build --local --platform android --profile production --non-interactive --output "$RUNNER_TEMP/weave.aab"
+          abis="$(unzip -Z1 "$RUNNER_TEMP/weave.aab" | sed -n 's|^base/lib/\([^/]*\)/.*|\1|p' | sort -u | paste -sd, -)"
           {
             echo "### Android $BUILD_TAG"
             echo "- ABIs: \`$abis\`"
@@ -645,14 +623,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-store-aab-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/t3code.aab
+          path: ${{ runner.temp }}/weave.aab
           retention-days: 14
           if-no-files-found: error
 
       - name: Submit to Google Play
         if: steps.record.outputs.built != 'true'
         working-directory: apps/mobile
-        run: eas submit --platform android --profile production --path "$RUNNER_TEMP/t3code.aab" --non-interactive
+        run: eas submit --platform android --profile production --path "$RUNNER_TEMP/weave.aab" --non-interactive
 
       # The tag means "delivered", so it follows the submit. If it can't be
       # pushed, the next merge rebuilds with a new build number; nothing is lost.
@@ -709,7 +687,7 @@ jobs:
           fetch-depth: 0
 
       # Dependency scripts and the build run in this job; only Record build gets a token.
-      # persist-credentials: false would clean up via `git submodule foreach`, which fails on .repos gitlinks.
+      # persist-credentials: false would clean up via `git submodule foreach`, which fails on the .repos gitlinks older revisions carry.
       - name: Drop checkout credentials
         run: |
           git config --local --unset-all http.https://github.com/.extraheader || true
@@ -772,7 +750,7 @@ jobs:
       # scripts: some download native assets that the build's fingerprint check hashes.
       - name: Install mobile dependencies
         if: steps.record.outputs.built != 'true'
-        run: pnpm install --frozen-lockfile --prefer-offline --filter=@t3tools/mobile...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter=@weave/mobile...
 
       - name: Setup EAS
         if: steps.record.outputs.built != 'true'
@@ -805,12 +783,12 @@ jobs:
         run: |
           # A real path: /var -> /private/var symlinks break the expo-widgets bundle step.
           export EAS_LOCAL_BUILD_WORKINGDIR="$RUNNER_TEMP/eas-build"
-          eas build --local --platform ios --profile "$PROFILE" --non-interactive --output "$RUNNER_TEMP/t3code.ipa"
+          eas build --local --platform ios --profile "$PROFILE" --non-interactive --output "$RUNNER_TEMP/weave.ipa"
 
       - name: Submit to App Store Connect
         if: steps.record.outputs.built != 'true'
         working-directory: apps/mobile
-        run: eas submit --platform ios --profile "$PROFILE" --path "$RUNNER_TEMP/t3code.ipa" --non-interactive
+        run: eas submit --platform ios --profile "$PROFILE" --path "$RUNNER_TEMP/weave.ipa" --non-interactive
 
       # The tag means "delivered", so it follows the submit. If it can't be
       # pushed, the next merge rebuilds with a new build number; nothing is lost.

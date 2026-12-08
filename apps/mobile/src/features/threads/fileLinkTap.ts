@@ -1,7 +1,7 @@
 import {
   markdownDestinationHostPath,
   normalizeMarkdownLinkDestination,
-} from "@t3tools/shared/markdownLinks";
+} from "@weave/shared/markdownLinks";
 
 import { isAbsolutePath } from "../files/filePath";
 

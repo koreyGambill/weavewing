@@ -7,7 +7,7 @@ import {
   type ReviewTargets,
   type ScheduledTaskReviewAgent,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";

@@ -1,11 +1,11 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
   type MessageId,
   type ResolvedKeybindingsConfig,
   type ThreadQuestion,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -13,7 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 import {
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+} from "@weave/shared/keybindings";
 
 import "~/index.css";
 
@@ -70,7 +70,7 @@ const appKeybindings = vi.hoisted(() => ({
 }));
 vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
-  const { mergeWithDefaultKeybindings } = await import("@t3tools/shared/keybindings");
+  const { mergeWithDefaultKeybindings } = await import("@weave/shared/keybindings");
   const atom = Atom.make(mergeWithDefaultKeybindings([])).pipe(Atom.keepAlive);
   appKeybindings.atom = atom;
   return { ...(await original()), primaryServerKeybindingsAtom: atom };

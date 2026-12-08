@@ -2,7 +2,7 @@ import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   LIST_FILED_TASKS_LIMIT,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Predicate from "effect/Predicate";
 
 import {
@@ -16,7 +16,7 @@ import {
   readMcpAppReference,
   type McpAppReference,
 } from "./mcpApp.ts";
-import { resolveT3McpToolId, resolveT3McpMessageTool } from "./t3McpToolPresentation.ts";
+import { resolveWeaveMcpToolId, resolveWeaveMcpMessageTool } from "./weaveMcpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
@@ -27,20 +27,22 @@ const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
 const QUESTION_ASK_TOOL_NAME = "question_ask";
-const T3_TOOL_PREFIX =
-  "(?:(?:(?:Run|Running)\\s+)?(?:mcp[-_]{1,2})?t3[-_ ]?code(?:[-_ ]direct)?(?:__|[-_.:/ ]|\\s*·\\s*))?";
-const T3_TOOL_SUFFIX = "(?:\\s+(?:complete|completed))?";
-const TRACKED_ANSWER_TOOL = new RegExp(`^${T3_TOOL_PREFIX}answer_give${T3_TOOL_SUFFIX}$`, "i");
-// Review tools have no presentation entry, so the T3 server prefix is matched here.
-const EVIDENCE_RECORD_TOOL = new RegExp(`^${T3_TOOL_PREFIX}evidence_record${T3_TOOL_SUFFIX}$`, "i");
+// The server prefix: "weave", the display name, or a pre-rename "t3-code" form stored activity still carries.
+const WEAVE_TOOL_PREFIX =
+  "(?:(?:(?:Run|Running)\\s+)?(?:mcp[-_]{1,2})?(?:weavewing|weave(?:[-_ ]direct)?|t3[-_ ]?code(?:[-_ ]direct)?)(?:\\s*·\\s*|__|[-_.:/ ]))?";
+const WEAVE_TOOL_SUFFIX = "(?:\\s+(?:complete|completed))?";
+const TRACKED_ANSWER_TOOL = new RegExp(
+  `^${WEAVE_TOOL_PREFIX}answer_give${WEAVE_TOOL_SUFFIX}$`,
+  "i",
+);
+// Review tools have no presentation entry, so the Weave server prefix is matched here.
 const LIST_WRITE_TOOL = new RegExp(
-  `^${T3_TOOL_PREFIX}list_(?:update|rewrite)${T3_TOOL_SUFFIX}$`,
+  `^${WEAVE_TOOL_PREFIX}list_(?:update|rewrite)${WEAVE_TOOL_SUFFIX}$`,
   "i",
 );
 // Antigravity prepends timestamp and command headers before native MCP and acp-mcp-call JSON results.
 const ANTIGRAVITY_RESULT_HEADER =
   /^(?:Created At:[^\n]*\r?\n)(?:Completed At:[^\n]*\r?\n)?(?:Command exited with code 0\.?\r?\n)?(?:\r?\n)*(?:Command output:\r?\n)?/;
-const EVIDENCE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const MAX_CONTENT_BLOCKS = 32;
 const MAX_ENVELOPE_DEPTH = 4;
 const MAX_ENVELOPE_NODES = 128;
@@ -81,8 +83,6 @@ interface CompactToolOutput {
   /** The ids `question_ask` assigned, so clients place each question's card at the call. */
   questionIds?: string[];
   trackedAnswer?: { id: string; n: number };
-  /** The landing `evidence_record` stored, so clients place its QA cards at the call. */
-  landingId?: string;
   /** The user tasks a `list_update` or `list_rewrite` call filed, so clients place their cards. */
   filedTasks?: string[];
 }
@@ -215,8 +215,8 @@ export function toolResultErrorText(value: unknown, depth = 0): string | undefin
 }
 
 /** Keeps a readable outgoing preview when the full tool input exceeds the timeline budget. */
-export function compactT3MessageInput(toolName: string | null, value: unknown) {
-  const tool = resolveT3McpMessageTool(toolName);
+export function compactWeaveMessageInput(toolName: string | null, value: unknown) {
+  const tool = resolveWeaveMcpMessageTool(toolName);
   if (!tool) return undefined;
   let input = value;
   if (typeof input === "string" && input.length <= 256 * 1024) {
@@ -244,7 +244,7 @@ export function compactT3MessageInput(toolName: string | null, value: unknown) {
     target: { environmentId: boundedId(target?.environmentId) },
     reply: typeof input.reply === "boolean" ? input.reply : undefined,
     replyTo:
-      tool === "t3_thread_send" &&
+      tool === "weave_thread_send" &&
       typeof input.replyTo === "number" &&
       Number.isSafeInteger(input.replyTo) &&
       input.replyTo > 0
@@ -270,7 +270,7 @@ export function compactDynamicToolOutput(
   const result = readResult(value, budget);
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
-  if (resolveT3McpMessageTool(toolName)) {
+  if (resolveWeaveMcpMessageTool(toolName)) {
     if (result.failed || failed) {
       output.isError = true;
       const error = toolResultErrorText(value);
@@ -320,7 +320,7 @@ export function compactDynamicToolOutput(
     }
     const questionIds =
       data.questionIds ??
-      (resolveT3McpToolId(toolName) === QUESTION_ASK_TOOL_NAME ? data.ids : undefined);
+      (resolveWeaveMcpToolId(toolName) === QUESTION_ASK_TOOL_NAME ? data.ids : undefined);
     if (
       Array.isArray(questionIds) &&
       questionIds.length > 0 &&
@@ -350,13 +350,6 @@ export function compactDynamicToolOutput(
       : [];
     if (toolName != null && LIST_WRITE_TOOL.test(toolName) && filedTasks.length > 0)
       output.filedTasks = filedTasks;
-    if (
-      toolName != null &&
-      EVIDENCE_RECORD_TOOL.test(toolName) &&
-      typeof data.landingId === "string" &&
-      EVIDENCE_SLUG.test(data.landingId)
-    )
-      output.landingId = data.landingId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
@@ -414,7 +407,7 @@ export function compactDynamicToolOutput(
   return Object.keys(output).length === 0 ? undefined : output;
 }
 
-// OpenCode 2 Code Mode reports a script's nested T3 tool calls as one item with the script's result.
+// OpenCode 2 Code Mode reports a script's nested Weave tool calls as one item with the script's result.
 const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
 export function htmlRenderFromToolItem(item: {
@@ -423,7 +416,7 @@ export function htmlRenderFromToolItem(item: {
 }): HtmlRenderReference | undefined {
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
+    resolveWeaveMcpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
   ) {
     return undefined;
   }
@@ -438,7 +431,7 @@ export function sentMessageFromToolItem(item: {
 }): string | undefined {
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
+    resolveWeaveMcpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
   ) {
     return undefined;
   }
@@ -451,7 +444,7 @@ export function questionIdsFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): ReadonlyArray<string> {
-  if (resolveT3McpToolId(item.toolName) !== QUESTION_ASK_TOOL_NAME) return [];
+  if (resolveWeaveMcpToolId(item.toolName) !== QUESTION_ASK_TOOL_NAME) return [];
   const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? [] : (output?.questionIds ?? []);
 }
@@ -481,22 +474,12 @@ export function filedTasksFromToolItem(item: {
   return output?.isError ? [] : (output?.filedTasks ?? []);
 }
 
-/** The landing an `evidence_record` call stored; undefined when it failed or is another tool. */
-export function evidenceLandingIdFromToolItem(item: {
-  readonly toolName: string | null | undefined;
-  readonly output?: unknown;
-}): string | undefined {
-  if (item.toolName == null || !EVIDENCE_RECORD_TOOL.test(item.toolName)) return undefined;
-  const output = compactDynamicToolOutput(item.output, item.toolName);
-  return output?.isError ? undefined : output?.landingId;
-}
-
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
+  if (resolveWeaveMcpToolId(item.toolName) !== "preview_recording_stop") return undefined;
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,

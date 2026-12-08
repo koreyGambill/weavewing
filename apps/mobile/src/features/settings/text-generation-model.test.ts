@@ -7,7 +7,7 @@ import {
   ProviderInstanceId,
   type ServerConfig,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";

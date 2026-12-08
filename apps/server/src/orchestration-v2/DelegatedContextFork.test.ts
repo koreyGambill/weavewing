@@ -11,8 +11,8 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2Command,
-} from "@t3tools/contracts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/contracts";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

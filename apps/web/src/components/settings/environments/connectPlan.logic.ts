@@ -6,7 +6,7 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   AuthTerminalReadScope,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   type LinkLevelChoice,

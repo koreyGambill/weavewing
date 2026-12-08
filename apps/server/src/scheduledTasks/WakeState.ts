@@ -1,7 +1,7 @@
-import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts";
+import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { ScheduledTaskError } from "@t3tools/contracts";
+import { ScheduledTaskError } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";

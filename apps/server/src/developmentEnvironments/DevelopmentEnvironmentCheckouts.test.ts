@@ -8,7 +8,7 @@ import {
   type XwingEnvironmentSummary,
   type XwingRepositoryDetail,
   type XwingRepositorySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -74,7 +74,7 @@ it.effect("resolves only the environment's checkout of the thread's own reposito
     const fileSystem = yield* FileSystem.FileSystem;
     const root = yield* fileSystem.realPath(
       yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-xwing-checkout-",
+        prefix: "weave-xwing-checkout-",
       }),
     );
     const project = `${root}/project`;
@@ -136,13 +136,13 @@ it.effect("matches the project's Git repository and keeps its folder within the 
     const fileSystem = yield* FileSystem.FileSystem;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-identity-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-identity-" }),
     );
     const run = (cwd: string, args: ReadonlyArray<string>) =>
       git.execute({
         operation: "test",
         cwd,
-        args: ["-c", "user.name=T3", "-c", "user.email=t3@example.com", ...args],
+        args: ["-c", "user.name=Weave", "-c", "user.email=weave@example.com", ...args],
       });
     const initRepository = Effect.fn("test.initRepository")(function* (repo: string) {
       yield* fileSystem.makeDirectory(`${repo}/apps/server`, { recursive: true });
@@ -195,13 +195,13 @@ it.effect("lists active present checkouts of the project's repository from the c
     const fileSystem = yield* FileSystem.FileSystem;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-list-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-list-" }),
     );
     const run = (cwd: string, args: ReadonlyArray<string>) =>
       git.execute({
         operation: "test",
         cwd,
-        args: ["-c", "user.name=T3", "-c", "user.email=t3@example.com", ...args],
+        args: ["-c", "user.name=Weave", "-c", "user.email=weave@example.com", ...args],
       });
     const initRepository = Effect.fn("test.initRepository")(function* (repo: string) {
       yield* fileSystem.makeDirectory(`${repo}/apps/server`, { recursive: true });
@@ -348,7 +348,7 @@ it.effect.each([
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-recover-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-recover-" }),
     );
     const project = `${root}/project`;
     yield* fileSystem.makeDirectory(project);

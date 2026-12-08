@@ -1,13 +1,13 @@
-import { isThreadQuestionRecord } from "@t3tools/client-runtime/state/thread-questions";
+import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import type {
   ArtifactAnswerContextRecord,
   ComposerContextRecord,
   OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 
 interface DraftContent {
   readonly text: string;

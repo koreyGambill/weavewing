@@ -11,11 +11,11 @@ import {
   type ProviderInstanceId,
   type ProviderThreadId,
   ThreadInsightsError,
-} from "@t3tools/contracts";
-import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { resolveProjectSettings, resolveThreadAgentTools } from "@t3tools/shared/projectSettings";
+} from "@weave/contracts";
+import { McpProviderSessions } from "@weave/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { getModelSelectionStringOptionValue } from "@weave/shared/model";
+import { resolveProjectSettings, resolveThreadAgentTools } from "@weave/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +40,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { SkillSources } from "../agentContext/SkillSources.ts";
 import { skillListingText } from "../agentContext/skillProvenance.ts";
 import { providerConfigDir } from "./InstructionFileAllowlist.ts";
-import { notVisibleFor, t3ContextParts, toolExposure } from "./defaultContextParts.ts";
+import { notVisibleFor, weaveContextParts, toolExposure } from "./defaultContextParts.ts";
 import {
   InstructionFootprints,
   type PreparedContextPart,
@@ -66,7 +66,7 @@ export class DefaultContext extends Context.Service<
       input: DefaultContextItemInput,
     ) => Effect.Effect<DefaultContextItemText, ThreadInsightsError>;
   }
->()("t3/threadInsights/DefaultContext") {}
+>()("weave/threadInsights/DefaultContext") {}
 
 const DIRECT_TOOLS = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
 const CODEX_PROJECT_DOC_MAX_BYTES = 32 * 1024;
@@ -288,19 +288,19 @@ const make = Effect.gen(function* () {
     const session = draft === undefined ? yield* mcpSessions.read(input.threadId) : undefined;
     if (session === undefined)
       notes.push(
-        "No live session: assumes T3 tools attach with browser tools and no device tools.",
+        "No live session: assumes Weave tools attach with browser tools and no device tools.",
       );
     const effort =
       sameInstance && selection !== undefined
         ? getModelSelectionStringOptionValue(selection, "reasoningEffort")
         : undefined;
-    const t3 = t3ContextParts({
+    const weave = weaveContextParts({
       driver,
       model,
       reasoningEffort:
         driver === "codex" ? (effort ?? codexDefaultReasoningEffortOverride(model)) : effort,
       interactionMode: thread?.interactionMode ?? draft!.interactionMode,
-      hasT3Mcp: true,
+      hasWeaveMcp: true,
       browserTools: session?.browserToolsAvailable ?? true,
       deviceTools: session?.capabilities?.has("device") ?? false,
       questionTools: session?.capabilities?.has("questions") ?? false,
@@ -327,7 +327,8 @@ const make = Effect.gen(function* () {
         );
       }
     };
-    for (const [index, group] of t3.groups.entries()) addParts(group, group.entries, `t3${index}`);
+    for (const [index, group] of weave.groups.entries())
+      addParts(group, group.entries, `weave${index}`);
 
     const apps =
       draft === undefined
@@ -341,7 +342,7 @@ const make = Effect.gen(function* () {
     const scratch =
       Option.isSome(folders) && (yield* folders.value.isScratchProject(projectId, cwd));
     addParts(
-      { delivery: "every-turn", source: "App context T3 adds to each turn" },
+      { delivery: "every-turn", source: "App context Weave adds to each turn" },
       [...apps, ...(scratch ? [SCRATCH_FOLDER_CONTEXT] : [])],
       "app",
     );
@@ -455,9 +456,9 @@ const make = Effect.gen(function* () {
       );
 
     const exposure = toolExposure(driver);
-    const tools = t3.support === "unsupported" ? [] : yield* catalog.list;
-    if (t3.support !== "unsupported" && tools.length === 0)
-      notes.push("The T3 tool list is not available yet.");
+    const tools = weave.support === "unsupported" ? [] : yield* catalog.list;
+    if (weave.support !== "unsupported" && tools.length === 0)
+      notes.push("The Weave tool list is not available yet.");
     if (exposure === "names" && tools.length > 0) {
       const names = tools.map((tool) => tool.name).join("\n");
       const bytes = byteLength(names);
@@ -534,7 +535,7 @@ const make = Effect.gen(function* () {
         driver,
         model,
         cwd,
-        support: t3.support,
+        support: weave.support,
         filesSupported: convention !== undefined,
         notes,
         items,

@@ -3,8 +3,8 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type EnvironmentId, type ThreadNotesSaveInput } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import { WS_METHODS, type EnvironmentId, type ThreadNotesSaveInput } from "@weave/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";

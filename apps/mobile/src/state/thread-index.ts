@@ -1,5 +1,5 @@
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import { createEnvironmentRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
+import { WS_METHODS, type ScopedThreadRef } from "@weave/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useReadScopedQuery } from "./read-scoped-query";

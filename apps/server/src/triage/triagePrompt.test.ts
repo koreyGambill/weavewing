@@ -22,9 +22,11 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
 
 it("launch prompt stays a single argv-safe line naming the prompt file", () => {
   // Windows .cmd shims cannot carry multiline argv.
-  const launch = buildTriageLaunchPrompt(String.raw`C:\Users\a b\.t3\userdata\triage\x\prompt.md`);
+  const launch = buildTriageLaunchPrompt(
+    String.raw`C:\Users\a b\.weave\userdata\triage\x\prompt.md`,
+  );
   assert.notInclude(launch, "\n");
-  assert.include(launch, String.raw`C:\Users\a b\.t3\userdata\triage\x\prompt.md`);
+  assert.include(launch, String.raw`C:\Users\a b\.weave\userdata\triage\x\prompt.md`);
   assert.isBelow(launch.length, 1_000);
 });
 
@@ -38,13 +40,13 @@ it("context file labels the CLI version as the CLI's, not the user's build", () 
   assert.notInclude(context, "Release tag");
   assert.include(context, "- Triage CLI version: 0.0.42 (");
   assert.include(context, "version 0.0.43-nightly.20260923.2173");
-  assert.notInclude(context, "runs inside T3 Code");
+  assert.notInclude(context, "runs inside Weavewing");
 });
 
 it("in-app context warns the agent off its own server and points at the clone in progress", () => {
   const context = buildTriageContext({
     ...contextInput,
-    entry: { kind: "app", client: "T3 Code Desktop version 0.1.1 on macos" },
+    entry: { kind: "app", client: "Weavewing Desktop version 0.1.1 on macos" },
     server: "running (pid 42, version 0.1.1); this session runs inside it",
     sourceClone: {
       _tag: "cloning",
@@ -55,8 +57,8 @@ it("in-app context warns the agent off its own server and points at the clone in
     },
   });
   assert.notInclude(context, "Triage CLI version");
-  assert.include(context, "- Started from: T3 Code Desktop version 0.1.1 on macos (");
-  assert.include(context, "## This session runs inside T3 Code");
+  assert.include(context, "- Started from: Weavewing Desktop version 0.1.1 on macos (");
+  assert.include(context, "## This session runs inside Weavewing");
   assert.include(context, "/home/u/.t3/source/abc123  (v0.1.1, commit abc123)");
   assert.include(context, "Wait for it instead of\ncloning again.");
 });
@@ -66,18 +68,17 @@ const contextInput = {
   os: "linux x64 (7.2.0)",
   nodeVersion: "v26.8.2",
   paths: {
-    stateDir: "/home/u/.t3/userdata",
-    dbPath: "/home/u/.t3/userdata/state.sqlite",
-    settingsPath: "/home/u/.t3/userdata/settings.json",
-    logsDir: "/home/u/.t3/userdata/logs",
-    serviceLogPath: "/home/u/.t3/userdata/logs/boot-service.log",
-    desktopBackendLogGlob: "/home/u/.t3/userdata/logs/server-child*.log*",
-    relayClientLogPath: "/home/u/.t3/userdata/logs/relay-client.ndjson",
-    serverTracePath: "/home/u/.t3/userdata/logs/server.trace.ndjson",
-    providerEventLogPath: "/home/u/.t3/userdata/logs/provider/events.log",
-    terminalLogsDir: "/home/u/.t3/userdata/logs/terminals",
-    providerStatusCacheDir: "/home/u/.t3/caches",
-    secretsDir: "/home/u/.t3/userdata/secrets",
-    sourceCacheDir: "/home/u/.t3/source",
+    stateDir: "/home/u/.weave/userdata",
+    dbPath: "/home/u/.weave/userdata/state.sqlite",
+    settingsPath: "/home/u/.weave/userdata/settings.json",
+    logsDir: "/home/u/.weave/userdata/logs",
+    serviceLogPath: "/home/u/.weave/userdata/logs/boot-service.log",
+    desktopBackendLogGlob: "/home/u/.weave/userdata/logs/server-child*.log*",
+    serverTracePath: "/home/u/.weave/userdata/logs/server.trace.ndjson",
+    providerEventLogPath: "/home/u/.weave/userdata/logs/provider/events.log",
+    terminalLogsDir: "/home/u/.weave/userdata/logs/terminals",
+    providerStatusCacheDir: "/home/u/.weave/caches",
+    secretsDir: "/home/u/.weave/userdata/secrets",
+    sourceCacheDir: "/home/u/.weave/source",
   },
 } satisfies Omit<TriageContextInput, "entry" | "server">;

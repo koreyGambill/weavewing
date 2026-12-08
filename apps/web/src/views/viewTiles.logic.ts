@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 import {

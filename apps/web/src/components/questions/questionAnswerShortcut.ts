@@ -19,7 +19,7 @@ export function useQuestionAnswerShortcut(
 ): string | null {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const onAnswer = useEffectEvent(answer);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the dispatcher is outside React; an open card registers its shortcut while mounted
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the dispatcher is outside React; an open card registers its shortcut while mounted
   useEffect(() => {
     if (!enabled) return;
     return registerCommands(

@@ -1,7 +1,6 @@
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -18,7 +17,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -103,7 +102,10 @@ const usersThread = ThreadId.make("thread:box-users-own");
 const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
   const base = { ...liveThreadShell(boxThread, { runtimeMode: "auto" }), projectId: boxProject };
   const linked = Ref.get(linkSession).pipe(
-    Effect.map((sessionId) => ({ ...base, linkOrigin: { sessionId, label: "T3 Code · Laptop" } })),
+    Effect.map((sessionId) => ({
+      ...base,
+      linkOrigin: { sessionId, label: "Weavewing · Laptop" },
+    })),
   );
   const users = { ...liveThreadShell(usersThread, { runtimeMode: "auto" }), projectId: boxProject };
   const run = (status: OrchestrationV2Run["status"]) =>
@@ -213,8 +215,8 @@ const boxProjects = (seen: Ref.Ref<Seen>) =>
           id === boxProject
             ? Option.some({
                 id,
-                title: "t3code",
-                workspaceRoot: "/box/t3code",
+                title: "weave",
+                workspaceRoot: "/box/weave",
                 defaultModelSelection: null,
                 scripts: [],
                 createdAt: "2026-10-18T00:00:00.000Z",
@@ -286,7 +288,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
       Layer.provide(boxProjects(seen)),
       Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-box-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "weave-peer-forwarding-box-" }).pipe(
           Layer.provide(NodeServices.layer),
         ),
       ),
@@ -300,7 +302,6 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),
           Layer.mock(NotificationService.NotificationService)({}),
-          Layer.mock(EvidenceService.EvidenceService)({}),
         ),
       ),
       Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
@@ -369,7 +370,7 @@ const makeLaptop = Effect.fn(function* (
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
     Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
+      ServerConfig.layerTest(process.cwd(), { prefix: "weave-peer-forwarding-laptop-" }).pipe(
         Layer.provide(NodeServices.layer),
       ),
     ),
@@ -391,7 +392,7 @@ const makeLaptop = Effect.fn(function* (
               ? {
                   ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
                   // Work another environment's link started on this laptop.
-                  linkOrigin: { sessionId: "session:desk", label: "T3 Code · Desk" },
+                  linkOrigin: { sessionId: "session:desk", label: "Weavewing · Desk" },
                 }
               : threadId === ThreadId.make("thread:laptop-child-of-box")
                 ? {
@@ -422,7 +423,6 @@ const makeLaptop = Effect.fn(function* (
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),
         Layer.mock(NotificationService.NotificationService)({}),
-        Layer.mock(EvidenceService.EvidenceService)({}),
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -512,7 +512,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
-      const listed = yield* a.call("thread:laptop-full", "t3_environment_links", {});
+      const listed = yield* a.call("thread:laptop-full", "weave_environment_links", {});
       expect(listed.structuredContent).toMatchObject({
         environmentId: laptop.environmentId,
         links: [
@@ -520,7 +520,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         ],
       });
 
-      const threads = yield* a.call("thread:laptop-full", "t3_thread_list", {
+      const threads = yield* a.call("thread:laptop-full", "weave_thread_list", {
         environmentId: box.environmentId,
         projectId: boxProject,
       });
@@ -532,7 +532,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
 
       // A full-access agent here is held to the link's `auto` there, which
       // the box's `auto` thread is within.
-      const sent = yield* a.call("thread:laptop-full", "t3_thread_send", {
+      const sent = yield* a.call("thread:laptop-full", "weave_thread_send", {
         environmentId: box.environmentId,
         threadId: boxThread,
         message: "Carry on there.",
@@ -550,7 +550,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
 
       // A plan-mode agent here may not steer that thread there: the box
       // refuses it, because the call carries the agent's own modes.
-      const planned = yield* a.call("thread:laptop-plan", "t3_thread_send", {
+      const planned = yield* a.call("thread:laptop-plan", "weave_thread_send", {
         environmentId: box.environmentId,
         threadId: boxThread,
         message: "Change course.",
@@ -561,7 +561,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
       expect((yield* Ref.get(seen)).sends[0]?.origin).not.toHaveProperty("relationship");
 
       // A task the box delegated here reports back as its child.
-      yield* a.call("thread:laptop-child-of-box", "t3_thread_send", {
+      yield* a.call("thread:laptop-child-of-box", "weave_thread_send", {
         environmentId: box.environmentId,
         threadId: boxThread,
         message: "Delegated work is done.",
@@ -575,7 +575,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
 
       // stop=true stops the thread there as its Stop button does: the whole
       // thread and the tasks it delegated, not just the running turn.
-      const stopped = yield* a.call("thread:laptop-full", "t3_thread_interrupt", {
+      const stopped = yield* a.call("thread:laptop-full", "weave_thread_interrupt", {
         environmentId: box.environmentId,
         threadId: boxThread,
         stop: true,
@@ -604,7 +604,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
-      const waited = yield* a.call("thread:laptop-full", "t3_thread_wait", {
+      const waited = yield* a.call("thread:laptop-full", "weave_thread_wait", {
         environmentId: box.environmentId,
         threadId: boxThread,
         timeoutMs: 600_000,
@@ -619,7 +619,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
 
       const send = (caller: string, clientRequestId: string) =>
-        a.call(caller, "t3_thread_send", {
+        a.call(caller, "weave_thread_send", {
           environmentId: box.environmentId,
           threadId: boxThread,
           message: "Once.",
@@ -650,7 +650,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
       const launch = (caller: string, args: Record<string, unknown> = {}) =>
-        a.call(caller, "t3_thread_launch", {
+        a.call(caller, "weave_thread_launch", {
           environmentId: box.environmentId,
           projectId: boxProject,
           title: "Run the suite there",
@@ -698,16 +698,16 @@ it.effect("brings a repository to a linked environment, only through full access
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const b = yield* serveBox(seen, yield* Ref.make(""));
       const a = yield* makeLaptop();
-      const clone = { repository: "pingdotgg/t3code", destinationPath: "/home/box/t3code" };
-      const register = { title: "t3code", workspaceRoot: "/home/box/t3code" };
+      const clone = { repository: "pingdotgg/t3code", destinationPath: "/home/box/weave" };
+      const register = { title: "weave", workspaceRoot: "/home/box/weave" };
 
       yield* linkTo(a.links, b, "full-access");
-      const cloned = yield* a.call("thread:laptop-full", "t3_project_clone", {
+      const cloned = yield* a.call("thread:laptop-full", "weave_project_clone", {
         environmentId: box.environmentId,
         ...clone,
       });
       expect(cloned.structuredContent).toMatchObject({ cwd: clone.destinationPath });
-      const created = yield* a.call("thread:laptop-full", "t3_project_create", {
+      const created = yield* a.call("thread:laptop-full", "weave_project_create", {
         environmentId: box.environmentId,
         ...register,
       });
@@ -717,7 +717,7 @@ it.effect("brings a repository to a linked environment, only through full access
 
       // A plan-mode agent here may not, and nothing leaves.
       yield* Ref.set(b.bearers, []);
-      const planned = yield* a.call("thread:laptop-plan", "t3_project_create", {
+      const planned = yield* a.call("thread:laptop-plan", "weave_project_create", {
         environmentId: box.environmentId,
         ...register,
       });
@@ -727,8 +727,8 @@ it.effect("brings a repository to a linked environment, only through full access
       // Nor may a full-access agent through a link with less: the box holds it.
       yield* linkTo(a.links, b, "auto");
       for (const [name, args] of [
-        ["t3_project_clone", clone],
-        ["t3_project_create", register],
+        ["weave_project_clone", clone],
+        ["weave_project_create", register],
       ] as const) {
         const refused = yield* a.call("thread:laptop-full", name, {
           environmentId: box.environmentId,
@@ -752,12 +752,12 @@ it.effect("runs any tool that takes a linked environment there", () =>
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
-      const there = yield* a.call("thread:laptop-full", "t3_thread_configure", {
+      const there = yield* a.call("thread:laptop-full", "weave_thread_configure", {
         environmentId: box.environmentId,
         threadId: boxThread,
       });
       expect(there.structuredContent).toMatchObject({ threadId: boxThread, runtimeMode: "auto" });
-      const archived = yield* a.call("thread:laptop-full", "t3_thread_organize", {
+      const archived = yield* a.call("thread:laptop-full", "weave_thread_organize", {
         environmentId: box.environmentId,
         threadId: boxThread,
         action: "archive",
@@ -766,7 +766,7 @@ it.effect("runs any tool that takes a linked environment there", () =>
       expect((yield* Ref.get(seen)).stops).toEqual([`thread.archive ${boxThread}`]);
 
       // This environment's own id keeps the call here.
-      const own = yield* a.call("thread:laptop-full", "t3_thread_configure", {
+      const own = yield* a.call("thread:laptop-full", "weave_thread_configure", {
         environmentId: laptop.environmentId,
       });
       expect(own.structuredContent).toMatchObject({
@@ -788,7 +788,7 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
       yield* Ref.set(b.bearers, []);
 
-      const unknown = yield* a.call("thread:laptop-full", "t3_thread_read", {
+      const unknown = yield* a.call("thread:laptop-full", "weave_thread_read", {
         environmentId: EnvironmentId.make("environment-elsewhere"),
         threadId: boxThread,
       });
@@ -799,21 +799,21 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       // threads here may not reach them there either.
       const previewOnly = new Set<McpInvocationContext.McpCapability>(["preview"]);
       for (const [name, args] of [
-        ["t3_environment_links", {}],
-        ["t3_project_list", { environmentId: box.environmentId }],
-        ["t3_thread_list", { environmentId: box.environmentId, projectId: boxProject }],
-        ["t3_thread_read", { environmentId: box.environmentId, threadId: boxThread }],
-        ["t3_thread_wait", { environmentId: box.environmentId, threadId: boxThread }],
+        ["weave_environment_links", {}],
+        ["weave_project_list", { environmentId: box.environmentId }],
+        ["weave_thread_list", { environmentId: box.environmentId, projectId: boxProject }],
+        ["weave_thread_read", { environmentId: box.environmentId, threadId: boxThread }],
+        ["weave_thread_wait", { environmentId: box.environmentId, threadId: boxThread }],
         [
-          "t3_thread_send",
+          "weave_thread_send",
           { environmentId: box.environmentId, threadId: boxThread, message: "Carry on there." },
         ],
         [
-          "t3_thread_organize",
+          "weave_thread_organize",
           { environmentId: box.environmentId, threadId: boxThread, action: "archive" },
         ],
         [
-          "t3_thread_launch",
+          "weave_thread_launch",
           {
             environmentId: box.environmentId,
             projectId: boxProject,
@@ -831,13 +831,13 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       // Work a desk's link started here never uses this laptop's links: the
       // box would see the laptop, not the desk, so its fence could not hold.
       for (const [name, args] of [
-        ["t3_thread_read", { environmentId: box.environmentId, threadId: boxThread }],
+        ["weave_thread_read", { environmentId: box.environmentId, threadId: boxThread }],
         [
-          "t3_thread_send",
+          "weave_thread_send",
           { environmentId: box.environmentId, threadId: boxThread, message: "From the desk." },
         ],
         [
-          "t3_thread_launch",
+          "weave_thread_launch",
           { environmentId: box.environmentId, projectId: boxProject, title: "x" },
         ],
       ] as const) {
@@ -891,7 +891,7 @@ it.live("persists one origin notification for a remote completion across reply r
       );
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(session, (yield* b.linkedSessions)[0]!.sessionId);
-      const result = yield* a.call(sender, "t3_thread_send", {
+      const result = yield* a.call(sender, "weave_thread_send", {
         environmentId: box.environmentId,
         threadId: boxThread,
         message: "Finish remotely",
@@ -949,7 +949,7 @@ it.live("persists one origin notification for a remote completion across reply r
       expect((yield* orchestrator.getThreadProjection(sender)).messages).toHaveLength(2);
       expect(yield* orchestrator.getThreadEventSequence(sender)).toBe(sequence);
       const remoteSends = (yield* Ref.get(a.peerCalls)).filter(
-        (call) => call.tool === "t3_thread_send",
+        (call) => call.tool === "weave_thread_send",
       );
       expect(remoteSends).toHaveLength(2);
       expect(remoteSends.map((call) => call.arguments.reply)).toEqual([false, false]);
@@ -992,7 +992,7 @@ it.effect("refuses a launch there above the link's access, naming the link", () 
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
       // A full-access agent here asks for more than the link allows there.
-      const launchAboveLink = a.call("thread:laptop-full", "t3_thread_launch", {
+      const launchAboveLink = a.call("thread:laptop-full", "weave_thread_launch", {
         environmentId: box.environmentId,
         projectId: boxProject,
         title: "Run the suite there",

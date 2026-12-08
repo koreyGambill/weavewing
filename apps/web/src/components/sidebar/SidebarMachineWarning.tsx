@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { machineWarnings } from "@t3tools/client-runtime/state/presentation";
+import { machineWarnings } from "@weave/client-runtime/state/presentation";
 import { TriangleAlertIcon } from "lucide-react";
 import { memo } from "react";
 

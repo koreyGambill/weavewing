@@ -15,7 +15,7 @@ Weavewing runs the coding agents on your machine and gives them one fast interfa
 
 It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, Weavewing can control it.
 
-Weavewing is a fork of [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc.
+Weavewing is a fork of [Weavewing](https://github.com/pingdotgg/t3code) by T3 Tools Inc.
 
 ## What you get
 
@@ -40,8 +40,8 @@ On macOS 15, try opening the app once. After it is blocked, use
 `xattr -dr com.apple.quarantine /Applications/Weavewing.app` after copying the app.
 Unsigned mac builds don't auto-update. A managed Mac may block the override.
 
-Weavewing and upstream T3 Code share the default `~/.t3` home. Use separate homes when
-running both. See [Weavewing installation](./docs/user/install.md#weavewing-fork)
+Weavewing keeps its data in `~/.weave`. An install from before the rename keeps using `~/.t3`,
+which it shares with upstream T3 Code, until you run `weavewing migrate-home`. See [Weavewing installation](./docs/user/install.md#weavewing-fork)
 and [managed policy](./docs/user/managed-policy.md) before setting up a managed machine.
 
 Package managers such as Homebrew, winget, Scoop, the AUR, and Nix install upstream T3 Code, not Weavewing.
@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts
 
 On Windows, run `irm https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.ps1 | iex` in PowerShell.
 Then run `weavewing` to start the server and open the web app.
-Release archives keep upstream's `t3-<version>-<platform>` names and `t3` executable. [Command line](./docs/user/install.md#command-line) explains why and how an existing `t3` keeps working.
+Release archives are named `weave-<version>-<platform>` and hold a `weave` executable. Releases also carry temporary `t3-*` copies so installs from before the rename can update. [Command name and release archives](./docs/user/install.md#command-name-and-release-archives) explains how an existing `t3` keeps working.
 
 ### Phone
 

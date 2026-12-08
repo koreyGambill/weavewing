@@ -1,5 +1,5 @@
-import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { isCommitSha } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { removeAgentCredits } from "@weave/source-control-core/server/mergeMessage";
+import { isCommitSha } from "@weave/source-control-core/server/pullRequestUtils";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -8,8 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@t3tools/contracts";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@weave/contracts";
+import { quoteGitPatchPath } from "@weave/shared/gitPatchPath";
 import type {
   PullRequestAction,
   PullRequestActor,
@@ -32,7 +32,7 @@ import type {
   PullRequestConversationThread,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidateList,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import {
@@ -94,7 +94,7 @@ import type {
   ProviderChangeRequestWatchFingerprint,
   ProviderFileStats,
   ProviderListCursor,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@weave/source-control-core/server/PullRequestProvider";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
   "GitLabMergeRequestReadError",
@@ -676,7 +676,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly reacted: boolean;
     }) => Effect.Effect<void, GitLabPullRequestCliError>;
   }
->()("@t3tools/source-control-gitlab/server/GitLabPullRequestCli") {}
+>()("@weave/source-control-gitlab/server/GitLabPullRequestCli") {}
 
 function projectPath(repository: string): string {
   return encodeURIComponent(repository.trim());

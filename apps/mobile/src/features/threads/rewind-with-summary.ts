@@ -1,8 +1,8 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   isDelegatedAppThread,
   type MessageId,
@@ -10,12 +10,12 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   rewindToReplyPointRefusal,
   rewindToReplyThreadRefusal,
   type RewindToReplyProjection,
-} from "@t3tools/shared/orchestrationV2RewindToReply";
+} from "@weave/shared/orchestrationV2RewindToReply";
 import { beginThreadSubmission } from "../../state/thread-submission";
 
 export const REWIND_WITH_SUMMARY_CONFIRMATION = {

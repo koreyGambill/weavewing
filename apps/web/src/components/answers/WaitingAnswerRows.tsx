@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef, TrackedAnswerWaitingRow } from "@t3tools/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { ScopedThreadRef, TrackedAnswerWaitingRow } from "@weave/contracts";
 import { useState } from "react";
 
 import { CardStatusBadge } from "../questions/QuestionStatusBadge";

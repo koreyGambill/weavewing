@@ -1,4 +1,4 @@
-import { type TicketData } from "@t3tools/contracts";
+import { type TicketData } from "@weave/contracts";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -55,7 +55,7 @@ export class TicketTracker extends Context.Service<
     /** Null means the provider or ticket is unavailable. */
     readonly get: (key: string, fresh?: boolean) => Effect.Effect<TicketData | null>;
   }
->()("t3/ticketTracker/TicketTracker") {}
+>()("weave/ticketTracker/TicketTracker") {}
 
 const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner.ProcessRunner;

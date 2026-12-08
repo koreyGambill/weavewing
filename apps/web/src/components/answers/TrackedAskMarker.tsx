@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { MessageId, ScopedThreadRef } from "@weave/contracts";
 import { MessageSquareReplyIcon } from "lucide-react";
 
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";

@@ -1,5 +1,5 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { fileBasename } from "@t3tools/shared/path";
+import type { AssetResource, EnvironmentId } from "@weave/contracts";
+import { fileBasename } from "@weave/shared/path";
 
 import { useAssetUrlIssuer } from "~/assets/assetUrls";
 import { useFilesystemReadAccess } from "~/state/filesystem";

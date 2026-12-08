@@ -3,11 +3,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
-} from "@t3tools/contracts";
-import { isDevProxiedPath } from "@t3tools/shared/devProxy";
-import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@t3tools/shared/mcpApp";
-import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
-import { AGENT_HTML_SANDBOX, OFFLINE_HTML_CSP } from "@t3tools/shared/weavewingOutbound";
+} from "@weave/contracts";
+import { isDevProxiedPath } from "@weave/shared/devProxy";
+import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@weave/shared/mcpApp";
+import { decodeOtlpTraceRecords } from "@weave/shared/observability";
+import { AGENT_HTML_SANDBOX, OFFLINE_HTML_CSP } from "@weave/shared/weavewingOutbound";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,7 +41,6 @@ import {
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
-import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
   failEnvironmentScopeRequired,
@@ -331,13 +330,13 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-    return handlers.handle(
-      "descriptor",
-      Effect.fn("environment.metadata.descriptor")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
-        return yield* serverEnvironment.getDescriptor;
-      }, traceRelayRequest),
-    );
+    const descriptor = Effect.fn("environment.metadata.descriptor")(function* (args: {
+      readonly endpoint: { readonly name: string };
+    }) {
+      yield* annotateEnvironmentRequest(args.endpoint.name);
+      return yield* serverEnvironment.getDescriptor;
+    });
+    return handlers.handle("descriptor", descriptor).handle("legacyDescriptor", descriptor);
   }),
 );
 

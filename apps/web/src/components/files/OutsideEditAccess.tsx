@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, OutsideWorkspaceEditGrant } from "@t3tools/contracts";
+import type { EnvironmentId, OutsideWorkspaceEditGrant } from "@weave/contracts";
 import { LockIcon, LockOpenIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 

@@ -46,13 +46,13 @@ import {
   PanelRight,
   X,
 } from "lucide-react";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { isMacPlatform } from "@weave/shared/keybindings";
 import type {
   KeybindingCommand,
   ProjectId,
   SavedTileLayout,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   useRightPanelStore,
   selectThreadTileLayout,
@@ -342,7 +342,7 @@ export function ThreadTileWorkspace(props: {
   );
   const workspaceKey = `${props.threadRef.environmentId}:${props.threadRef.threadId}`;
   const focusHistory = useRef<{ key: string; ids: readonly string[] } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers focus changes from any input so navigation can resolve a shared divider
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- remembers focus changes from any input so navigation can resolve a shared divider
   useLayoutEffect(() => {
     const previous = focusHistory.current?.key === workspaceKey ? focusHistory.current.ids : [];
     const { focusedGroupId } = savedLayout;
@@ -366,14 +366,14 @@ export function ThreadTileWorkspace(props: {
     terminalSlots: 0,
   });
   const [threadDetailsOpen, setThreadDetailsOpen] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas so split minimums also hold after window resizing; measured before paint so saved ratios never flash at the minimum
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- observes the canvas so split minimums also hold after window resizing; measured before paint so saved ratios never flash at the minimum
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     setWorkspaceWidth(root.clientWidth);
     return observeResize(root, () => setWorkspaceWidth(root.clientWidth));
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the fixed chrome that overlaps the tile canvas
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the fixed chrome that overlaps the tile canvas
   useLayoutEffect(() => {
     const viewport = rootRef.current?.parentElement;
     const shell = viewport?.closest("[data-sidebar-state]");
@@ -438,7 +438,7 @@ export function ThreadTileWorkspace(props: {
     (ReturnType<typeof toSavedTileNode> & { replaceId: string | null }) | null
   >(null);
   const defaultLayout = props.newThread ? tileLayouts.effectiveDefault : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lays out a new draft once the environment's settings name a default layout
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- lays out a new draft once the environment's settings name a default layout
   useEffect(() => {
     if (defaultLayout)
       useRightPanelStore
@@ -459,7 +459,7 @@ export function ThreadTileWorkspace(props: {
   const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
   const [hoveredEdges, setHoveredEdges] = useState<{ ids: string[]; shift: boolean } | null>(null);
   const [draggedEdgeIds, setDraggedEdgeIds] = useState<string[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks a modifier pressed while the pointer rests over a divider
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tracks a modifier pressed while the pointer rests over a divider
   useEffect(() => {
     const update = (event: KeyboardEvent) => {
       if (event.key === "Shift") {
@@ -720,7 +720,7 @@ export function ThreadTileWorkspace(props: {
       return true;
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Electron's trackpad pinch arrives as a modified wheel event, which must be canceled at its target
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Electron's trackpad pinch arrives as a modified wheel event, which must be canceled at its target
   useEffect(() => {
     const root = rootRef.current;
     if (!root || !isElectron || !isMacPlatform(navigator.platform)) return;
@@ -965,7 +965,7 @@ export function ThreadTileWorkspace(props: {
     ([tabId, area]) => pendingRun(tabId, area)[0],
   );
   const requestedPending = useRef(new Set<string>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a fresh surface for each saved-layout placeholder once its area becomes available
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opens a fresh surface for each saved-layout placeholder once its area becomes available
   useEffect(() => {
     for (const [tabId, area] of openablePending) {
       if (requestedPending.current.has(tabId)) continue;
@@ -1034,7 +1034,7 @@ export function ThreadTileWorkspace(props: {
     useRightPanelStore.getState().applySavedTileLayout(props.threadRef, savedLayoutTree(layout));
     focus(currentLayout().focusedGroupId);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers workspace commands, window keys and native browser menu actions for this mounted thread
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers workspace commands, window keys and native browser menu actions for this mounted thread
   useEffect(() => {
     const currentGroup = () => {
       const current = currentLayout();
@@ -1323,7 +1323,7 @@ export function ThreadTileWorkspace(props: {
   );
   const clearGlobalLayoutDefault = useEffectEvent(() => tileLayouts.setGlobalDefault(null));
   const layoutIds = tileLayouts.layouts.map((layout) => layout.id).join("\n");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the palette's saved-layout actions for this mounted thread
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the palette's saved-layout actions for this mounted thread
   useEffect(() => {
     if (props.terminalsOnly) return;
     const disposers = [
@@ -2880,7 +2880,7 @@ function FittedTileBar(props: {
   const tabKey = props.tabIds.join("\n");
   const controlKey = props.controls.join(" ");
   const { activeTabId } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits tabs to the measured header before paint, so no frame shows them overflowing
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- fits tabs to the measured header before paint, so no frame shows them overflowing
   useLayoutEffect(() => {
     const list = area?.querySelector<HTMLElement>('[role="tablist"]');
     const bar = area?.parentElement;
@@ -2975,7 +2975,7 @@ function FittedTileBar(props: {
     // for its width, and each title's off-flow copy for its natural width.
     return observeResize([bar, ...titles], update);
   }, [area, tabKey, activeTabId, controlKey]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a fit can hide the focused tab or control; focus stays in the header so the workspace keeps its keys
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a fit can hide the focused tab or control; focus stays in the header so the workspace keeps its keys
   useLayoutEffect(() => {
     const bar = area?.parentElement;
     const focused = document.activeElement;

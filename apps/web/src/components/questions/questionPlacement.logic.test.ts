@@ -1,4 +1,4 @@
-import type { WaitingItemSummary } from "@t3tools/contracts";
+import type { WaitingItemSummary } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
@@ -57,7 +57,6 @@ describe("waitingQuestionIds", () => {
         waitingItem("question", "Q5", "settled"),
         waitingItem("question", "Q6", "replaced"),
         waitingItem("task", "T1", "open"),
-        waitingItem("qa", "L1/C1", "open"),
       ]),
     ).toEqual(["Q1", "Q2", "Q3"]);
     expect(waitingQuestionIds(undefined)).toEqual([]);

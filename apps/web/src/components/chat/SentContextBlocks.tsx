@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { sentAnswerChosenOptionIds } from "@t3tools/client-runtime/state/thread-questions";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { sentAnswerChosenOptionIds } from "@weave/client-runtime/state/thread-questions";
 import {
   sentReferenceQuestionId,
   threadQuestionReferenceMode,
   type SentContextBlock,
   type SentContextSection,
-} from "@t3tools/shared/sentContext";
+} from "@weave/shared/sentContext";
 import { ChevronDownIcon } from "lucide-react";
 import {
   createContext,
@@ -163,7 +163,7 @@ function ClampedQuestion({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- whether three lines clip the prompt depends on the rendered width, which only the DOM knows
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- whether three lines clip the prompt depends on the rendered width, which only the DOM knows
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || expanded) return;

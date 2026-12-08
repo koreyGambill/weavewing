@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 
 import { visibleTileGroups } from "./threadTileGeometry";
 import { CONVERSATION_TAB_ID, type ThreadTileLayout } from "./threadTileLayout";

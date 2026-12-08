@@ -5,11 +5,11 @@ import type {
   ResolvedMcpServer,
   ServerSettings,
   ThreadToolOverrides,
-} from "@t3tools/contracts";
-import { resolveThreadAgentTools } from "@t3tools/shared/projectSettings";
+} from "@weave/contracts";
+import { resolveThreadAgentTools } from "@weave/shared/projectSettings";
 
 import { expandEnvironmentReferences } from "./mcpEnvironmentReferences.ts";
-import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import type { McpProviderSessionTools } from "@weave/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from settings whose secrets are already materialized:

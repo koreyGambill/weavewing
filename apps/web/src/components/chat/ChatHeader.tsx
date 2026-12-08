@@ -1,22 +1,22 @@
 import { ThreadHandoffLink } from "./ThreadHandoffDialog";
 import { Button } from "../ui/button";
 import { ThreadGlyph } from "../ThreadGlyph";
-import { nextThreadGlyphSeed, resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
+import { nextThreadGlyphSeed, resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
-import { scratchProjectLabel } from "@t3tools/client-runtime/operations/projects";
+import { scratchProjectLabel } from "@weave/client-runtime/operations/projects";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2DelegateRole,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+} from "@weave/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
+import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
@@ -36,8 +36,6 @@ import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
-import { canShareWithGuestAtom } from "./guestShareAvailability";
-import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -51,7 +49,6 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
-import { GuestShareIndicator } from "./GuestShareControls";
 
 interface ChatHeaderProps {
   compact?: boolean;
@@ -129,7 +126,6 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
-  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -153,7 +149,7 @@ export const ChatHeader = memo(function ChatHeader({
       ? renaming.title
       : null;
   const isRenamingTitle = renamingTitle !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
   useEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
     if (!list || !parentThreadLink) return;
@@ -240,7 +236,6 @@ export const ChatHeader = memo(function ChatHeader({
     onFind: onFindInThread,
     onOpenChanges,
     onOpenSideChat,
-    canShareWithGuest,
   });
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
@@ -509,11 +504,6 @@ export const ChatHeader = memo(function ChatHeader({
           </TooltipTrigger>
           <TooltipPopup>Add this fork as a removable reference in the parent draft</TooltipPopup>
         </Tooltip>
-      ) : null}
-      {isServerThread ? (
-        <>
-          <GuestShareIndicator threadRef={activeThreadRef} />
-        </>
       ) : null}
     </div>
   );

@@ -1,9 +1,9 @@
 import {
   contextBreakdown,
   type ContextWindowSnapshot,
-} from "@t3tools/client-runtime/state/context-window";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { formatContextWindowTokens, formatUsd } from "@t3tools/shared/usageFormat";
+} from "@weave/client-runtime/state/context-window";
+import type { ScopedThreadRef } from "@weave/contracts";
+import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -11,7 +11,7 @@ import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popov
 import { ComposerControl } from "./ComposerControl";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ComposerContextSources } from "./ComposerContextSources";
-import type { ThreadApiCost } from "@t3tools/client-runtime/state/thread-cost";
+import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 import { ThreadCostDetails } from "./ThreadDetailsUsage";
 
 const RING_RADIUS = 6;

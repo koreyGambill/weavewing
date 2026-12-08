@@ -1,7 +1,7 @@
 import {
   formatComposerContextHref,
   toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
@@ -9,7 +9,7 @@ import {
   ArtifactQuestion,
   type ThreadWorkspace,
   type ThreadArtifact,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 const Row = Schema.Struct({
   id: Schema.String,
@@ -201,7 +201,7 @@ export function migrateWorkspace(old: typeof LegacyWorkspace.Type, now: string):
       "workspace-questions",
       "Questions",
       questions
-        .map((question) => `\`\`\`t3-question\n${JSON.stringify(question, null, 2)}\n\`\`\``)
+        .map((question) => `\`\`\`weave-question\n${JSON.stringify(question, null, 2)}\n\`\`\``)
         .join("\n\n"),
     );
     artifacts.push({
@@ -240,11 +240,16 @@ export function migrateWorkspace(old: typeof LegacyWorkspace.Type, now: string):
                                     : []),
                                   ...(answer.notes.trim() ? [`Notes: ${answer.notes.trim()}`] : []),
                                 ].join("\n");
-                                return (
-                                  heading?.endsWith(
-                                    `(${formatComposerContextHref("thread", toComposerContextId(`workspace-${question.id}`))})`,
-                                  ) && lines.join("\n") === body
+                                const href = formatComposerContextHref(
+                                  "thread",
+                                  toComposerContextId(`workspace-${question.id}`),
                                 );
+                                // Submissions saved before the Weave rename link with `t3-context:`.
+                                const linked = [
+                                  href,
+                                  href.replace(/^weave-context:/, "t3-context:"),
+                                ].some((candidate) => heading?.endsWith(`(${candidate})`));
+                                return linked && lines.join("\n") === body;
                               }),
                           )?.submittedAt ?? null,
                       },

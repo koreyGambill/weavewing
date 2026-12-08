@@ -1,4 +1,4 @@
-import type { ServerEventLoopStall } from "@t3tools/contracts";
+import type { ServerEventLoopStall } from "@weave/contracts";
 import { PRODUCT_NAME } from "../productName.ts";
 
 export interface HostFreezeNotice {

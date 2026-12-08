@@ -6,9 +6,9 @@ import {
   type OrchestrationV2AppThread,
   type MonitoringReviewOutput,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { ReviewProfile } from "./ReviewProfile.ts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -114,7 +114,7 @@ export class MonitoringSnapshot extends Context.Service<
       watermark?: ReviewWatermark,
     ) => Effect.Effect<MonitoringSnapshotData, MonitoringError>;
   }
->()("t3/monitoring/MonitoringSnapshot") {}
+>()("weave/monitoring/MonitoringSnapshot") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

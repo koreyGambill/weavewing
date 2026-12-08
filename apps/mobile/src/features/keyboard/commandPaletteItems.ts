@@ -10,7 +10,7 @@ import {
   type SearchRange,
   type SearchTermsMatch,
   type ThreadSearchSubject,
-} from "@t3tools/shared/paletteSearch";
+} from "@weave/shared/paletteSearch";
 
 export interface CommandPaletteItem {
   readonly key: string;

@@ -1,4 +1,4 @@
-import { MessageId, type ListItem } from "@t3tools/contracts";
+import { MessageId, type ListItem } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { NEEDS_USER_MESSAGE } from "../orchestration-v2/currentUserMessage.ts";
 import {

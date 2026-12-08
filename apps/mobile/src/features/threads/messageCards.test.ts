@@ -8,9 +8,9 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
   type TurnOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
-import { buildMessageRows } from "@t3tools/client-runtime/state/message-reactions";
+import { buildMessageRows } from "@weave/client-runtime/state/message-reactions";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadFeedMessage } from "../../lib/threadActivity";
@@ -21,9 +21,9 @@ import {
   threadCardReachable,
 } from "./messageCards";
 
-vi.mock("@t3tools/client-runtime/state/message-reactions", async (importOriginal) => {
+vi.mock("@weave/client-runtime/state/message-reactions", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("@t3tools/client-runtime/state/message-reactions")>();
+    await importOriginal<typeof import("@weave/client-runtime/state/message-reactions")>();
   return { ...actual, buildMessageRows: vi.fn(actual.buildMessageRows) };
 });
 

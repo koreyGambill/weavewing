@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   connectorsDescription,
   connectorsOn,
@@ -23,7 +23,7 @@ import {
   withConnectorsMaster,
   withMcpServerSwitched,
   withRowSwitched,
-} from "@t3tools/client-runtime/thread-tools";
+} from "@weave/client-runtime/thread-tools";
 import {
   CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS,
   type ClaudeSettings,
@@ -32,7 +32,7 @@ import {
   type ThreadId,
   type ThreadToolOverrides,
   threadToolOverridesNotice,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 

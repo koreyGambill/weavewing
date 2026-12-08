@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act } from "react";
@@ -7,8 +7,8 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const access = vi.hoisted(() => ({ canRead: true, refresh: vi.fn() }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
-  executeAtomQuery: (await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>())
+vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
+  executeAtomQuery: (await importOriginal<typeof import("@weave/client-runtime/state/runtime")>())
     .executeAtomQuery,
   createEnvironmentRpcCommand: () => ({}),
   createEnvironmentRpcQueryAtomFamily: () => () => workspaceQueryAtom,

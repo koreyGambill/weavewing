@@ -1,8 +1,8 @@
 import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { GitCommandError, ProjectId, type ThroughputSummary } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { GitCommandError, ProjectId, type ThroughputSummary } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

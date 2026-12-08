@@ -2,8 +2,8 @@ import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
-import { copySorted } from "@t3tools/shared/Array";
+} from "@weave/contracts";
+import { copySorted } from "@weave/shared/Array";
 
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
@@ -34,7 +34,7 @@ export interface QueuedThreadRun {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
   readonly context?: Message["context"];
-  /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
+  /** Carries the attribution a sent message shows: automation or agent sender. */
   readonly message?: Message;
   /** Delivers a Bring back when it starts, so it cannot steer into the current turn. */
   readonly bringsBack: boolean;
@@ -289,8 +289,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     return {
       run,
-      // A queued guest message shows the guest's words; the agent still gets the attributed text.
-      text: message?.context?.guest?.text ?? message?.text ?? "Queued message",
+      text: message?.text ?? "Queued message",
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       ...(message?.context ? { context: message.context } : {}),

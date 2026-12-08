@@ -1,6 +1,6 @@
-import { AssetWorkspaceAssetNotFoundError, type EnvironmentId } from "@t3tools/contracts";
+import { AssetWorkspaceAssetNotFoundError, type EnvironmentId } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { splitFilePathPosition } from "@weave/shared/fileLinks";
 
 import type { MarkdownFileLinkMeta } from "../../markdown-links";
 import type { RemoteOpenMode } from "../../remoteOpen";

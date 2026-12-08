@@ -1,8 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { offersLinkedEnvironments } from "@weave/client-runtime/link-request";
+import { peerLinkHealth } from "@weave/client-runtime/state/peerLinks";
 import { useFocusEffect } from "@react-navigation/native";
-import { AuthAccessReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessReadScope, type EnvironmentId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { useCallback, useContext, useState } from "react";
 import { AppState, View } from "react-native";
@@ -77,7 +77,7 @@ export function LinkedEnvironmentsSection(props: {
                     : "Reachable";
           return (
             <View key={link.environmentId} className="gap-0.5 p-4">
-              <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>
+              <Text className="text-base font-weave-bold text-foreground">{link.label}</Text>
               <Text
                 className={
                   health.kind === "reachable" && health.expiresInDays === null

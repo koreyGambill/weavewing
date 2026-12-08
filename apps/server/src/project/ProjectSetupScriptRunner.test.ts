@@ -6,8 +6,8 @@ import {
   TerminalNotRunningError,
   type TerminalEvent,
   type TerminalSessionSnapshot,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -30,7 +30,7 @@ const event = { threadId, terminalId, sequence: 1, createdAt: "2026-01-01T00:00:
 const openSnapshot = (history: string): TerminalSessionSnapshot => ({
   threadId,
   terminalId,
-  cwd: "/repo/.t3/worktrees/feature",
+  cwd: "/repo/.weave/worktrees/feature",
   worktreePath: null,
   status: "running",
   pid: 123,
@@ -84,7 +84,7 @@ const makeHarness = Effect.fn(function* (options: {
   );
   const start = runner.runForThread({
     threadId,
-    worktreePath: "/repo/.t3/worktrees/feature",
+    worktreePath: "/repo/.weave/worktrees/feature",
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -140,16 +140,16 @@ describe("ProjectSetupScriptRunner", () => {
       expect(yield* Queue.size(writes)).toBe(0);
       yield* emit({ ...event, type: "output", data: "> \x1b[?2004h" });
       const written = yield* Queue.take(writes);
-      const sentinel = written.match(/__T3_SETUP_DONE___[0-9a-f]{32}:/)?.[0];
+      const sentinel = written.match(/__WEAVE_SETUP_DONE___[0-9a-f]{32}:/)?.[0];
       expect(sentinel).toBeDefined();
       expect(written).toBe(
         ` ${[
           "$env.LAST_EXIT_CODE = 0",
-          "let __t3f = try { mktemp --tmpdir-path $env.T3CODE_WORKTREE_PATH --suffix .nu .t3-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
-          `if $__t3f == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__t3f | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__t3f; ^$nu.current-exe --login --commands $"cd $env.T3CODE_WORKTREE_PATH; source ($__t3f | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
-          "let __t3c = $env.LAST_EXIT_CODE",
-          "try { if $__t3f != null and ($__t3f | path exists) { rm --permanent $__t3f } } catch {|e| print -e $e.msg }",
-          `print $"\\n${sentinel}($__t3c)"`,
+          "let __weavef = try { mktemp --tmpdir-path $env.WEAVE_WORKTREE_PATH --suffix .nu .weave-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
+          `if $__weavef == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__weavef | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__weavef; ^$nu.current-exe --login --commands $"cd $env.WEAVE_WORKTREE_PATH; source ($__weavef | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
+          "let __weavec = $env.LAST_EXIT_CODE",
+          "try { if $__weavef != null and ($__weavef | path exists) { rm --permanent $__weavef } } catch {|e| print -e $e.msg }",
+          `print $"\\n${sentinel}($__weavec)"`,
         ].join("; ")}\r`,
       );
     }),

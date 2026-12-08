@@ -1,10 +1,11 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
 import {
   collectLimitAccounts,
   limitsNotice,
   remainingPercent,
   type LimitAccount,
-} from "@t3tools/shared/usageLimits";
+} from "@weave/shared/usageLimits";
 import { CircleAlertIcon, ClockIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -31,7 +32,7 @@ function SubscriptionDetails({
   readonly name: string;
   readonly expired: boolean;
 }) {
-  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const now = minuteTickMs(useNowMinute());
   const { limits } = account;
   const notice = limitsNotice(limits);
   const credits = limits.resetCredits?.availableCount;
@@ -132,7 +133,7 @@ export function SidebarUsageLimits() {
   const root = useRef<HTMLDivElement | null>(null);
   const [visibleCount, setVisibleCount] = useState(Infinity);
   const accountKeys = accounts.map(({ key }) => key).join("\n");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fit rendered subscriptions to the measured space in the footer
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- fit rendered subscriptions to the measured space in the footer
   useLayoutEffect(() => {
     const row = root.current;
     if (!row || !accountKeys) return;

@@ -1,8 +1,8 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@weave/contracts";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t3tools/shared/keybindings";
+} from "@weave/shared/keybindings";
 import { Cause } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -69,7 +69,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 vi.mock(import("../../state/server"), async (importOriginal) => {
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@weave/shared/keybindings");
   return {
     ...(await importOriginal()),
     primaryServerKeybindingsAtom: Atom.make(

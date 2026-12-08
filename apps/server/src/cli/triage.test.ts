@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
-import * as NetService from "@t3tools/shared/Net";
+import { TRIAGE_PROMPT_FILE_NAME } from "@weave/contracts";
+import * as NetService from "@weave/shared/Net";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -40,8 +40,8 @@ it.live.each(["codex", "claude"])(
   (agent) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-cli-" });
-      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-bin-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-triage-cli-" });
+      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-triage-bin-" });
       const codexHome = NodePath.join(baseDir, "codex-home");
       const posix = agent === "claude" ? FAILING_CLAUDE_POSIX : FAILING_AGENT_POSIX;
       const windows = agent === "claude" ? FAILING_CLAUDE_WINDOWS : FAILING_AGENT_WINDOWS;

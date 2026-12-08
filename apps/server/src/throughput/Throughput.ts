@@ -4,8 +4,8 @@ import type {
   ThroughputNotMeasured,
   ThroughputSummary,
   ThroughputSummaryInput,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -43,7 +43,7 @@ export class Throughput extends Context.Service<
      */
     readonly summary: (input: ThroughputSummaryInput) => Effect.Effect<ThroughputSummary>;
   }
->()("t3/throughput/Throughput") {}
+>()("weave/throughput/Throughput") {}
 
 type Section<K extends keyof ThroughputSummary> = ThroughputSummary[K];
 

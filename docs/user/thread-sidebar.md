@@ -115,11 +115,11 @@ The thread's five views open in the side panel on the right:
 - **Artifacts**: documents agents publish, with their questions.
 - **Links**: the ticket, pull requests, web links and files, then the threads this
   one delegated to, forked, messaged or heard from.
-- **Activity**: when the thread and its delegates ran, then its landings, newest first.
+- **Activity**: when the thread and its delegates ran.
 - **Details**: workspace, branch, scripts and automations, then its environments, then
   context and token use with file reads.
 
-Inbox, Evidence, Automations, Calendar, Status, Throughput and Work map span threads and open in
+Inbox, Calendar, Throughput and Work map span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -140,10 +140,12 @@ follow the thread you select. **Lock to thread** keeps showing one thread while
 you select others; the panel names the locked thread, and unlocking returns it to
 following. **Checklist** in a conversation's title menu shows that conversation;
 when the panel follows another thread, such as a focused side chat, it locks to the
-conversation and names it. **Automations** opened from a thread lists that thread's
+conversation and names it. **Calendar** opened from a thread lists that thread's
 automations; remove the **This thread** chip to list them all. Drag the panel's left edge to resize it; double-click the edge to
 reset it. On narrow screens the panel opens over the conversation.
 
+Choose **Show view names** at the bottom of the strip to label each icon; the
+strip widens and remembers it. **Hide view names** returns to icons.
 Open **Side panel settings** at the bottom of the strip to open any view.
 Choose **Hide a view** to remove an icon, or **Show** under **Hidden views**
 to put it back. Shortcuts and links still open hidden views. At least one
@@ -167,53 +169,48 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
-Calendar, Status, Throughput, Work map and Pull requests also open as full pages beside the thread list.
-**Maximize side panel** expands any view below the title bar. Calendar and
-Status also have an **Open as page** button. The command palette offers
-**Open Calendar as a page** and **Open Status as a page**, and **Open pull requests**
-as before. On the Calendar and Status pages, **Open in side panel** moves the view back
+Calendar, Throughput, Work map and Pull requests also open as full pages beside the thread list.
+**Maximize side panel** expands any view below the title bar. Calendar also has an
+**Open as page** button, and the command palette offers **Open Calendar as a page** and
+**Open pull requests**. On the Calendar page, **Open in side panel** moves the view back
 into the panel and returns you to where you were. Pull requests opens only on its own
 page.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
 an unanswered question or an unread alert.
 
-**Alerts** is the first view on the right. A red dot marks unread notifications
-that belong to no thread, such as a failing status source. Alerts are listed by
-severity, then newest first. Choose one to open its details in the Inbox.
+### Inbox
 
-**Waiting on you** is next. Its icon counts threads with a question, a change to
-check or a task waiting for you. The list shows what each thread needs and, when
-you have multiple machines connected, where it runs. **Waiting on the agent**
-lists threads where you are discussing something with the agent.
+**Inbox**, the bell, is always the first view on the right. It has four tabs:
+
+- **Inbox**: notifications that need urgent action or are important enough that you
+  must not miss them, newest first, including alerts that belong to no thread, such as
+  a failing automation. The bell turns red while a critical notification is unread.
+- **Waiting on you**: threads with a question, a change to check or a task waiting for
+  you. Each names up to three of those items, such as `Q12 Keep the retry cap?`, and
+  says where it runs when you have multiple machines connected. Choose an item to open
+  its thread; a question lands on the thread's Questions view. **Waiting on the agent**
+  lists threads where you are discussing something with the agent.
+- **Snoozed** and **Dismissed**: where you can unsnooze or restore notifications.
+
+Agents must choose urgent or important when raising a notification. Routine progress,
+completions and review nitpicks stay in their threads. Scheduled tasks alert after two
+consecutive failed runs. Each failure episode raises one alert, so dismissals stick
+across server restarts. The Inbox badge counts unread notifications plus threads waiting on you, and turns red
+while a critical one is unread. Open one to read
+it; it then counts as read. Snooze one to have it come back later, or dismiss it once
+it's handled. **Open inbox** in the command palette, a
+notification's **Open inbox** button and a desktop notification open it in the side
+panel at every window width. Critical notifications also send a desktop notification
+and play a sound. Warnings do when Weavewing is in the background, following your
+settings under **Settings → General → Notifications**.
 
 On narrow screens, tap **Waiting on you** in the thread list to open a sheet
-with both alerts and waiting threads. **Show what is waiting on me** in the command palette opens it
-too. You can bind a shortcut under **Settings → Keybindings**. Arrow keys move
-through the list and Escape closes the panel or sheet. Turning off
-**Waiting-on-you cards** hides the narrow-screen row and the palette command.
-
-The **Inbox** view in the side panel collects notifications that
-need urgent action or are important enough that you must not miss them, newest first.
-Agents must choose urgent or important when raising one. Routine progress,
-completions and review nitpicks stay in their threads. Landed work awaiting QA
-stays in **Evidence**. Status failures raise urgent alerts, while warnings need
-three consecutive observations. Scheduled tasks alert after two consecutive
-failed runs. Each failure episode raises one alert, so dismissals stick across
-server restarts. A status source leaving its warning or failure state moves that
-alert to **Dismissed**. The inbox badge counts unread alerts and turns
-red for critical or amber for a warning. Open one to read it; it then counts as
-read. Snooze one to have it come back later, or dismiss it once it's handled. The
-Snoozed and Dismissed tabs show those, where you can unsnooze or restore them.
-**Open inbox** in the command palette, a notification's **Open inbox** button
-and a desktop notification open it in the side panel at every window width.
-Critical notifications also send a desktop notification and play a sound.
-Warnings do when Weavewing is in the background,
-following your settings under **Settings → General → Notifications**.
-
-Open **Status** in the side panel to check your status sources. Its alert dot
-also appears on the panel button while the panel is closed. Configure sources
-under **Settings → Status sources**, also linked from the Status view.
+with both alerts and waiting threads. **Show what is waiting on me** in the command
+palette opens it too, or the Inbox's Waiting tab on wider windows. You can bind a
+shortcut under **Settings → Keybindings**. Arrow keys move through the list and Escape
+closes the panel or sheet. Turning off **Waiting-on-you cards** hides the
+narrow-screen row, the palette command and the threads in the Waiting tab.
 
 ### Throughput
 
@@ -311,79 +308,6 @@ request. Tap an item's circle to mark it done or reopen it, or use its menu to e
 text, details and owner or add a sub-item. Reordering and indenting stay on web and
 desktop. If an item changes on another device while you edit it, your draft stays so you
 can copy it before discarding.
-
-QA is paused: agents are not offered the evidence tools and are not asked to record landings, and clients hide Evidence and QA cards. QA changes still pending are kept as they were, but nothing shows or counts them as waiting on you, holds a thread from settling over them, or mentions them to an agent until QA returns.
-
-**Evidence** is the proof behind each land: what you asked for, the commits,
-the checks that ran, the reviewer's verdict, captures and anything left unproven.
-Agents record a landing with `evidence_record` after they merge work. A landing with
-nothing you or a reviewer could check records an exemption with a one-line reason
-instead; it covers its commits and shows in Evidence as **Exempt**. Agents never exempt
-work you asked to see or verify, and an exemption cannot replace a landing that already
-records changes.
-
-When an agent's turn ends after a landing command moved the project's target branch,
-and no landing or exemption covers the commits it added, Weavewing sends that agent one
-message asking it to record evidence or an exemption. The landing commands are
-`git merge`, `git push` to the project's remote and target branch, and `xwing env land`;
-a merge made on the forge, such as with `gh pr merge`, is not seen. When it is unclear
-which thread's command moved the branch, no thread is asked. Each commit is asked about once, in one thread. Work landed during
-the turn that answers that message is not asked about again, so an answer can never
-start another round. Turn this off with **Ask agents to record landed work** in
-**Settings → Threads**.
-
-A change with a waived review or one that asked for changes, or a failed or skipped
-check, always shows a **QA card** in the thread where the agent recorded it. The
-agent marks each other change: **needs you** when you should look at it, such as a
-visual change with its screenshots, or check behavior the agent could not run, which
-also shows a card, or a **note** when its gaps are routine, such as no run on a device.
-A note's captures are not shown in chat; expand it in Evidence to see them.
-An approval alone raises no card, because no review verdict is checked yet; a card
-that is raised still shows it as an unverified review. A landing a delegated agent
-recorded shows in its lead's thread, where the delegated work reported back. A
-change with nothing to check leaves one quiet line instead, and a note's line ends
-in "noted". Each card has three buttons:
-
-- **Looks good** marks it confirmed.
-- **Dismiss** closes it without checking. Open the closed card to add why, if you want to.
-- **Discuss** puts a reference to the change in your composer, so you can say what's
-  wrong or ask about it. The card reads **Discussing** after you send.
-
-None of the three starts a turn. When you tell the agent in chat that a change works
-or what's wrong with it, the agent records that on the card as **Recorded by the
-agent**. A problem it records shows as **Agent fixing** until a later landing names the
-fix. **Reopen** on any settled card makes it open again.
-
-The Evidence view lists the same landings for every thread on this server. Pick
-**Thread** for the selected thread's landings. A thread's own landings also
-show in its **Activity** view. Filter Evidence to changes that need QA or to
-**Notes**. Notes lists each noted change with the start of its gaps, newest landing
-first, 50 at a time, and a lead's thread includes the notes its delegated agents recorded.
-Expand a note or open its landing to read all of it, or choose **Needs me** to show a note
-as a QA card. A later record of that landing keeps the card, and keeps any card you
-discussed, reopened or answered as it was. The agent can turn a card back into a note only
-while you have not touched it and no review or check outcome holds it.
-Open a landing to see its changes and load their captures; click a capture to view it
-full size. Each change's QA button sets it to Open, Confirmed or Dismissed, and you can
-change it at any time. Changes waiting for your QA count in each thread's
-**Waiting on you** strip, and QA cards show only while **Waiting-on-you cards** is on
-in **Settings → Threads**.
-
-To clear an old backlog at once, open the Evidence filter menu and choose **Dismiss
-pending before…**. Pick a day and give a reason; the dialog shows how many changes in
-every thread landed before that day and still wait for your QA before you confirm.
-Changes you are discussing and problems the agent is fixing stay open. Only the
-changes it counted are dismissed, and only those still waiting when you confirm; one
-that starts waiting meanwhile stays for next time. Each dismissed card keeps your
-reason and can be reopened.
-
-Each change's review shows as **Unverified review** with the verdict the agent
-reported, such as "agent reported approved". Weavewing does not yet check that
-verdict against the reviewer. When the agent names the reviewer thread, a
-**Reviewer** link beside the claim opens it; it must be a `review` delegate of the
-same lead, so a reviewer in a linked environment gets no link.
-Agents must give a one-line reason to waive review or skip a check, and opening the
-landing shows each reason in full.
 
 To come back to something later, bookmark it. Hover a message, yours or the
 agent's, and open its bookmark menu, or select text in a message to mark just that
@@ -559,13 +483,13 @@ sending an answer or restarting the agent. Settling also closes the thread's
 terminals that wait at an idle prompt, and keeps their output. A terminal that
 runs a command, such as a dev server, stays open unless its action has **Stop this action
 when the thread settles** enabled in Settings > Projects > Actions. You can also set
-`"stopOnSettle": true` on a `t3.json` action and import it there. Start the command through
-that action so T3 can stop its terminal and child processes. Commands started through an
+`"stopOnSettle": true` on a `weave.json` action and import it there. Start the command through
+that action so Weave can stop its terminal and child processes. Commands started through an
 agent's own shell tools are managed by the provider.
 
 To reclaim disk space from settled work, turn on **Run in the thread's worktree when the
 thread settles** for one of the project's actions, or set `"runOnSettle": true` on a
-`t3.json` script, for example `cargo clean`. It runs each time a thread in its own
+`weave.json` script, for example `cargo clean`. It runs each time a thread in its own
 worktree settles, manually or automatically, even if a terminal there still runs a
 command such as a dev server. Threads in the project's main checkout skip it. Its terminal
 closes when the command succeeds and stays open when it fails.

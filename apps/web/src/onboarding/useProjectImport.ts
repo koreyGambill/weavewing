@@ -1,7 +1,7 @@
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, CommandId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@weave/contracts";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, CommandId } from "@weave/contracts";
 import { useEffect, useRef } from "react";
 
 import type { ImportCandidate } from "../components/onboarding/ImportCandidateList";
@@ -61,7 +61,7 @@ export function useProjectImport({
   );
   const importGenerationRef = useRef(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
   useEffect(() => {
     importGenerationRef.current += 1;
     return () => {

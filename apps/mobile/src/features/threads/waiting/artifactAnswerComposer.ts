@@ -3,7 +3,7 @@ import {
   type ArtifactAnswerContextRecord,
   type ScopedThreadRef,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { updateComposerDraftContent, useComposerDraft } from "../../../state/use-composer-drafts";

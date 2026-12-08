@@ -4,7 +4,7 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
   type SideChatAnchor,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { BookmarkIcon, FlagIcon, GitBranchIcon, QuoteIcon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -70,7 +70,7 @@ export function AssistantSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the menu in both orientations and places it before paint
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the menu in both orientations and places it before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
@@ -90,7 +90,7 @@ export function AssistantSelectionToolbar({
     toolbar.style.top = `${placement.y}px`;
   }, [selection]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const scrollAncestor = inFlow
@@ -261,7 +261,7 @@ export function AssistantSelectionToolbar({
   };
   const applyBookmarkFromShortcut = useEffectEvent(() => applyBookmark(false, false));
   const shortcutAvailable = bookmarkSource !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this selection's bookmark toggle to the keyboard shortcut while the toolbar shows
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- offers this selection's bookmark toggle to the keyboard shortcut while the toolbar shows
   useEffect(
     () =>
       shortcutAvailable ? setSelectionBookmarkToggle(() => applyBookmarkFromShortcut()) : undefined,

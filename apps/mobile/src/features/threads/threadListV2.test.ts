@@ -1,8 +1,8 @@
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { threadSearchMatchKey } from "@weave/client-runtime/state/thread-search";
+import { presentThreadShell } from "@weave/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { planPinnedReorder } from "@weave/client-runtime/state/thread-sort";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -12,8 +12,8 @@ import {
   type PendingThreadOrder,
   type ThreadMoveAvailability,
 } from "./threadOrder";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { canSnooze, resolveSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { canSnooze, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import {
   CommandId,
   EnvironmentId,
@@ -24,7 +24,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -189,18 +189,6 @@ describe("resolveThreadListV2Status", () => {
     expect(resolveThreadListV2Status(failed)).toBe("failed");
     expect(resolveThreadListV2RowStatus(failed)).toBe("ready");
     expect(resolveThreadListV2RowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
-  });
-
-  it("shows a waiting guest message as Request, after the agent's own requests", () => {
-    const thread = presentThreadShell(
-      environmentId,
-      decodeThreadShell(makeRawThreadShell({ status: "running" })),
-    );
-    const guest = { ...thread, pendingGuestMessageCount: 1 };
-
-    expect(resolveThreadListV2Status(guest)).toBe("request");
-    expect(resolveThreadListV2Status({ ...guest, hasPendingUserInput: true })).toBe("input");
-    expect(resolveThreadListV2Status({ ...guest, hasPendingApprovals: true })).toBe("approval");
   });
 
   it.each([

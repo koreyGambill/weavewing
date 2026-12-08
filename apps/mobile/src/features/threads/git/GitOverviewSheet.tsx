@@ -5,9 +5,9 @@ import {
   buildMenuItems,
   getGitActionDisabledReason,
   requiresDefaultBranchConfirmation,
-} from "@t3tools/client-runtime/state/vcs";
-import { EnvironmentId, repositoryGroupingDisplayNameOf, ThreadId } from "@t3tools/contracts";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+} from "@weave/client-runtime/state/vcs";
+import { EnvironmentId, repositoryGroupingDisplayNameOf, ThreadId } from "@weave/contracts";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import {
   CommonActions,
   StackActions,
@@ -53,7 +53,7 @@ export function GitOverviewSheet(props: GitOverviewSheetProps) {
   const navigation = useNavigation();
   const { environmentId, threadId } = props.route.params;
   const isBlankLink = environmentId.trim().length === 0 || threadId.trim().length === 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator when the route link names a blank environment or thread
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- pops the navigator when the route link names a blank environment or thread
   useEffect(() => {
     if (isBlankLink) navigation.goBack();
   }, [isBlankLink, navigation]);
@@ -249,7 +249,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <ListSection title={selectedThreadWorktreePath ? "Worktree" : "Checkout"}>
           <View className="gap-1 p-4">
             {repositoryName ? (
-              <Text selectable className="text-sm font-t3-medium text-foreground">
+              <Text selectable className="text-sm font-weave-medium text-foreground">
                 {repositoryName}
               </Text>
             ) : null}

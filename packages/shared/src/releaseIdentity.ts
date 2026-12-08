@@ -13,7 +13,8 @@ export const DESKTOP_APP_ID = "dev.weavewing.desktop";
 export const MACOS_BUNDLE_ID = "dev.wingstack.weavewing.desktop";
 /**
  * The command the install scripts, `install`, and the desktop app put on PATH. Release archives
- * still carry a `t3` executable, because older installs and updaters download and run them.
+ * carry a `weave` executable, plus temporary `t3-*` copies with a `t3` one for installs from before
+ * the Weave rename.
  */
 export const CLI_COMMAND_NAME = "weavewing";
 /** The command name earlier installs put on PATH; their launchers keep working and updating. */

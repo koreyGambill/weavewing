@@ -1,4 +1,4 @@
-import { WEB_APP_FRAME_CSP } from "@t3tools/shared/weavewingOutbound";
+import { WEB_APP_FRAME_CSP } from "@weave/shared/weavewingOutbound";
 
 /** Installs before any frame renders; the desktop shell sets its own policy and frame guard. */
 export function installWebFramePolicy() {

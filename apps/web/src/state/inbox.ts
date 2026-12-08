@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { maxNotificationSeverity } from "@t3tools/client-runtime/state/notifications";
+import { AuthOrchestrationReadScope } from "@weave/contracts";
+import { maxNotificationSeverity } from "@weave/client-runtime/state/notifications";
 import { AsyncResult } from "effect/reactivity";
 
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";

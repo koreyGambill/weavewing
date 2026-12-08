@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
+import { builtInSourceControlDefinitions } from "@weave/source-control-definitions/registry";
 import {
   type EnvironmentId,
   type OrchestrationV2DelegateRole,
@@ -28,7 +28,7 @@ import {
   type XwingEnvironmentEvent,
   type XwingEnvironmentId,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;

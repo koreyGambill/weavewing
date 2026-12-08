@@ -33,7 +33,7 @@ describe("revealTaskInChat", () => {
   it("opens Checklist when the open chat does not have the card loaded", () => {
     const openChecklist = vi.fn();
     const unsubscribe = subscribeQuestionReveal("env-1:partial", () => false);
-    revealTaskInChat("env-1:partial", "T3", openChecklist);
+    revealTaskInChat("env-1:partial", "Weave", openChecklist);
     unsubscribe();
     expect(openChecklist).toHaveBeenCalledOnce();
   });

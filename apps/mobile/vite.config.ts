@@ -43,9 +43,6 @@ const reactTests = [
   "src/features/threads/ThreadNoteSheet.test.tsx",
   "src/features/threads/checklist/ThreadChecklistSheet.test.tsx",
   "src/features/threads/ThreadToolsControl.test.tsx",
-  "src/features/status-sources/StatusSourceAddSheet.test.tsx",
-  "src/features/status-sources/StatusSourceEditSheet.test.tsx",
-  "src/features/status-sources/useStatusSourceRemoval.test.tsx",
   "src/features/threads/ThreadAutomationsSheet.test.tsx",
   "src/features/threads/waiting/ThreadWaitingStrip.test.tsx",
   "src/features/threads/waiting/TrackedAnswerCard.test.tsx",
@@ -98,7 +95,7 @@ const babel: {
   ) => Promise<{ code?: string | null; map?: object | null } | null>;
 } = require("@babel/core");
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
-const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
+const testPlatform = process.env.WEAVE_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
 
 export default defineConfig({
   test: {

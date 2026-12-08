@@ -2,7 +2,7 @@ import {
   scheduledTaskEventMatchesProject,
   type ScheduledTask,
   type ScheduledTaskRun,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 export interface AutomationThreadContext {
   readonly threadId: string;
@@ -49,7 +49,7 @@ export function automationAppliesTo(
 ): "bound" | "event" | null {
   if (task.threadId === thread.threadId) return "bound";
   const schedule = task.schedule;
-  if (schedule.type !== "event" || schedule.event === "status_transition") return null;
+  if (schedule.type !== "event") return null;
   if (!scheduledTaskEventMatchesProject(schedule, thread.projectId)) return null;
   if (schedule.threadIds === undefined || schedule.threadIds.length === 0) return "event";
   const watched = new Set<string>(schedule.threadIds);

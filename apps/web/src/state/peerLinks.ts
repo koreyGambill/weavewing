@@ -3,11 +3,10 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
-} from "@t3tools/client-runtime/link-request";
-import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/link-request";
+import { createPeerLinkEnvironmentAtoms } from "@weave/client-runtime/state/peerLinks";
+import { AuthAccessReadScope, type EnvironmentId, type ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
-import { useEffect, useEffectEvent } from "react";
 
 import { desktopSameHostEnvironmentIds } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
@@ -15,11 +14,9 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
-import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentsWithScope } from "./session";
-import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 
@@ -93,26 +90,13 @@ export function usePeerLinkHosts() {
 }
 
 /**
- * The user's other machines, for picking one to link `environmentId` to,
- * including those only on their T3 Connect account. Reads that environment's
- * links only while `enabled`, since listing them asks every linked machine
- * whether it answers.
+ * The user's other machines, for picking one to link `environmentId` to. Reads
+ * that environment's links only while `enabled`, since listing them asks every
+ * linked machine whether it answers.
  */
 export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
   const { environments } = useEnvironments();
   const desktopBootstraps = useDesktopLocalBootstraps();
-  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
-    reportFailure: false,
-  });
-  // Connect hosts are listed only once something asked for them, so ask on open.
-  const discoverIfUnasked = useEffectEvent(() => {
-    if (discovery.environments.size === 0 && !discovery.refreshing) void refreshDiscovery();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discovery follows the picker's visibility, which a card's mount or a dialog's open sets
-  useEffect(() => {
-    if (enabled) discoverIfUnasked();
-  }, [enabled]);
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
@@ -120,7 +104,6 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
-    connect: discovery.environments,
     sameHost: desktopSameHostEnvironmentIds(environments, desktopBootstraps),
   });
 }

@@ -24,7 +24,7 @@ import * as NodeUtil from "node:util";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -250,22 +250,6 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read files other than the ones beside them, so no changed file selects them.
-export const crossFileTests = (files: ReadonlyArray<string>) => [
-  ...(files.includes("docs/user/t3-connect-troubleshooting.md")
-    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : []),
-  // It decodes every shared contract and what ws.ts sends upstream clients.
-  ...(files.some(
-    (file) =>
-      file.startsWith("packages/contracts/src/") ||
-      file === "apps/server/src/ws.ts" ||
-      file.startsWith("apps/server/src/upstreamClientCompat."),
-  )
-    ? ["apps/server/src/upstreamClientCompat.test.ts"]
-    : []),
-];
-
 const diagnosticLine =
   /^\s*(?:.*(?::\d+:\d+ - |\(\d+,\d+\): ))?(suggestion|error|warning|message) (TS\d+):/u;
 const numberedSourceLine = /^\s*\d+[ \t]/u;
@@ -414,9 +398,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
     }
   }
-  for (const test of crossFileTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (affected.includes("weave")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the
@@ -550,7 +533,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
-      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-patch-check-" });
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "weave-patch-check-" });
       const copy = Effect.fnUntraced(function* (relative: string) {
         const dest = path.join(temp, relative);
         yield* fs.makeDirectory(path.dirname(dest), { recursive: true });

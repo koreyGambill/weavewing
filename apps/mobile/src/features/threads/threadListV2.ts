@@ -1,5 +1,5 @@
-import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
-import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { isIndefiniteThreadSnooze } from "@weave/contracts";
+import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -9,34 +9,31 @@ import {
   resolveSnoozePresets,
   snoozeWakeLabel,
   threadWokeAt,
-} from "@t3tools/client-runtime/state/thread-settled";
-import {
-  hasUnseenRunFailure,
-  type SnoozePreset,
-} from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/thread-settled";
+import { hasUnseenRunFailure, type SnoozePreset } from "@weave/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   groupSidebarThreadFamilies,
   sectionSidebarFamilies,
   sectionSidebarThreadLabels,
   type SidebarThreadOrder,
-} from "@t3tools/client-runtime/state/sidebar-grouping";
-import { sortWorkingThreadsBySend } from "@t3tools/client-runtime/state/thread-inbox";
-import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
+} from "@weave/client-runtime/state/sidebar-grouping";
+import { sortWorkingThreadsBySend } from "@weave/client-runtime/state/thread-inbox";
+import { resolveThreadProviderStack } from "@weave/client-runtime/state/models";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
-} from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+} from "@weave/client-runtime/state/thread-search";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@weave/shared/paletteSearch";
 import {
   sortActiveThreadsByOrderKey,
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
-} from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+} from "@weave/client-runtime/state/thread-sort";
+import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@weave/contracts";
+import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -70,7 +67,6 @@ export function resolveThreadListV2ProviderDrivers(
 export type ThreadListV2Status =
   | "approval"
   | "input"
-  | "request"
   | "working"
   | "waiting"
   | "failed"
@@ -276,7 +272,6 @@ export function resolveThreadListV2Status(
     | "hasPendingApprovals"
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
-    | "pendingGuestMessageCount"
     | "runtime"
     | "blockedOnThreadWait"
   >,
@@ -286,10 +281,6 @@ export function resolveThreadListV2Status(
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return "input";
-  }
-  // A guest is waiting on the owner; the agent's own requests come first.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return "request";
   }
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";

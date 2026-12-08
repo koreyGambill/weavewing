@@ -1,4 +1,4 @@
-import { ProviderThreadId, RunId } from "@t3tools/contracts";
+import { ProviderThreadId, RunId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

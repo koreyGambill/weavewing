@@ -1,4 +1,4 @@
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@weave/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";

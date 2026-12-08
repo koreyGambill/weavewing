@@ -1,5 +1,5 @@
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { Pressable, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
@@ -67,7 +67,7 @@ export function ThreadMessageLink(props: {
       </Svg>
       <Text
         numberOfLines={1}
-        className="min-w-0 shrink font-t3-medium text-sm text-foreground-muted"
+        className="min-w-0 shrink font-weave-medium text-sm text-foreground-muted"
       >
         {props.title}
       </Text>

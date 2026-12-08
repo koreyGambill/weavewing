@@ -10,10 +10,10 @@ import {
   type ChatAttachment,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+} from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as Cause from "effect/Cause";
@@ -130,7 +130,7 @@ const makeScriptedCodex = Effect.gen(function* () {
     switch (request.method) {
       case "initialize":
         return {
-          userAgent: "T3 Code/0.171.0",
+          userAgent: "Weavewing/0.171.0",
           codexHome: "/tmp/codex-home",
           platformFamily: "unix",
           platformOs: "linux",
@@ -354,7 +354,7 @@ const runRewindScenario = Effect.gen(function* () {
     yield* codex.completeItem(rewoundTurn, {
       type: "mcpToolCall",
       id: "rewind-call",
-      server: "t3-code-direct",
+      server: "weave-direct",
       tool: "context_rewind_turn",
       status: "completed",
       arguments: { summary },

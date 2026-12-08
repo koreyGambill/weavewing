@@ -1,5 +1,5 @@
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
-import { subscriptionLimitReading } from "@t3tools/shared/usageLimits";
+import type { ServerProviderUsageLimits } from "@weave/contracts";
+import { subscriptionLimitReading } from "@weave/shared/usageLimits";
 
 /** A sidebar reading expires one hour after its selected window was observed. */
 export function sidebarLimitReading(limits: ServerProviderUsageLimits) {

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, ThreadWorkspaceError } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ThreadWorkspaceError } from "@weave/contracts";
 import { act, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -97,7 +97,7 @@ const sampleVersion = (title: string, version: number) => ({
 const askingVersion = (title: string, version: number, format = "markdown") => ({
   ...sampleVersion(title, version),
   format,
-  content: `${title} body\n\`\`\`t3-question\n{}\n\`\`\`\n`,
+  content: `${title} body\n\`\`\`weave-question\n{}\n\`\`\`\n`,
   questions: [
     {
       id: "region",

@@ -1,11 +1,11 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
   AuthTerminalReadScope,
   isDropdownTerminalThreadId,
   type ScopedThreadRef,
   type TerminalMoveInput,
   type TerminalSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   dropdownTerminalRef,

@@ -1,5 +1,5 @@
 import { use } from "react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { View, useWindowDimensions } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { HeaderItemsWidthContext } from "../../native/header-items-width";
@@ -15,7 +15,7 @@ export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string)
       threadId={thread.id}
       seed={thread.glyphSeed}
       working={resolveThreadListV2GlyphWorking(thread, status)}
-      attention={status === "approval" || status === "input" || status === "request"}
+      attention={status === "approval" || status === "input"}
     />
   );
 }
@@ -42,7 +42,7 @@ function ThreadHeaderTitle(props: {
         markSize={40}
       />
       <AppText
-        className="min-w-0 shrink text-base leading-5 font-t3-bold text-header-foreground"
+        className="min-w-0 shrink text-base leading-5 font-weave-bold text-header-foreground"
         numberOfLines={2}
       >
         {props.title}

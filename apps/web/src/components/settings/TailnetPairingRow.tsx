@@ -1,12 +1,12 @@
 import { useRef } from "react";
-import type { EnvironmentId, TailnetConnectSettings } from "@t3tools/contracts";
+import type { EnvironmentId, TailnetConnectSettings } from "@weave/contracts";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { ManagedNotice } from "../ManagedPolicy";
 import { useManagedPolicy } from "~/state/managedPolicy";
-import { isManagedSettingPath } from "@t3tools/contracts";
+import { isManagedSettingPath } from "@weave/contracts";
 import { SettingsRow } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 import { APP_BASE_NAME } from "~/branding";

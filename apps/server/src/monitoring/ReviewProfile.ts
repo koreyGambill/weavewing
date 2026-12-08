@@ -6,7 +6,7 @@ import type {
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskReviewAgent,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 /** A review automation as the review pipeline reads it. */
 export interface ReviewProfile {

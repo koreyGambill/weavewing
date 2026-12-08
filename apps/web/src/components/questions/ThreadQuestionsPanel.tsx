@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   sectionThreadQuestions,
   threadQuestionHasDraft,
@@ -7,8 +7,8 @@ import {
   withQuestionsRefreshRequest,
   THREAD_QUESTION_SECTIONS,
   type ThreadQuestionSection,
-} from "@t3tools/client-runtime/state/thread-questions";
-import { threadQuestionTitle, type ScopedThreadRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-questions";
+import { threadQuestionTitle, type ScopedThreadRef } from "@weave/contracts";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -97,7 +97,7 @@ export function ThreadQuestionsPanel({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves keyboard focus into the panel as its tab is shown, so its keys never reach a hidden composer
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves keyboard focus into the panel as its tab is shown, so its keys never reach a hidden composer
   useEffect(() => {
     const root = rootRef.current;
     if (active && root && !root.contains(document.activeElement))

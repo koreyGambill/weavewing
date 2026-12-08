@@ -4,7 +4,7 @@ import {
   ThreadWorkspaceError,
   type ListItem,
   type ThreadListUpdateInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";

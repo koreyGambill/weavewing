@@ -4,7 +4,7 @@ import { APP_BASE_NAME } from "../../lib/mobileBranding";
 const KNOWN_FAILURES: ReadonlyArray<{ readonly pattern: RegExp; readonly copy: string }> = [
   {
     pattern: /Remote updates require the .* background service/,
-    copy: `Remote updates need the ${APP_BASE_NAME} background service. Run \`t3 service install\` on that machine.`,
+    copy: `Remote updates need the ${APP_BASE_NAME} background service. Run \`weavewing service install\` on that machine.`,
   },
   {
     pattern: /This server is managed by the .* desktop app/,
@@ -17,5 +17,5 @@ export function serverUpdateFailureCopy(message: string): string {
   const known = KNOWN_FAILURES.find((failure) => failure.pattern.test(message));
   if (known) return known.copy;
   // Other reasons, such as a managed-policy refusal, carry detail the user needs to act on.
-  return message.replace(/\bT3 Code\b/g, APP_BASE_NAME);
+  return message.replace(/\bWeavewing\b/g, APP_BASE_NAME);
 }

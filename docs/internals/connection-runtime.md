@@ -35,8 +35,7 @@ probe deadline and restarts an in-flight connection attempt.
 The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes
 connections by environment. An involuntary disconnect retains the registration
 and cached data. Explicit removal closes the scope and clears credentials,
-projections, and platform-owned state such as drafts. Cloud-account changes apply
-to relay registrations; they must not discard directly paired environments.
+projections, and platform-owned state such as drafts.
 
 ## HTTP authorization
 
@@ -47,8 +46,8 @@ Replacing a healthy socket for HTTP renewal would interrupt conversations and
 change the transport generation without a transport failure. Refresh failure
 belongs to the HTTP operation.
 
-The server closes a socket when its session is revoked or expires. T3 Connect
-access tokens last one hour, so the driver renews a live socket's token in its
+The server closes a socket when its session is revoked or expires. When a DPoP
+access token is about to expire, the driver renews a live socket's token in its
 last minute. The server then moves the socket to the newer session for the same
 DPoP key, subject, and scopes
 ([`SessionStore.awaitInvalidation`](../../apps/server/src/auth/SessionStore.ts)).

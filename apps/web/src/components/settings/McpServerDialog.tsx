@@ -1,4 +1,4 @@
-import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts";
+import type { McpServerConfig, McpServerTransport } from "@weave/contracts";
 import { LockIcon, LockOpenIcon, PlusIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 

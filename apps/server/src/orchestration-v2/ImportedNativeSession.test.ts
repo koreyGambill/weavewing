@@ -13,9 +13,9 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -312,7 +312,9 @@ it.effect("resumes a carried Claude session without replaying the imported text 
   const recorded: Recorded = { resumed: [], prompts: [] };
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    yield* handedOffThread(yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-imported-" }));
+    yield* handedOffThread(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-imported-" }),
+    );
 
     const projection = yield* sendAndSettle("Continue from here.");
 
@@ -334,7 +336,9 @@ it.effect("gives the imported text to a fresh session when the carried one is go
   const recorded: Recorded = { resumed: [], prompts: [] };
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    yield* handedOffThread(yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-imported-" }));
+    yield* handedOffThread(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-imported-" }),
+    );
 
     const projection = yield* sendAndSettle("Continue from here.");
 
@@ -355,7 +359,9 @@ it.effect("switching back to a carried session sends it no imported text", () =>
   const codexInstance = ProviderInstanceId.make("codex");
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    yield* handedOffThread(yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-imported-" }));
+    yield* handedOffThread(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-imported-" }),
+    );
 
     // The turn on another provider ends without completing, so no run has completed yet.
     yield* sendAndSettle("Try it on Codex.", { instanceId: codexInstance });

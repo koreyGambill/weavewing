@@ -2,9 +2,9 @@ import {
   BearerConnectionProfile,
   BearerConnectionTarget,
   type ConnectionCatalogEntry,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
-import { buildTrustedPairingInvite } from "@t3tools/shared/remote";
+} from "@weave/client-runtime/connection";
+import { EnvironmentId } from "@weave/contracts";
+import { buildTrustedPairingInvite } from "@weave/shared/remote";
 import * as Option from "effect/Option";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -44,7 +44,6 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
-vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
   CameraView: () => null,
   useCameraPermissions: () => [null, vi.fn()],
@@ -125,11 +124,6 @@ vi.mock("../settings/settings-navigation", () => ({
 }));
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
-}));
-vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
-vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
-vi.mock("./environmentSections", () => ({
-  splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
 }));
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),

@@ -3,7 +3,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ThreadMcpServer,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -114,7 +114,7 @@ vi.mock("../../state/query", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => (target: unknown) => harness.send(target),
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   isAtomCommandInterrupted: () => false,
   squashAtomCommandFailure: ({ cause }: { cause: unknown }) => cause,
 }));

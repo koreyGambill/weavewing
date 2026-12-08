@@ -3,7 +3,7 @@ import type {
   MessageFollowUp,
   MessageFollowUpUpdateInput,
   SideChatAnchor,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   assistantCitationNavigation,

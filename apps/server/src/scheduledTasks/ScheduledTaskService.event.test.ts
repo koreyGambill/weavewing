@@ -10,7 +10,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,7 +32,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as StatusSources from "../statusSources/StatusSources.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decode = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
@@ -69,9 +68,6 @@ const makeFixture = (options: FixtureOptions = {}) =>
       );
     const sends = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
     const attempts = yield* Ref.make(0);
-    const transitions = yield* PubSub.unbounded<StatusSources.StatusSourceTransition>({
-      replay: 64,
-    });
     const tick = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     const reviews = yield* Ref.make<ReadonlyArray<string | null>>([]);
@@ -135,7 +131,6 @@ const makeFixture = (options: FixtureOptions = {}) =>
             isScratchProject: () => Effect.succeed(false),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(StatusSources.StatusSources)({ transitions: Stream.fromPubSub(transitions) }),
           Layer.mock(MonitoringRunner.MonitoringRunner)({
             validateModel: () => Effect.void,
             runTask: ({ threadId }) =>
@@ -152,7 +147,6 @@ const makeFixture = (options: FixtureOptions = {}) =>
     );
     return {
       publish,
-      transitions,
       tick: Ref.get(tick).pipe(Effect.flatten),
       launches,
       reviews,
@@ -219,11 +213,9 @@ const runEnded = (
   {
     status = "completed",
     ordinal = 1,
-    inputMessageIds,
   }: {
     status?: OrchestrationV2Run["status"];
     ordinal?: number;
-    inputMessageIds?: ReadonlyArray<string>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -236,9 +228,6 @@ const runEnded = (
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
       providerThreadId: null,
       userMessageId: MessageId.make(userMessageId),
-      ...(inputMessageIds === undefined
-        ? {}
-        : { inputMessageIds: inputMessageIds.map((id) => MessageId.make(id)) }),
       rootNodeId: null,
       activeAttemptId: null,
       status,
@@ -551,50 +540,6 @@ it.effect("a review automation reviews the ended turn's thread and skips advisor
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a turn that only answers a done prompt starts no run_ended task", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    const sql = yield* SqlClient.SqlClient;
-    for (const id of ["thread:a", "thread:b", "thread:c"]) yield* insertThread(id);
-    yield* withService(f, (service, queued) =>
-      Effect.gen(function* () {
-        yield* service.upsert(
-          yield* decode({
-            ...input,
-            schedule: { type: "event", event: "run_ended", projectId: "project:test" },
-          }),
-        );
-        for (const [id, threadId, origin] of [
-          ["message:prompt-a", "thread:a", { kind: "system", event: "evidence prompt" }],
-          ["message:prompt-b", "thread:b", { kind: "system", event: "evidence prompt" }],
-          ["message:user-b", "thread:b", { kind: "user" }],
-        ] as const)
-          yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role,
-            streaming, created_at, updated_at, payload_json)
-            VALUES (${id}, ${threadId}, 'user', 0, '1970-01-01T00:00:00.000Z',
-              '1970-01-01T00:00:00.000Z', ${JSON.stringify({ origin })})`;
-
-        yield* f.publish(yield* runEnded("run:answer", "thread:a", "message:prompt-a"));
-        // A turn that also took the user's message is new work.
-        yield* f.publish(
-          yield* runEnded("run:mixed", "thread:b", "message:prompt-b", {
-            inputMessageIds: ["message:prompt-b", "message:user-b"],
-          }),
-        );
-        yield* queued("thread:b", "run:run:mixed");
-        yield* f.tick;
-        yield* f.publish(yield* runEnded("run:c", "thread:c"));
-        yield* queued("thread:c", "run:run:c");
-        yield* f.tick;
-        const launches = yield* Ref.get(f.launches);
-        expect(launches).toHaveLength(2);
-        expect(launches[0]).toContain("thread:b");
-        expect(launches[1]).toContain("thread:c");
-      }),
-    );
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
 it.effect("coalesces events per thread and waits out each thread's cooldown", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
@@ -696,64 +641,6 @@ it.effect("thread_settled fires for a settled thread", () =>
         const launches = yield* Ref.get(f.launches);
         expect(launches).toHaveLength(1);
         expect(launches[0]).toContain("(thread:a) settled.");
-      }),
-    );
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("status_transition filters by source and target state", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    yield* withService(f, (service, queued) =>
-      Effect.gen(function* () {
-        yield* service.upsert(
-          yield* decode({
-            ...input,
-            schedule: {
-              type: "event",
-              event: "status_transition",
-              statusSource: "ci",
-              toState: "fail",
-            },
-          }),
-        );
-        const transition = (sourceId: string, to: "warn" | "fail", at: string) => ({
-          sourceId,
-          name: sourceId.toUpperCase(),
-          from: "ok" as const,
-          to,
-          at,
-        });
-        yield* PubSub.publish(f.transitions, transition("ci", "warn", "1970-01-01T00:00:01.000Z"));
-        yield* PubSub.publish(
-          f.transitions,
-          transition("deploy", "fail", "1970-01-01T00:00:02.000Z"),
-        );
-        yield* PubSub.publish(f.transitions, transition("ci", "fail", "1970-01-01T00:00:03.000Z"));
-        yield* queued("status:ci", "status:ci:1970-01-01T00:00:03");
-        yield* f.tick;
-        const launches = yield* Ref.get(f.launches);
-        expect(launches).toHaveLength(1);
-        expect(launches[0]).toContain('Status source "CI" (ci) changed from ok to fail.');
-      }),
-    );
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("rejects filters that do not apply to the event", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    yield* withService(f, (service) =>
-      Effect.gen(function* () {
-        const error = yield* service
-          .upsert(
-            yield* decode({
-              ...input,
-              schedule: { type: "event", event: "status_transition", threadIds: ["thread:a"] },
-            }),
-          )
-          .pipe(Effect.flip);
-        expect(error.message).toContain("statusSource and toState only");
       }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

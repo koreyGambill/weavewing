@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { DEFAULT_WEBHOOK_PROMPT } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { DEFAULT_WEBHOOK_PROMPT } from "@weave/client-runtime/scheduled-task-webhook";
 import {
   EnvironmentId,
   AuthOrchestrationReadScope,
@@ -12,7 +12,7 @@ import {
   type ScheduledTaskGrant,
   type ScheduledTaskListResult,
   type ScheduledTaskReviewAgent,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
@@ -296,11 +296,6 @@ vi.mock("../../state/presentation", () => {
     environmentPresentations: { presentationAtom: () => Atom.make(presentation()) },
     useEnvironmentPresentation: () => ({ presentation: presentation() }),
   };
-});
-vi.mock("../../state/status-sources", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const none = Atom.make([]);
-  return { statusSourcesForEnvironments: () => none };
 });
 vi.mock("../../state/server", () => ({
   serverEnvironment: {

@@ -1,4 +1,4 @@
-import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import { sanitizeFeatureBranchName } from "@weave/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useState } from "react";
 
@@ -32,7 +32,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
   const { canChangeThreadBranch } = gitActions;
   const worktreeProvider =
     useEnvironmentServerConfig(selectedThread?.environmentId ?? null)?.settings.worktreeProvider ??
-    "t3";
+    "weave";
 
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
@@ -95,7 +95,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
       </FormSection>
 
       <FormSection title="New worktree">
-        {worktreeProvider === "t3" ? null : (
+        {worktreeProvider === "weave" ? null : (
           <Text className="text-sm text-foreground-secondary">
             This machine's Isolated checkouts setting does not allow {APP_BASE_NAME} worktrees.
           </Text>
@@ -119,7 +119,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           label="Create worktree"
           tone="primary"
           disabled={
-            worktreeProvider !== "t3" ||
+            worktreeProvider !== "weave" ||
             !canChangeThreadBranch ||
             busy ||
             worktreeBaseBranch.trim().length === 0 ||

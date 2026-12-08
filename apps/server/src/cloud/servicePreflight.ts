@@ -35,7 +35,7 @@ export function runServicePreflight(input: {
       // A stale copy earlier on PATH makes `service install` reinstall itself and report success,
       // so name the exact install and the path check.
       reason: [
-        `The installed service launcher speaks protocol ${launcherProtocol}, but t3@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
+        `The installed service launcher speaks protocol ${launcherProtocol}, but weave@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
         `On the server machine, install CLI version ${version} from https://github.com/koreyGambill/weavewing/releases.`,
         `Check that \`weavewing --version\` prints ${version} and that \`which -a weavewing\` lists no older copy first, then run \`weavewing service install\`.`,
         "Updating the desktop app does not update this CLI, and `weavewing service update` only repairs the service with whichever CLI runs it.",
@@ -48,7 +48,7 @@ export function runServicePreflight(input: {
     return {
       status: "blocked",
       version,
-      reason: `Could not read this database to confirm t3@${version} supports it.`,
+      reason: `Could not read this database to confirm weave@${version} supports it.`,
     };
   }
   const newer = recorded
@@ -58,7 +58,7 @@ export function runServicePreflight(input: {
     return {
       status: "blocked",
       version,
-      reason: `This database has migrations that t3@${version} does not know: ${newer.join(", ")}. A newer build wrote them, and running t3@${version} on this database is not safe. Stay on the newer release, or wait for a release that includes these migrations.`,
+      reason: `This database has migrations that weave@${version} does not know: ${newer.join(", ")}. A newer build wrote them, and running weave@${version} on this database is not safe. Stay on the newer release, or wait for a release that includes these migrations.`,
     };
   }
 

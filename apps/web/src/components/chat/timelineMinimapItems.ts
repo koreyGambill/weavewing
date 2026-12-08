@@ -1,7 +1,7 @@
-import { nonUserMessageOrigin } from "@t3tools/client-runtime/user-message";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import type { MessageId, ThreadId, ThreadUserTurn } from "@t3tools/contracts";
+import { nonUserMessageOrigin } from "@weave/client-runtime/user-message";
+import { parseThreadLinkHref } from "@weave/shared/threadLinks";
+import { isAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
+import type { MessageId, ThreadId, ThreadUserTurn } from "@weave/contracts";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";

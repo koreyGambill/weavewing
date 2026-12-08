@@ -23,7 +23,6 @@ export const NotificationTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(
 export const NotificationBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4000));
 
 export const NotificationSource = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("status-source"), sourceId: TrimmedNonEmptyString }),
   Schema.Struct({
     kind: Schema.Literal("automation"),
     scheduledTaskId: ScheduledTaskId,
@@ -35,7 +34,7 @@ export const NotificationSource = Schema.Union([
     runId: TrimmedNonEmptyString,
     findingId: MonitoringFindingId,
   }),
-  /** Any agent, through `t3_notify`. */
+  /** Any agent, through `weave_notify`. */
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: ThreadId }),
   /** A due reminder on a saved message; the notification's `threadId` holds the message. */
   Schema.Struct({

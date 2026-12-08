@@ -4,13 +4,13 @@ import {
   threadQuestionsInComposer,
   withComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
-} from "@t3tools/client-runtime/state/thread-questions";
+} from "@weave/client-runtime/state/thread-questions";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ArtifactAnswerContextRecord,
   type ScopedThreadRef,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   composerAttachmentCountWithQuestionChips,
@@ -18,7 +18,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { toastManager } from "../ui/toast";
-import { draftedAnswersForComposer } from "@t3tools/client-runtime/state/thread-question-composer";
+import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import type { questionDraftWriter, SaveQuestionDraft } from "./questionDraftWriter";
 
 const answersOf = (threadRef: ScopedThreadRef) =>

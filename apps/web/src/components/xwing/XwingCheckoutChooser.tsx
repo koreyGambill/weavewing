@@ -7,8 +7,8 @@ import {
   type ProjectId,
   type ThreadId,
   type XwingEnvironmentId,
-} from "@t3tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import { Boxes, PlusIcon } from "lucide-react";
 import { type Ref, useImperativeHandle, useState } from "react";
 

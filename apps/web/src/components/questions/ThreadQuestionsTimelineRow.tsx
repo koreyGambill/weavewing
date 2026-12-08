@@ -1,5 +1,5 @@
-import { threadQuestionReplaced } from "@t3tools/client-runtime/state/thread-questions";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { threadQuestionReplaced } from "@weave/client-runtime/state/thread-questions";
+import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";

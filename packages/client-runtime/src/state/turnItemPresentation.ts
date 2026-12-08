@@ -1,9 +1,9 @@
-import { isReactionOnlyAssistantText } from "@t3tools/shared/messageReactions";
+import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 

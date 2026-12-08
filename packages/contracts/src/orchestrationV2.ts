@@ -16,8 +16,6 @@ import {
   ContextHandoffId,
   ContextTransferId,
   EventId,
-  GuestMessageId,
-  GuestShareId,
   IsoDateTime,
   MessageId,
   EnvironmentId,
@@ -44,7 +42,6 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { WaitingCounts, WaitingItemSummary } from "./waitingItems.ts";
 import { TrackedAnswerWaitingRow, TrackedAsk } from "./trackedAnswers.ts";
@@ -162,7 +159,7 @@ export type OrchestrationV2LinkOrigin = typeof OrchestrationV2LinkOrigin.Type;
 /**
  * Work from a link paired below full access may change only work from the same
  * link. A full-access link's agents already run as this environment's user,
- * so fencing T3's own tools would stop nothing they could not do anyway. An
+ * so fencing Weave's own tools would stop nothing they could not do anyway. An
  * origin stamped before access was recorded stays fenced.
  */
 export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
@@ -729,9 +726,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
-  guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   /**
-   * The thread's questions, every one, and its QA changes and user tasks still waiting, capped.
+   * The thread's questions, every one, and its user tasks still waiting, capped.
    * Absent until the thread's first one.
    */
   waiting: Schema.optional(Schema.Array(WaitingItemSummary)),
@@ -775,6 +771,28 @@ export const OrchestrationV2AppThread = Schema.Struct({
 });
 export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
 
+/**
+ * A thread copied from another, without the mirror of the source's own questions, QA and tracked
+ * answers. Those stay in the source's stores, and nothing would ever rebuild the copy's mirror,
+ * so a fork or subagent would wait on the user for questions it cannot show.
+ */
+export function withoutWaitingMirror<T extends OrchestrationV2AppThread>(
+  thread: T,
+): Omit<
+  T,
+  "waiting" | "waitingCounts" | "waitingAnswers" | "trackedAnswersRevision" | "trackedAsks"
+> {
+  const {
+    waiting: _waiting,
+    waitingCounts: _waitingCounts,
+    waitingAnswers: _waitingAnswers,
+    trackedAnswersRevision: _trackedAnswersRevision,
+    trackedAsks: _trackedAsks,
+    ...rest
+  } = thread;
+  return rest;
+}
+
 /** A visit changes read state only, so its event leaves the rest of the thread out. */
 export const OrchestrationV2ThreadVisit = Schema.Struct({
   lastVisitedAt: OrchestrationV2AppThread.fields.lastVisitedAt,
@@ -800,7 +818,7 @@ export const isDelegatedAppThread = (
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
-/** Provider-native children cannot receive messages; T3 delegate_task children can. */
+/** Provider-native children cannot receive messages; Weave delegate_task children can. */
 export function isProviderNativeSubagentThread(
   thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
 ): boolean {
@@ -858,7 +876,7 @@ export function parseGoalCommand(message: {
   }
 }
 
-/** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
+/** Why Weavewing sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
 ): OrchestrationV2IdleCompaction | undefined {
@@ -1156,7 +1174,7 @@ export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWork
 /**
  * Wire-only, for clients that opted in with `acceptDedupedBodies` or `dedupeBodies=1`: the field
  * was blanked because an earlier record on the same response or stream holds the same value.
- * Restore with `@t3tools/shared/orchestrationV2DedupedBodies`; never store or forward a marked
+ * Restore with `@weave/shared/orchestrationV2DedupedBodies`; never store or forward a marked
  * value. Clients restore only these fields, so blanking another field needs a new opt-in.
  */
 const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
@@ -1345,6 +1363,13 @@ const PendingBackgroundTaskFields = {
   /** Explicitly wait for this work, or detach it from completion with false. */
   awaited: Schema.optional(Schema.Boolean),
 };
+
+/** A thread a blocking wait is on; `delegated` when this thread delegated it. */
+export const OrchestrationV2AwaitedThread = Schema.Struct({
+  threadId: ThreadId,
+  delegated: Schema.Boolean,
+});
+export type OrchestrationV2AwaitedThread = typeof OrchestrationV2AwaitedThread.Type;
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
   [
@@ -1759,7 +1784,7 @@ export const OrchestrationV2Notification = Schema.Struct({
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
-/** Why T3 Code compacted a thread on its own, on the `/compact` it sent. */
+/** Why Weavewing compacted a thread on its own, on the `/compact` it sent. */
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
@@ -2419,6 +2444,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
+      // Retired guest links; stored events still decode as plain thread updates.
       "thread.guest-share-updated",
     ]),
     payload: OrchestrationV2AppThread,
@@ -2650,6 +2676,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
   ),
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
+  /** Threads the blocked run waits on, when it names them. Absent when empty and from older servers. */
+  awaitedThreads: Schema.optional(Schema.Array(OrchestrationV2AwaitedThread)),
   /**
    * Unfinished runs or requests, active subagents or provider background tasks: the work that
    * Continue on another machine refuses unless it stops the thread first. Absent from older
@@ -2672,8 +2700,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * approval's card is still showing. Absent from older servers.
    */
   discussingApproval: Schema.optional(Schema.Boolean),
-  /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
-  pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   /** Items still waiting on someone, capped; absent until the thread's first one. */
   waiting: Schema.optional(Schema.Array(WaitingItemSummary)),
   /** Items waiting on the user per kind, exact past the cap. */
@@ -3445,6 +3471,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
+      // Retired guest links; stored events still decode as plain thread updates.
       "thread.guest-share-updated",
     ]),
     payload: OrchestrationV2AppThreadJson,
@@ -3647,17 +3674,6 @@ export const OrchestrationV2Command = Schema.Union([
         target: OrchestrationV2ThreadContinuation,
       }),
     ),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.guest-share.close"),
-    commandId: CommandId,
-    threadId: ThreadId,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.guest-message.dismiss"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    guestMessageId: GuestMessageId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.unarchive"),
@@ -3896,8 +3912,6 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
     notification: Schema.optional(OrchestrationV2Notification),
-    /** Sends this pending guest message; the server uses the guest's text, not `text`. */
-    guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,
     origin: TurnOrigin.pipe(
       Schema.withDecodingDefaultKey(Effect.succeed({ kind: "user" } as const)),
@@ -4189,31 +4203,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     answers: Schema.optional(Schema.Array(TrackedAnswerWaitingRow)),
     answersRevision: Schema.optional(NonNegativeInt),
   }),
-  // Guest share commands the server issues after checking T3 Connect and the guest token.
-  Schema.Struct({
-    type: Schema.Literal("thread.guest-share.open"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    shareId: GuestShareId,
-    host: TrimmedNonEmptyString,
-    expiresAt: IsoDateTime,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.guest-share.redeem"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    shareId: GuestShareId,
-    guestName: TrimmedNonEmptyString,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.guest-message.submit"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    shareId: GuestShareId,
-    guestMessageId: GuestMessageId,
-    text: Schema.String,
-    attachments: Schema.optional(Schema.Array(ChatAttachment)),
-  }),
   /**
    * Moves a stopped thread to another checkout. Rejected unless the thread still works in
    * `expected` and has no unfinished run, pending request, or rollback. `developmentEnvironment`
@@ -4489,7 +4478,7 @@ export type OrchestrationV2SubscribeCommandOutputInput =
   typeof OrchestrationV2SubscribeCommandOutputInput.Type;
 
 /** Unpersisted stream for expanded rows: replace resets the bounded tail, append extends it, and running:false ends it.
- * Feed both through @t3tools/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes. */
+ * Feed both through @weave/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes. */
 export const OrchestrationV2CommandOutputFrame = Schema.Struct({
   kind: Schema.Literals(["replace", "append"]),
   text: Schema.String,
@@ -4600,7 +4589,7 @@ export const ThreadHandoffMessage = Schema.Struct({
 });
 export type ThreadHandoffMessage = typeof ThreadHandoffMessage.Type;
 
-/** A conversation sent inline, as `t3_thread_transfer` carries it for peers without blobs. */
+/** A conversation sent inline, as `weave_thread_transfer` carries it for peers without blobs. */
 export const ThreadHandoffConversation = Schema.Struct({
   title: Schema.String,
   messages: Schema.Array(ThreadHandoffMessage).check(Schema.isMaxLength(2_000)),
@@ -4930,7 +4919,7 @@ export const ThreadHandoffWorkspaceRequest = Schema.Struct({
 });
 
 /**
- * A receiving server's answer to `t3_thread_handoff_check`: it would import the conversation now,
+ * A receiving server's answer to `weave_thread_handoff_check`: it would import the conversation now,
  * and only this answer confirms. `history` is the upload link for the conversation's messages
  * when asked for. `workspace` gives upload links in request order, or why not. `projectId` names
  * the project a check given a repository found, registered or cloned.
@@ -5467,7 +5456,7 @@ export class OrchestrationV2SetThreadToolOverridesError extends Schema.TaggedErr
       case "unsupported-provider":
         return "Per-thread tools are available only for Claude threads.";
       case "protected-mcp-server":
-        return "T3 Code's own MCP server cannot be left out of a thread.";
+        return "Weavewing's own MCP server cannot be left out of a thread.";
       case "invalid-mcp-server":
         return "An MCP server name with a double underscore cannot be left out on its own.";
       case "failed":
@@ -5481,7 +5470,7 @@ export type OrchestrationV2ListThreadMcpServersInput =
   typeof OrchestrationV2ListThreadMcpServersInput.Type;
 
 export const OrchestrationV2ListThreadMcpServersResult = Schema.Struct({
-  /** Every MCP server the thread's Claude session can load, T3 Code's own excluded. */
+  /** Every MCP server the thread's Claude session can load, Weavewing's own excluded. */
   servers: Schema.Array(ThreadMcpServer),
 });
 export type OrchestrationV2ListThreadMcpServersResult =

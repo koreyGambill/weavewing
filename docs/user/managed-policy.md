@@ -23,7 +23,7 @@ The desktop app includes the `weavewing` command; see [The `weavewing` command](
 {
   "schemaVersion": 1,
   "organization": "Example Corp",
-  "supportUrl": "https://it.example.com/t3",
+  "supportUrl": "https://it.example.com/weave",
   "settings": {
     "defaultRuntimeMode": { "value": "approval-required", "locked": false },
     "enableAgentBrowserAccess": { "value": false, "locked": true }
@@ -46,11 +46,18 @@ Every user on the machine can read the policy, so do not put credentials in it.
 
 Use one of these per machine:
 
-| OS      | Native policy                                                                                        | Policy file                                       |
-| ------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| macOS   | Configuration profile for `com.t3tools.t3code`                                                       | `/Library/Application Support/T3Code/policy.json` |
-| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3Tools\T3Code`) | `C:\Program Files\T3Code\policy.json`             |
-| Linux   |                                                                                                      | `/etc/t3code/policy.json`                         |
+| OS      | Native policy                                                                                     | Policy file                                      |
+| ------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| macOS   | Configuration profile for `dev.wingstack.weavewing`                                               | `/Library/Application Support/Weave/policy.json` |
+| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\Weave\Weave`) | `C:\Program Files\Weave\policy.json`             |
+| Linux   |                                                                                                   | `/etc/weave/policy.json`                         |
+
+Policies deployed before the Weave rename keep applying. When nothing is at the path, key, or
+domain above, Weavewing reads the old one: `/Library/Application Support/T3Code/policy.json`,
+`C:\Program Files\T3Code\policy.json`, `/etc/t3code/policy.json`, the
+`HKLM\SOFTWARE\Policies\T3Tools\T3Code` key, or a profile for `com.t3tools.t3code`. Once
+something exists at the new location, the old one is ignored, so move a policy in one step.
+An old profile and a policy file at either path still count as two sources.
 
 Weavewing does not merge sources. If a machine has both a native policy and a policy file, Weavewing
 refuses to start until you remove one.
@@ -59,23 +66,23 @@ refuses to start until you remove one.
 administrators.
 
 **macOS configuration profile.** Add a custom settings payload for the preference domain
-`com.t3tools.t3code`. The payload's keys are the policy's top-level keys (`schemaVersion`,
+`dev.wingstack.weavewing`. The payload's keys are the policy's top-level keys (`schemaVersion`,
 `organization`, `supportUrl`, `settings`, `limits`); JSON objects become dictionaries and lists
 become arrays. To make the payload from a policy file you checked, run
-`plutil -convert xml1 -o com.t3tools.t3code.plist policy.json` and upload the result, or run
+`plutil -convert xml1 -o dev.wingstack.weavewing.plist policy.json` and upload the result, or run
 `weavewing policy templates <directory> --policy policy.json` to write a complete
-`macos/t3code.mobileconfig`. Install it as
+`macos/weave.mobileconfig`. Install it as
 a device profile, since Weavewing ignores user profiles, and deploy only one profile for this domain.
 A profile cannot hold `null`, so use a policy file if a setting's value must be `null`.
 
 **Windows Group Policy.** Run `weavewing policy templates <directory>` and copy
-`windows/t3code.admx` and `windows/en-US/t3code.adml` into your `PolicyDefinitions` folder or
+`windows/weave.admx` and `windows/en-US/weave.adml` into your `PolicyDefinitions` folder or
 central store, or import them into Intune. The policies appear under Computer Configuration >
-Administrative Templates > T3 Code. Set **Organization** whenever you set any other policy there.
+Administrative Templates > Weavewing. Set **Organization** whenever you set any other policy there.
 Locks and provider fields go in the two JSON policies, as the same objects a policy file would hold.
 Machines pick up a change at the next Group Policy refresh; run `gpupdate /target:computer /force`
 to apply it now, then restart Weavewing.
-Setting **Allow T3 Connect**, **Allow Tailscale Serve**, **Allow webhook tasks**,
+Setting **Allow Tailscale Serve**, **Allow webhook tasks**,
 **Allow importing browser cookies**, or **Allow usage data** to **Disabled** turns that feature off.
 Setting any other Weavewing policy to **Disabled** restricts nothing, the same as **Not Configured**.
 
@@ -87,8 +94,8 @@ PowerShell, as an administrator:
 
 ```powershell
 $json = (Get-Content -Raw -Encoding UTF8 policy.json) -replace '\r?\n\s*', ''
-New-Item -Path HKLM:\SOFTWARE\Policies\T3Tools\T3Code -Force | Out-Null
-Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\T3Tools\T3Code -Name Policy -Value $json -Type String
+New-Item -Path HKLM:\SOFTWARE\Policies\Weave\Weave -Force | Out-Null
+Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Weave\Weave -Name Policy -Value $json -Type String
 ```
 
 ## Check what the server loaded
@@ -128,7 +135,7 @@ cannot enforce, so upgrade Weavewing before you deploy a policy that uses them.
 
 Each key under `settings` is a setting's path in the server's `settings.json`, such as
 `storageCleanup.logsAfterDays`. To find a path, change the setting in Weavewing and look in
-`settings.json` under `~/.t3/userdata`.
+`settings.json` under `~/.weave/userdata`.
 
 - `"locked": false` sets a default. It applies wherever the user has not chosen a value of their
   own, and users can change it.
@@ -166,7 +173,6 @@ A few settings need care:
   "limits": {
     "maxRuntimeMode": "auto-accept-edits",
     "clients": ["desktop"],
-    "connect": false,
     "tailscaleServe": false,
     "webhookTasks": false,
     "browserCookieImport": false,
@@ -180,7 +186,7 @@ A few settings need care:
         }
       }
     },
-    "updates": { "mode": "auto", "feedUrl": "https://updates.example.com/t3code/" }
+    "updates": { "mode": "auto", "feedUrl": "https://updates.example.com/weave/" }
   }
 }
 ```
@@ -213,13 +219,13 @@ Weavewing can place under the limit. Users still choose which ACP Registry agent
 The limit decides which modes Weavewing asks the provider for. It is not a sandbox; see
 [What a policy does not cover](#what-a-policy-does-not-cover).
 
-### Clients, T3 Connect, and Tailscale Serve
+### Clients and Tailscale Serve
 
 `clients` lists how the server may run:
 
 - `desktop`: as the desktop app's own server.
 - `local-browser`: as a server only browsers on this machine reach, such as `weavewing serve`.
-- `remote`: reachable from phones, other computers, and upstream T3 Code's hosted web app (app.t3.codes) over the network.
+- `remote`: reachable from phones, other computers, and hosted web apps over the network.
 
 `remote` is the line that matters. A server reachable from the network also accepts browsers on
 this machine, and the two local kinds differ only in how Weavewing was started. On machines with the
@@ -228,11 +234,10 @@ desktop app, keep `desktop` in the list, or the app cannot start.
 Without `remote`, the server listens only on a loopback address, creates no pairing links, and
 signs out devices that paired earlier. It does not start with a host other than a loopback
 address or `localhost`. A [background service](./background-service.md) installed before
-`T3CODE_LAN` existed keeps private-network access, so without `remote` it refuses to start.
-Run `weavewing up --no-lan` when its `service.env` sets no `T3CODE_HOST`, or set
-`T3CODE_HOST=127.0.0.1` in `service.env`, then run `weavewing service restart`. The desktop app starts
-with network access and Tailscale Serve off, whatever the user chose. That also turns off
-T3 Connect. To keep other remote access but turn off T3 Connect alone, set `"connect": false`.
+`WEAVE_LAN` existed keeps private-network access, so without `remote` it refuses to start.
+Run `weavewing up --no-lan` when its `service.env` sets no `WEAVE_HOST`, or set
+`WEAVE_HOST=127.0.0.1` in `service.env`, then run `weavewing service restart`. The desktop app starts
+with network access and Tailscale Serve off, whatever the user chose.
 
 To allow LAN clients while refusing Tailscale Serve, include `remote` in `clients` and set
 `"tailscaleServe": false`. Omitted or `true` leaves Serve available when `remote` is allowed.
@@ -269,9 +274,8 @@ follow `clients` and pairing permissions.
   but do not run, and cannot be turned back on. Users can still edit or delete them.
 - `browserCookieImport: false`: users cannot import cookies from another browser into Weavewing's
   browser.
-- `telemetry: false`: the server and desktop app send no [product usage data](./telemetry.md) or
-  relay connection traces. A policy cannot turn them on. A browser that opens the server, such as
-  upstream T3 Code's hosted web app (app.t3.codes), still sends its own relay traces.
+- `telemetry: false`: the server and desktop app send no [product usage data](./telemetry.md).
+  A policy cannot turn it on.
 
 ### Providers
 
@@ -303,8 +307,9 @@ in the policy's `settings` block. Manual checks remain available unless `mode` i
   and updates started from another device. Publish only the versions you have approved, laid out
   as on a GitHub release. The release's update files (`latest.yml`, `latest-mac.yml`,
   `latest-linux.yml`, `latest-linux-arm64.yml`, and their `nightly` versions if you allow nightly)
-  and the desktop installers they list go at the URL's root. The release's `t3-*` archives and
-  `SHA256SUMS` go under `weavewing-v<version>/`.
+  and the desktop installers they list go at the URL's root. The release's `weave-*` archives and
+  `SHA256SUMS` go under `weavewing-v<version>/`. Also mirror the release's temporary `t3-*`
+  archives while any machine still runs a version from before the Weave rename.
 - `allowNightly: false`: the nightly channel is unavailable.
 
 ## What a policy does not cover
@@ -314,7 +319,7 @@ own configuration, such as `~/.claude`, and which a user can also run outside We
 those CLIs, use their own managed configuration, such as Claude Code's managed settings.
 
 On a managed Windows machine, the desktop app does not run a WSL environment. A Weavewing server a
-user starts inside WSL reads `/etc/t3code/policy.json` in that distro, not the Windows policy.
+user starts inside WSL reads `/etc/weave/policy.json` in that distro, not the Windows policy.
 Deploy the policy file there too if your users run Weavewing in WSL.
 
 Without `remote`, Weavewing does not expose the server, but a user can still forward its local port

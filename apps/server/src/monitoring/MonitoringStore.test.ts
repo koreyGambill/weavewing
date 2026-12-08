@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import { ScheduledTaskId, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

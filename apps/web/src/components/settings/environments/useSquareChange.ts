@@ -1,9 +1,9 @@
-import { linkableMachines, linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
+import { linkableMachines, linkRequestFailureMessage } from "@weave/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import type { EnvironmentId } from "@weave/contracts";
 import * as Result from "effect/Result";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useState } from "react";
@@ -81,7 +81,6 @@ export function useSquareChange(): SquareChangeState {
       environments,
       threadEnvironmentId: fromId,
       links: [],
-      connect: new Map(),
       sameHost: desktopSameHostEnvironmentIds(environments, bootstraps),
     }).find((machine) => machine.environmentId === toId)?.urls ?? [];
 

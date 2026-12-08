@@ -1,4 +1,4 @@
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ThreadFeedEntry } from "../../lib/threadActivity";

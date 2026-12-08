@@ -1,4 +1,5 @@
-import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import { isIndefiniteThreadSnooze } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
@@ -6,11 +7,11 @@ import {
   type NotificationAction,
   type NotificationSeverity,
   type ScheduledTaskId,
-} from "@t3tools/contracts";
-import { notificationTab, type NotificationTab } from "@t3tools/client-runtime/state/notifications";
-import { resolveSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import { notificationTab, type NotificationTab } from "@weave/client-runtime/state/notifications";
+import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AlarmClockIcon,
@@ -23,6 +24,7 @@ import {
   MailIcon,
   MailOpenIcon,
   MessageSquareIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { memo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -44,6 +46,9 @@ import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { WaitingThreadsList } from "../waiting/threadList/WaitingOnYouRow";
+import { useWaitingOnYou } from "../waiting/threadList/waitingOnYou";
+import { selectInboxTab } from "./inboxTabs.logic";
 
 interface InboxItem {
   readonly environmentId: EnvironmentId;
@@ -59,6 +64,7 @@ const SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
 
 const TABS: ReadonlyArray<{ id: InboxTab; label: string; icon: ReactNode }> = [
   { id: "inbox", label: "Inbox", icon: <BellIcon /> },
+  { id: "waiting", label: "Waiting on you", icon: <UserRoundIcon /> },
   { id: "snoozed", label: "Snoozed", icon: <AlarmClockIcon /> },
   { id: "dismissed", label: "Dismissed", icon: <ArchiveIcon /> },
 ];
@@ -185,7 +191,6 @@ function useSourceLabel(environmentId: EnvironmentId, notification: Notification
   );
   if (source.kind === "agent") return `Agent · ${shell?.title ?? "thread"}`;
   if (source.kind === "bookmark") return "Saved message reminder";
-  if (source.kind === "status-source") return "Status source";
   return taskTitle ?? (source.kind === "review" ? "Review" : "Automation");
 }
 
@@ -527,7 +532,7 @@ export function InboxView({ actions }: { actions: HTMLDivElement | null }) {
   const markAllRead = useAtomCommand(serverEnvironment.markAllNotificationsRead);
   // A snooze-wake upsert re-renders before the minute ticks; its arrival time ends the snooze.
   const now = Math.max(
-    Date.parse(`${useNowMinute()}Z`),
+    minuteTickMs(useNowMinute()),
     ...groups.map((group) => group.inbox?.receivedAt ?? 0),
   );
   const multiple = groups.length > 1;
@@ -540,13 +545,8 @@ export function InboxView({ actions }: { actions: HTMLDivElement | null }) {
       })),
     )
     .sort((a, b) => b.notification.updatedAt.localeCompare(a.notification.updatedAt));
-  let snoozedCount = 0;
-  const shown: InboxItem[] = [];
-  for (const item of all) {
-    const itemTab = notificationTab(item.notification, now);
-    if (itemTab === "snoozed") snoozedCount += 1;
-    if (itemTab === tab) shown.push(item);
-  }
+  const { shown, snoozedCount, urgent } = selectInboxTab(all, tab, now);
+  const waiting = useWaitingOnYou().threads;
   const unread = groups.reduce((total, group) => total + (group.inbox?.unreadCount ?? 0), 0);
   const loading = groups.some((group) => group.inbox === null && !group.failed);
   const failed = groups.some((group) => group.failed);
@@ -631,53 +631,89 @@ export function InboxView({ actions }: { actions: HTMLDivElement | null }) {
               value={[tab]}
               onValueChange={(next) => {
                 const value = next[0];
-                if (value === "inbox" || value === "snoozed" || value === "dismissed")
-                  store().setInboxTab(value);
+                const entry = TABS.find((candidate) => candidate.id === value);
+                if (entry) store().setInboxTab(entry.id);
               }}
             >
               {TABS.map((entry) => (
                 <Tooltip key={entry.id}>
-                  <TooltipTrigger render={<Toggle value={entry.id} aria-label={entry.label} />}>
-                    {entry.icon}
+                  <TooltipTrigger
+                    render={
+                      <Toggle
+                        value={entry.id}
+                        aria-label={entry.id === "inbox" && urgent ? "Inbox, urgent" : entry.label}
+                      />
+                    }
+                  >
+                    {entry.id === "inbox" && urgent ? (
+                      <BellIcon className="text-destructive-foreground" />
+                    ) : (
+                      entry.icon
+                    )}
                     {entry.id === "snoozed" && snoozedCount > 0 ? (
                       <span className="text-muted-foreground tabular-nums">{snoozedCount}</span>
                     ) : null}
+                    {entry.id === "waiting" && waiting.waiting.length > 0 ? (
+                      <span className="text-muted-foreground tabular-nums">
+                        {waiting.waiting.length}
+                      </span>
+                    ) : null}
                   </TooltipTrigger>
-                  <TooltipPopup>{entry.label}</TooltipPopup>
+                  <TooltipPopup>
+                    {entry.id === "inbox" && urgent ? "Inbox: something urgent" : entry.label}
+                  </TooltipPopup>
                 </Tooltip>
               ))}
             </ToggleGroup>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {failed ? <Note>Could not load notifications.</Note> : null}
-            {shown.length > 0 ? (
-              <ul aria-label={`${TABS.find((entry) => entry.id === tab)!.label} notifications`}>
-                {shown.map((item) => (
-                  <InboxRow
-                    key={rowKey(item.environmentId, item.notification.id)}
-                    notification={item.notification}
-                    environmentId={item.environmentId}
-                    environmentLabel={item.environmentLabel}
-                    tab={tab}
-                  />
-                ))}
-              </ul>
-            ) : loading ? (
-              <Note>Loading notifications…</Note>
-            ) : failed ? null : (
-              <Empty size="compact">
-                <EmptyMedia variant="icon">
-                  {TABS.find((entry) => entry.id === tab)!.icon}
-                </EmptyMedia>
-                <EmptyTitle>No notifications</EmptyTitle>
-                <EmptyDescription>
-                  {groups.length > 0
-                    ? "Automations and agents post here when something needs you."
-                    : "Connect to a server that supports notifications."}
-                </EmptyDescription>
-              </Empty>
-            )}
-          </div>
+          {tab === "waiting" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {waiting.waiting.length > 0 || waiting.onAgent.length > 0 ? (
+                <WaitingThreadsList threads={waiting} />
+              ) : (
+                <Empty size="compact">
+                  <EmptyMedia variant="icon">
+                    <UserRoundIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>Nothing is waiting on you</EmptyTitle>
+                  <EmptyDescription>
+                    Threads with a question or task for you appear here.
+                  </EmptyDescription>
+                </Empty>
+              )}
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {failed ? <Note>Could not load notifications.</Note> : null}
+              {shown.length > 0 ? (
+                <ul aria-label={`${TABS.find((entry) => entry.id === tab)!.label} notifications`}>
+                  {shown.map((item) => (
+                    <InboxRow
+                      key={rowKey(item.environmentId, item.notification.id)}
+                      notification={item.notification}
+                      environmentId={item.environmentId}
+                      environmentLabel={item.environmentLabel}
+                      tab={tab}
+                    />
+                  ))}
+                </ul>
+              ) : loading ? (
+                <Note>Loading notifications…</Note>
+              ) : failed ? null : (
+                <Empty size="compact">
+                  <EmptyMedia variant="icon">
+                    {TABS.find((entry) => entry.id === tab)!.icon}
+                  </EmptyMedia>
+                  <EmptyTitle>No notifications</EmptyTitle>
+                  <EmptyDescription>
+                    {groups.length === 0
+                      ? "Connect to a server that supports notifications."
+                      : "Automations and agents post here when something needs you."}
+                  </EmptyDescription>
+                </Empty>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

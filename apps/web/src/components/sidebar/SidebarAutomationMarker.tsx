@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
+import type { EnvironmentId, ScheduledTaskId } from "@weave/contracts";
 import { CalendarClockIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
@@ -17,7 +17,7 @@ export function SidebarAutomationMarker(props: {
     event.stopPropagation();
     const sidebar = useThreadContextSidebarStore.getState();
     sidebar.selectAutomation({ environmentId: props.environmentId, taskId: props.taskId });
-    sidebar.show("automations");
+    sidebar.show("calendar");
   };
   return (
     <Tooltip>

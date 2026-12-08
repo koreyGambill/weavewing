@@ -1,5 +1,5 @@
-import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestDiffResult } from "@t3tools/contracts";
+import type { ChangeRequestTerminology } from "@weave/client-runtime/source-control-clients";
+import type { PullRequestDiffResult } from "@weave/contracts";
 import {
   buildReviewParsedDiff,
   type ReviewParsedDiff,

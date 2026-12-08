@@ -4,7 +4,7 @@ import {
   type ScopedThreadRef,
   type ThreadArtifactMetadata,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View, type TextInputInstance } from "react-native";
@@ -181,7 +181,7 @@ function ArtifactRow(props: {
         onPress={() => props.onOpen(artifact.id)}
         className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 py-2 active:opacity-60"
       >
-        <Text className="font-t3-medium text-sm text-foreground">{artifact.title}</Text>
+        <Text className="font-weave-medium text-sm text-foreground">{artifact.title}</Text>
         <Text className="font-sans text-xs text-foreground-muted">
           v{artifact.version} · {artifact.format === "html" ? "HTML" : "Markdown"} ·{" "}
           <RelativeTime timestamp={artifact.createdAt} />
@@ -405,8 +405,8 @@ function TicketLinkRow(props: { readonly ticket: TicketRow }) {
         <Text
           className={
             ticket.canOpen
-              ? "font-t3-medium text-sm text-primary-text"
-              : "font-t3-medium text-sm text-foreground"
+              ? "font-weave-medium text-sm text-primary-text"
+              : "font-weave-medium text-sm text-foreground"
           }
         >
           {ticket.id}
@@ -434,7 +434,7 @@ function Caption(props: { readonly text: string }) {
   return (
     <Text
       accessibilityRole="header"
-      className="px-1 pt-2 font-t3-medium text-xs text-foreground-muted"
+      className="px-1 pt-2 font-weave-medium text-xs text-foreground-muted"
     >
       {props.text}
     </Text>
@@ -624,7 +624,7 @@ function BackToList(props: { readonly onPress: () => void }) {
       className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
     >
       <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
-      <Text className="font-t3-medium text-sm text-primary-text">All artifacts</Text>
+      <Text className="font-weave-medium text-sm text-primary-text">All artifacts</Text>
     </Pressable>
   );
 }

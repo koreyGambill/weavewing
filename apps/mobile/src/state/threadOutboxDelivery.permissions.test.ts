@@ -6,7 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -40,15 +40,15 @@ const state = vi.hoisted(() => ({
     session: null,
   },
   config: {
-    settings: { worktreeProvider: "t3" as "t3" | "xwing" | "off" },
+    settings: { worktreeProvider: "weave" as "weave" | "xwing" | "off" },
     shellThreadFamilies: false,
     providers: [{ instanceId: "codex", driver: "codex", models: [] }],
     environment: { capabilities: {} },
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
   runAtomCommand: (_registry: unknown, command: (input: unknown) => unknown, input: unknown) =>
     command(input),
 }));
@@ -214,7 +214,7 @@ beforeEach(() => {
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
-  state.config.settings.worktreeProvider = "t3";
+  state.config.settings.worktreeProvider = "weave";
   state.config.environment = { capabilities: { runtimeModeApply: true } };
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
@@ -256,7 +256,7 @@ describe("queued PR checkout", () => {
     });
   const preparedCheckout = {
     branch: "pr-123",
-    worktreePath: "/repo/.t3/worktrees/pr-123",
+    worktreePath: "/repo/.weave/worktrees/pr-123",
     isOnPullRequestHead: true,
   };
 
@@ -691,7 +691,7 @@ describe("queued task whose launch reply is lost", () => {
     state.checkout.mockResolvedValueOnce(
       AsyncResult.success({
         branch: "pr-123",
-        worktreePath: "/repo/.t3/worktrees/pr-123",
+        worktreePath: "/repo/.weave/worktrees/pr-123",
         isOnPullRequestHead: true,
       }),
     );
@@ -706,7 +706,7 @@ describe("queued task whose launch reply is lost", () => {
 
     expect(state.checkout).toHaveBeenCalledOnce();
     const [first, resent] = state.start.mock.calls.map(([call]) => call.input);
-    expect(resent.bootstrap.createThread.worktreePath).toBe("/repo/.t3/worktrees/pr-123");
+    expect(resent.bootstrap.createThread.worktreePath).toBe("/repo/.weave/worktrees/pr-123");
     expect(resent.bootstrap).toEqual(first.bootstrap);
     expect(remaining()).toEqual([]);
   });

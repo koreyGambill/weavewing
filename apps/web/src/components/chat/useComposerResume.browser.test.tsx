@@ -4,9 +4,9 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2ContextCarry,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 

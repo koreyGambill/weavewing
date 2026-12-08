@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
-import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+import type { EnvironmentId, ProviderDriverKind } from "@weave/contracts";
+import { RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 import { InfoIcon } from "lucide-react";
 
 import { serverEnvironment } from "../../state/server";

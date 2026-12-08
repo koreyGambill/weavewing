@@ -24,7 +24,7 @@ const onDecemberFirst = TestClock.setTime(
 const scratch = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-native-session-" });
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-native-session-" });
   const staged = path.join(root, "staged");
   yield* fileSystem.makeDirectory(staged);
   const stage = (name: string, contents: string) =>

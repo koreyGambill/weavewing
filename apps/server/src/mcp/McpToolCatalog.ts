@@ -17,7 +17,7 @@ export class McpToolCatalog extends Context.Service<
     /** Empty until the MCP server has registered its tools. */
     readonly list: Effect.Effect<ReadonlyArray<CatalogTool>>;
   }
->()("t3/mcp/McpToolCatalog") {}
+>()("weave/mcp/McpToolCatalog") {}
 
 export const layer = Layer.effect(
   McpToolCatalog,

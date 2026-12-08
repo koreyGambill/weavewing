@@ -4,13 +4,13 @@ import {
   threadQuestionDiscussRecord,
   withComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
-} from "@t3tools/client-runtime/state/thread-questions";
+} from "@weave/client-runtime/state/thread-questions";
 import {
   ComposerContextId,
   type ComposerContextRecord,
   type ThreadQuestion,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+} from "@weave/contracts";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { referencedComposerContext } from "../../../lib/composerContext";

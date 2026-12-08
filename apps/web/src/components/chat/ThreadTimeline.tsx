@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { RunId, ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { RunId, ScopedThreadRef } from "@weave/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -10,14 +10,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
-import { useThreadEvidence } from "../../state/evidence";
-import {
-  useThreadHasSubagents,
-  useThreadWaitingQuestionIds,
-  useThreadWaitsOnQa,
-} from "../../state/entities";
-import { ThreadEvidenceContext } from "../evidence/ThreadEvidenceContext";
-import { placedLandingIds, timelineMayHoldQa, withLandingCards } from "../evidence/qaCard.logic";
+import { useThreadWaitingQuestionIds } from "../../state/entities";
 import { withQuestionDismissals } from "../questions/questionDismissals.logic";
 import { withUnplacedQuestionCards } from "../questions/questionPlacement.logic";
 import { useMountedTrackedAnswerTimeline, useThreadTrackedAsks } from "../../state/threads";
@@ -79,16 +72,6 @@ export function ThreadTimeline({
   });
   const plainEntries =
     draftEntries ?? withQuestionDismissals(serverEntries, questionDismissals, historyComplete);
-  // QA cards read the thread's landings only when the timeline has somewhere to put them, or the
-  // strip lists a QA change whose card must open.
-  const hasSubagents = useThreadHasSubagents(threadDetailRef);
-  const waitsOnQa = useThreadWaitsOnQa(threadDetailRef);
-  const evidence = useThreadEvidence(
-    entriesInput.waitingCards === true && timelineMayHoldQa(plainEntries, hasSubagents, waitsOnQa)
-      ? threadDetailRef
-      : null,
-    placedLandingIds(plainEntries),
-  );
   const waitingQuestionIds = useThreadWaitingQuestionIds(threadDetailRef);
   const withQuestions =
     entriesInput.waitingCards === true && threadDetailRef !== null && waitingQuestionIds !== ""
@@ -99,12 +82,8 @@ export function ThreadTimeline({
           scopedThreadKey(threadDetailRef),
         )
       : plainEntries;
-  const withAnswers =
-    trackedAsks === undefined ? withQuestions : withUnplacedAnswerCards(withQuestions, trackedAsks);
   const entries =
-    evidence.data === null || threadDetailRef === null
-      ? withAnswers
-      : withLandingCards(threadDetailRef.threadId, withAnswers, evidence.data.landings);
+    trackedAsks === undefined ? withQuestions : withUnplacedAnswerCards(withQuestions, trackedAsks);
   // The standalone archive needs the complete timeline when it opens from the inline pane.
   const cacheKey = inlineArchiveRunIds === undefined ? activeThreadKey : null;
   const displayedEntries = resolveThreadSwitchTimeline({
@@ -113,16 +92,12 @@ export function ThreadTimeline({
     nextEntries: entries,
     rememberedForActive: peekRememberedThreadTimeline<typeof entries>(cacheKey),
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
       return;
     }
     rememberReadyThreadTimeline({ threadKey: cacheKey, entries });
   }, [cacheKey, detailLoading, entries]);
-  return (
-    <ThreadEvidenceContext value={evidence}>
-      <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
-    </ThreadEvidenceContext>
-  );
+  return <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />;
 }

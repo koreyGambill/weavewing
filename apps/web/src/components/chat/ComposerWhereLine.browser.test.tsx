@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { type FilesystemBrowseInput, ProjectId, WS_METHODS } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { type FilesystemBrowseInput, ProjectId, WS_METHODS } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -70,7 +70,7 @@ it("drills through folders with repeated Tab and opens with Enter in the where-l
   );
   using _projectFile = answerRpc(WS_METHODS.projectsReadFile, () =>
     Effect.succeed({
-      relativePath: "t3.json",
+      relativePath: "weave.json",
       contents: "",
       byteLength: 0,
       truncated: false,

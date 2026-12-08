@@ -17,12 +17,12 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
-import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { createModelCapabilities, createModelSelection } from "@weave/shared/model";
+import { usageLimitBlockedRun } from "@weave/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
@@ -41,6 +41,7 @@ import {
   formatModelSelectionEffort,
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
+  presentThreadWait,
   derivePendingDelegatedTaskGroups,
   presentProviderGoal,
   presentRunStop,
@@ -614,7 +615,7 @@ describe("deriveProviderSubagentStatus", () => {
     nodes: [root],
   });
 
-  it("leaves T3 delegated tasks and ordinary threads alone", () => {
+  it("leaves Weave delegated tasks and ordinary threads alone", () => {
     expect(deriveProviderSubagentStatus(child("mcp"))).toBeNull();
     expect(deriveProviderSubagentStatus({ ...v2Projection, nodes: [root] })).toBeNull();
   });
@@ -750,6 +751,93 @@ describe("presentProviderGoal", () => {
         false,
       ).usage,
     ).toBe("1m / 1m tokens");
+  });
+});
+
+describe("presentThreadWait", () => {
+  const child = ThreadId.make("child");
+  const other = ThreadId.make("other");
+  const titles = new Map([[child, "Fix the login bug"]]);
+  const blocked = (awaitedThreads?: ReadonlyArray<{ threadId: ThreadId; delegated: boolean }>) => ({
+    runtime: { status: "running" as const },
+    blockedOnThreadWait: true,
+    ...(awaitedThreads === undefined ? {} : { awaitedThreads }),
+    pendingBackgroundTasks: [],
+  });
+  const holding = (
+    pendingBackgroundTasks: Parameters<typeof presentThreadWait>[0]["pendingBackgroundTasks"],
+  ) => ({ runtime: { status: "idle" as const }, pendingBackgroundTasks });
+
+  it.each([
+    {
+      name: "a delegated child the run blocks on, by its title",
+      thread: blocked([{ threadId: child, delegated: true }]),
+      expected: {
+        label: "Waiting on subagent",
+        detail: "Waiting on subagent \u201CFix the login bug\u201D",
+      },
+    },
+    {
+      name: "several awaited threads, naming the ones this client holds",
+      thread: blocked([
+        { threadId: child, delegated: false },
+        { threadId: other, delegated: false },
+      ]),
+      expected: {
+        label: "Waiting on 2 threads",
+        detail: "Waiting on 2 threads: \u201CFix the login bug\u201D and 1 more",
+      },
+    },
+    {
+      name: "a blocked run from a server that names nothing",
+      thread: blocked(),
+      expected: { label: "Waiting on a thread", detail: "Waiting for another thread to finish" },
+    },
+    {
+      name: "a delegated task holding completion, by its child's title",
+      thread: holding([
+        { taskId: "task-1", kind: "subagent", childThreadId: child, description: "prompt" },
+      ]),
+      expected: {
+        label: "Waiting on subagent",
+        detail: "Waiting on subagent \u201CFix the login bug\u201D",
+      },
+    },
+    {
+      name: "mixed held work, leaving out work that does not hold",
+      thread: holding([
+        { taskId: "task-1", kind: "subagent", description: "Review the diff" },
+        { taskId: "task-2", kind: "background_task" },
+        { taskId: "task-3", kind: "command", description: "vp dev" },
+      ]),
+      expected: {
+        label: "Waiting on 2 tasks",
+        detail:
+          "Waiting on 1 subagent and 1 background task: \u201CReview the diff\u201D and 1 more",
+      },
+    },
+    {
+      name: "a pull request watch while its checks run",
+      thread: holding([
+        {
+          taskId: "pull-request-watch:github.com/o/r#12",
+          kind: "monitor",
+          description: "Watching pull request #12",
+          awaited: true,
+        },
+      ]),
+      expected: {
+        label: "Waiting on PR checks",
+        detail: "Waiting on checks for pull request #12",
+      },
+    },
+    {
+      name: "a main thread's detached command",
+      thread: holding([{ taskId: "task-1", kind: "command", description: "vp dev" }]),
+      expected: null,
+    },
+  ])("describes $name", ({ thread, expected }) => {
+    expect(presentThreadWait(thread, (threadId) => titles.get(threadId))).toEqual(expected);
   });
 });
 

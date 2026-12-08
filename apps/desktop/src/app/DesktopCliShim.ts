@@ -7,7 +7,7 @@ import * as Random from "effect/Random";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 import { APP_BASE_NAME } from "./DesktopBranding.ts";
-import { CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
+import { CLI_COMMAND_NAME } from "@weave/shared/releaseIdentity";
 
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
@@ -18,7 +18,7 @@ export const MARKER = "Written by Weavewing: runs the desktop app's bundled CLI.
  * Older Weavewing apps and upstream T3 Code both wrote this into `<home>/bin/t3`, so it proves
  * ownership only together with the app path the shim runs.
  */
-export const LEGACY_MARKER = "Written by T3 Code: runs the desktop app's bundled t3 CLI.";
+export const LEGACY_MARKER = "Written by Weavewing: runs the desktop app's bundled weave CLI.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -38,14 +38,14 @@ export type CliShimTarget =
 export const renderCliShim = (input: {
   readonly target: CliShimTarget;
   readonly shimPath: string;
-  readonly t3Home: string;
+  readonly weaveHome: string;
 }) => {
   const { target } = input;
   if (target.kind === "windows") {
-    const utf8 = [target.executable, target.entry, input.shimPath, input.t3Home].some((value) =>
+    const utf8 = [target.executable, target.entry, input.shimPath, input.weaveHome].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
-    const restore = utf8 ? ["chcp %t3_codepage% >nul"] : [];
+    const restore = utf8 ? ["chcp %weavepage% >nul"] : [];
     return [
       "@echo off",
       `rem ${MARKER}`,
@@ -53,16 +53,13 @@ export const renderCliShim = (input: {
       "setlocal EnableExtensions DisableDelayedExpansion",
       // Ctrl-C skips codepage restoration, so switch to UTF-8 only for non-ASCII install paths.
       ...(utf8
-        ? [
-            `for /f "tokens=2 delims=:." %%c in ('chcp') do set "t3_codepage=%%c"`,
-            "chcp 65001 >nul",
-          ]
+        ? [`for /f "tokens=2 delims=:." %%c in ('chcp') do set "weavepage=%%c"`, "chcp 65001 >nul"]
         : []),
-      `set "T3CODE_CLI_PATH=${cmdText(input.shimPath)}"`,
-      `if not defined T3CODE_HOME set "T3CODE_HOME=${cmdText(input.t3Home)}"`,
+      `set "WEAVE_CLI_PATH=${cmdText(input.shimPath)}"`,
+      `if not defined WEAVE_HOME set "WEAVE_HOME=${cmdText(input.weaveHome)}"`,
       'set "ELECTRON_RUN_AS_NODE=1"',
       // Electron's Windows executable starts without stdin; this tells the CLI to reopen the console.
-      'set "T3CODE_DESKTOP_CLI_LAUNCHER=1"',
+      'set "WEAVE_DESKTOP_CLI_LAUNCHER=1"',
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
       ...restore,
@@ -70,18 +67,18 @@ export const renderCliShim = (input: {
       "exit /b 127",
       ":run",
       `${cmdWord(target.executable)} ${cmdWord(target.entry)} %*`,
-      'set "t3_exit=%ERRORLEVEL%"',
+      'set "weave_exit=%ERRORLEVEL%"',
       ...restore,
-      "exit /b %t3_exit%",
+      "exit /b %weave_exit%",
       "",
     ].join("\r\n");
   }
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
-    `export T3CODE_CLI_PATH=${shellWord(input.shimPath)}`,
-    `home=${shellWord(input.t3Home)}`,
-    'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
+    `export WEAVE_CLI_PATH=${shellWord(input.shimPath)}`,
+    `home=${shellWord(input.weaveHome)}`,
+    'export WEAVE_HOME="${WEAVE_HOME:-$home}"',
     "export ELECTRON_RUN_AS_NODE=1",
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
@@ -132,6 +129,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
   environment.path.join(
     environment.baseDir,
     "bin",
+    // Older apps and SSH launches look for this launcher as bin/t3, so it keeps that name.
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
@@ -196,7 +194,7 @@ export const install = Effect.gen(function* () {
 
   const writeShim = Effect.fn("desktop.cliShim.writeShim")(
     function* (shimPath: string, create: boolean) {
-      const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
+      const content = renderCliShim({ target, shimPath, weaveHome: environment.baseDir });
       const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
       if (Option.isNone(existing) && !create) return Option.none<string>();
       if (Option.isSome(existing) && !isOwnShim(existing.value, environment)) {

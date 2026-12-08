@@ -3,14 +3,12 @@ import {
   type ListItem,
   type ThreadQuestion,
   type TrackedAsk,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type {
   WaitingContextChange,
   WaitingContextItem,
-  WaitingContextProblem,
   WaitingContextOwedAnswer,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import type { QaForTurn } from "../evidence/EvidenceService.ts";
+} from "@weave/provider-core/server/orchestrationInstructions";
 
 const after = (at: string | undefined, sinceMs: number | null) => {
   const ms = at === undefined ? Number.NaN : Date.parse(at);
@@ -46,13 +44,8 @@ const TASK_CHANGE: Partial<Record<ListItem["state"], WaitingContextChange["chang
   dropped: "cancelled",
   open: "reopened",
 };
-const QA_CHANGE: Partial<Record<QaForTurn["state"], WaitingContextChange["change"]>> = {
-  confirmed: "confirmed",
-  waived: "dismissed",
-  pending: "reopened",
-};
 
-/** Which kinds the session has tools for: questions, and the lists and evidence of tasks and QA. */
+/** Which kinds the session has tools for: questions, and the lists that hold tasks. */
 export interface WaitingKindsAvailable {
   readonly questions: boolean;
   readonly lists: boolean;
@@ -60,13 +53,12 @@ export interface WaitingKindsAvailable {
 
 /**
  * What an agent's turn is told about the items waiting on the user, read from the stores so no
- * display cap can shorten it. A turn without the user's own message gets only the QA problems,
+ * display cap can shorten it. A turn without the user's own message gets only the owed answers,
  * and a kind the session has no tools for is left out.
  */
 export function waitingContextInput(input: {
   readonly questions: ReadonlyArray<ThreadQuestion>;
   readonly tasks: ReadonlyArray<ListItem>;
-  readonly qa: ReadonlyArray<QaForTurn>;
   readonly asks?: ReadonlyArray<TrackedAsk>;
   readonly userTurn: boolean;
   /** The user's previous message; earlier changes went with it. Null takes every change. */
@@ -76,13 +68,11 @@ export function waitingContextInput(input: {
 }): {
   readonly waiting: ReadonlyArray<WaitingContextItem>;
   readonly changes: ReadonlyArray<WaitingContextChange>;
-  readonly problems: ReadonlyArray<WaitingContextProblem>;
   readonly owedAnswers?: ReadonlyArray<WaitingContextOwedAnswer>;
 } {
   const available = input.available ?? { questions: true, lists: true };
   const questions = available.questions ? input.questions : [];
   const tasks = available.lists ? input.tasks : [];
-  const qa = available.lists ? input.qa : [];
   const asks = available.questions ? (input.asks ?? []) : [];
   const owedAnswers = asks.flatMap((ask) =>
     ask.state === "owed"
@@ -96,27 +86,12 @@ export function waitingContextInput(input: {
       : [],
   );
   const owed = owedAnswers.length > 0 ? { owedAnswers } : {};
-  const problems = qa.flatMap((change) =>
-    change.state === "problem" ? [{ ref: change.ref, title: change.title, note: change.note }] : [],
-  );
-  if (!input.userTurn) return { waiting: [], changes: [], problems, ...owed };
+  if (!input.userTurn) return { waiting: [], changes: [], ...owed };
   const userTasks = tasks.flatMap((task) =>
     task.owner === "you" && task.ref !== undefined ? [{ ...task, ref: task.ref }] : [],
   );
   const waiting: ReadonlyArray<WaitingContextItem> = [
     ...questions.flatMap(questionWaiting),
-    ...qa.flatMap((change): ReadonlyArray<WaitingContextItem> =>
-      change.state === "pending"
-        ? [
-            {
-              kind: "qa",
-              ref: change.ref,
-              title: change.title,
-              state: change.discussed ? "discussing" : "open",
-            },
-          ]
-        : [],
-    ),
     ...userTasks.flatMap((task): ReadonlyArray<WaitingContextItem> =>
       task.state === "open"
         ? [
@@ -162,16 +137,11 @@ export function waitingContextInput(input: {
           )
         : [],
     ),
-    ...qa.flatMap((change) =>
-      change.by === "user" && after(change.updatedAt, input.sinceMs)
-        ? changed("qa", change.ref, change.title, QA_CHANGE[change.state])
-        : [],
-    ),
     ...userTasks.flatMap((task) =>
       after(task.userChangedAt, input.sinceMs)
         ? changed("task", task.ref, threadQuestionTitle(task.text), TASK_CHANGE[task.state])
         : [],
     ),
   ];
-  return { waiting, changes, problems, ...owed };
+  return { waiting, changes, ...owed };
 }

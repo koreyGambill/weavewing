@@ -4,9 +4,9 @@ import {
   OrchestrationV2GetNativeChildWorkError,
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
-} from "@t3tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import { mergeProviderInstanceEnvironment } from "@weave/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -35,7 +35,7 @@ export class NativeChildWorkQuery extends Context.Service<
       OrchestrationV2GetNativeChildWorkError
     >;
   }
->()("t3/orchestration-v2/NativeChildWorkQuery") {}
+>()("weave/orchestration-v2/NativeChildWorkQuery") {}
 
 const NO_CHILDREN: OrchestrationV2GetNativeChildWorkResult = { children: [] };
 

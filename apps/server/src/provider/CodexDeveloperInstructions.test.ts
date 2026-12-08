@@ -1,9 +1,9 @@
 import * as NodeAssert from "node:assert/strict";
 
 import {
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS,
+  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+} from "@weave/provider-core/server/orchestrationInstructions";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -53,7 +53,7 @@ describe("Codex runtime context", () => {
 describe("Codex orchestration context", () => {
   it("routes every subagent through delegates and groups only results needed together", () => {
     const orchestration = Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }))
-      .filter(([key]) => key.startsWith("t3_code_orchestration_"))
+      .filter(([key]) => key.startsWith("weave_orchestration_"))
       .map(([, entry]) => entry.value)
       .join("\n");
 
@@ -84,12 +84,12 @@ describe("Codex orchestration context", () => {
 describe("Codex device context", () => {
   it("adds the shared device block only when the session holds device access", () => {
     const tools = (device: boolean) =>
-      buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser: true, device }).t3_code_tools
+      buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser: true, device }).weave_tools
         ?.value ?? "";
 
-    NodeAssert.ok(tools(true).includes(T3_CODE_DEVICE_TOOL_INSTRUCTIONS));
+    NodeAssert.ok(tools(true).includes(WEAVE_DEVICE_TOOL_INSTRUCTIONS));
     NodeAssert.ok(!tools(true).includes("ToolSearch"));
-    NodeAssert.ok(!tools(false).includes("## T3 Code devices"));
+    NodeAssert.ok(!tools(false).includes("## Weavewing devices"));
   });
 
   it("adds the question block only when the session holds the questions capability", () => {
@@ -99,14 +99,11 @@ describe("Codex device context", () => {
         { browser: true, device: true, questions },
       );
 
-    NodeAssert.equal(
-      context(true).t3_code_tools_questions?.value,
-      T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
-    );
+    NodeAssert.equal(context(true).weave_tools_questions?.value, WEAVE_QUESTION_TOOL_INSTRUCTIONS);
     NodeAssert.ok(!JSON.stringify(context(false)).includes("question_ask"));
   });
 });
 
 function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
-  return buildCodexAdditionalContext(runtime).t3_code_runtime!.value;
+  return buildCodexAdditionalContext(runtime).weave_runtime!.value;
 }

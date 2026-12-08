@@ -3,11 +3,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@weave/contracts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { useProjectPresentation } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";

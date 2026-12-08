@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { ThreadWorkspace, parseArtifactQuestions } from "@t3tools/contracts";
+import { ThreadWorkspace, parseArtifactQuestions } from "@weave/contracts";
 import fixture from "./testdata/legacy-workspace.json" with { type: "json" };
 import { LegacyWorkspace, migrateWorkspace } from "./workspaceMigration.ts";
 

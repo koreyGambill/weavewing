@@ -8,10 +8,10 @@ import {
   ClaudeSettings,
   type AgentSessionProgressInput,
   type AgentSessionProgressResult,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { normalizeProjectPathForComparison } from "@weave/shared/path";
+import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -180,7 +180,7 @@ const make = Effect.gen(function* () {
       const result = yield* Effect.promise(() =>
         readSourceProgress(source, NodePath.join(expandHomePath(configHome, home), "projects")),
       );
-      // A T3 turn can start while the transcript is being read.
+      // A Weave turn can start while the transcript is being read.
       const latest = yield* orchestrator.getThreadRecords(input.threadId, ["runs"]);
       return latest.runs.length > 0 ? empty("continued") : result;
     },
@@ -192,5 +192,5 @@ const make = Effect.gen(function* () {
 export class AgentSessionProgress extends Context.Service<
   AgentSessionProgress,
   Effect.Success<typeof make>
->()("t3/project/AgentSessionProgress") {}
+>()("weave/project/AgentSessionProgress") {}
 export const layer = Layer.effect(AgentSessionProgress, make);

@@ -13,7 +13,7 @@ const DEFAULT_MINIMUM_HEIGHT_REM = FOLDED_HEIGHT_REM * 2;
 export function useTallEnoughToFold(enabled = true, minimumHeightRem = DEFAULT_MINIMUM_HEIGHT_REM) {
   const ref = useRef<HTMLDivElement>(null);
   const [tallEnough, setTallEnough] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height, which only the DOM knows
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the fold depends on the rendered height, which only the DOM knows
   useLayoutEffect(() => {
     const content = ref.current;
     if (!enabled || !content) return;

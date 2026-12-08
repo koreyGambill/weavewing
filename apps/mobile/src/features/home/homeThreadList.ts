@@ -5,24 +5,21 @@ import {
   resolveVisibleProjectGroupLabels,
   type HomeDirectoryResolver,
   type ProjectGroupIcon,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   getThreadSortTimestamp,
   toSortableTimestamp,
-} from "@t3tools/client-runtime/state/thread-sort";
+} from "@weave/client-runtime/state/thread-sort";
 import type {
   EnvironmentId,
   ScopedProjectRef,
   ServerConfig,
   SidebarProjectGroupingMode,
   SidebarProjectSortOrder,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 

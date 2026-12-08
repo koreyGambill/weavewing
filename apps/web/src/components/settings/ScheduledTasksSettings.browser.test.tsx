@@ -11,7 +11,7 @@ import {
   ThreadId,
   type ScheduledTask,
   type WorktreeProvider,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -70,7 +70,7 @@ const state = vi.hoisted(() => ({
   secondary: false,
   allScope: false,
   workspaceStrategy: { type: "root" } as ScheduledTask["workspaceStrategy"],
-  worktreeProvider: "t3" as WorktreeProvider,
+  worktreeProvider: "weave" as WorktreeProvider,
   providerAvailable: false,
   upsert: vi.fn(),
   remove: vi.fn(),
@@ -82,7 +82,7 @@ function setup() {
   state.connected = true;
   state.boundProjectId = projectId;
   state.workspaceStrategy = task.workspaceStrategy;
-  state.worktreeProvider = "t3";
+  state.worktreeProvider = "weave";
   state.providerAvailable = false;
   state.upsert.mockReset().mockResolvedValue({ _tag: "Success", value: { task } });
   state.tasksLoaded = true;

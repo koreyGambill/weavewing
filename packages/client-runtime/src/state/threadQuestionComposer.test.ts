@@ -1,4 +1,4 @@
-import type { ThreadQuestion, ThreadWorkspace } from "@t3tools/contracts";
+import type { ThreadQuestion, ThreadWorkspace } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { draftedAnswersForComposer, questionAnswerForComposer } from "./threadQuestionComposer.ts";

@@ -19,7 +19,7 @@ export function parseTaskList(list: string, task: string): string[] {
     throw new Error(`vp run printed a task list this pipeline cannot read: ${JSON.stringify(unread ?? "")}`);
   return ids
     .map((id) => id!.split("#"))
-    .filter(([name, found]) => found === task && name !== "@t3tools/monorepo")
+    .filter(([name, found]) => found === task && name !== "@weave/monorepo")
     .map(([name]) => name!);
 }
 
@@ -36,7 +36,7 @@ export function packagesWithTask(co: Checkout, task: string): string[] {
 
 /** The package test suite: every package with a test task except the server and web, which run alone. */
 export function packageTestNames(co: Checkout): string[] {
-  return packagesWithTask(co, "test").filter((name) => name !== "t3" && name !== "@t3tools/web");
+  return packagesWithTask(co, "test").filter((name) => name !== "weave" && name !== "@weave/web");
 }
 
 /** The log name eachPackage writes for one package. */
@@ -89,14 +89,14 @@ export const SUITES = {
   web: {
     cores: 8,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@t3tools/web", "test", `--maxWorkers=${WEB_WORKERS}`]);
+      await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", `--maxWorkers=${WEB_WORKERS}`]);
     },
   },
   // One vitest run; test:cached runs a vp task per file, and vp run stops the rest after a failure.
   server: {
     cores: 6,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "t3", "test", "--maxWorkers=4"]);
+      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", "--maxWorkers=4"]);
     },
   },
   packages: {

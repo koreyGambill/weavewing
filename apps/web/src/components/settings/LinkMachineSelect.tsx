@@ -1,4 +1,4 @@
-import { type LinkableMachine, linkDestination } from "@t3tools/client-runtime/link-request";
+import { type LinkableMachine, linkDestination } from "@weave/client-runtime/link-request";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -32,7 +32,7 @@ export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachin
   if (machine.connected) return null;
   return (
     <Badge variant="outline" size="sm">
-      {machine.connectOnly ? "T3 Connect" : "Not connected"}
+      Not connected
     </Badge>
   );
 }

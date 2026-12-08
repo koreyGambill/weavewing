@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@weave/contracts";
+import type { VcsStatusRemoteResult, VcsStatusResult } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -239,6 +239,12 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(buildTemporaryWorktreeBranchName(() => "f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(
       `${WORKTREE_BRANCH_PREFIX}/f4ae4e0e`,
     );
+  });
+
+  it("matches temporary worktree refs cut before the Weave rename", () => {
+    expect(isTemporaryWorktreeBranch("t3/deadbeef")).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3-deadbeef")).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(false);
   });
 
   it("matches legacy t3code temporary worktree refs", () => {

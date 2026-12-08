@@ -1,4 +1,4 @@
-import type { ThreadNote, ThreadNotesSaveInput } from "@t3tools/contracts";
+import type { ThreadNote, ThreadNotesSaveInput } from "@weave/contracts";
 import { useSyncExternalStore } from "react";
 
 export type NoteSaveError = {

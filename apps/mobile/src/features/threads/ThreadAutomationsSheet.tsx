@@ -3,19 +3,19 @@ import {
   automationAppliesTo,
   automationOffForThread,
   automationThreadContext,
-} from "@t3tools/client-runtime/automations";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/automations";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   isListedThreadLineage,
   scheduledTaskEventLabel,
   type OrchestrationV2AppThreadLineage,
   type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState } from "react";
 import { View } from "react-native";
 

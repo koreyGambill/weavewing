@@ -1,17 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import type { DraftId } from "../composerDraftStore";
 import type { LucideIcon } from "lucide-react";
 import { createElement, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 
-import {
-  WaitingOnYouView,
-  AlertsCount,
-  AlertsView,
-  WaitingOnYouCount,
-} from "../components/waiting/threadList/WaitingOnYouRow";
-import { CalendarTool } from "../components/CalendarTool";
 import { environmentSummaries } from "../state/presentation";
 import {
   VIEW_IDS,
@@ -21,7 +14,6 @@ import {
   type ViewLayout,
 } from "../components/ToolSidebar.logic";
 import { InboxGlobalView, InboxUnreadCount } from "./InboxGlobalView";
-import { StatusAlertCount, StatusView } from "./StatusView";
 import { throughputSummary } from "../state/throughput";
 import { workMapSnapshot } from "../state/workMap";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
@@ -29,7 +21,6 @@ import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkMapView } from "./WorkMapView";
 import { AutomationsView } from "../components/automations/AutomationsView";
-import { EvidenceView } from "../components/evidence/EvidenceView";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -175,88 +166,32 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "details",
     "What the thread is and runs on: workspace, branch, scripts and automations, the Xwing environments it uses, and what the agent loaded and spent.",
   ),
-  alerts: {
-    id: "alerts",
-    title: VIEW_TITLES.alerts,
-    icon: VIEW_ICONS.alerts,
-    about: "Unread alerts that belong to no thread.",
-    scope: "global",
-    minWidthPx: 280,
-    PickerCount: AlertsCount,
-    render: () => createElement(AlertsView),
-  },
-  waiting: {
-    id: "waiting",
-    title: VIEW_TITLES.waiting,
-    icon: VIEW_ICONS.waiting,
-    about: "Threads with questions, tasks or changes to check.",
-    scope: "global",
-    minWidthPx: 280,
-    PickerCount: WaitingOnYouCount,
-    render: () => createElement(WaitingOnYouView),
-  },
   inbox: {
     id: "inbox",
     title: VIEW_TITLES.inbox,
     icon: VIEW_ICONS.inbox,
     about:
-      "Notifications from automations, status sources and agents across every thread. Snooze, dismiss or open each one here.",
+      "Notifications from automations and agents across every thread, with tabs for threads waiting on you and for alerts no thread owns. Snooze, dismiss or open each one here.",
     scope: "global",
     minWidthPx: 280,
     PickerCount: InboxUnreadCount,
     render: ({ slots }) => createElement(InboxGlobalView, { actions: slots.actions }),
   },
-  evidence: {
-    id: "evidence",
-    title: VIEW_TITLES.evidence,
-    icon: VIEW_ICONS.evidence,
-    about:
-      "Proof for each land in every thread: what was asked, its commits, checks, review verdict and captures. Agents record it with evidence_record; you set each change's QA state here.",
-    scope: "global",
-    minWidthPx: 280,
-    render: ({ target }) =>
-      createElement(
-        GlobalViewBody,
-        { title: VIEW_TITLES.evidence },
-        createElement(EvidenceView, { threadRef: target.threadRef }),
-      ),
-  },
-  automations: {
-    id: "automations",
-    title: VIEW_TITLES.automations,
-    icon: VIEW_ICONS.automations,
-    about:
-      "Agents that run on a schedule, a webhook or an event. Switch them on or off for a thread, a project or the whole server, and open a run's thread from its history.",
-    scope: "global",
-    minWidthPx: 280,
-    render: ({ target }) =>
-      createElement(
-        GlobalViewBody,
-        { title: VIEW_TITLES.automations, flush: true },
-        createElement(AutomationsView, { threadRef: target.threadRef }),
-      ),
-  },
   calendar: {
     id: "calendar",
     title: VIEW_TITLES.calendar,
     icon: VIEW_ICONS.calendar,
-    about: "Your agenda for a day. Calendar sync is not available yet.",
-    scope: "global",
-    minWidthPx: 280,
-    page: "/view/$viewId",
-    render: () => createElement(CalendarTool),
-  },
-  status: {
-    id: "status",
-    title: VIEW_TITLES.status,
-    icon: VIEW_ICONS.status,
     about:
-      "The health of external tools from your status sources. Configure them under Settings → Status sources.",
+      "Each day's events from the iCal calendars this environment subscribes to and its scheduled automation runs, then the automations themselves: agents that run on a schedule, a webhook or an event. Switch them on or off for a thread, a project or the whole server, and open a run's thread from its history. Add or remove calendars under Settings → Calendar.",
     scope: "global",
     minWidthPx: 280,
-    PickerCount: StatusAlertCount,
     page: "/view/$viewId",
-    render: () => createElement(StatusView),
+    render: ({ target }) =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES.calendar, flush: true },
+        createElement(AutomationsView, { threadRef: target.threadRef }),
+      ),
   },
   throughput: {
     id: "throughput",

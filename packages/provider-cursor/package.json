@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-cursor",
+  "name": "@weave/provider-cursor",
   "private": true,
   "type": "module",
   "exports": {
@@ -46,9 +46,9 @@
   },
   "dependencies": {
     "@cursor/sdk": "1.3.1",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@weave/contracts": "workspace:*",
+    "@weave/provider-core": "workspace:*",
+    "@weave/shared": "workspace:*",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
     "yaml": "catalog:"
@@ -56,8 +56,8 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@t3tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
+    "@weave/provider-testing": "workspace:*",
     "vite-plus": "catalog:"
   }
 }

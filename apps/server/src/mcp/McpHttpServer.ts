@@ -23,7 +23,7 @@ import {
   RuntimeMode,
   OrchestrationV2LinkedSender,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -48,7 +48,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolCatalog from "./McpToolCatalog.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
-import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@weave/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
@@ -101,7 +101,7 @@ import { QuestionToolkit } from "./toolkits/questions/tools.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as ReviewHandlers from "./toolkits/reviews/handlers.ts";
-import { EvidenceToolkit, ReviewToolkit } from "./toolkits/reviews/tools.ts";
+import { ReviewToolkit } from "./toolkits/reviews/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -131,7 +131,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T3 Code MCP credential is required.",
+      message: "A valid Weavewing MCP credential is required.",
     },
     {
       status: 401,
@@ -150,7 +150,7 @@ export class McpClientAuthenticator extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpInvocationContext.McpInvocationScope | undefined>;
   }
->()("t3/mcp/McpHttpServer/McpClientAuthenticator") {}
+>()("weave/mcp/McpHttpServer/McpClientAuthenticator") {}
 
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
@@ -192,7 +192,7 @@ const parseModeLimit = (value: string) => {
 const invalidModeLimit = HttpServerResponse.jsonUnsafe(
   {
     error: "invalid_mode_limit",
-    message: "T3-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
+    message: "Weave-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
   },
   { status: 400, headers: { "cache-control": "no-store" } },
 );
@@ -948,22 +948,22 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
 const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "create_threads",
-  "t3_thread_launch",
-  "t3_thread_send",
-  "t3_thread_send_attachments",
+  "weave_thread_launch",
+  "weave_thread_send",
+  "weave_thread_send_attachments",
   "schedule_task",
   "run_scheduled_task_now",
 ]);
 
 /** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_queue: new Set(["edit", "promote_to_steer"]),
-  t3_pending_request: new Set(["respond"]),
+  weave_queue: new Set(["edit", "promote_to_steer"]),
+  weave_pending_request: new Set(["respond"]),
 };
 
 /** Tool actions that hand work over and name the receiving thread in their result. */
 const RESULT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_thread_transfer: new Set(["fork", "merge_back"]),
+  weave_thread_transfer: new Set(["fork", "merge_back"]),
 };
 
 const hasAction = (
@@ -1230,6 +1230,40 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, advertisingServer));
 });
 
+/** Tool names from before the Weave rename. Resumed sessions and saved prompts still call them. */
+const LEGACY_TOOL_PREFIX = "t3_";
+const CURRENT_TOOL_PREFIX = "weave_";
+export const isLegacyToolAlias = (name: string) => name.startsWith(LEGACY_TOOL_PREFIX);
+
+/** Registers each `weave_` tool a second time under its pre-rename `t3_` name. */
+const withLegacyToolAliases = Effect.fn("McpHttpServer.withLegacyToolAliases")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const server = yield* McpServer.McpServer;
+  const aliasingServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool")(function* (options) {
+      yield* server.addTool(options);
+      const name = options.tool.name;
+      if (!name.startsWith(CURRENT_TOOL_PREFIX)) return;
+      yield* server.addTool({
+        ...options,
+        tool: {
+          ...options.tool,
+          name: `${LEGACY_TOOL_PREFIX}${name.slice(CURRENT_TOOL_PREFIX.length)}`,
+        },
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, aliasingServer));
+});
+
+/** Pre-rename aliases answer calls but are never listed, so they add nothing to the context. */
+const legacyToolAliasesUnlisted = McpServer.visibility(
+  ({ method, target }) => Effect.succeed(!(method === "tools/list" && isLegacyToolAlias(target))),
+  { global: true },
+);
+
 /** Hands each call the services its registration was built with; the request's own still win. */
 const provideRegistrationServices = <Services>() =>
   McpServer.middleware<{ provides: Services }>()(
@@ -1258,7 +1292,9 @@ const toolkitLayer = <Tools extends Record<string, Tool.Any>, EX, RX, A, E, R>(
   register: Effect.Effect<A, E, R>,
 ) =>
   Layer.effectDiscard(
-    withToolAnalytics(withToolSpans(withAdvertisedSchemas(toolkit, register))),
+    withLegacyToolAliases(
+      withToolAnalytics(withToolSpans(withAdvertisedSchemas(toolkit, register))),
+    ),
   ).pipe(
     Layer.provide(
       provideRegistrationServices<
@@ -1273,7 +1309,7 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
-  Layer.effectDiscard(withToolAnalytics(withToolSpans(register))).pipe(
+  Layer.effectDiscard(withLegacyToolAliases(withToolAnalytics(withToolSpans(register)))).pipe(
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
@@ -1305,12 +1341,6 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 
 export const layerReviewToolkit = toolkitRegistration(ReviewToolkit, ReviewHandlers.layer);
-
-// QA is paused, so layerTools leaves this out and agents are offered no evidence tools.
-export const layerEvidenceToolkit = toolkitRegistration(
-  EvidenceToolkit,
-  ReviewHandlers.evidenceLayer,
-);
 
 // Untraced: it runs once per question tool on every list request.
 const questionToolsVisible = McpServer.visibility(
@@ -1433,7 +1463,7 @@ export const layerInProcessMcpServer = McpServer.middleware<{
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
-    name: "T3 Code",
+    name: "Weavewing",
     version: packageJson.version,
     path: MCP_HTTP_PATH,
     // The first protocol is the fallback for clients that offer an unknown version.
@@ -1442,7 +1472,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
+/** Every tool the Weave MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
@@ -1464,6 +1494,7 @@ export const layerTools = Layer.mergeAll(
   layerContextRewindToolkit,
   layerContextRewindTurnToolkit,
   layerMessageToolkit,
+  legacyToolAliasesUnlisted,
 );
 
 const layerToolExposure = Layer.effect(
@@ -1472,18 +1503,20 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({
-          name: tool.name,
-          description: tool.description ?? "",
-          schemaBytes: Buffer.byteLength(
-            JSON.stringify({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-            }),
-            "utf8",
-          ),
-        })),
+        server.tools
+          .filter(({ tool }) => !isLegacyToolAlias(tool.name))
+          .map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            schemaBytes: Buffer.byteLength(
+              JSON.stringify({
+                name: tool.name,
+                description: tool.description,
+                inputSchema: tool.inputSchema,
+              }),
+              "utf8",
+            ),
+          })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),

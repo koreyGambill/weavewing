@@ -8,7 +8,7 @@ import {
   WorktreeMcpHandoffResult,
   WorktreeMcpStatusResult,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -25,9 +25,9 @@ const dependencies = [
 
 const WorktreeToolFailure = Schema.Union([WorktreeMcpFailure, OrchestratorMcpFailure]);
 
-const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
+const WorktreeHandoffTool = Tool.make("weave_worktree_handoff", {
   description:
-    "Move THIS thread into a new checkout on a new branch: a git worktree, or an Xwing environment when `worktreeProvider` is xwing. A worktree runs the setup script by default. A separate agent in its own checkout: `t3_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The checkout stays after the thread is deleted. Fails if this thread has one.",
+    "Move THIS thread into a new checkout on a new branch: a git worktree, or an Xwing environment when `worktreeProvider` is xwing. A worktree runs the setup script by default. A separate agent in its own checkout: `weave_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The checkout stays after the thread is deleted. Fails if this thread has one.",
   parameters: WorktreeMcpHandoffInput,
   success: WorktreeMcpHandoffResult,
   failure: WorktreeToolFailure,
@@ -41,9 +41,9 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeStatusTool = Tool.make("t3_worktree_status", {
+const WorktreeStatusTool = Tool.make("weave_worktree_status", {
   description:
-    "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `t3_worktree_handoff`.",
+    "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `weave_worktree_handoff`.",
   // No `parameters`: Tool.make defaults to Tool.EmptyParams, which serializes
   // to a top-level `type: "object"` JSON Schema. An explicit empty
   // Schema.Struct({}) serializes to `anyOf: [object, array]`, which is not a
@@ -60,7 +60,7 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeListTool = Tool.make("t3_worktree_list", {
+const WorktreeListTool = Tool.make("weave_worktree_list", {
   description:
     "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
   parameters: Schema.Struct({

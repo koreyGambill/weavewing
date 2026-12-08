@@ -1,6 +1,6 @@
-import { ClaudeSettings, CodexSettings, type ProviderInstanceConfig } from "@t3tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ClaudeSettings, CodexSettings, type ProviderInstanceConfig } from "@weave/contracts";
+import { mergeProviderInstanceEnvironment } from "@weave/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -109,7 +109,7 @@ export class InstructionFileAllowlist extends Context.Service<
     /** The real path to write, or null when `file` is not on the allowlist for `cwd`. */
     readonly editablePath: (cwd: string, file: string) => Effect.Effect<string | null>;
   }
->()("t3/threadInsights/InstructionFileAllowlist") {}
+>()("weave/threadInsights/InstructionFileAllowlist") {}
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;

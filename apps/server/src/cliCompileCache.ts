@@ -12,11 +12,11 @@ export function enableCliCompileCache(): void {
         NodePath.join(NodePath.dirname(process.execPath), "compile-cache")
       : NodePath.join(
           process.env.XDG_CACHE_HOME ||
-            // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
+            // oxlint-disable-next-line weave/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
             (process.platform === "linux"
               ? NodePath.join(NodeOS.homedir(), ".cache")
               : NodeOS.tmpdir()),
-          "t3code",
+          "weave",
           "compile-cache",
         );
     if (process.env.APPIMAGE) {

@@ -7,8 +7,8 @@ import {
   XwingOutputError,
   XwingUnavailableError,
   XwingUnsupportedError,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -203,7 +203,7 @@ const withFakeXwing = Effect.fn("test.withFakeXwing")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.join(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-" }),
     "bin with spaces",
   );
   yield* fileSystem.makeDirectory(directory);
@@ -227,7 +227,7 @@ it.layer(NodeServices.layer)("XwingEnvironments", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const checkouts = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-co-" });
+        const checkouts = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-co-" });
         yield* fileSystem.makeDirectory(path.join(checkouts, "my repo"));
         const { service, read } = yield* withFakeXwing({
           "env-list.out": `${catalogOutput(checkouts)}\n`,
@@ -450,7 +450,7 @@ it.layer(NodeServices.layer)("XwingEnvironments", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-xwing-missing-",
+        prefix: "weave-xwing-missing-",
       });
       const service = yield* XwingEnvironments.make(path.join(directory, "no xwing here")).pipe(
         Effect.provide(ProcessRunner.layer),
@@ -468,7 +468,7 @@ it.layer(NodeServices.layer)("XwingEnvironments", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const envRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-env-" });
+        const envRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-env-" });
         const stateDir = path.join(envRoot, ".xwing-state");
         yield* fileSystem.makeDirectory(stateDir, { recursive: true });
         yield* fileSystem.writeFileString(

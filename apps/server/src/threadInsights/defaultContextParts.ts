@@ -1,11 +1,11 @@
-import type { DefaultContextItem, ProviderInteractionMode } from "@t3tools/contracts";
+import type { DefaultContextItem, ProviderInteractionMode } from "@weave/contracts";
 import {
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-  t3AcpPromptWithInstructions,
-  t3OrchestrationPrompt,
-  t3OrchestrationSystemPrompt,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+  WEAVE_ORCHESTRATION_INSTRUCTIONS,
+  weaveAcpPromptWithInstructions,
+  weaveOrchestrationPrompt,
+  weaveOrchestrationSystemPrompt,
+} from "@weave/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 
 import {
   claudePreparedContextEntries,
@@ -14,26 +14,26 @@ import {
 import { buildCodexAdditionalContext } from "../provider/CodexDeveloperInstructions.ts";
 import type { PreparedContext } from "./InstructionFootprints.ts";
 
-export interface T3PartInputs {
+export interface WeavePartInputs {
   readonly driver: string;
   readonly model: string;
   readonly reasoningEffort?: string | undefined;
   readonly interactionMode: ProviderInteractionMode;
-  readonly hasT3Mcp: boolean;
+  readonly hasWeaveMcp: boolean;
   readonly browserTools: boolean;
   readonly deviceTools: boolean;
   readonly questionTools?: boolean;
 }
 
-export interface T3PartGroup {
+export interface WeavePartGroup {
   readonly delivery: DefaultContextItem["delivery"];
   readonly source: string;
   readonly entries: PreparedContext["entries"];
 }
 
-export interface T3Parts {
+export interface WeaveParts {
   readonly support: "exact" | "estimate" | "unsupported";
-  readonly groups: ReadonlyArray<T3PartGroup>;
+  readonly groups: ReadonlyArray<WeavePartGroup>;
 }
 
 const ACP_HARNESS: Readonly<Record<string, string>> = {
@@ -45,24 +45,28 @@ const ACP_HARNESS: Readonly<Record<string, string>> = {
 };
 
 /**
- * What T3 adds before the user's message, built by the same functions each adapter calls.
+ * What Weave adds before the user's message, built by the same functions each adapter calls.
  * Claude and Codex compose them in one exported function, so they are exact; the others
  * compose inside the adapter and are rebuilt here from the same pieces.
  */
-export function t3ContextParts(input: T3PartInputs): T3Parts {
+export function weaveContextParts(input: WeavePartInputs): WeaveParts {
   const group = (
-    delivery: T3PartGroup["delivery"],
+    delivery: WeavePartGroup["delivery"],
     source: string,
     ...entries: ReadonlyArray<readonly [string, string]>
-  ): T3PartGroup => ({ delivery, source, entries: entries.map(([key, text]) => ({ key, text })) });
+  ): WeavePartGroup => ({
+    delivery,
+    source,
+    entries: entries.map(([key, text]) => ({ key, text })),
+  });
   const runtime = (harness: string, reasoningEffort?: string) =>
     buildRuntimeInstructions({ harness, model: input.model, reasoningEffort });
   switch (input.driver) {
     case "claudeAgent": {
       const append = claudeSystemPromptAppend({
-        hasT3Mcp: input.hasT3Mcp,
-        deviceTools: input.hasT3Mcp && input.deviceTools,
-        questionTools: input.hasT3Mcp && input.questionTools === true,
+        hasWeaveMcp: input.hasWeaveMcp,
+        deviceTools: input.hasWeaveMcp && input.deviceTools,
+        questionTools: input.hasWeaveMcp && input.questionTools === true,
       });
       const entries = claudePreparedContextEntries(append);
       return {
@@ -82,27 +86,27 @@ export function t3ContextParts(input: T3PartInputs): T3Parts {
       const entries = Object.entries(context).map(([key, entry]) => ({ key, text: entry.value }));
       return {
         support: "exact",
-        groups: input.hasT3Mcp
+        groups: input.hasWeaveMcp
           ? [{ delivery: "every-turn", source: "Codex turn/start.additionalContext", entries }]
           : [],
       };
     }
     case "opencode": {
-      const orchestration = t3OrchestrationSystemPrompt(
-        input.hasT3Mcp,
+      const orchestration = weaveOrchestrationSystemPrompt(
+        input.hasWeaveMcp,
         input.deviceTools,
         input.questionTools,
       );
       const text = [runtime("OpenCode"), ...(orchestration ? [orchestration] : [])].join("\n\n");
       return {
         support: "estimate",
-        groups: [group("every-turn", "OpenCode session instructions", ["t3_code_session", text])],
+        groups: [group("every-turn", "OpenCode session instructions", ["weave_session", text])],
       };
     }
     case "cursor": {
-      const prompt = t3OrchestrationPrompt({
+      const prompt = weaveOrchestrationPrompt({
         prompt: "",
-        hasT3Mcp: input.hasT3Mcp,
+        hasWeaveMcp: input.hasWeaveMcp,
         hasDeviceTools: input.deviceTools,
         hasQuestionTools: input.questionTools === true,
         orchestrationDelivered: false,
@@ -111,16 +115,16 @@ export function t3ContextParts(input: T3PartInputs): T3Parts {
       return {
         support: "estimate",
         groups: [
-          group("first-prompt", "Prepended to the first prompt", ["t3_code_prompt", prompt]),
-          group("every-turn", "Appended to each prompt", ["t3_code_runtime", runtime("Cursor")]),
+          group("first-prompt", "Prepended to the first prompt", ["weave_prompt", prompt]),
+          group("every-turn", "Appended to each prompt", ["weave_runtime", runtime("Cursor")]),
         ],
       };
     }
     case "pi": {
-      const text = T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim();
+      const text = WEAVE_ORCHESTRATION_INSTRUCTIONS.trim();
       return {
         support: "estimate",
-        groups: [group("every-turn", "T3 Pi extension", ["t3_code_orchestration", text])],
+        groups: [group("every-turn", "Weave Pi extension", ["weave_orchestration", text])],
       };
     }
     case "muse":
@@ -128,7 +132,7 @@ export function t3ContextParts(input: T3PartInputs): T3Parts {
         support: "estimate",
         groups: [
           group("every-turn", "Each turn's first input", [
-            "t3_code_runtime",
+            "weave_runtime",
             runtime("Muse Code", input.reasoningEffort),
           ]),
         ],
@@ -136,11 +140,11 @@ export function t3ContextParts(input: T3PartInputs): T3Parts {
   }
   const harness = ACP_HARNESS[input.driver];
   if (harness === undefined) return { support: "unsupported", groups: [] };
-  const prompt = t3AcpPromptWithInstructions({
+  const prompt = weaveAcpPromptWithInstructions({
     prompt: "",
     state: {
       interactionMode: input.interactionMode,
-      hasT3Mcp: input.hasT3Mcp,
+      hasWeaveMcp: input.hasWeaveMcp,
       hasDeviceTools: input.deviceTools,
       hasQuestionTools: input.questionTools === true,
     },
@@ -151,8 +155,8 @@ export function t3ContextParts(input: T3PartInputs): T3Parts {
       group(
         "first-prompt",
         "First prompt, resent after compaction or a mode change",
-        ["t3_code_prompt", prompt],
-        ["t3_code_runtime", runtime(harness)],
+        ["weave_prompt", prompt],
+        ["weave_runtime", runtime(harness)],
       ),
     ],
   };
@@ -160,7 +164,7 @@ export function t3ContextParts(input: T3PartInputs): T3Parts {
 
 export type ToolExposure = "all" | "names" | "direct";
 
-/** How much of T3's MCP tool list a driver's model sees before it searches. */
+/** How much of Weave's MCP tool list a driver's model sees before it searches. */
 export const toolExposure = (driver: string): ToolExposure =>
   driver === "claudeAgent"
     ? "names"
@@ -174,7 +178,7 @@ const NOT_VISIBLE_CLAUDE_CODEX: Readonly<
   claudeAgent: [
     {
       label: "Claude Code system prompt and built-in tools",
-      why: "Set by the CLI preset; T3 only appends.",
+      why: "Set by the CLI preset; Weave only appends.",
     },
     {
       label: "Plugin agents, slash commands and hooks",
@@ -182,13 +186,13 @@ const NOT_VISIBLE_CLAUDE_CODEX: Readonly<
     },
     {
       label: "Auto memory, output style, hook context and your own MCP servers",
-      why: "Loaded inside Claude Code, not reported to T3.",
+      why: "Loaded inside Claude Code, not reported to Weave.",
     },
   ],
   codex: [
     {
       label: "Codex base instructions and built-in tools",
-      why: "Part of the model's Codex prompt, not sent through T3.",
+      why: "Part of the model's Codex prompt, not sent through Weave.",
     },
     {
       label: "Config developer_instructions and your own MCP servers",
@@ -203,6 +207,6 @@ export const notVisibleFor = (driver: string, skillsListed: boolean) =>
       label: skillsListed
         ? "The provider's own prompt, tools and instruction files"
         : "The provider's own prompt, tools, skills and instruction files",
-      why: "The provider loads them itself; T3 does not resolve them.",
+      why: "The provider loads them itself; Weave does not resolve them.",
     },
   ];

@@ -21,12 +21,6 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     className: "text-adaptive-indigo-600-300",
     iconTintClassName: "accent-adaptive-indigo-600-300",
   },
-  request: {
-    label: "Request",
-    icon: "person.crop.circle",
-    className: "text-adaptive-fuchsia-600-300",
-    iconTintClassName: "accent-adaptive-fuchsia-600-300",
-  },
   working: {
     label: null,
     icon: "circle.dashed",
@@ -63,6 +57,8 @@ export function threadRowStatusPresentation(
   status: ThreadListV2Status,
   activeGoal: boolean,
   isUnread: boolean,
+  /** What a waiting thread waits on; the icon alone carries it visually. */
+  waitDetail: string | null = null,
 ) {
   const marker = STATUS_LABEL_BY_STATUS[status] ?? (isUnread ? DONE_STATUS_LABEL : undefined);
   if (!marker) return undefined;
@@ -70,6 +66,6 @@ export function threadRowStatusPresentation(
   return {
     ...marker,
     label,
-    accessibilityLabel: label ?? (status === "waiting" ? "Waiting" : "Working"),
+    accessibilityLabel: label ?? (status === "waiting" ? (waitDetail ?? "Waiting") : "Working"),
   };
 }

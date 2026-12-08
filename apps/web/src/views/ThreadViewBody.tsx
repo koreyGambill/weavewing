@@ -1,6 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
-import { LandingPage } from "../components/evidence/EvidenceView";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import {
@@ -14,7 +13,6 @@ import {
 import { GatedThreadQuestionsPanel } from "../components/questions/ThreadQuestionsPanel";
 import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
-import { useEvidenceEnvironment } from "../state/evidence";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { ViewSection, ViewSectionGroup } from "./ViewSection";
 import type { ViewSlots, ViewTarget } from "./viewRegistry";
@@ -120,21 +118,11 @@ function ThreadViewContent({
       );
     case "activity":
       return (
-        <ViewSectionGroup
-          followsPanelReveal={host === "panel"}
-          order={["activity:runs", "activity:landings"]}
-        >
+        <ViewSectionGroup followsPanelReveal={host === "panel"} order={["activity:runs"]}>
           <ViewSection id="activity:runs" title="Runs">
             {(actions) => (
               <Padded>
                 <ThreadTimelineView threadRef={threadRef} actions={actions} />
-              </Padded>
-            )}
-          </ViewSection>
-          <ViewSection id="activity:landings" title="Landings">
-            {() => (
-              <Padded>
-                <ThreadLandings threadRef={threadRef} />
               </Padded>
             )}
           </ViewSection>
@@ -164,24 +152,4 @@ function ThreadViewContent({
         </ViewSectionGroup>
       );
   }
-}
-
-/** This thread's landings, newest first, as the Evidence view lists them. */
-function ThreadLandings({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const environmentId = useEvidenceEnvironment(threadRef);
-  if (environmentId === null) {
-    return (
-      <p className="text-xs text-muted-foreground">This connection doesn't record evidence.</p>
-    );
-  }
-  return (
-    <div className="@container/evidence flex min-w-0 flex-col gap-2 text-xs">
-      <LandingPage
-        environmentId={environmentId}
-        input={{ threadId: threadRef.threadId }}
-        showThread={false}
-        first
-      />
-    </div>
-  );
 }

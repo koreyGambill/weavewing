@@ -4,8 +4,6 @@ import { AssistantCitation } from "./assistantCitations.ts";
 import {
   EnvironmentId,
   ForwardCompatibleArray,
-  GuestMessageId,
-  GuestShareId,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -13,7 +11,6 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
 import { TrackedAskContext, TrackedAskId } from "./trackedAnswers.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -235,7 +232,7 @@ export const ThreadContextRecord = Schema.Struct({
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 
 /**
- * One of the user's machines (a T3 Code environment), mentioned so the agent
+ * One of the user's machines (a Weavewing environment), mentioned so the agent
  * links it or works there. Only identity travels: the agent links it by id,
  * and the user's client supplies its addresses.
  */
@@ -272,19 +269,16 @@ export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
 /**
  * Something waiting on the user that their message is about, added by a card's Discuss. `key` is
- * `<landingId>/<changeId>` for a QA change, the question id for a question, and the list item id
- * for a user task.
+ * the question id for a question and the list item id for a user task.
  */
 export const WaitingItemContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("waiting-item"),
-  itemKind: Schema.Literals(["question", "qa", "task"]),
+  itemKind: Schema.Literals(["question", "task"]),
   key: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-  /** The thread's display reference, such as QA3. */
+  /** The thread's display reference, such as Q3. */
   ref: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
   title: ShortString,
-  /** A QA change's landing target commit. */
-  sha: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** A question's draft note as its card held it when the message was sent. */
   note: Schema.optional(BoundedString(COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS)),
 });
@@ -336,23 +330,9 @@ export type ComposerContextRecord = typeof ComposerContextRecord.Type;
 export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
 const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
 
-/**
- * Marks a user message as a guest's, sent by the owner. The message `text` keeps the attributed
- * form the agent reads; clients show `text` here with `name` beside it. Only the server sets it.
- */
-export const GuestMessageAttribution = Schema.Struct({
-  guestMessageId: GuestMessageId,
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(GUEST_NAME_MAX_LENGTH)),
-  text: Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
-  /** The link the guest used. Only that link's guest may load the message's files. */
-  shareId: Schema.optional(GuestShareId),
-});
-export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
-
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
-  guest: Schema.optional(GuestMessageAttribution),
   /** The bounded conversation snapshot captured when a refresh was submitted. */
   sideChatRefresh: Schema.optional(Schema.String.check(Schema.isMaxLength(16_000))),
   /** Root refresh capture time, before which excerpts were considered for the snapshot. */

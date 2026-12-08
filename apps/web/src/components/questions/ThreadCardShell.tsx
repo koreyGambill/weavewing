@@ -3,8 +3,8 @@ import {
   nextReferencePosition,
   referencedItemKey,
   type ReferencedItem,
-} from "@t3tools/client-runtime/state/waiting-item-references";
-import type { MessageId } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/waiting-item-references";
+import type { MessageId } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
 import { use, useState, type ReactNode, type Ref } from "react";
 
@@ -303,7 +303,7 @@ export function NextReferenceButton({
   pointers,
 }: {
   readonly item: ReferencedItem;
-  /** The item's ref, such as Q2, QA1 or T3. */
+  /** The item's ref, such as Q2, QA1 or Weave. */
   readonly refLabel: string;
   /** Messages the item itself names, such as the one an agent recorded its outcome from. */
   readonly pointers?: ReadonlyArray<MessageId | undefined>;

@@ -1,6 +1,6 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import type { EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import { parsePullRequestQuery } from "@weave/client-runtime/pull-request-query";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -8,7 +8,7 @@ import {
   type PullRequestListFilters,
   type PullRequestListResult,
   type PullRequestListState,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useEffect, useState } from "react";
 
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
@@ -40,7 +40,7 @@ import {
   pullRequestProjectQueries,
   type PullRequestHostAvailability,
 } from "./pullRequestProjectAssignment.logic";
-import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
+import { pullRequestFilterProjects } from "@weave/client-runtime/pull-request-project-filter";
 import { useProjectPresentationByRef } from "~/hooks/useSidebarProjectGroups";
 import { applyProjectGroupPresentation } from "~/sidebarProjectGrouping";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
@@ -218,7 +218,7 @@ export function usePullRequestScope(
 
 export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuery: string) {
   const [sentQuery, setSentQuery] = useState(typedQuery);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that sends the typed query after SEARCH_DEBOUNCE_MS
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- debounce timer that sends the typed query after SEARCH_DEBOUNCE_MS
   useEffect(() => {
     const timer = window.setTimeout(() => setSentQuery(typedQuery), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);

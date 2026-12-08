@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
-import { rankPickerProjects } from "@t3tools/client-runtime/project-picker";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
-import { rankSearchItems, foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
+import { rankPickerProjects } from "@weave/client-runtime/project-picker";
+import { selectProjectGroupingSettings } from "@weave/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { rankSearchItems, foldSearchQuery, scoreThreadSearch } from "@weave/shared/paletteSearch";
 import { useState } from "react";
 
 import { useHandleNewThread } from "../hooks/useHandleNewThread";

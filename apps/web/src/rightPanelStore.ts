@@ -2,7 +2,7 @@ import {
   parseScopedThreadKey,
   scopedThreadKey,
   scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+} from "@weave/client-runtime/environment";
 import {
   EnvironmentId,
   RunId,
@@ -10,7 +10,7 @@ import {
   type LinkTileDestination,
   type SavedTileViewNode,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -135,7 +135,7 @@ export type RightPanelSurface =
   /** A side panel view; `threadRef` is set only when it shows a thread other than its tile's. */
   | { id: `view:${string}`; kind: "view"; viewId: ViewId; threadRef?: ScopedThreadRef };
 
-const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
+const RIGHT_PANEL_STORAGE_KEY = "weave:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(

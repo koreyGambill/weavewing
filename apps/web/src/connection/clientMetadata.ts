@@ -3,12 +3,12 @@ import type {
   AuthClientPresentationMetadata,
   ClientOs,
   DesktopBridge,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { APP_BASE_NAME } from "~/branding";
 
 // Servers store these labels on each session and older clients send them, so they stay as sent.
-const DESKTOP_CLIENT_LABEL = "T3 Code Desktop";
-const WEB_CLIENT_LABEL = "T3 Code Web";
+const DESKTOP_CLIENT_LABEL = "Weavewing Desktop";
+const WEB_CLIENT_LABEL = "Weavewing Web";
 
 /** A session's client label as this app shows it, naming its own desktop and web clients by brand. */
 export function presentClientLabel(label: string): string {

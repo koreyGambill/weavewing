@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId, MessageId, type TurnOrigin } from "@t3tools/contracts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { EnvironmentId, ThreadId, MessageId, type TurnOrigin } from "@weave/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 
 import {
   deriveTimelineMinimapItems,
@@ -140,7 +140,7 @@ describe("resolveTimelineMinimapPreview", () => {
       rowIndex: 0,
       userText: null,
       assistantText:
-        "Started <t3-thread://v2/env-1/thread-1> and [Fix CI](t3-thread://v2/env-1/t2).",
+        "Started <weave-thread://v2/env-1/thread-1> and [Fix CI](t3-thread://v2/env-1/t2).",
     });
     expect(preview?.assistantText).toBe("Started a thread and Fix CI.");
   });

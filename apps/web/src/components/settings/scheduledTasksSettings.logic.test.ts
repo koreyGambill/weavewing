@@ -8,7 +8,7 @@ import {
   ScheduledTaskId,
   type ScheduledTask,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -42,7 +42,7 @@ function member(id: string, environmentId: EnvironmentId): SidebarProjectGroupMe
   return {
     id: ProjectId.make(id),
     environmentId,
-    title: "T3 Code",
+    title: "Weavewing",
     workspaceRoot: `/repos/${id}`,
     physicalProjectKey: `${environmentId}:/repos/${id}`,
     environmentLabel:
@@ -93,7 +93,7 @@ function group(
 }
 
 const sameIdElsewhere = member("first", serverId);
-const groups = [group("t3code", [first, second, third]), group("other", [other, sameIdElsewhere])];
+const groups = [group("weave", [first, second, third]), group("other", [other, sameIdElsewhere])];
 const tasks = [first, second, third, other, sameIdElsewhere].map((project, index) => ({
   id: `task-${index}`,
   environmentId: project.environmentId,
@@ -104,12 +104,12 @@ describe("scheduled task settings scope", () => {
   it.each<{ search: SettingsScopeSearch; expected: string[] }>([
     { search: {}, expected: ["task-0", "task-1", "task-2", "task-3", "task-4"] },
     { search: { machine: laptopId }, expected: ["task-0", "task-1"] },
-    { search: { project: "t3code" }, expected: ["task-0", "task-1", "task-2"] },
-    { search: { project: "t3code", machine: serverId }, expected: ["task-2"] },
-    { search: { project: "t3code", checkout: second.physicalProjectKey }, expected: ["task-1"] },
+    { search: { project: "weave" }, expected: ["task-0", "task-1", "task-2"] },
+    { search: { project: "weave", machine: serverId }, expected: ["task-2"] },
+    { search: { project: "weave", checkout: second.physicalProjectKey }, expected: ["task-1"] },
     { search: { project: "missing" }, expected: [] },
     { search: { machine: "removed" }, expected: [] },
-    { search: { project: "t3code", checkout: "removed" }, expected: [] },
+    { search: { project: "weave", checkout: "removed" }, expected: [] },
     { search: { project: "other", machine: laptopId }, expected: [] },
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);
@@ -128,7 +128,7 @@ describe("scheduled task settings scope", () => {
       archivedAt,
     });
     const all = resolveSettingsScope({}, groups, environments);
-    const scoped = resolveSettingsScope({ project: "t3code" }, groups, environments);
+    const scoped = resolveSettingsScope({ project: "weave" }, groups, environments);
     expect(
       defaultScheduledTaskProjectId([project("a", null, null), project("b", at, null)], all),
     ).toBe("b");
@@ -147,7 +147,7 @@ describe("scheduled task settings scope", () => {
     ).toBe(true);
     expect(
       matchesScheduledTaskScope(
-        resolveSettingsScope({ project: "t3code" }, groups, environments),
+        resolveSettingsScope({ project: "weave" }, groups, environments),
         laptopId,
         removedProject,
       ),
@@ -282,21 +282,6 @@ describe("event scheduled tasks", () => {
     expect(
       scheduleFromDraft({
         ...draft,
-        eventKind: "status_transition",
-        eventStatusSource: " ci ",
-        eventToState: "fail",
-      }),
-    ).toEqual({
-      type: "event",
-      event: "status_transition",
-      statusSource: "ci",
-      toState: "fail",
-      cooldownSeconds: 600,
-      coalesceSeconds: 30,
-    });
-    expect(
-      scheduleFromDraft({
-        ...draft,
         eventProjectIds: null,
         eventThreadIds: [],
         eventCoalesceSeconds: "",
@@ -352,7 +337,7 @@ describe("webhook scheduled tasks", () => {
   const webhookTask: ScheduledTask = {
     ...legacyTask,
     schedule: { type: "webhook", signature },
-    webhook: { path: "/api/hooks/legacy-task/token", url: null, hasSecret: true },
+    webhook: { path: "/api/hooks/legacy-task/token", hasSecret: true },
   };
 
   it("round-trips dedupe settings, clears them, and rejects invalid windows", () => {
@@ -399,33 +384,13 @@ describe("webhook scheduled tasks", () => {
     expect(scheduleFromDraft(draft)).toEqual({
       type: "webhook",
       signature,
-      maxDeliveryAgeMinutes: null,
       dedupe: {},
     });
     expect(scheduleFromDraft({ ...draft, signatureSecret: " new " })).toEqual({
       type: "webhook",
       signature: { ...signature, secret: "new" },
-      maxDeliveryAgeMinutes: null,
       dedupe: {},
     });
-  });
-
-  it("round-trips the max age, treats blank as no limit, and rejects an invalid limit", () => {
-    const draft = taskToDraft({
-      ...webhookTask,
-      schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: 90 },
-    });
-    expect(draft.maxDeliveryAgeMinutes).toBe("90");
-    expect(scheduleFromDraft(draft)).toMatchObject({ maxDeliveryAgeMinutes: 90 });
-    for (const blank of ["", "  "]) {
-      expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: blank })).toMatchObject({
-        maxDeliveryAgeMinutes: null,
-        dedupe: {},
-      });
-    }
-    for (const invalid of ["0", "-5", "1.5", "abc", "1441"]) {
-      expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: invalid })).toBeNull();
-    }
   });
 
   it("sends filters only when the form changed them", () => {

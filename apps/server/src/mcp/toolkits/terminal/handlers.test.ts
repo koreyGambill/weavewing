@@ -6,9 +6,9 @@ import {
   ProviderInstanceId,
   TERMINAL_WRITE_MAX_LENGTH,
   ThreadId,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as PtyAdapter from "@weave/shared/PtyAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

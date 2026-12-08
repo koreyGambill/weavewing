@@ -4,8 +4,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProviderInstanceId } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,7 +16,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AcpErrors from "effect-acp/errors";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { symlinksSupported } from "@weave/shared/testing/symlinks";
 
 import {
   antigravityProfileForRuntime,
@@ -60,17 +60,17 @@ const resolveProfiles = (
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
     platform: "linux",
-    geminiHome: "/t3/userdata/providers/antigravity/profile",
-    appDataDirectory: "/t3/userdata/providers/antigravity/profile/antigravity-acp",
+    geminiHome: "/weave/userdata/providers/antigravity/profile",
+    appDataDirectory: "/weave/userdata/providers/antigravity/profile/antigravity-acp",
     isPrivate: true,
-    tempDirectory: "/t3/userdata/antigravity-tmp/profile",
+    tempDirectory: "/weave/userdata/antigravity-tmp/profile",
   };
   const shared: AntigravityProfile = {
     platform: "linux",
     geminiHome: "/home/developer/.gemini",
     appDataDirectory: "/home/developer/.gemini/antigravity-cli",
     isPrivate: false,
-    tempDirectory: "/t3/userdata/antigravity-tmp/profile",
+    tempDirectory: "/weave/userdata/antigravity-tmp/profile",
   };
 
   it("isolates the profile and harness after merging overrides without changing the base environment", () => {
@@ -265,7 +265,7 @@ describe("Antigravity process environment", () => {
       const profiles = yield* resolveProfiles(
         personal,
         "antigravity",
-        "C:\\Users\\a-twenty-char-person\\.t3\\userdata",
+        "C:\\Users\\a-twenty-char-person\\.weave\\userdata",
       );
       const extracted = (tempDirectory: string) =>
         path.join(tempDirectory, "run-AbC123", "_MEI000012ab2", deepestMember);

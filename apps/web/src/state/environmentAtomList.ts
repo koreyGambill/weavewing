@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 export const environmentIdsKey = (environmentIds: ReadonlyArray<EnvironmentId>) =>

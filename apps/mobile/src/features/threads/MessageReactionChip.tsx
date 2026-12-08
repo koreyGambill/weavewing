@@ -1,4 +1,4 @@
-import type { InputMessageReaction } from "@t3tools/client-runtime/state/message-reactions";
+import type { InputMessageReaction } from "@weave/client-runtime/state/message-reactions";
 import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";

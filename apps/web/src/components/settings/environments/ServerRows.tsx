@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusText } from "@t3tools/client-runtime/connection";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { connectionStatusText } from "@weave/client-runtime/connection";
+import { resolveEnvironmentMachineKind } from "@weave/contracts";
 import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -11,10 +11,9 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { openUseInAnotherApp } from "../../mcp/UseInAnotherAppDialog";
 import { ServerUpdateAction, ServerUpdateProgress } from "../../ServerUpdateAction";
 import { Button } from "../../ui/button";
-import { MenuItem, Menu, MenuPopup, MenuTrigger } from "../../ui/menu";
+import { Menu, MenuPopup, MenuTrigger } from "../../ui/menu";
 import { EnvironmentIconMenu } from "../EnvironmentIconPicker";
 import { EnvironmentRow } from "../EnvironmentRow";
 import { accessSummary, ServerAccessDetail } from "./ServerAccessDetail";
@@ -64,15 +63,6 @@ export function ServerAccessToggle({
         {summary || "Access"}
       </button>
     </div>
-  );
-}
-
-/** Menu entries every server row offers for its access. */
-export function ServerAccessMenuItems({ server }: { readonly server: ReachServer }) {
-  return (
-    <MenuItem onClick={() => openUseInAnotherApp(server.input.environmentId)}>
-      Use in another app (MCP)
-    </MenuItem>
   );
 }
 
@@ -151,7 +141,6 @@ export function LocalServerRow({
         </MenuTrigger>
         <MenuPopup align="end">
           <EnvironmentIconMenu environmentId={environmentId} serverConfig={serverConfig} />
-          <ServerAccessMenuItems server={server} />
         </MenuPopup>
       </Menu>
     </EnvironmentRow>

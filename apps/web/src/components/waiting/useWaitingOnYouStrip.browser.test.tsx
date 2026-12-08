@@ -1,12 +1,12 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import {
   type EnvironmentId,
   ThreadId,
   type ThreadQuestion,
   type ThreadWorkspace,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -61,7 +61,7 @@ function Strip(props: {
     environmentId: threadRef.environmentId,
     enabled: true,
     waiting: props.waiting,
-    waitingCounts: { question: props.waiting.length, qa: 0, task: 0 },
+    waitingCounts: { question: props.waiting.length, task: 0 },
     refreshKey: props.refreshKey,
   });
   return null;

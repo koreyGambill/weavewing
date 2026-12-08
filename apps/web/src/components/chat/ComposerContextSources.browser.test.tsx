@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
   EnvironmentId,
   ProviderInstanceId,
@@ -8,7 +8,7 @@ import {
   ThreadId,
   type DefaultContextPreview,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -42,7 +42,7 @@ vi.mock(import("../../state/threads"), () => ({
 vi.mock(import("../../state/entities"), () => ({
   useQuietThreadShell: () => useAtomValue(state.shellAtom!) as never,
 }));
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (importOriginal) => ({
+vi.mock(import("@weave/client-runtime/state/runtime"), async (importOriginal) => ({
   ...(await importOriginal()),
   createEnvironmentRpcQueryAtomFamily: ((
     _runtime: unknown,
@@ -101,10 +101,10 @@ function makePreview(overrides: Partial<DefaultContextPreview> = {}): DefaultCon
     notes: [],
     items: [
       {
-        id: "t3:1",
-        category: "t3",
+        id: "weave:1",
+        category: "weave",
         label: "Runtime instructions",
-        source: "T3",
+        source: "Weave",
         delivery: "every-turn",
         bytes: 28_000,
         estimatedTokens: 7_000,

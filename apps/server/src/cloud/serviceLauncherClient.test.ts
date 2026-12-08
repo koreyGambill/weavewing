@@ -4,7 +4,7 @@ import * as Path from "effect/Path";
 import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import { assert, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
@@ -63,10 +63,10 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-trial-" });
-      const baseDir = path.join(root, ".t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-trial-" });
+      const baseDir = path.join(root, ".weave");
       const exe = (version: string) =>
-        path.join(baseDir, "runtime/weavewing-versions", version, "t3");
+        path.join(baseDir, "runtime/weavewing-versions", version, "weave");
       const installed = path.join(root, ".local/bin/t3");
       for (const file of [exe("1.0.0"), exe("1.1.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -216,10 +216,10 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-        const baseDir = path.join(root, ".t3");
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-update-" });
+        const baseDir = path.join(root, ".weave");
         const exe = (version: string) =>
-          path.join(baseDir, "runtime/weavewing-versions", version, "t3");
+          path.join(baseDir, "runtime/weavewing-versions", version, "weave");
         const installed = path.join(root, "custom/bin/t3");
         const onPath = path.join(root, "bin/t3");
         for (const file of [exe("1.0.0"), exe("1.5.0"), exe("2.0.0")]) {
@@ -234,7 +234,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
           Effect.provideService(HostProcess.Environment, {
             HOME: root,
-            T3CODE_INSTALL_BIN_DIR: path.dirname(installed),
+            WEAVE_INSTALL_BIN_DIR: path.dirname(installed),
             PATH: path.dirname(onPath),
           }),
         );
@@ -249,9 +249,11 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const legacy = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-update-" });
+      const baseDir = path.join(root, ".weave");
+      // Runtimes unpacked before the Weave rename run `t3`; the one this update installs runs `weave`.
+      const legacy = (version: string) =>
+        path.join(baseDir, "runtime/versions", version, version === "2.0.0" ? "weave" : "t3");
       for (const [version, record] of [
         ["1.0.0", "koreyGambill/weavewing weavewing-v1.0.0"],
         ["2.0.0", "koreyGambill/weavewing weavewing-v2.0.0"],
@@ -285,10 +287,10 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-update-" });
+      const baseDir = path.join(root, ".weave");
       const exe = (version: string) =>
-        path.join(baseDir, "runtime/weavewing-versions", version, "t3");
+        path.join(baseDir, "runtime/weavewing-versions", version, "weave");
       const installed = path.join(root, ".local/bin/t3");
       const onPath = path.join(root, "bin/t3");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
@@ -340,12 +342,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-update-" });
+      const baseDir = path.join(root, ".weave");
       const installed = path.join(root, ".local/bin/t3");
       const onPath = path.join(root, "bin/t3");
-      const foreign = path.join(root, "other-home/runtime/weavewing-versions/1.0.0/t3");
-      const target = path.join(baseDir, "runtime/weavewing-versions/2.0.0/t3");
+      const foreign = path.join(root, "other-home/runtime/weavewing-versions/1.0.0/weave");
+      const target = path.join(baseDir, "runtime/weavewing-versions/2.0.0/weave");
       for (const file of [installed, foreign, target]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "user-owned file");

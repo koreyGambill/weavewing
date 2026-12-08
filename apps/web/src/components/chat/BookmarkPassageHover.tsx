@@ -1,4 +1,4 @@
-import type { EnvironmentId, MessageFollowUp } from "@t3tools/contracts";
+import type { EnvironmentId, MessageFollowUp } from "@weave/contracts";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { BookmarkCardBody } from "../reviews/FollowUps";
@@ -56,7 +56,7 @@ export function BookmarkPassageHover({
     cancelClose();
     closeTimer.current = setTimeout(close, CLOSE_DELAY_MS);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to pointer movement over the message's DOM, which has no element per passage
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to pointer movement over the message's DOM, which has no element per passage
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;

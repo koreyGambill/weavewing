@@ -11,8 +11,8 @@ import {
   type ThreadUserTurn,
   type ThreadUserTurns,
   type ThreadUserTurnsGetInput,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ export class ThreadTimeline extends Context.Service<
       input: ThreadUserTurnsGetInput,
     ) => Effect.Effect<ThreadUserTurns, ThreadInsightsError>;
   }
->()("t3/threadInsights/ThreadTimeline") {}
+>()("weave/threadInsights/ThreadTimeline") {}
 
 interface Row {
   readonly thread_id: string;

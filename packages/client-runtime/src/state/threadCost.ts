@@ -6,8 +6,8 @@ import type {
   ThreadCost,
   ThreadCostInput,
   ThreadId,
-} from "@t3tools/contracts";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+} from "@weave/contracts";
+import { formatTokens } from "@weave/shared/usageFormat";
 import type { Atom } from "effect/reactivity";
 
 import { revisionedQuery } from "./revisionedQuery.ts";

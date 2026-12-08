@@ -50,7 +50,7 @@ definePipeline({
       description:
         "Directory with patchelf/usr/bin, linux-resource-monitor and windows-monitor (default ~/.local/share/weavewing-update-tools)",
     },
-    { name: "wsl-home", type: "string", description: "Installed T3 home (the script defaults to ~/.t3)" },
+    { name: "wsl-home", type: "string", description: "Installed Weave home (the script defaults to ~/.weave)" },
     { name: "wsl-distro", type: "string", description: "WSL distribution (default WSL_DISTRO_NAME)" },
     { name: "drain-minutes", type: "string", description: "Wait for active turns before restarting" },
     { name: "notify-thread", type: "string", description: "Thread that receives the activation result" },
@@ -78,7 +78,7 @@ definePipeline({
           "--vp-home", NodePath.join(NodeOS.homedir(), ".vite-plus"),
           "--patchelf-dir", NodePath.join(tools, "patchelf/usr/bin"),
           "--linux-monitor-dir", NodePath.join(tools, "linux-resource-monitor"),
-          "--windows-monitor", NodePath.join(tools, "windows-monitor/t3-resource-monitor.exe"),
+          "--windows-monitor", NodePath.join(tools, "windows-monitor/weave-resource-monitor.exe"),
           ...optional("wsl-distro", ctx.args["wsl-distro"] || process.env.WSL_DISTRO_NAME),
           ...optional("wsl-home", ctx.args["wsl-home"]),
           ...optional("drain-minutes", ctx.args["drain-minutes"]),

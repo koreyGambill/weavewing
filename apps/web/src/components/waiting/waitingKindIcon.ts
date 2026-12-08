@@ -1,6 +1,5 @@
-import type { WaitingItemKind } from "@t3tools/contracts";
+import type { WaitingItemKind } from "@weave/contracts";
 import {
-  ClipboardCheckIcon,
   ListChecksIcon,
   MessageCircleQuestionIcon,
   MessageSquareReplyIcon,
@@ -13,7 +12,6 @@ import {
  */
 export const WAITING_KIND_ICON: Record<WaitingItemKind, LucideIcon> = {
   question: MessageCircleQuestionIcon,
-  qa: ClipboardCheckIcon,
   task: ListChecksIcon,
 };
 

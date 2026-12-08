@@ -8,13 +8,13 @@ import {
   type EnvironmentId,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   isLocalLoopbackHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
   normalizeHostname,
-} from "@t3tools/shared/hostClassification";
+} from "@weave/shared/hostClassification";
 import * as DateTime from "effect/DateTime";
 
 import { formatRelativeElapsed } from "~/timestampFormat";
@@ -29,7 +29,7 @@ export interface ReachServerInput {
   /** Its loopback is this computer's, so servers here reach it at 127.0.0.1. */
   readonly sharesHostLoopback: boolean;
   /** How this app reaches it. */
-  readonly route: "local" | "ssh" | "relay" | "direct";
+  readonly route: "local" | "ssh" | "direct";
   /** The address this app uses, to tell how it arrived. */
   readonly routeUrl: string | null;
   /** Other machines have an address for it. Null while unknown. */
@@ -159,11 +159,9 @@ export const APP_PARTY_ID = "app";
 export const serverPartyId = (environmentId: EnvironmentId) => `server:${environmentId}`;
 export const squareKey = (fromId: string, toId: string) => `${fromId}>${toId}`;
 
-const T3_CONNECT_SESSION_SUBJECT = "cloud-connect";
+const LINK_LABEL_PREFIX = /^(Linked environment|Weavewing) · /;
 
-const LINK_LABEL_PREFIX = /^(Linked environment|T3 Code) · /;
-
-// oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
+// oxlint-disable-next-line weave/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
 const clientOf = (session: AuthClientSession) => session.client;
 
 function grants(session: AuthClientSession, scope: AuthEnvironmentScope): boolean {
@@ -433,16 +431,14 @@ function appSquare(app: ReachParty, to: ReachParty, server: ReachServerInput): R
       ? "ssh"
       : server.route === "local"
         ? "same-computer"
-        : server.route === "relay"
-          ? null
-          : arrivalFromUrl(server.routeUrl ?? undefined);
+        : arrivalFromUrl(server.routeUrl ?? undefined);
   return {
     from: app,
     to,
     link: null,
     sessionIds: [],
     arrivedVia,
-    arrivedFrom: server.route === "relay" || server.route === "ssh" ? null : server.routeUrl,
+    arrivedFrom: server.route === "ssh" ? null : server.routeUrl,
     changes,
     state:
       server.appScopes === null
@@ -662,9 +658,7 @@ export function buildReachModel(input: {
     const byLinker = new Map<string, AuthClientSession[]>();
     const byDevice = new Map<string, AuthClientSession[]>();
     for (const session of server.sessions ?? []) {
-      // T3 Connect devices are managed under Privacy, where revoking one can first turn on
-      // approval; without it, a revoked device signs straight back in.
-      if (session.current || session.subject === T3_CONNECT_SESSION_SUBJECT) continue;
+      if (session.current) continue;
       if (isLinkSession(session)) {
         const label = linkSessionLabel(session);
         const linkerId =

@@ -809,14 +809,14 @@ describe("latestProviderTurnForAttempt", () => {
   });
 });
 
-describe("upstream client payloads", () => {
+describe("older client payloads", () => {
   const decodeDispatchCommand = Schema.decodeUnknownSync(
     OrchestrationV2RpcSchemas.dispatchCommand.input,
   );
   const decodeLaunchThread = Schema.decodeUnknownSync(OrchestrationV2RpcSchemas.launchThread.input);
 
   it("decodes message.dispatch without origin as a user turn and keeps explicit origins", () => {
-    const upstreamPayload = {
+    const olderPayload = {
       type: "message.dispatch",
       commandId: "command-1",
       threadId: "thread-1",
@@ -828,15 +828,15 @@ describe("upstream client payloads", () => {
       dispatchMode: { type: "start_immediately" },
     };
 
-    expect(decodeDispatchCommand(upstreamPayload)).toMatchObject({ origin: { kind: "user" } });
-    // Upstream's linked-sender field rides alongside the defaulted origin.
+    expect(decodeDispatchCommand(olderPayload)).toMatchObject({ origin: { kind: "user" } });
+    // The linked-sender field rides alongside the defaulted origin.
     const linkedSender = { environmentId: "env-linked", threadId: "thread-lead", title: "Lead" };
-    expect(decodeDispatchCommand({ ...upstreamPayload, linkedSender })).toMatchObject({
+    expect(decodeDispatchCommand({ ...olderPayload, linkedSender })).toMatchObject({
       origin: { kind: "user" },
       linkedSender,
     });
     expect(
-      decodeDispatchCommand({ ...upstreamPayload, origin: { kind: "wake", detail: "check" } }),
+      decodeDispatchCommand({ ...olderPayload, origin: { kind: "wake", detail: "check" } }),
     ).toMatchObject({ origin: { kind: "wake", detail: "check" } });
   });
 

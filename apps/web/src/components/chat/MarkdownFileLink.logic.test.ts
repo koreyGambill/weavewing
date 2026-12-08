@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { AssetWorkspaceAssetNotFoundError, ThreadId } from "@t3tools/contracts";
+import { AssetWorkspaceAssetNotFoundError, ThreadId } from "@weave/contracts";
 
 import {
   missingLinkedMediaPath,

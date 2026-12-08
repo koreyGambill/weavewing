@@ -1,6 +1,6 @@
-import type { EnvironmentId, TurnOrigin } from "@t3tools/contracts";
-import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
-import { escapeXmlAttribute } from "@t3tools/shared/xml";
+import type { EnvironmentId, TurnOrigin } from "@weave/contracts";
+import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { escapeXmlAttribute } from "@weave/shared/xml";
 
 export function renderTurnOriginText(
   origin: TurnOrigin,
@@ -44,8 +44,8 @@ export function renderTurnOriginText(
       ([key, value]) => `${key}="${escapeXmlAttribute(value).replace(/[\r\n\u2028\u2029]/g, " ")}"`,
     )
     .join(" ");
-  const statement = sender === undefined ? "T3 Code, not the user." : "An agent, not the user.";
-  return `<t3_origin ${header}>${statement}</t3_origin>\n\n${text}`;
+  const statement = sender === undefined ? "Weavewing, not the user." : "An agent, not the user.";
+  return `<weave_origin ${header}>${statement}</weave_origin>\n\n${text}`;
 }
 
 export function withTurnOriginPrefix(
@@ -53,10 +53,10 @@ export function withTurnOriginPrefix(
   origin: TurnOrigin | undefined,
   wrap: (body: string) => string,
 ): string {
-  if (origin === undefined || origin.kind === "user" || !text.startsWith("<t3_origin "))
+  if (origin === undefined || origin.kind === "user" || !text.startsWith("<weave_origin "))
     return wrap(text);
-  const boundary = text.indexOf("</t3_origin>\n\n");
+  const boundary = text.indexOf("</weave_origin>\n\n");
   if (boundary === -1) return wrap(text);
-  const bodyStart = boundary + "</t3_origin>\n\n".length;
+  const bodyStart = boundary + "</weave_origin>\n\n".length;
   return text.slice(0, bodyStart) + wrap(text.slice(bodyStart));
 }

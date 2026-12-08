@@ -1,7 +1,7 @@
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ClaudeSettings } from "@t3tools/contracts";
+import { ClaudeSettings } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 
 import { makeClaudeMcpServersProbe } from "./ClaudeProvider.ts";
 
@@ -28,7 +28,7 @@ it.effect("ends a Claude process that never initializes and ignores SIGTERM by t
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-mcp-probe-" });
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-claude-mcp-probe-" });
     const binaryPath = path.join(dir, "claude");
     yield* fileSystem.writeFileString(binaryPath, SILENT_CLAUDE);
     yield* fileSystem.chmod(binaryPath, 0o755);
@@ -68,7 +68,7 @@ it.live("returns a failed inventory at once when the Claude process cannot launc
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-mcp-probe-" });
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-claude-mcp-probe-" });
     const probe = yield* makeClaudeMcpServersProbe(
       decodeClaudeSettings({ binaryPath: process.execPath }),
       process.env,

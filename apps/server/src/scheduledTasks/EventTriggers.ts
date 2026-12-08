@@ -1,5 +1,4 @@
 import {
-  EVIDENCE_PROMPT_ORIGIN_EVENT,
   scheduledTaskEventMatchesProject,
   eventCooldownSeconds,
   isListedThreadLineage,
@@ -8,13 +7,11 @@ import {
   type ScheduledTaskEventSchedule,
   type ScheduledTaskId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-
-import type { StatusSourceTransition } from "../statusSources/StatusSources.ts";
 
 const TERMINAL_RUN = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 // A rollback rewrites an old run's status; it is not a turn ending.
@@ -29,18 +26,14 @@ const FAILED_FIRE_RETRY_MS = 60_000;
 
 export interface EventFact {
   readonly kind: ScheduledTaskEventKind;
-  /** Cooldown and coalescing are per subject: a thread id, or `status:<source id>`. */
+  /** Cooldown and coalescing are per subject: a thread id. */
   readonly subject: string;
   readonly key: string;
   readonly threadId: ThreadId | null;
   /** The thread's project and parent, when the event carries them. */
   readonly thread?: { readonly projectId: string; readonly parentId: string | null };
   readonly runUserMessageId?: string;
-  /** Every message the run took as input. */
-  readonly runInputMessageIds?: ReadonlyArray<string>;
   readonly runOrdinal?: number;
-  readonly statusSource?: string;
-  readonly toState?: string;
   readonly detail: string;
   readonly occurredAt: string;
 }
@@ -67,7 +60,6 @@ export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFac
       key: `run:${run.id}`,
       threadId: run.threadId,
       runUserMessageId: run.userMessageId,
-      runInputMessageIds: run.inputMessageIds ?? [run.userMessageId],
       runOrdinal: run.ordinal,
       detail: `A turn ended (${run.status}) on thread ${run.threadId}.`,
       occurredAt,
@@ -101,19 +93,6 @@ export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFac
       };
 }
 
-export function factFromStatusTransition(transition: StatusSourceTransition): EventFact {
-  return {
-    kind: "status_transition",
-    subject: `status:${transition.sourceId}`,
-    key: `status:${transition.sourceId}:${transition.at}`,
-    threadId: null,
-    statusSource: transition.sourceId,
-    toState: transition.to,
-    detail: `Status source "${transition.name}" (${transition.sourceId}) changed from ${transition.from} to ${transition.to}.`,
-    occurredAt: transition.at,
-  };
-}
-
 /** Thread facts carry the thread's project and its ancestors, nearest first. */
 function matchesEventSchedule(
   schedule: ScheduledTaskEventSchedule,
@@ -121,12 +100,6 @@ function matchesEventSchedule(
   thread: { readonly projectId: string | null; readonly lineage: ReadonlyArray<string> } | null,
 ): boolean {
   if (schedule.event !== fact.kind) return false;
-  if (fact.kind === "status_transition") {
-    return (
-      (schedule.statusSource === undefined || schedule.statusSource === fact.statusSource) &&
-      (schedule.toState === undefined || schedule.toState === fact.toState)
-    );
-  }
   if (thread === null) return false;
   if (!scheduledTaskEventMatchesProject(schedule, thread.projectId)) return false;
   if (schedule.threadIds === undefined || schedule.threadIds.length === 0) return true;
@@ -217,14 +190,6 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
       WHERE thread_id = ${fact.threadId} AND ordinal > ${fact.runOrdinal}
         AND status IN ${sql.in([...ENDED_RUN])} LIMIT 1`;
     if (newer.length > 0) return [];
-  }
-  // A turn that only answers T3's done prompt is a follow-up of the turn that landed, not new work.
-  if (fact.runInputMessageIds !== undefined && fact.runInputMessageIds.length > 0) {
-    const [inputs] = yield* sql<{ readonly prompts: number; readonly total: number }>`
-      SELECT count(*) AS total,
-        coalesce(sum(json_extract(payload_json, '$.origin.event') = ${EVIDENCE_PROMPT_ORIGIN_EVENT}), 0) AS prompts
-      FROM orchestration_v2_projection_messages WHERE message_id IN ${sql.in(fact.runInputMessageIds)}`;
-    if (inputs !== undefined && inputs.total > 0 && inputs.prompts === inputs.total) return [];
   }
   const [origin] =
     fact.runUserMessageId === undefined

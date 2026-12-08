@@ -1,11 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { offersLinkedEnvironments } from "@weave/client-runtime/link-request";
 import {
   type AuthAccessSnapshot,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useContext } from "react";
 
@@ -59,8 +59,7 @@ const routeOf = (
   const target = environment.entry.target;
   if (isDesktopLocalConnectionTarget(target)) return "local";
   if (target._tag === "PrimaryConnectionTarget") return isDesktop ? "local" : "direct";
-  if (target._tag === "SshConnectionTarget") return "ssh";
-  return target._tag === "RelayConnectionTarget" ? "relay" : "direct";
+  return target._tag === "SshConnectionTarget" ? "ssh" : "direct";
 };
 
 /** Everything the page shows about who reaches which server, from what this app may read. */

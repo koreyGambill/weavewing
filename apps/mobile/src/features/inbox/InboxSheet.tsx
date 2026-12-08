@@ -1,10 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { NotificationTab } from "@t3tools/client-runtime/state/notifications";
+import type { NotificationTab } from "@weave/client-runtime/state/notifications";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { useContext, useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -52,7 +52,7 @@ export function InboxSheet(props: {
   // The native dismissal and its fallback share one completion, so navigation and the header's
   // closed state happen once, whichever comes first.
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the dismissal fallback timer when the sheet unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the dismissal fallback timer when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
   const leave = (thread: InboxThreadTarget) => {
     setLeavingTo(thread);

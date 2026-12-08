@@ -3,11 +3,11 @@ import {
   AVAILABLE_CONNECTION_STATE,
   EnvironmentSupervisor,
   type PreparedConnection,
-  RelayConnectionTarget,
+  BearerConnectionTarget,
   type SupervisorConnectionState,
-} from "@t3tools/client-runtime/connection";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/connection";
+import type { RpcSession } from "@weave/client-runtime/rpc";
+import { AuthOrchestrationReadScope, EnvironmentId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -18,9 +18,10 @@ import { issuePairingCode } from "./pairing-code-request";
 
 it.effect.each([false, true])("sends only on the confirmed transport (replaced: %s)", (replaced) =>
   Effect.gen(function* () {
-    const target = new RelayConnectionTarget({
+    const target = new BearerConnectionTarget({
       environmentId: EnvironmentId.make("fixture-environment"),
       label: "Fixture",
+      connectionId: "bearer:fixture-environment",
     });
     const connection: PreparedConnection = {
       environmentId: target.environmentId,

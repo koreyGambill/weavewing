@@ -21,16 +21,26 @@ unsigned apps even with these steps.
 To install only the CLI, follow [Command line](#command-line).
 Package manager commands elsewhere on this page install upstream T3 Code.
 
-Weavewing and upstream T3 Code share the default `~/.t3` home. To keep their data separate,
-choose another home with `weavewing --base-dir <directory>` for the CLI or
-`T3CODE_HOME=<directory>` in the desktop launcher environment.
-These builds omit T3 Connect configuration. Direct remote connections and your
-provider subscriptions remain available.
+Weavewing keeps its data in `~/.weave`. An install from before the rename keeps using
+`~/.t3`, the home it shares with upstream T3 Code, until you copy it over:
+
+1. Quit the desktop app, and run `weavewing service stop` if a background service runs.
+2. Run `weavewing migrate-home`. It copies `~/.t3` to `~/.weave` and leaves `~/.t3` as it was.
+   Existing threads' worktrees stay in `~/.t3/worktrees`, so keep `~/.t3` while those threads
+   are in use.
+3. If a background service is installed, run `weavewing service install` again.
+
+Weavewing reads the old home, settings, and environment variables (`T3CODE_HOME` and the other
+`T3CODE_*` names) when the new ones are absent, so nothing is lost before you migrate. To keep
+data elsewhere, use `weavewing --base-dir <directory>` for the CLI or `WEAVE_HOME=<directory>`
+in the desktop launcher environment.
 
 To use the test channel, choose **Nightly** in desktop **Settings → About → Update track**.
 
 For a managed machine, follow [managed policy](./managed-policy.md).
-On macOS the policy lives at `/Library/Application Support/T3Code/policy.json`.
+On macOS the policy lives at `/Library/Application Support/Weave/policy.json`. A policy
+still at the pre-rename path, `/Library/Application Support/T3Code/policy.json`, keeps applying
+until a file exists at the new one.
 Set `limits.updates.mode` to `off` to keep updates under administrator control.
 
 ## Requirements
@@ -53,9 +63,9 @@ irm https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/instal
 ```
 
 The script downloads the release archive for your platform, checks it against
-`SHA256SUMS`, unpacks it under `~/.t3/runtime/weavewing-versions/<version>`, and writes a
+`SHA256SUMS`, unpacks it under `~/.weave/runtime/weavewing-versions/<version>`, and writes a
 small `weavewing` launcher (`weavewing.cmd` on Windows) to `~/.local/bin`. Set
-`T3CODE_INSTALL_BIN_DIR` to put it elsewhere. Run `weavewing --version` to check it.
+`WEAVE_INSTALL_BIN_DIR` to put it elsewhere. Run `weavewing --version` to check it.
 
 | Task                                  | Command                                                                        |
 | ------------------------------------- | ------------------------------------------------------------------------------ |
@@ -78,14 +88,16 @@ independent server.
 
 ### Command name and release archives
 
-The command is `weavewing` so it never shadows upstream T3 Code's `t3`. The
-release archives keep upstream's layout: they are still named
-`t3-<version>-<platform>-<arch>.tar.gz` (`.zip` on Windows) and hold a `t3`
-executable (`t3.exe` on Windows). Installs from before the rename update by
-downloading exactly those names, and the background service, WSL, and SSH
-launches run that executable by path.
+The command is `weavewing` so it never shadows upstream T3 Code's `t3`. Each release
+publishes `weave-<version>-<platform>-<arch>.tar.gz` archives (`.zip` on Windows) that hold
+a `weave` executable (`weave.exe` on Windows), and a `SHA256SUMS` file covering them.
 
-Weavewing keeps its downloaded versions in `~/.t3/runtime/weavewing-versions`.
+For now, each release also publishes the same build as
+`t3-<version>-<platform>-<arch>` archives holding a `t3` executable. Installs from before
+the rename update by downloading exactly those names. These copies are a temporary
+transition step and will be dropped once those installs have updated.
+
+Weavewing keeps its downloaded versions in `<home>/runtime/weavewing-versions`.
 Upstream T3 Code and Weavewing installs from before the rename use
 `~/.t3/runtime/versions`, where the same version number can refer to either
 product. An older background service stages its in-app updates there because its
@@ -94,7 +106,7 @@ to move the service to Weavewing's own folder.
 
 Downgrades below the running version also use the legacy folder because the
 target version may only know that location. If the target folder already exists,
-Weavewing checks its release record or compares its `t3` with the downloaded
+Weavewing checks its release record or compares its executable with the downloaded
 release byte for byte. If neither check confirms the build, the command stops
 and tells you how to use a separate home.
 
@@ -119,9 +131,9 @@ newer release is out.
 To run a release without the script, download the archive for your platform from
 [Weavewing Releases](https://github.com/koreyGambill/weavewing/releases), check it
 against `SHA256SUMS`, unpack it, and keep the extracted folder together. Run its
-`t3` executable by path, for example `./t3-<version>-linux-x64/t3 --version`.
+`weave` executable by path, for example `./weave-<version>-linux-x64/weave --version`.
 A copy run this way is not a launcher: `weavewing update` and `weavewing install`
-leave it alone. On macOS, if the downloaded `t3` is blocked, run
+leave it alone. On macOS, if the downloaded `weave` is blocked, run
 `xattr -dr com.apple.quarantine <folder>` once.
 
 ### Intel Macs
@@ -328,17 +340,17 @@ For provider-specific setup and accounts, see [Codex](./providers-codex.md),
 ### Provider check timeouts
 
 If a provider works in its CLI but Weavewing reports a timeout while checking it,
-allow more time in the T3 server's environment. For example, give Codex and
+allow more time in the Weavewing server's environment. For example, give Codex and
 Claude readiness checks 60 seconds:
 
 ```bash
-T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
+WEAVE_CODEX_PROBE_TIMEOUT_MS=60000 WEAVE_CLAUDE_PROBE_TIMEOUT_MS=60000 weavewing serve
 ```
 
-For a remote environment, set these on the machine running the T3 server.
+For a remote environment, set these on the machine running the Weavewing server.
 Keep them in your launcher or service configuration to retain them across
 updates, then restart the server. For systemd, add
-`Environment=T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` under `[Service]` in a service
+`Environment=WEAVE_CODEX_PROBE_TIMEOUT_MS=60000` under `[Service]` in a service
 override, reload systemd, and restart the service. Provider instances can also
 set their own overrides in Settings → Providers.
 
@@ -347,19 +359,19 @@ default is already longer keeps its default. Providers with several phases can
 take longer than one deadline in total. Values must be whole milliseconds no
 greater than 2147483647; unset or invalid values keep the defaults.
 
-| Provider            | Environment variable                   |
-| ------------------- | -------------------------------------- |
-| Codex               | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude              | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Cursor              | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity         | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Grok                | `T3CODE_GROK_PROBE_TIMEOUT_MS`         |
-| Kiro                | `T3CODE_KIRO_PROBE_TIMEOUT_MS`         |
-| fx                  | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
-| Pi                  | `T3CODE_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code           | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode            | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
-| ACP Registry agents | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Provider            | Environment variable                  |
+| ------------------- | ------------------------------------- |
+| Codex               | `WEAVE_CODEX_PROBE_TIMEOUT_MS`        |
+| Claude              | `WEAVE_CLAUDE_PROBE_TIMEOUT_MS`       |
+| Cursor              | `WEAVE_CURSOR_PROBE_TIMEOUT_MS`       |
+| Antigravity         | `WEAVE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
+| Grok                | `WEAVE_GROK_PROBE_TIMEOUT_MS`         |
+| Kiro                | `WEAVE_KIRO_PROBE_TIMEOUT_MS`         |
+| fx                  | `WEAVE_FX_PROBE_TIMEOUT_MS`           |
+| Pi                  | `WEAVE_PI_PROBE_TIMEOUT_MS`           |
+| Muse Code           | `WEAVE_MUSE_PROBE_TIMEOUT_MS`         |
+| OpenCode            | `WEAVE_OPENCODE_PROBE_TIMEOUT_MS`     |
+| ACP Registry agents | `WEAVE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
 
 Longer deadlines also take longer to report a stalled check. These overrides
 cover readiness and discovery, including OpenCode server startup. Usage and

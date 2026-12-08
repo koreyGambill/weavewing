@@ -1,5 +1,5 @@
-import { connectionCatalogDisplayPort } from "@t3tools/client-runtime/connection";
-import { fileBasename } from "@t3tools/shared/path";
+import { connectionCatalogDisplayPort } from "@weave/client-runtime/connection";
+import { fileBasename } from "@weave/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";

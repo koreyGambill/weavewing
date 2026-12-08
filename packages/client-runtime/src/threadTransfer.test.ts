@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

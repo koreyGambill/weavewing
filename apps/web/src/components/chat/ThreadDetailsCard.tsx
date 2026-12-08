@@ -6,7 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
@@ -60,7 +60,7 @@ export function ThreadDetailsCard({
   const density = resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
   const cardWidth = preferredPlacement?.width;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- transfers an open fallback to the inline card as the canvas gains room
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- transfers an open fallback to the inline card as the canvas gains room
   useLayoutEffect(() => {
     if (mode !== "inline" || !popoverOpen) return;
     const store = useRightPanelStore.getState();
@@ -71,7 +71,7 @@ export function ThreadDetailsCard({
   const { environmentId, threadId } = threadRef;
   // Re-measures when the density or measurement key changes, so each density's
   // height is measured once it renders.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
     if (!element || density === "essential") return;

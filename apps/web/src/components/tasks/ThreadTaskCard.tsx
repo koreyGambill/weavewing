@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
-import { LIST_ITEM_NOTE_MAX_LENGTH, type ListItem, type ScopedThreadRef } from "@t3tools/contracts";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
+import { LIST_ITEM_NOTE_MAX_LENGTH, type ListItem, type ScopedThreadRef } from "@weave/contracts";
 import { type ReactNode, useRef, useState } from "react";
 
 import { threadTaskUpdate } from "../../state/threadQuestions";

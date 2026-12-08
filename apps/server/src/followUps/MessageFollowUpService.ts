@@ -8,7 +8,7 @@ import {
   ThreadId,
   type MessageFollowUpListInput,
   type MessageFollowUpUpdateInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -50,7 +50,7 @@ export class MessageFollowUpService extends Context.Service<
       input: MessageFollowUpUpdateInput,
     ) => Effect.Effect<MessageFollowUp | null, MessageFollowUpError>;
   }
->()("t3/followUps/MessageFollowUpService") {}
+>()("weave/followUps/MessageFollowUpService") {}
 
 const FollowUpRow = Schema.Struct({
   ...MessageFollowUp.fields,

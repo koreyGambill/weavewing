@@ -8,7 +8,7 @@ import {
   type ListItem,
   type ThreadArtifactMetadata,
   type ThreadMark,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

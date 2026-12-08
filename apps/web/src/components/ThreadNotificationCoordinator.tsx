@@ -2,20 +2,20 @@ import {
   type EnvironmentThreadShell,
   type PendingSubagentRequest,
   presentThreadShell,
-} from "@t3tools/client-runtime/state/models";
-import { createNotificationAlertGate } from "@t3tools/client-runtime/state/notifications";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/models";
+import { createNotificationAlertGate } from "@weave/client-runtime/state/notifications";
+import { runAtomCommand } from "@weave/client-runtime/state/runtime";
+import { isShownUnderParent } from "@weave/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
 import type {
   EnvironmentId,
   Notification as InboxNotification,
   OrchestrationV2ThreadShell,
   ThreadId,
-} from "@t3tools/contracts";
-import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import { monitorHoldsWakeCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
+import type { ClientSettings } from "@weave/contracts/settings";
 import * as Option from "effect/Option";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import {
@@ -186,9 +186,7 @@ export function startThreadNotifications(
             ? "Usage limit reached"
             : status === "failed"
               ? "Thread failed"
-              : status === "request"
-                ? "Guest request"
-                : "Input needed";
+              : "Input needed";
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -370,11 +368,7 @@ export function startThreadNotifications(
       let status = resolveSidebarThreadStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
-        status === "input" ||
-        status === "request" ||
-        status === "approval" ||
-        status === "failed" ||
-        status === "limited";
+        status === "input" || status === "approval" || status === "failed" || status === "limited";
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.

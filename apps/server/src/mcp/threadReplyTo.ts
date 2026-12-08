@@ -1,5 +1,5 @@
-import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
-import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
+import { OrchestratorMcpFailure, type ThreadId } from "@weave/contracts";
+import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import * as Effect from "effect/Effect";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -14,7 +14,7 @@ export const resolveThreadReplyTo = Effect.fn("Mcp.resolveThreadReplyTo")(functi
   if (replyTo === undefined) return undefined;
   const unknown = new OrchestratorMcpFailure({
     code: "invalid_request",
-    message: `Unknown replyTo ${replyTo}: use a numbered <t3_origin> n from the current turn.`,
+    message: `Unknown replyTo ${replyTo}: use a numbered <weave_origin> n from the current turn.`,
   });
   if (threadId === undefined) return yield* unknown;
   const projection = yield* threads

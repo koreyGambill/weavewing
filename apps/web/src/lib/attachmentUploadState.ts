@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 
 export type ReadyAttachmentUpload = {
   readonly status: "ready";

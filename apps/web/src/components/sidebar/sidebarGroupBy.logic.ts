@@ -1,1 +1,1 @@
-export * from "@t3tools/client-runtime/state/sidebar-grouping";
+export * from "@weave/client-runtime/state/sidebar-grouping";

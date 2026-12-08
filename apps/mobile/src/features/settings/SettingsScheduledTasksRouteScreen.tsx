@@ -6,8 +6,7 @@ import {
   MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
   ScheduledTaskEventKind,
-  type StatusState,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -16,9 +15,8 @@ import {
   clampManagedRuntimeMode,
   managedCapabilityDenial,
   resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { statusSourcesForEnvironments } from "../../state/status-sources";
 import { AsyncResult } from "effect/reactivity";
 import type {
   EnvironmentId,
@@ -29,13 +27,12 @@ import type {
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
@@ -45,18 +42,17 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@weave/client-runtime/state/runtime";
+import { resolvePastedPath } from "@weave/shared/path";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
-  parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+} from "@weave/client-runtime/scheduled-task-webhook";
+import { scheduleTimeZoneLabel } from "@weave/client-runtime/scheduled-task-time-zone";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -75,7 +71,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { webhookAddress } from "@weave/client-runtime/webhook-address";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
@@ -423,14 +419,7 @@ function WebhookFilterRows(props: {
   );
 }
 
-const STATUS_STATE_LABELS: Record<StatusState, string> = {
-  ok: "OK",
-  warn: "Warning",
-  fail: "Failing",
-  unknown: "Unknown",
-};
-
-// Not a valid project or status source id, so it cannot collide with one.
+// Not a valid project id, so it cannot collide with one.
 const ANY_OPTION = " any";
 
 function EventThreadRow(props: {
@@ -472,7 +461,6 @@ function EventTriggerFields(props: {
   readonly event: EventTriggerDraft;
   readonly watchedThreads: ReturnType<typeof useWatchedEventThreads>;
   readonly supportsMultipleProjects: boolean;
-  readonly supportsStatusSources: boolean;
   readonly disabled: boolean;
   readonly onChange: (
     update: (event: EventTriggerDraft, runProjectId: ProjectId | null) => EventTriggerDraft,
@@ -481,13 +469,6 @@ function EventTriggerFields(props: {
   readonly onAddThreads: () => void;
 }) {
   const { environmentId, event, disabled, onChange } = props;
-  const statusEvent = event.saved.event === "status_transition";
-  const canReadStatus = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const [sources] = useAtomValue(
-    statusSourcesForEnvironments(
-      statusEvent && props.supportsStatusSources && canReadStatus ? environmentId : "",
-    ),
-  );
   const projects = useProjects().filter(
     (project) =>
       project.environmentId === environmentId &&
@@ -509,18 +490,6 @@ function EventTriggerFields(props: {
         : event.projectIds.length === 1 && onlyProject !== undefined
           ? (projectTitles.get(onlyProject) ?? onlyProject)
           : `${event.projectIds.length} projects`;
-  const sourceTitles = new Map<string, string>();
-  const sourcesLoaded = sources !== undefined && AsyncResult.isSuccess(sources);
-  // Automations follow only this environment's own checks.
-  if (sourcesLoaded)
-    for (const source of sources.value)
-      if (!source.origin) sourceTitles.set(source.config.id, source.config.name);
-  // A saved source missing from the list stays selected, so the form never changes it silently.
-  if (event.statusSource && !sourceTitles.has(event.statusSource))
-    sourceTitles.set(
-      event.statusSource,
-      sourcesLoaded ? `${event.statusSource} (removed)` : event.statusSource,
-    );
   const errors = eventTriggerErrors(event);
   const atThreadLimit = event.threadIds.length >= MAX_EVENT_FILTER_THREADS;
   return (
@@ -543,160 +512,92 @@ function EventTriggerFields(props: {
         }}
         borderTop
       />
-      {statusEvent ? (
-        <>
-          <SelectRow
-            label="Status source"
-            value={
-              event.statusSource
-                ? (sourceTitles.get(event.statusSource) ?? event.statusSource)
-                : "Any source"
-            }
-            borderTop
-            actions={
-              disabled
-                ? []
-                : [
-                    {
-                      id: ANY_OPTION,
-                      title: "Any source",
-                      state: event.statusSource ? undefined : ("on" as const),
-                    },
-                    ...[...sourceTitles].map(([id, title]) => ({
-                      id,
-                      title,
-                      state: id === event.statusSource ? ("on" as const) : undefined,
-                    })),
-                  ]
-            }
-            onSelect={(id) =>
-              onChange((current) => ({
-                ...current,
-                statusSource: id === ANY_OPTION ? "" : id,
-              }))
-            }
-          />
-          <SelectRow
-            label="Changes to"
-            value={event.toState ? STATUS_STATE_LABELS[event.toState] : "Any state"}
-            borderTop
-            actions={
-              disabled
-                ? []
-                : [
-                    {
-                      id: ANY_OPTION,
-                      title: "Any state",
-                      state: event.toState ? undefined : ("on" as const),
-                    },
-                    ...(Object.keys(STATUS_STATE_LABELS) as StatusState[]).map((state) => ({
-                      id: state,
-                      title: STATUS_STATE_LABELS[state],
-                      state: state === event.toState ? ("on" as const) : undefined,
-                    })),
-                  ]
-            }
-            onSelect={(id) => {
-              const toState = (Object.keys(STATUS_STATE_LABELS) as StatusState[]).find(
-                (state) => state === id,
-              );
-              if (id === ANY_OPTION || toState !== undefined)
-                onChange((current) => ({ ...current, toState: toState ?? "" }));
-            }}
-          />
-        </>
-      ) : (
-        <>
-          <SelectRow
-            label="Trigger projects"
-            value={projectLabel}
-            borderTop
-            actions={
-              disabled
-                ? []
-                : [
-                    {
-                      id: ANY_OPTION,
-                      title: "All projects",
-                      state: event.projectIds === null ? ("on" as const) : undefined,
-                    },
-                    ...[...projectTitles].map(([id, title]) => ({
-                      id,
-                      title,
-                      ...(props.supportsMultipleProjects
-                        ? { attributes: { keepsMenuPresented: true } }
-                        : {}),
-                      state: event.projectIds?.includes(id as ProjectId)
-                        ? ("on" as const)
-                        : undefined,
-                    })),
-                  ]
-            }
-            onSelect={(id) =>
-              onChange((current, runProjectId) =>
-                toggleEventTriggerProject(
-                  eventTriggerForRunProject(current, runProjectId),
-                  id === ANY_OPTION ? null : (id as ProjectId),
-                  props.supportsMultipleProjects,
-                ),
-              )
-            }
-          />
-          {event.threadIds.map((threadId) => {
-            const thread = props.watchedThreads.find((row) => row.id === threadId);
-            const projectWarning =
-              event.projectIds === null
+      <SelectRow
+        label="Trigger projects"
+        value={projectLabel}
+        borderTop
+        actions={
+          disabled
+            ? []
+            : [
+                {
+                  id: ANY_OPTION,
+                  title: "All projects",
+                  state: event.projectIds === null ? ("on" as const) : undefined,
+                },
+                ...[...projectTitles].map(([id, title]) => ({
+                  id,
+                  title,
+                  ...(props.supportsMultipleProjects
+                    ? { attributes: { keepsMenuPresented: true } }
+                    : {}),
+                  state: event.projectIds?.includes(id as ProjectId) ? ("on" as const) : undefined,
+                })),
+              ]
+        }
+        onSelect={(id) =>
+          onChange((current, runProjectId) =>
+            toggleEventTriggerProject(
+              eventTriggerForRunProject(current, runProjectId),
+              id === ANY_OPTION ? null : (id as ProjectId),
+              props.supportsMultipleProjects,
+            ),
+          )
+        }
+      />
+      {event.threadIds.map((threadId) => {
+        const thread = props.watchedThreads.find((row) => row.id === threadId);
+        const projectWarning =
+          event.projectIds === null
+            ? undefined
+            : !thread
+              ? "Project unavailable"
+              : event.projectIds.includes(thread.projectId)
                 ? undefined
-                : !thread
-                  ? "Project unavailable"
-                  : event.projectIds.includes(thread.projectId)
-                    ? undefined
-                    : "Outside the selected projects";
-            return (
-              <EventThreadRow
-                key={threadId}
-                title={thread?.title.trim() || `Thread ${threadId}`}
-                projectWarning={projectWarning}
-                disabled={disabled}
-                onRemove={() => onChange((current) => toggleEventTriggerThread(current, threadId))}
-              />
-            );
-          })}
-          <PickerRow
-            label={event.threadIds.length === 0 ? "Threads" : "Add thread"}
-            value={
-              event.threadIds.length === 0
-                ? "Any thread"
-                : atThreadLimit
-                  ? `${MAX_EVENT_FILTER_THREADS} max`
-                  : ""
-            }
-            borderTop
-            disabled={disabled || event.projectIds?.length === 0 || atThreadLimit}
-            onPress={props.onAddThreads}
+                : "Outside the selected projects";
+        return (
+          <EventThreadRow
+            key={threadId}
+            title={thread?.title.trim() || `Thread ${threadId}`}
+            projectWarning={projectWarning}
+            disabled={disabled}
+            onRemove={() => onChange((current) => toggleEventTriggerThread(current, threadId))}
           />
-          {event.threadIds.length > 0 ? (
-            <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
-              <Text textRole="body" className="min-w-0 flex-1 text-foreground">
-                Include forks and delegated threads
-              </Text>
-              <ThemedSwitch
-                accessibilityLabel="Include forks and delegated threads"
-                value={event.includeDescendants}
-                disabled={disabled}
-                onValueChange={(includeDescendants) =>
-                  onChange((current) => ({ ...current, includeDescendants }))
-                }
-              />
-            </View>
-          ) : null}
-          {event.includeDescendants && event.threadIds.length > 0 && event.projectIds !== null ? (
-            <Text className="px-4 pb-3 text-sm text-foreground-muted">
-              Descendants must also belong to a selected trigger project.
-            </Text>
-          ) : null}
-        </>
-      )}
+        );
+      })}
+      <PickerRow
+        label={event.threadIds.length === 0 ? "Threads" : "Add thread"}
+        value={
+          event.threadIds.length === 0
+            ? "Any thread"
+            : atThreadLimit
+              ? `${MAX_EVENT_FILTER_THREADS} max`
+              : ""
+        }
+        borderTop
+        disabled={disabled || event.projectIds?.length === 0 || atThreadLimit}
+        onPress={props.onAddThreads}
+      />
+      {event.threadIds.length > 0 ? (
+        <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+          <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+            Include forks and delegated threads
+          </Text>
+          <ThemedSwitch
+            accessibilityLabel="Include forks and delegated threads"
+            value={event.includeDescendants}
+            disabled={disabled}
+            onValueChange={(includeDescendants) =>
+              onChange((current) => ({ ...current, includeDescendants }))
+            }
+          />
+        </View>
+      ) : null}
+      {event.includeDescendants && event.threadIds.length > 0 && event.projectIds !== null ? (
+        <Text className="px-4 pb-3 text-sm text-foreground-muted">
+          Descendants must also belong to a selected trigger project.
+        </Text>
+      ) : null}
       <FormField
         label="Cooldown (seconds)"
         value={event.cooldownSeconds}
@@ -718,10 +619,8 @@ function EventTriggerFields(props: {
         onChange={(coalesceSeconds) => onChange((current) => ({ ...current, coalesceSeconds }))}
       />
       <Text className="px-4 pb-3 text-sm text-foreground-muted">
-        {statusEvent
-          ? "Cooldown and coalescing apply per status source."
-          : "Cooldown and coalescing apply per thread. Threads this task starts never trigger it."}{" "}
-        Events over the hourly run limit wait. The run's prompt ends with what happened.
+        Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events
+        over the hourly run limit wait. The run's prompt ends with what happened.
       </Text>
       {errors.map((error) => (
         <Text key={error} className="px-4 pb-3 text-sm text-danger-foreground">
@@ -1540,9 +1439,9 @@ function TaskForm({
   const newContextReview = draft.task === null && draft.review?.saved.kind === "context-review";
   const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
   const subagentModels = grantTask?.grant?.subagents?.models ?? [];
-  const worktreeProvider = config?.settings?.worktreeProvider ?? "t3";
+  const worktreeProvider = config?.settings?.worktreeProvider ?? "weave";
   const workspace = draftWorkspace(draft, worktreeProvider);
-  const allowsNewWorktree = worktreeProvider === "t3";
+  const allowsNewWorktree = worktreeProvider === "weave";
   const retainsWorktree = draft.task?.workspaceStrategy.type === "worktree";
   const worktreeLabel = allowsNewWorktree ? "New worktree" : "Keep scheduled worktree";
   const save = async () => {
@@ -1568,16 +1467,6 @@ function TaskForm({
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
         : draft.schedule,
     );
-    if (
-      draft.schedule.mode === "webhook" &&
-      parseMaxDeliveryAge(draft.schedule.maxDeliveryAgeMinutes) === undefined
-    ) {
-      Dialog.alert(
-        "Invalid age limit",
-        `Enter whole minutes from 1 to ${MAX_WEBHOOK_DELIVERY_AGE_MINUTES}, or leave it blank.`,
-      );
-      return;
-    }
     if (draft.schedule.mode === "once" && !offersOnce) {
       Dialog.alert(
         "Once is not available here",
@@ -2284,7 +2173,6 @@ function TaskForm({
                 event={eventTriggerForRunProject(draft.schedule.event, draft.projectId)}
                 watchedThreads={watchedThreads}
                 supportsMultipleProjects={supportsMultipleTriggerProjects}
-                supportsStatusSources={config?.environment.capabilities.statusSources === true}
                 disabled={!canOperate || saving || environmentUnavailable}
                 onChange={(update) =>
                   setEnvironmentDraft((current) =>
@@ -2312,20 +2200,6 @@ function TaskForm({
                 }
                 signatureConfigured={draft.schedule.signature !== null}
                 disabled={!canOperate || saving || environmentUnavailable}
-              />
-              <FormField
-                label="Skip requests older than (minutes)"
-                value={draft.schedule.maxDeliveryAgeMinutes}
-                placeholder="Run every request"
-                keyboardType="number-pad"
-                disabled={saving}
-                borderTop
-                onChange={(maxDeliveryAgeMinutes) =>
-                  setDraft((current) => ({
-                    ...current,
-                    schedule: { ...current.schedule, maxDeliveryAgeMinutes },
-                  }))
-                }
               />
               <WebhookFilterRows
                 filters={draft.schedule.filters}
@@ -2464,9 +2338,7 @@ function TaskForm({
             taskProjectId={draft.projectId}
             targetThreads={reviewTargetThreads}
             threadEventTrigger={
-              draft.schedule.mode === "event" &&
-              draft.schedule.event !== undefined &&
-              draft.schedule.event.saved.event !== "status_transition"
+              draft.schedule.mode === "event" && draft.schedule.event !== undefined
             }
             disabled={!canOperate || saving || environmentUnavailable || !offersReviewSettings}
             unavailableMessage={

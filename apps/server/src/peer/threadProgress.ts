@@ -1,4 +1,4 @@
-import type { OrchestratorMcpThreadProgress, OrchestrationV2Run, RunId } from "@t3tools/contracts";
+import type { OrchestratorMcpThreadProgress, OrchestrationV2Run, RunId } from "@weave/contracts";
 
 /** Summarizes a thread without treating a reply as final while its work remains open. */
 export function summarizeThreadProgress(input: {

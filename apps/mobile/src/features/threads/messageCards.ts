@@ -2,15 +2,15 @@ import {
   buildMessageRows,
   reactionInputsUnchanged,
   type InputMessageReaction,
-} from "@t3tools/client-runtime/state/message-reactions";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { nonUserMessageOrigin } from "@t3tools/client-runtime/user-message";
+} from "@weave/client-runtime/state/message-reactions";
+import type { EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
+import { nonUserMessageOrigin } from "@weave/client-runtime/user-message";
 import type {
   MessageId,
   OrchestrationV2ExecutionNode,
   OrchestrationV2ProjectedTurnItem,
   TurnOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import type { ThreadFeedMessage } from "../../lib/threadActivity";
 

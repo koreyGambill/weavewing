@@ -1,4 +1,4 @@
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { type InboxTab, useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 
 interface NotificationTarget {
@@ -6,10 +6,10 @@ interface NotificationTarget {
   readonly id: string;
 }
 
-/** Opens the Inbox in the side panel, on one notification when given, else on its list. */
-export function openInboxView(notification?: NotificationTarget): void {
+/** Opens the Inbox in the side panel, on one notification when given, else on a tab's list. */
+export function openInboxView(notification?: NotificationTarget, tab: InboxTab = "inbox"): void {
   const inbox = useThreadContextSidebarStore.getState();
-  inbox.setInboxTab("inbox");
+  inbox.setInboxTab(tab);
   if (notification) inbox.selectInbox({ kind: "notification", ...notification });
   useToolSidebarStore.getState().dispatch({ type: "show", view: "inbox" });
 }
@@ -18,6 +18,6 @@ export function openInboxView(notification?: NotificationTarget): void {
  * Opens the Inbox for a notification or the palette: the side panel's Inbox at every width, which
  * on a phone opens as a sheet over the closed thread drawer.
  */
-export function openInbox(notification?: NotificationTarget): void {
-  openInboxView(notification);
+export function openInbox(notification?: NotificationTarget, tab?: InboxTab): void {
+  openInboxView(notification, tab);
 }

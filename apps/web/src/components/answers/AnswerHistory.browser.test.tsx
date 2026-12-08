@@ -1,6 +1,6 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, MessageId, ThreadId, type TrackedAnswersPage } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
+import { EnvironmentId, MessageId, ThreadId, type TrackedAnswersPage } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
@@ -8,7 +8,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { AnswersSection } from "./AnswersSection";
 
-vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
+vi.mock("@weave/client-runtime/state/runtime", { spy: true });
 vi.mock("./trackedAnswers-web-state", () => ({
   useUpdateTrackedAsk: () => ({ canUpdate: true, submit: async () => true }),
 }));

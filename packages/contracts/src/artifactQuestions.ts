@@ -51,7 +51,7 @@ export function artifactAnswerFits(
   );
 }
 
-const QUESTION_BLOCK = /^```t3-question[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*\r?$/gm;
+const QUESTION_BLOCK = /^```(?:weave|t3)-question[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*\r?$/gm;
 
 /**
  * Splits a Markdown document around its question blocks, so a reader can show each question in
@@ -67,7 +67,7 @@ export function artifactContentParts<Q>(
 /** Reads validated question blocks embedded in Markdown documents. */
 export function parseArtifactQuestions(content: string): readonly ArtifactQuestion[] {
   const questions = [
-    ...content.matchAll(/^```t3-question[^\S\r\n]*\r?\n([\s\S]*?)^```[^\S\r\n]*\r?$/gm),
+    ...content.matchAll(/^```(?:weave|t3)-question[^\S\r\n]*\r?\n([\s\S]*?)^```[^\S\r\n]*\r?$/gm),
   ].map((match) => decodeQuestion(JSON.parse(match[1]!)));
   const ids = new Set<string>();
   for (const question of questions) {
@@ -75,7 +75,7 @@ export function parseArtifactQuestions(content: string): readonly ArtifactQuesti
       throw new Error("Question ids, options and recommendations must be consistent.");
     ids.add(question.id);
   }
-  if ((content.match(/^```t3-question(?:\s|$)/gm)?.length ?? 0) !== questions.length)
+  if ((content.match(/^```(?:weave|t3)-question(?:\s|$)/gm)?.length ?? 0) !== questions.length)
     throw new Error("Question blocks must have a closing fence.");
   return questions;
 }

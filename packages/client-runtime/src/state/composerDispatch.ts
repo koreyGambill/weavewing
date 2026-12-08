@@ -1,5 +1,5 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
-import type { FollowUpBehavior, ProviderFollowUpBehavior } from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@weave/contracts";
+import type { FollowUpBehavior, ProviderFollowUpBehavior } from "@weave/contracts/settings";
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;

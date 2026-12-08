@@ -1,14 +1,14 @@
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import { resolveProviderInstanceDisplayName } from "@weave/client-runtime/state/provider-instance-display";
+import { usageAccessReadsLabel } from "@weave/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ProviderUsageAccess,
   type UsageAccessRequest,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
@@ -33,7 +33,7 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
-/** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
+/** Asks before Weave reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard(props: { readonly prompts: readonly UsageAccessPrompt[] }) {
   return (
     <I18nProvider>

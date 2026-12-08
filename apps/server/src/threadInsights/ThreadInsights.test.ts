@@ -10,7 +10,7 @@ import {
   ProviderThreadId,
   NodeId,
   MessageId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,4 @@
-import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
+import type { ScopedThreadRef, VcsStatusResult } from "@weave/contracts";
 import {
   selectThreadBranchBaseRef,
   useDiffPanelSessionStore,

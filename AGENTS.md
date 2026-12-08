@@ -1,18 +1,18 @@
 # Weavewing
 
-Weavewing is a public fork of T3 Code, a GUI for coding agents. The repository is public, so keep personal data, hostnames and credentials out of everything you commit. A Node WebSocket server wraps provider CLIs and serves web, desktop (Electron), and mobile (React Native) clients. Terms such as environment, project, thread and turn: [glossary](docs/internals/glossary.md). You are probably running inside the developer's own T3 Code instance, so a careless kill or write can take down the app driving you.
+Weavewing is a public fork of T3 Code, a GUI for coding agents. The repository is public, so keep personal data, hostnames and credentials out of everything you commit. A Node WebSocket server wraps provider CLIs and serves web, desktop (Electron), and mobile (React Native) clients. Terms such as environment, project, thread and turn: [glossary](docs/internals/glossary.md). You are probably running inside the developer's own Weavewing instance, so a careless kill or write can take down the app driving you.
 
 ## Hazards
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and other dev servers run here. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` is the developer's real database, in use while you work. Reading and copying from it are fine. Never start a server against it, open it read-write, or clean it up. Copy data into your worktree, never symlink.
+2. **Writing to the live install.** `~/.weave/userdata` is the developer's real database, in use while you work, or `~/.t3/userdata` on installs that haven't run `weavewing migrate-home`; that copy stays until the developer deletes it, so never treat `~/.t3` as stale. Reading and copying from either are fine. Never start a server against either, open it read-write, or clean it up. Copy data into your worktree, never symlink.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`; setting them bakes localhost into the bundle and breaks every remote browser.
 4. **Detached servers.** Run dev servers, Metro, and builds from your own shell so they end with your session. Use `systemd-run`, `nohup`, `setsid`, or `tmux` only when the user asks for a server that outlives the session; detached servers once ran for weeks and filled RAM and swap.
 
 ## Dev servers
 
-- `vp i` installs. Worktree setup runs it in the background: while `.t3/setup-running` names a live PID, wait instead of running `vp i`. Setup ends with `.t3/setup-done` or `.t3/setup-failed` (with the error tail). With no marker, setup never ran, so run `vp i` yourself.
-- `vp run dev` starts server and web. In a worktree, state lives in the worktree's gitignored `.t3`, even when `T3CODE_HOME` is set; an explicit `--home-dir` wins. The first start tries to seed that database from a read-only copy of real data, and skips seeding when the source is over 500 MiB or `--no-seed` is set, so an empty database is not a bug; `vp run migrate-dev-db` refreshes it with dev stopped.
+- `vp i` installs. Worktree setup runs it in the background: while `.weave/setup-running` names a live PID, wait instead of running `vp i`. Setup ends with `.weave/setup-done` or `.weave/setup-failed` (with the error tail). With no marker, setup never ran, so run `vp i` yourself.
+- `vp run dev` starts server and web. In a worktree, state lives in the worktree's gitignored `.weave`, even when `WEAVE_HOME` is set; an explicit `--home-dir` wins. The first start tries to seed that database from a read-only copy of real data, and skips seeding when the source is over 500 MiB or `--no-seed` is set, so an empty database is not a bug; `vp run migrate-dev-db` refreshes it with dev stopped.
 - Read the real ports from the `[dev-runner]` line; occupied ports shift the path-derived defaults.
 - Stop what you started with your harness's own background-task stop, which ends the whole tree. `vp` does not forward SIGTERM, so signalling the `vp run dev` PID alone leaves Vite and the server running.
 - Read the [development runbook](docs/operations/development.md) before seeding test data, sharing dev over the tailnet (`--share`), or setting up the reusable dev credential.
@@ -26,7 +26,7 @@ Weavewing is a public fork of T3 Code, a GUI for coding agents. The repository i
 - Never run repo-wide checks (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked; CI owns the full suite.
 - Run `node -e` snippets from `apps/server` or the owning package; `effect` does not resolve from the repo root.
 - Before writing or reviewing a test, read [Testing](docs/internals/testing.md): what to test, bug-fix proof, and the browser-test pattern. Server side effects run after the command commits, so tests drain `OrchestrationEffectWorkerV2` or await the persisted event, never sleep or poll; lint enforces this.
-- User-visible changes get one integrated pass in the real client: the `test-t3-app` skill for web, `test-t3-mobile` for mobile. The lead does this once after integrating; subagents launch no dev servers of their own.
+- User-visible changes get one integrated pass in the real client: the `test-weave-app` skill for web, `test-weave-mobile` for mobile. The lead does this once after integrating; subagents launch no dev servers of their own.
 - Real agent turns cost money: watch turns with the free `Replay (dev)` provider, and use a real provider's cheapest model only when the change depends on it.
 - Installing a test build on the maintainer's machines restarts the running app, so ask first: [Install Weavewing test builds](docs/operations/weavewing-local-install.md).
 - Before changing model-facing text (agent instructions, MCP tool descriptions, generated titles), read [evals/README.md](evals/README.md) and run the evals it names. A model-behavior fix adds an eval case that fails before it.
@@ -36,12 +36,12 @@ Weavewing is a public fork of T3 Code, a GUI for coding agents. The repository i
 The commonest defect is a change that works on the tested path and is missing elsewhere. Before calling frontend work done, say which of these applied:
 
 - **Entry points.** A behavior reachable from the chat view is usually also reachable from Settings, the command palette, and a keybinding.
-- **Clients.** Web (local `t3` and hosted), desktop (adds Electron shell and IPC), and mobile (separate navigation). Shared client logic lives in `packages/client-runtime`.
+- **Clients.** Web (local `weave` and hosted), desktop (adds Electron shell and IPC), and mobile (separate navigation). Shared client logic lives in `packages/client-runtime`.
 - **Providers.** Each provider has an adapter. A provider-shaped feature needs a decision per adapter, even "not supported here".
 - **Agents.** A capability a user can trigger is usually one an agent should reach through MCP tools, and scheduled tasks run the same paths. That works only when it is a service method, not handler code.
 - **Contracts.** Anything crossing the wire is typed in `packages/contracts`.
 - **Reverse states.** A way in needs a way out and a way to see it: snooze needs unsnooze, close needs reopen.
-- **Connection modes.** Local, remote/relay, and tunnel behave differently; multi-device and multi-environment cases are real.
+- **Connection modes.** Local, LAN/Tailscale, SSH, and public-URL routes behave differently; multi-device and multi-environment cases are real.
 - **Docs.** Check whether the change makes existing guidance wrong. Follow the [documentation rules](docs/README.md#documentation-rules) before adding any.
 
 ## How it works
@@ -50,11 +50,11 @@ Clients send typed WebSocket requests that the server turns into _commands_. The
 
 ## Where code lives
 
-- `apps/server`: WebSocket, orchestration, providers, checkpointing. Read [Effect services](docs/internals/effect-services.md) before adding server code, and `.repos/effect/LLMS.md` for the Effect library.
+- `apps/server`: WebSocket, orchestration, providers, checkpointing. Read [Effect services](docs/internals/effect-services.md) before adding server code, and `.repos/effect/LLMS.md` for the Effect library (run `vpr sync:repos` first if `.repos/effect` is missing).
 - `apps/web`: React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/marketing` is the site.
 - `packages/contracts`: Effect/Schema contracts and small derived helpers, no heavy runtime logic.
 - `packages/shared`: shared runtime utilities through subpath exports, no barrel.
-- `.repos/`: vendored read-only references whose patterns you follow; never edit or import from them. `vpr sync:repos` syncs them after a dependency bump.
+- `.repos/`: gitignored read-only upstream sources whose patterns you follow; never edit or import from them. `vpr sync:repos` fetches the versions the catalog pins, and skips any already present; run it when `.repos/` is missing or after a dependency bump.
 
 ## Taste
 
@@ -65,5 +65,5 @@ Clients send typed WebSocket requests that the server turns into _commands_. The
 - React effects synchronize with something outside React; derive in render and act in handlers instead of syncing state, but never hide real lifecycle work in refs or stores to dodge an effect.
 - Prefer inferred types over annotations, and never `any`.
 - Users notice a dropped frame, a lying spinner, or a stale label. Avoid continuously repainting animations (they peg the GPU) and oversized WebSocket payloads.
-- `t3code/*` and `shadcn/*` lint rules enforce comments, UI restyling, effect reasons, the `Effect.fn` function pattern, and test waits; their messages say the fix. Span names and `Effect.fnUntraced` choices are in [Effect services](docs/internals/effect-services.md).
+- `weave/*` and `shadcn/*` lint rules enforce comments, UI restyling, effect reasons, the `Effect.fn` function pattern, and test waits; their messages say the fix. Span names and `Effect.fnUntraced` choices are in [Effect services](docs/internals/effect-services.md).
 - If a rule here fights the task, say so and get the maintainer's sign-off before breaking it.

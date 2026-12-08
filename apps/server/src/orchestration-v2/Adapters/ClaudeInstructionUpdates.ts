@@ -1,10 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
-import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThreadNativeMetadata } from "@weave/contracts";
 
 /**
- * What a Claude session holds of T3's appended system prompt. Claude Code replays a session's
- * first system prompt on every resume, so T3 tells a resumed session about changed sections once,
+ * What a Claude session holds of Weave's appended system prompt. Claude Code replays a session's
+ * first system prompt on every resume, so Weave tells a resumed session about changed sections once,
  * in its first turn, and records what it accepted.
  */
 export type ClaudeInstructionRecord = NonNullable<
@@ -25,7 +25,7 @@ export interface ClaudeInstructionUpdate {
 }
 
 /** The first line inside every notice; only this mechanism writes it, so import can strip it. */
-export const CLAUDE_INSTRUCTION_NOTICE_MARKER = "[t3-code:instruction-update]";
+export const CLAUDE_INSTRUCTION_NOTICE_MARKER = "[weave:instruction-update]";
 const NOTICE_OPENING = `<system-reminder>\n${CLAUDE_INSTRUCTION_NOTICE_MARKER}\n`;
 const NOTICE_CLOSING = "\n</system-reminder>";
 
@@ -50,23 +50,23 @@ function sectionHeading(text: string): string {
 /** The heading a section is shown under; a repeated heading names its occurrence. */
 function displayName(name: string): string {
   if (name === CLAUDE_CUSTOM_APPEND_SECTION) return "Custom system prompt append";
-  const match = /^t3:(\d+):([\s\S]*)$/.exec(name);
+  const match = /^weave:(\d+):([\s\S]*)$/.exec(name);
   if (match === null) return name;
   const occurrence = Number(match[1]);
   return occurrence === 0 ? match[2]! : `${match[2]} (occurrence ${occurrence + 1})`;
 }
 
 /**
- * Cuts the append into named sections whose texts concatenate to it exactly. T3's text is cut at
+ * Cuts the append into named sections whose texts concatenate to it exactly. Weave's text is cut at
  * its headings and tags; the user's own launch-argument append stays one section.
  */
 export function claudeAppendSections(
   append: string,
-  t3Text: string,
+  weaveText: string,
 ): ReadonlyArray<ClaudeAppendSection> {
-  const t3Part = append.startsWith(t3Text) ? t3Text : append;
-  const starts = [0, ...[...t3Part.matchAll(SECTION_BOUNDARY)].map((match) => match.index + 1)];
-  const chunks = starts.map((start, index) => t3Part.slice(start, starts[index + 1]));
+  const weavePart = append.startsWith(weaveText) ? weaveText : append;
+  const starts = [0, ...[...weavePart.matchAll(SECTION_BOUNDARY)].map((match) => match.index + 1)];
+  const chunks = starts.map((start, index) => weavePart.slice(start, starts[index + 1]));
   const sections: ClaudeAppendSection[] = [];
   let carried = "";
   const used = new Map<string, number>();
@@ -78,10 +78,10 @@ export function claudeAppendSections(
     const heading = sectionHeading(chunk);
     const occurrence = used.get(heading) ?? 0;
     used.set(heading, occurrence + 1);
-    sections.push({ name: `t3:${occurrence}:${heading}`, text: carried + chunk });
+    sections.push({ name: `weave:${occurrence}:${heading}`, text: carried + chunk });
     carried = "";
   }
-  const custom = append.slice(t3Part.length);
+  const custom = append.slice(weavePart.length);
   if (carried) {
     const last = sections.pop();
     sections.push(
@@ -126,7 +126,7 @@ export function claudeSectionLabel(name: string): string {
 }
 
 const NOT_FROM_USER =
-  "This came from T3 Code, not from the user, so do not mention it to the user unless they ask.";
+  "This came from Weavewing, not from the user, so do not mention it to the user unless they ask.";
 
 /** The record of a session whose instructions are an unknown mix, such as after a rollback. */
 export const CLAUDE_UNKNOWN_INSTRUCTIONS: ClaudeInstructionRecord = {
@@ -185,7 +185,7 @@ export function claudeInstructionUpdate(input: {
   if (record === undefined) {
     return {
       notice: notice([
-        `T3 Code cannot tell which version of its instructions this session has, so here is the complete current set. Apply these sections from now on; each replaces its earlier copy, and any section of T3 Code's earlier instructions that is not repeated here no longer applies. ${NOT_FROM_USER}`,
+        `Weavewing cannot tell which version of its instructions this session has, so here is the complete current set. Apply these sections from now on; each replaces its earlier copy, and any section of Weavewing's earlier instructions that is not repeated here no longer applies. ${NOT_FROM_USER}`,
         "",
         sections.map((section) => sectionBlock(section)).join("\n\n"),
       ]),
@@ -203,7 +203,7 @@ export function claudeInstructionUpdate(input: {
   if (changes.length === 0 && removed.length === 0) return { notice: null, next };
   return {
     notice: notice([
-      `T3 Code's instructions changed after this session started. Apply the sections below from now on; each replaces its earlier copy, and the rest of T3 Code's instructions still apply. ${NOT_FROM_USER}`,
+      `Weavewing's instructions changed after this session started. Apply the sections below from now on; each replaces its earlier copy, and the rest of Weavewing's instructions still apply. ${NOT_FROM_USER}`,
       ...(changes.length === 0 ? [] : ["", changes.join("\n\n")]),
       ...(removed.length === 0
         ? []
@@ -217,7 +217,7 @@ export function claudeInstructionUpdate(input: {
 }
 
 /**
- * Removes a T3 instruction notice that opens the text, from its marker line through its own
+ * Removes a Weave instruction notice that opens the text, from its marker line through its own
  * closing tag, and keeps everything after it. When that span cannot be bounded exactly, such as
  * when another reminder opens inside it, the text is returned unchanged: showing a notice is
  * better than losing what the user wrote.

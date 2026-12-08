@@ -152,7 +152,7 @@ function stableStringify(value: unknown): string {
 }
 
 function normalizeContextHandoffText(value: string): string {
-  const origin = /^<t3_origin [^\n]*<\/t3_origin>\n\n/.exec(value)?.[0] ?? "";
+  const origin = /^<weave_origin [^\n]*<\/weave_origin>\n\n/.exec(value)?.[0] ?? "";
   if (!value.slice(origin.length).startsWith("Context handoff (")) {
     return value;
   }
@@ -252,7 +252,7 @@ function recorderThreadConfigKeys(transcript: CodexAppServerReplayTranscript): R
 
 /**
  * `cwd`, `model`, host-supplied MCP servers (machine-local URLs, short-lived
- * authorization headers) and the T3 thread id vary per machine or run, and
+ * authorization headers) and the Weave thread id vary per machine or run, and
  * recorder-only keys are not the client's.
  */
 function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<string>): unknown {
@@ -274,7 +274,7 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
       ([key]) =>
         key !== "mcp_servers" &&
         !key.startsWith("mcp_servers.") &&
-        key !== "shell_environment_policy.set.T3CODE_THREAD_ID",
+        key !== "shell_environment_policy.set.WEAVE_THREAD_ID",
     ),
   );
   for (const key of ignoredConfigKeys) delete owned[key];

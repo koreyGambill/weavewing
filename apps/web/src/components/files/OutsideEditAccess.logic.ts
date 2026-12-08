@@ -1,4 +1,4 @@
-import type { OutsideWorkspaceEditGrant, ProjectReadFileResult } from "@t3tools/contracts";
+import type { OutsideWorkspaceEditGrant, ProjectReadFileResult } from "@weave/contracts";
 
 /**
  * Whether a host file is editable now. A grant added or revoked elsewhere arrives in settings

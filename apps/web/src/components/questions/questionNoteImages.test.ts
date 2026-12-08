@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   ComposerContextId,
   EnvironmentId,
@@ -7,7 +7,7 @@ import {
   ThreadId,
   type ThreadQuestion,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

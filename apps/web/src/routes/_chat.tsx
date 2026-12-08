@@ -21,11 +21,11 @@ function ChatRouteLayout() {
   const [machineThemes] = useMachineThemes();
   const machineTheme =
     shownTarget?.kind === "server" ? machineThemes[shownTarget.threadRef.environmentId] : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selected thread changes the window palette before paint
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the selected thread changes the window palette before paint
   useLayoutEffect(() => {
     setMainViewThemeOverride(machineTheme);
   }, [machineTheme]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- outside the chat shell the window uses the app theme
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- outside the chat shell the window uses the app theme
   useLayoutEffect(() => () => setMainViewThemeOverride(undefined), []);
   return (
     <>

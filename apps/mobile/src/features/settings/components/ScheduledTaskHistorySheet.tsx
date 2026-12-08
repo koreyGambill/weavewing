@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import { runOutcomeLabel } from "@t3tools/client-runtime/automations";
+import { runOutcomeLabel } from "@weave/client-runtime/automations";
 import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
@@ -7,7 +7,7 @@ import {
   type ScheduledTaskRun,
   type ScheduledTaskRunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -92,7 +92,7 @@ export function ScheduledTaskHistorySheet({
       .map((task) => [task.id, task.lastRunAt, task.lastRunEndedAt]),
   );
   const seenRuns = useRef({ scope, runMarks });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A run starting or ending changes the live task list and invalidates the newest history page.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A run starting or ending changes the live task list and invalidates the newest history page.
   useEffect(() => {
     const seen = seenRuns.current;
     if (seen.scope !== scope) {
@@ -108,7 +108,7 @@ export function ScheduledTaskHistorySheet({
   const [open, setOpen] = useState(true);
   const pending = useRef<{ threadId: ThreadId; cancelled: boolean } | null>(null);
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A route blur cancels a thread waiting on the sheet's dismissal; unmounting also clears the dismissal fallback timer.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A route blur cancels a thread waiting on the sheet's dismissal; unmounting also clears the dismissal fallback timer.
   useEffect(() => {
     const cancel = () => {
       if (pending.current) pending.current.cancelled = true;
@@ -169,7 +169,7 @@ export function ScheduledTaskHistorySheet({
         header={null}
         contentContainerClassName="gap-3 px-5 pt-4"
       >
-        <Text className="font-t3-medium text-base">{environmentLabel}</Text>
+        <Text className="font-weave-medium text-base">{environmentLabel}</Text>
         {projectFiltered ? (
           <Text className="text-sm text-foreground-muted">
             Shows runs from every project on this environment.
@@ -294,9 +294,11 @@ function RunRow({
   const content = (
     <View className="min-w-0 flex-1 gap-1">
       {automation === null ? null : (
-        <Text className="font-t3-medium text-sm text-foreground">{automation}</Text>
+        <Text className="font-weave-medium text-sm text-foreground">{automation}</Text>
       )}
-      <Text className={automation === null ? "font-t3-medium text-sm" : "text-sm text-foreground"}>
+      <Text
+        className={automation === null ? "font-weave-medium text-sm" : "text-sm text-foreground"}
+      >
         {outcome}
       </Text>
       <Text className="text-sm text-foreground-secondary">{time}</Text>

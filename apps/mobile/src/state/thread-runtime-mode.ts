@@ -1,10 +1,10 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Option from "effect/Option";
 import { useSyncExternalStore } from "react";
 

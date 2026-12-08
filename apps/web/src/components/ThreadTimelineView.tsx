@@ -1,3 +1,4 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AuthOrchestrationReadScope,
@@ -5,9 +6,9 @@ import {
   type ScopedThreadRef,
   type ThreadTimeline,
   type ThreadTimelineRelation,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { formatDuration } from "@weave/shared/orchestrationTiming";
 import { ChartGanttIcon, ZoomInIcon } from "lucide-react";
 import { useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -135,7 +136,7 @@ function TimelineChart({
   answeredAt: number;
   actions: HTMLDivElement | null;
 }) {
-  const now = Math.max(Date.parse(`${useNowMinute()}Z`), answeredAt);
+  const now = Math.max(minuteTickMs(useNowMinute()), answeredAt);
   const [zoom, onZoom] = useState<number | null>(null);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const navigate = useNavigate();

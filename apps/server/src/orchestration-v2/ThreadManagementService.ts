@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
@@ -50,16 +50,16 @@ import {
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
+} from "@weave/contracts";
+import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
+import { delegatedTaskProgress } from "@weave/provider-core/server/subagentProjection";
+import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
+import { threadTranscriptHeader } from "@weave/shared/threadTranscript";
 import {
   rewindToReplyPointRefusal,
   rewindToReplyThreadRefusal,
-} from "@t3tools/shared/orchestrationV2RewindToReply";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+} from "@weave/shared/orchestrationV2RewindToReply";
+import { AgentScope } from "@weave/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -80,7 +80,7 @@ import {
   ProviderAdapterContextRewindDeliveryError,
   ProviderAdapterContextRewindRefusal,
   ProviderAdapterContextRewindRefusedError,
-} from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/provider-core/server/ProviderAdapter";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import {
   CONTEXT_REWIND_SUMMARY_ORIGIN,
@@ -194,7 +194,7 @@ export type ThreadManagementTerminalRunStatus = Extract<
 >;
 
 export interface ThreadManagementSendInput {
-  readonly origin: import("@t3tools/contracts").TurnOrigin;
+  readonly origin: import("@weave/contracts").TurnOrigin;
   readonly projectId: ProjectId;
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
@@ -660,7 +660,7 @@ export interface ThreadManagementServiceShape {
 export class ThreadManagementService extends Context.Service<
   ThreadManagementService,
   ThreadManagementServiceShape
->()("t3/orchestration-v2/ThreadManagementService") {}
+>()("weave/orchestration-v2/ThreadManagementService") {}
 
 export const ACTIVE_RUN_STATUSES = [
   "preparing",

@@ -7,8 +7,8 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as NetService from "@weave/shared/Net";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -105,7 +105,7 @@ const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
 // GNU tar runs gzip to unpack; bsdtar (macOS) decompresses itself, so it never lacks gzip.
 const hostTarNeedsGzip = (() => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tar-probe-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-tar-probe-"));
   try {
     const bin = NodePath.join(root, "bin");
     NodeFS.mkdirSync(bin);
@@ -127,11 +127,11 @@ const hostTarNeedsGzip = (() => {
   }
 })();
 
-// Emulates `t3 serve`: it takes the home owner lock at startup, then binds
+// Emulates `weavewing serve`: it takes the home owner lock at startup, then binds
 // once a second server has tried the same home (or after 2s), so a concurrent
 // launch always sees the home still unclaimed. Like the real server, it
 // publishes server-runtime.json after it starts answering HTTP, if at all.
-const fakeT3Serve = (publishDelayMs: number | null) => `const fs = require("node:fs");
+const fakeWeaveServe = (publishDelayMs: number | null) => `const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const args = process.argv.slice(2);
@@ -203,7 +203,7 @@ describe("ssh tunnel scripts", () => {
   it.live("distinguishes an incompatible remote Node from a missing executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-node-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-ssh-node-" });
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       for (const missing of [false, true]) {
         const nodeFixture = missing
@@ -253,9 +253,9 @@ describe("ssh tunnel scripts", () => {
   it.live("reports only the failed launch's own output, not an earlier launch's log", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-launch-log-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-ssh-launch-log-" });
       const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
-      const stateDir = NodePath.join(home, ".t3", "ssh-launch", yield* remoteStateKey(target));
+      const stateDir = NodePath.join(home, ".weave", "ssh-launch", yield* remoteStateKey(target));
       const bin = NodePath.join(home, "bin");
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.makeDirectory(bin);
@@ -314,15 +314,15 @@ describe("ssh tunnel scripts", () => {
       "v1.2.3",
     ]) {
       assert.throws(
-        () => SshTunnel.buildRemoteT3RunnerScript({ archiveVersion }),
+        () => SshTunnel.buildRemoteWeaveRunnerScript({ archiveVersion }),
         SshTunnel.SshInvalidArchiveVersionError,
         undefined,
         archiveVersion,
       );
     }
     assert.include(
-      SshTunnel.buildRemoteT3RunnerScript(ARCHIVE),
-      "T3_ARCHIVE_VERSION='1.2.3-preview.20260911.4'",
+      SshTunnel.buildRemoteWeaveRunnerScript(ARCHIVE),
+      "WEAVE_ARCHIVE_VERSION='1.2.3-preview.20260911.4'",
     );
   });
 
@@ -363,7 +363,7 @@ describe("ssh tunnel scripts", () => {
   ])(
     "only downloads a release archive the host can run: $host",
     ({ system, machine, downloads, releaseBaseUrl, expectedUrl }) => {
-      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
         NodeFS.mkdirSync(bin);
@@ -378,10 +378,10 @@ describe("ssh tunnel scripts", () => {
           "#!/bin/sh\necho 'download attempt' >&2\necho 'curl: (6) Could not resolve host: github.com' >&2\nexit 6\n",
           { mode: 0o755 },
         );
-        const runner = NodePath.join(root, "run-t3.sh");
+        const runner = NodePath.join(root, "run-weave.sh");
         NodeFS.writeFileSync(
           runner,
-          SshTunnel.buildRemoteT3RunnerScript({ archiveVersion: "1.0.0", releaseBaseUrl }),
+          SshTunnel.buildRemoteWeaveRunnerScript({ archiveVersion: "1.0.0", releaseBaseUrl }),
         );
         const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
           encoding: "utf8",
@@ -390,12 +390,12 @@ describe("ssh tunnel scripts", () => {
         assert.notEqual(result.status, 0);
         if (downloads) {
           assert.include(result.stderr, "download attempt");
-          // A bare curl error does not tell the user that t3 itself could not be downloaded.
+          // A bare curl error does not tell the user that weave itself could not be downloaded.
           assert.include(result.stderr, "1.0.0");
           assert.include(result.stderr, expectedUrl);
         } else {
           assert.notInclude(result.stderr, "download attempt");
-          assert.include(result.stderr, "has no t3 release archive.");
+          assert.include(result.stderr, "has no weave release archive.");
         }
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
@@ -437,7 +437,7 @@ describe("ssh tunnel scripts", () => {
   ])(
     "exits as a missing release only on a 404 status: $failure",
     ({ fetcher, body, releaseNotFound }) => {
-      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
         NodeFS.mkdirSync(bin);
@@ -458,13 +458,13 @@ describe("ssh tunnel scripts", () => {
         NodeFS.writeFileSync(NodePath.join(bin, fetcher), `#!/bin/sh\n${body}\n`, {
           mode: 0o755,
         });
-        const runner = NodePath.join(root, "run-t3.sh");
-        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const runner = NodePath.join(root, "run-weave.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteWeaveRunnerScript(ARCHIVE));
         const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: bin },
         });
-        assert.include(result.stderr, `Could not download t3 ${ARCHIVE.archiveVersion}`);
+        assert.include(result.stderr, `Could not download weave ${ARCHIVE.archiveVersion}`);
         assert.equal(result.status, releaseNotFound ? 44 : 1);
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
@@ -475,18 +475,18 @@ describe("ssh tunnel scripts", () => {
   it.skipIf(!hostTarNeedsGzip)(
     "names gzip when a host with tar but no gzip cannot unpack the release archive",
     () => {
-      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
         const release = NodePath.join(root, "release");
-        const archive = `t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
+        const archive = `weave-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
         NodeFS.mkdirSync(bin);
         NodeFS.mkdirSync(NodePath.join(root, "home"));
-        NodeFS.mkdirSync(NodePath.join(release, "t3"), { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(release, "t3", "t3"), "#!/bin/sh\necho ok\n", {
+        NodeFS.mkdirSync(NodePath.join(release, "weave"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(release, "weave", "weave"), "#!/bin/sh\necho ok\n", {
           mode: 0o755,
         });
-        NodeChildProcess.execFileSync("tar", ["-czf", archive, "t3"], { cwd: release });
+        NodeChildProcess.execFileSync("tar", ["-czf", archive, "weave"], { cwd: release });
         NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
           cwd: release,
         });
@@ -519,8 +519,8 @@ describe("ssh tunnel scripts", () => {
           `#!/bin/sh\nfor last; do :; done\nfor a; do case "$a" in http*) src="${release}/\${a##*/}" ;; esac; done\nexec cat "$src" > "$last"\n`,
           { mode: 0o755 },
         );
-        const runner = NodePath.join(root, "run-t3.sh");
-        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const runner = NodePath.join(root, "run-weave.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteWeaveRunnerScript(ARCHIVE));
         const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: bin },
@@ -561,7 +561,7 @@ describe("ssh tunnel scripts", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-login-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "weave-ssh-login-" });
         const startupFile = `${directory}/bash-env`;
         const bash = `${directory}/bash`;
         // System profiles can reset HOME. Suppress profile reads while BASH_ENV
@@ -570,7 +570,7 @@ describe("ssh tunnel scripts", () => {
         yield* fs.chmod(bash, 0o755);
         yield* fs.writeFileString(
           startupFile,
-          "if shopt -q login_shell; then export T3_SSH_LOGIN_ENV=loaded; fi\n",
+          "if shopt -q login_shell; then export WEAVE_SSH_LOGIN_ENV=loaded; fi\n",
         );
         const target = { alias: "login-test", hostname: "login-test", username: null, port: null };
         let remoteCommand = "";
@@ -586,7 +586,7 @@ describe("ssh tunnel scripts", () => {
         );
         yield* fs.writeFileString(
           `${directory}/.zprofile`,
-          "if [[ -o login ]]; then export T3_SSH_LOGIN_ENV=loaded; fi\n",
+          "if [[ -o login ]]; then export WEAVE_SSH_LOGIN_ENV=loaded; fi\n",
         );
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const cases = [
@@ -621,11 +621,11 @@ describe("ssh tunnel scripts", () => {
                 SHELL: shell,
                 BASH_ENV: startupFile,
                 ZDOTDIR: directory,
-                T3_SSH_LOGIN_ENV: "",
+                WEAVE_SSH_LOGIN_ENV: "",
               },
               stdin: {
                 stream: Stream.make(
-                  new TextEncoder().encode('printf "%s:%s" "${T3_SSH_LOGIN_ENV:-missing}" "$1"'),
+                  new TextEncoder().encode('printf "%s:%s" "${WEAVE_SSH_LOGIN_ENV:-missing}" "$1"'),
                 ),
                 endOnDone: true,
               },
@@ -1231,7 +1231,7 @@ describe("ssh tunnel scripts", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-launch-" });
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-ssh-launch-" });
         const serversFile = path.join(home, "servers");
         yield* Effect.addFinalizer(() =>
           fs.readFileString(serversFile).pipe(
@@ -1245,10 +1245,10 @@ describe("ssh tunnel scripts", () => {
             Effect.ignore,
           ),
         );
-        const serverScript = path.join(home, "fake-t3.cjs");
-        yield* fs.writeFileString(serverScript, fakeT3Serve(publishDelayMs));
+        const serverScript = path.join(home, "fake-weave.cjs");
+        yield* fs.writeFileString(serverScript, fakeWeaveServe(publishDelayMs));
         // A launch that died holding the lock must not block or double-admit later ones.
-        const launchLock = path.join(home, ".t3", "ssh-launch", ".launch.lock");
+        const launchLock = path.join(home, ".weave", "ssh-launch", ".launch.lock");
         yield* fs.makeDirectory(path.dirname(launchLock), { recursive: true });
         yield* fs.writeFileString(launchLock, "999999999\n");
         const targets = [
@@ -1266,7 +1266,7 @@ describe("ssh tunnel scripts", () => {
         ).pipe(Effect.provide(localRemoteShellLayer(home)));
 
         const ownerPid = Number(
-          yield* fs.readFileString(path.join(home, ".t3", "userdata", "server.lock")),
+          yield* fs.readFileString(path.join(home, ".weave", "userdata", "server.lock")),
         );
         assert.sameMembers(
           launches.map((launch) => launch.remoteServerKind),
@@ -1280,7 +1280,7 @@ describe("ssh tunnel scripts", () => {
           if (launch.remoteServerKind !== "managed") continue;
           const stateKey = yield* remoteStateKey(targets[index]!);
           const recordedPid = yield* fs.readFileString(
-            path.join(home, ".t3", "ssh-launch", stateKey, "pid"),
+            path.join(home, ".weave", "ssh-launch", stateKey, "pid"),
           );
           assert.equal(
             Number(recordedPid.trim()),
@@ -1330,9 +1330,9 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stale-pid-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-stale-pid-" });
       const home = `${root}/home`;
-      const fakeServer = `${root}/fake-t3.cjs`;
+      const fakeServer = `${root}/fake-weave.cjs`;
       yield* fs.makeDirectory(home, { recursive: true });
       yield* fs.writeFileString(fakeServer, FAKE_SERVER);
       // Runs the remote command locally under the temp HOME. setsid keeps a launched server alive
@@ -1375,7 +1375,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
         holderPort,
         sshAsLocalShell,
         staleId: staleId === "an unrelated process" ? holder.pid : tid,
-        stateDir: `${home}/.t3/ssh-launch/${yield* remoteStateKey(target)}`,
+        stateDir: `${home}/.weave/ssh-launch/${yield* remoteStateKey(target)}`,
       };
     });
 
@@ -1409,7 +1409,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       // Reboot: our server is gone and its recorded PID now names something that
       // answers on the recorded port.
       process.kill(firstPid, "SIGKILL");
-      yield* fs.remove(`${home}/.t3/userdata/server-runtime.json`);
+      yield* fs.remove(`${home}/.weave/userdata/server-runtime.json`);
       yield* fs.writeFileString(`${stateDir}/pid`, `${staleId}\n`);
       yield* fs.writeFileString(`${stateDir}/port`, `${holderPort}\n`);
 
@@ -1429,7 +1429,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
     Effect.gen(function* () {
       const { fs, home, fakeServer, sshAsLocalShell, stateDir } =
         yield* prepare("an unrelated process");
-      const updatedServer = `${home}/fake-t3-next.cjs`;
+      const updatedServer = `${home}/fake-weave-next.cjs`;
       yield* fs.writeFileString(updatedServer, FAKE_SERVER);
       const renamed = { ...target, alias: "devbox-renamed" };
       const launch = (
@@ -1444,7 +1444,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
           launcherId,
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
       const runtimePid = fs
-        .readFileString(`${home}/.t3/userdata/server-runtime.json`)
+        .readFileString(`${home}/.weave/userdata/server-runtime.json`)
         .pipe(Effect.map((runtime) => Number(JSON.parse(runtime).pid)));
       const launchedPids: Array<number> = [];
       yield* Effect.addFinalizer(() =>
@@ -1699,7 +1699,7 @@ describe("SSH launch on a host running the desktop app", () => {
 
   it.effect.each([
     ["its weavewing command", "command"],
-    ["the bin/t3 an older app wrote", "legacy"],
+    ["the bin/weave an older app wrote", "legacy"],
   ] as const)(
     "connects to the app's server and pairs with %s without a download",
     ([, desktopLauncher]) =>
@@ -1735,9 +1735,9 @@ describe("SSH launch on a host running the desktop app", () => {
       });
       assert.equal(result.status, 1);
       assert.include(result.events, "download");
-      assert.include(result.stderr, "Could not download t3 1.2.3");
-      assert.include(result.stderr, "No running T3 Code desktop app was found");
-      assert.include(result.stderr, "\nt3-ssh: release-not-found 1.2.3\n");
+      assert.include(result.stderr, "Could not download weave 1.2.3");
+      assert.include(result.stderr, "No running Weavewing desktop app was found");
+      assert.include(result.stderr, "\nweave-ssh: release-not-found 1.2.3\n");
     }),
   );
 
@@ -1756,7 +1756,7 @@ describe("SSH launch on a host running the desktop app", () => {
           allowFailure: true,
         });
         assert.equal(first.status, 1);
-        assert.include(first.stderr, "t3-ssh: release-not-found");
+        assert.include(first.stderr, "weave-ssh: release-not-found");
 
         const retry = runLauncher(yield* captureLauncherFor(unpublished), { ...host, readyAt: 0 });
         assert.deepEqual(retry.output, { remotePort: 4888, serverKind: "external" });
@@ -1775,9 +1775,9 @@ describe("SSH launch on a host running the desktop app", () => {
         });
         assert.equal(result.status, 1);
         assert.include(result.events, "download");
-        assert.include(result.stderr, "Could not download t3 1.2.3");
-        assert.include(result.stderr, "No running T3 Code desktop app was found");
-        assert.include(result.stderr, "\nt3-ssh: release-not-found 1.2.3\n");
+        assert.include(result.stderr, "Could not download weave 1.2.3");
+        assert.include(result.stderr, "No running Weavewing desktop app was found");
+        assert.include(result.stderr, "\nweave-ssh: release-not-found 1.2.3\n");
       }),
   );
 });

@@ -1,15 +1,15 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { cloudSpeechDisclosure } from "@t3tools/shared/speech";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { cloudSpeechDisclosure } from "@weave/shared/speech";
+import type { PreparedConnection } from "@weave/client-runtime/connection";
 import {
   configuredSecretSources,
   secretRequestReference,
-} from "@t3tools/client-runtime/secret-request";
+} from "@weave/client-runtime/secret-request";
 import {
   getCloudSpeechKeys,
   getCloudSpeechModels,
   setCloudSpeechKey,
-} from "@t3tools/client-runtime/voice-input";
+} from "@weave/client-runtime/voice-input";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -23,7 +23,7 @@ import {
   type SecretProviderId,
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

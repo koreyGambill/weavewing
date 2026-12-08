@@ -4,7 +4,7 @@ import type {
   MessageFollowUp,
   MessageId,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   resolveAssistantCitationRange,
@@ -22,8 +22,8 @@ const CITATION_HIGHLIGHT_TOTAL_MS =
   1.5 * CITATION_PULSE_DURATION_MS + CITATION_HIGHLIGHT_HOLD_MS + CITATION_HIGHLIGHT_FADE_MS;
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 const CITATION_HIGHLIGHT_PEAK = 0.45;
-const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
-const BOOKMARK_HIGHLIGHT_NAME = "t3-bookmark";
+const COMMENT_HIGHLIGHT_NAME = "weave-assistant-citation-comment";
+const BOOKMARK_HIGHLIGHT_NAME = "weave-bookmark";
 
 /**
  * Marks bookmarked passages in one message, finding them again as its text re-renders. Rows
@@ -195,8 +195,8 @@ function observeAssistantCitationSource({
     selected.range.endContainer === selected.snapshot.endContainer &&
     selected.range.endOffset === selected.snapshot.endOffset;
   const clear = () => {
-    if (highlighted && CSS.highlights.get("t3-assistant-citation") === highlighted) {
-      CSS.highlights.delete("t3-assistant-citation");
+    if (highlighted && CSS.highlights.get("weave-assistant-citation") === highlighted) {
+      CSS.highlights.delete("weave-assistant-citation");
     }
     highlighted = null;
     ownedRange = null;
@@ -291,7 +291,7 @@ function observeAssistantCitationSource({
     }
     if (typeof Highlight !== "undefined" && typeof CSS !== "undefined" && CSS.highlights) {
       highlighted = new Highlight(range);
-      CSS.highlights.set("t3-assistant-citation", highlighted);
+      CSS.highlights.set("weave-assistant-citation", highlighted);
       ownedRange = range;
       root.dataset.citationHighlighted = "true";
     } else {
@@ -338,7 +338,7 @@ function observeAssistantCitationSource({
             ],
         { duration: CITATION_HIGHLIGHT_TOTAL_MS, easing: "ease-in-out" },
       );
-      pulseAnimation.id = "t3-assistant-citation-pulse";
+      pulseAnimation.id = "weave-assistant-citation-pulse";
       pulseAnimation.currentTime = Math.max(0, performance.now() - pulse.startedAt);
       void pulseAnimation.finished.then(finishHighlight, () => {});
     }
@@ -432,7 +432,7 @@ export function AssistantCitationSource({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const placedRef = useRef<ReadonlyArray<PlacedPassage>>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
   useEffect(() => {
     const root = rootRef.current;
     const list = listRef.current;
@@ -440,7 +440,7 @@ export function AssistantCitationSource({
     return observeAssistantCitationSource({ root, itemKey, request, list });
   }, [itemKey, listRef, messageId, request]);
   const bookmarks = useMessageBookmarks(bookmarkable ? (threadRef ?? null) : null, messageId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this message's bookmarked passages with the CSS highlight registry while it is mounted
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this message's bookmarked passages with the CSS highlight registry while it is mounted
   useEffect(() => {
     const root = rootRef.current;
     const passages = bookmarks.filter((bookmark) => bookmark.anchor !== undefined);

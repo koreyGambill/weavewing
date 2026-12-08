@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Drives the real shell installer against a local GitHub fixture.
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -23,7 +23,7 @@ const linuxX64 =
 
 /** Unpacks a stub of this fork's release, with the markers and executable reuse requires. */
 const markInstalled = async (target: string, version: string) => {
-  await NodeFSP.writeFile(NodePath.join(target, "t3"), `#!/bin/sh\necho 't3 v${version}'\n`, {
+  await NodeFSP.writeFile(NodePath.join(target, "weave"), `#!/bin/sh\necho 'weave v${version}'\n`, {
     mode: 0o755,
   });
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
@@ -36,7 +36,7 @@ const markInstalled = async (target: string, version: string) => {
 describe.skipIf(!linuxX64)("installer home", () => {
   it("installs a relative home from a directory ending in a newline", async () => {
     const temporaryRoot = await NodeFSP.realpath(
-      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-home-")),
+      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-home-")),
     );
     const root = NodePath.join(temporaryRoot, "cwd\n");
     const homeName = "-custom home\\home\n";
@@ -47,7 +47,7 @@ describe.skipIf(!linuxX64)("installer home", () => {
     try {
       await NodeFSP.mkdir(target, { recursive: true });
       await markInstalled(target, version);
-      await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\necho 't3 v1.2.3'\n", {
+      await NodeFSP.writeFile(NodePath.join(target, "weave"), "#!/bin/sh\necho 'weave v1.2.3'\n", {
         mode: 0o755,
       });
       const install = () =>
@@ -56,10 +56,10 @@ describe.skipIf(!linuxX64)("installer home", () => {
           env: {
             ...process.env,
             HOME: root,
-            T3CODE_HOME: homeName,
-            T3CODE_VERSION: version,
-            T3CODE_INSTALL_BIN_DIR: NodePath.dirname(launcher),
-            T3CODE_RELEASE_BASE_URL: "http://127.0.0.1:1",
+            WEAVE_HOME: homeName,
+            WEAVE_VERSION: version,
+            WEAVE_INSTALL_BIN_DIR: NodePath.dirname(launcher),
+            WEAVE_RELEASE_BASE_URL: "http://127.0.0.1:1",
           },
           encoding: "utf8",
         });
@@ -70,14 +70,14 @@ describe.skipIf(!linuxX64)("installer home", () => {
       expect(status, stdout + stderr).toBe(0);
       expect(stderr).toContain(`Installed Weavewing ${version}`);
       expect(await NodeFSP.readFile(launcher, "utf8")).toBe(
-        launcherScript(NodePath.join(target, "t3")),
+        launcherScript(NodePath.join(target, "weave")),
       );
       expect(
         NodeChildProcess.execFileSync(launcher, ["--version"], {
           cwd: NodeOS.tmpdir(),
           encoding: "utf8",
         }).trim(),
-      ).toBe("t3 v1.2.3");
+      ).toBe("weave v1.2.3");
     } finally {
       await NodeFSP.rm(temporaryRoot, { recursive: true, force: true });
     }
@@ -91,7 +91,7 @@ describe.skipIf(!linuxX64)("installer channel lookup", () => {
     ["stable", "1.2.3", 1],
     ["preview", "1.2.4-preview.20261019.50", 0],
   ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-index-"));
     const target = NodePath.join(root, "home/runtime/weavewing-versions", version);
     const server = NodeHttp.createServer((request, response) => {
       if (failures-- > 0) return response.writeHead(504).end();
@@ -129,12 +129,12 @@ describe.skipIf(!linuxX64)("installer channel lookup", () => {
           const child = NodeChildProcess.spawn("sh", [installer], {
             env: {
               ...process.env,
-              T3CODE_VERSION: "",
-              T3CODE_CHANNEL: channel,
-              T3CODE_HOME: NodePath.join(root, "home"),
-              T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+              WEAVE_VERSION: "",
+              WEAVE_CHANNEL: channel,
+              WEAVE_HOME: NodePath.join(root, "home"),
+              WEAVE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
               // A wrong version must fail here instead of downloading a real release.
-              T3CODE_RELEASE_BASE_URL: origin,
+              WEAVE_RELEASE_BASE_URL: origin,
             },
             stdio: ["ignore", "pipe", "pipe"],
           });
@@ -158,8 +158,8 @@ describe.skipIf(!linuxX64)("installer channel lookup", () => {
 // regression: #35834
 describe.skipIf(!linuxX64)("installer archive download", () => {
   it("names the archive when it returns 404", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-archive-"));
-    const archive = "t3-1.2.3-linux-x64.tar.gz";
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-archive-"));
+    const archive = "weave-1.2.3-linux-x64.tar.gz";
     const server = NodeHttp.createServer((request, response) => {
       if (request.url === "/weavewing-v1.2.3/SHA256SUMS")
         return response.end(`${"0".repeat(64)}  ${archive}\n`);
@@ -177,11 +177,11 @@ describe.skipIf(!linuxX64)("installer archive download", () => {
             {
               env: {
                 ...process.env,
-                T3CODE_CHANNEL: "",
-                T3CODE_VERSION: "1.2.3",
-                T3CODE_HOME: NodePath.join(root, "home"),
-                T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-                T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                WEAVE_CHANNEL: "",
+                WEAVE_VERSION: "1.2.3",
+                WEAVE_HOME: NodePath.join(root, "home"),
+                WEAVE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+                WEAVE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
               },
               stdio: ["ignore", "pipe", "pipe"],
             },
@@ -224,11 +224,11 @@ async function installOver(input: {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     env: {
       ...process.env,
-      T3CODE_CHANNEL: "",
-      T3CODE_VERSION: "1.2.3",
-      T3CODE_HOME: input.home,
-      T3CODE_INSTALL_BIN_DIR: input.binDir,
-      T3CODE_RELEASE_BASE_URL: "http://127.0.0.1:9",
+      WEAVE_CHANNEL: "",
+      WEAVE_VERSION: "1.2.3",
+      WEAVE_HOME: input.home,
+      WEAVE_INSTALL_BIN_DIR: input.binDir,
+      WEAVE_RELEASE_BASE_URL: "http://127.0.0.1:9",
       ...input.env,
     },
   });
@@ -237,7 +237,7 @@ async function installOver(input: {
 
 describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-link-"));
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
@@ -262,13 +262,13 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       // A link that only looks like it points into versions (join() would normalize the ..).
       await NodeFSP.rm(link);
       await NodeFSP.mkdir(NodePath.join(home, "other"), { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(home, "other/t3"), "#!/bin/sh\n");
-      await NodeFSP.symlink(`${home}/runtime/versions/../../other/t3`, link);
+      await NodeFSP.writeFile(NodePath.join(home, "other/weave"), "#!/bin/sh\n");
+      await NodeFSP.symlink(`${home}/runtime/versions/../../other/weave`, link);
       const climbing = await installOver({ script: "install.sh", home, binDir });
       expect(climbing.code).not.toBe(0);
-      expect(await NodeFSP.readlink(link)).toBe(`${home}/runtime/versions/../../other/t3`);
+      expect(await NodeFSP.readlink(link)).toBe(`${home}/runtime/versions/../../other/weave`);
 
-      // Only `<version>/t3` counts, not another program inside a version.
+      // Only `<version>/weave` counts, not another program inside a version.
       await NodeFSP.rm(link);
       await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/helper"), link);
       const sibling = await installOver({ script: "install.sh", home, binDir });
@@ -277,9 +277,9 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
         NodePath.join(home, "runtime/versions/1.0.0/helper"),
       );
 
-      // An upgrade over an older version's link, written through a symlinked T3 home.
+      // An upgrade over an older version's link, written through a symlinked Weave home.
       await NodeFSP.rm(link);
-      await NodeFSP.symlink(NodePath.join(home, "runtime/weavewing-versions/1.0.0/t3"), link);
+      await NodeFSP.symlink(NodePath.join(home, "runtime/weavewing-versions/1.0.0/weave"), link);
       await NodeFSP.symlink(home, NodePath.join(root, "alias"));
       const upgrade = await installOver({
         script: "install.sh",
@@ -289,7 +289,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       });
       expect(upgrade.code, upgrade.output).toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
-        launcherScript(NodePath.join(root, "alias/runtime/weavewing-versions/1.2.3/t3")),
+        launcherScript(NodePath.join(root, "alias/runtime/weavewing-versions/1.2.3/weave")),
       );
       expect(upgrade.output).toContain(
         `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/bin"' >> ~/.zshrc`,
@@ -327,7 +327,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
       // A launcher script someone edited is theirs now.
-      const edited = `${launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3"))}# mine\n`;
+      const edited = `${launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/weave"))}# mine\n`;
       await NodeFSP.writeFile(link, edited);
       const overEdited = await installOver({ script: "install.sh", home, binDir });
       expect(overEdited.code).not.toBe(0);
@@ -342,22 +342,22 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       });
       expect(overDesktop.code, overDesktop.output).toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3")),
+        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/weave")),
       );
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
 
-  it("never writes a t3 in the bin folder, even one an older install of this home made", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-legacy-"));
+  it("never writes a weave in the bin folder, even one an older install of this home made", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-legacy-"));
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
       await NodeFSP.mkdir(binDir, { recursive: true });
       // A generated launcher into this home cannot be told from upstream's in the same home.
       const legacy = NodePath.join(binDir, "t3");
-      const legacyScript = launcherScript(NodePath.join(home, "runtime/versions/1.0.0/t3"));
+      const legacyScript = launcherScript(NodePath.join(home, "runtime/versions/1.0.0/weave"));
       await NodeFSP.writeFile(legacy, legacyScript, { mode: 0o755 });
       // It runs first on PATH, and the new command does not shadow it.
       const installed = await installOver({
@@ -369,7 +369,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       expect(installed.code, installed.output).toBe(0);
       expect(await NodeFSP.readFile(legacy, "utf8")).toBe(legacyScript);
       expect(await NodeFSP.readFile(NodePath.join(binDir, "weavewing"), "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3")),
+        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/weave")),
       );
       expect(installed.output).toContain("Run weavewing to use Weavewing here");
       expect(installed.output).not.toContain("runs first");
@@ -387,15 +387,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
   "install.ps1 weavewing command",
   () => {
     it("replaces only its own weavewing.cmd, also in non-ASCII and bracketed paths", async () => {
-      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-ps1-"));
       try {
         // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
-        const home = NodePath.join(root, "José", ".t3");
-        const binDir = NodePath.join(root, "bin[t3]");
+        const home = NodePath.join(root, "José", ".weave");
+        const binDir = NodePath.join(root, "bin[weave]");
         const shim = NodePath.join(binDir, "weavewing.cmd");
         await NodeFSP.mkdir(binDir, { recursive: true });
 
-        const desktopShim = '@echo off\r\n"C:\\Program Files\\T3 Code\\T3 Code.exe" "x" %*\r\n';
+        const desktopShim = '@echo off\r\n"C:\\Program Files\\Weavewing\\Weavewing.exe" "x" %*\r\n';
         await NodeFSP.writeFile(shim, desktopShim);
         const foreign = await installOver({ script: "install.ps1", home, binDir });
         expect(foreign.code).not.toBe(0);
@@ -403,24 +403,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
         expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
 
         // A hand-edited wrapper may set its own environment; replacing it would drop that.
-        const edited = `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "t3.exe")}" %*`;
+        const edited = `@echo off\r\nset "WEAVE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "weave.exe")}" %*`;
         await NodeFSP.writeFile(shim, edited, "utf8");
         const wrapper = await installOver({ script: "install.ps1", home, binDir });
         expect(wrapper.code).not.toBe(0);
         expect(await NodeFSP.readFile(shim, "utf8")).toBe(edited);
 
-        const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\t3.exe" %*`;
+        const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\weave.exe" %*`;
         await NodeFSP.writeFile(shim, climbing, "utf8");
         const outside = await installOver({ script: "install.ps1", home, binDir });
         expect(outside.code).not.toBe(0);
         expect(await NodeFSP.readFile(shim, "utf8")).toBe(climbing);
 
-        const older = NodePath.join(home, "runtime", "versions", "1.0.0", "t3.exe");
+        const older = NodePath.join(home, "runtime", "versions", "1.0.0", "weave.exe");
         await NodeFSP.writeFile(shim, `@echo off\r\n"${older}" %*`, "utf8");
         const upgrade = await installOver({ script: "install.ps1", home, binDir });
         expect(upgrade.code, upgrade.output).toBe(0);
         expect(await NodeFSP.readFile(shim, "utf8")).toContain(
-          NodePath.join(upgrade.target, "t3.exe"),
+          NodePath.join(upgrade.target, "weave.exe"),
         );
 
         const again = await installOver({ script: "install.ps1", home, binDir });
@@ -483,10 +483,12 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
       );
       expect(availableTools.length).toBeGreaterThan(0);
       for (const checksumTool of availableTools) {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-checksum-"));
+        const root = await NodeFSP.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), "weave-install-checksum-"),
+        );
         const home = NodePath.join(root, homeName);
         const version = "1.2.3";
-        const stem = `t3-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
+        const stem = `weave-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
         const archiveName = `${stem}.tar.gz`;
         const server = NodeHttp.createServer();
         try {
@@ -518,8 +520,8 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
           }
           await NodeFSP.mkdir(NodePath.join(root, stem));
           await NodeFSP.writeFile(
-            NodePath.join(root, stem, "t3"),
-            "#!/bin/sh\necho 't3 v1.2.3'\n",
+            NodePath.join(root, stem, "weave"),
+            "#!/bin/sh\necho 'weave v1.2.3'\n",
             { mode: 0o755 },
           );
           const archivePath = NodePath.join(root, archiveName);
@@ -545,10 +547,10 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
                   env: {
                     ...process.env,
                     PATH: tools,
-                    T3CODE_VERSION: version,
-                    T3CODE_HOME: home,
-                    T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-                    T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                    WEAVE_VERSION: version,
+                    WEAVE_HOME: home,
+                    WEAVE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+                    WEAVE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
                   },
                   stdio: ["ignore", "pipe", "pipe"],
                 },
@@ -570,7 +572,7 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
               NodeChildProcess.execFileSync(NodePath.join(root, "bin/weavewing"), ["--version"], {
                 encoding: "utf8",
               }).trim(),
-            ).toBe("t3 v1.2.3");
+            ).toBe("weave v1.2.3");
           } else {
             expect(code).not.toBe(0);
             expect(output).toContain("checksum mismatch");
@@ -587,13 +589,13 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
   );
 });
 
-/** Serves one fork release of `version` whose t3 prints `t3 v<version> <label>`. */
+/** Serves one fork release of `version` whose weave prints `weave v<version> <label>`. */
 async function serveRelease(root: string, version: string, label: string) {
-  const stem = `t3-${version}-linux-x64`;
+  const stem = `weave-${version}-linux-x64`;
   await NodeFSP.mkdir(NodePath.join(root, stem));
   await NodeFSP.writeFile(
-    NodePath.join(root, stem, "t3"),
-    `#!/bin/sh\necho 't3 v${version} ${label}'\n`,
+    NodePath.join(root, stem, "weave"),
+    `#!/bin/sh\necho 'weave v${version} ${label}'\n`,
     { mode: 0o755 },
   );
   const archivePath = NodePath.join(root, `${stem}.tar.gz`);
@@ -627,11 +629,11 @@ const installFrom = (input: {
       {
         env: {
           ...process.env,
-          T3CODE_CHANNEL: "",
-          T3CODE_VERSION: "1.2.3",
-          T3CODE_HOME: input.home,
-          T3CODE_INSTALL_BIN_DIR: input.bin,
-          T3CODE_RELEASE_BASE_URL: input.origin,
+          WEAVE_CHANNEL: "",
+          WEAVE_VERSION: "1.2.3",
+          WEAVE_HOME: input.home,
+          WEAVE_INSTALL_BIN_DIR: input.bin,
+          WEAVE_RELEASE_BASE_URL: input.origin,
         },
         stdio: ["ignore", "ignore", "pipe"],
       },
@@ -647,16 +649,20 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
     ["a bare version marker", undefined, true],
     ["both markers but no executable", "koreyGambill/weavewing weavewing-v1.2.3\n", false],
   ])("replaces a same-version folder with %s", async (_name, sourceRecord, withExecutable) => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-source-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-source-"));
     const home = NodePath.join(root, "home");
     const target = NodePath.join(home, "runtime/weavewing-versions/1.2.3");
     const { server, requests, origin } = await serveRelease(root, "1.2.3", "fork");
     try {
       await NodeFSP.mkdir(target, { recursive: true });
       if (withExecutable)
-        await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\necho 't3 v1.2.3 old'\n", {
-          mode: 0o755,
-        });
+        await NodeFSP.writeFile(
+          NodePath.join(target, "weave"),
+          "#!/bin/sh\necho 'weave v1.2.3 old'\n",
+          {
+            mode: 0o755,
+          },
+        );
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
       if (sourceRecord !== undefined)
         await NodeFSP.writeFile(NodePath.join(target, ".install-source"), sourceRecord);
@@ -669,7 +675,7 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
         NodeChildProcess.execFileSync(NodePath.join(root, "bin/weavewing"), ["--version"], {
           encoding: "utf8",
         }).trim(),
-      ).toBe("t3 v1.2.3 fork");
+      ).toBe("weave v1.2.3 fork");
       expect(await NodeFSP.readFile(NodePath.join(target, ".install-source"), "utf8")).toBe(
         "koreyGambill/weavewing weavewing-v1.2.3\n",
       );
@@ -711,11 +717,11 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
       expect(await NodeFSP.readFile(NodePath.join(upstreamDir, "t3"), "utf8")).toBe(upstream);
       expect(await NodeFSP.readFile(NodePath.join(bin, "t3"), "utf8")).toBe(upstreamLauncher);
       expect(await NodeFSP.readFile(NodePath.join(bin, "weavewing"), "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3")),
+        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/weave")),
       );
       expect(
-        NodeChildProcess.execFileSync(NodePath.join(bin, "t3"), { encoding: "utf8" }).trim(),
-      ).toBe("t3 v1.2.3");
+        NodeChildProcess.execFileSync(NodePath.join(bin, "weave"), { encoding: "utf8" }).trim(),
+      ).toBe("weave v1.2.3");
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -729,7 +735,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer plat
     ["Linux", "aarch64", "there is no Weavewing CLI for linux-arm64"],
     ["Darwin", "x86_64", "there is no Weavewing CLI or desktop app for Intel Macs"],
   ])("stops on %s %s before any download", async (system, machine, message) => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-platform-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-install-platform-"));
     try {
       const tools = NodePath.join(root, "tools");
       await NodeFSP.mkdir(tools);
@@ -745,10 +751,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer plat
           env: {
             ...process.env,
             PATH: `${tools}:${process.env.PATH ?? ""}`,
-            T3CODE_VERSION: "1.2.3",
-            T3CODE_HOME: NodePath.join(root, "home"),
-            T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-            T3CODE_RELEASE_BASE_URL: "http://127.0.0.1:1",
+            WEAVE_VERSION: "1.2.3",
+            WEAVE_HOME: NodePath.join(root, "home"),
+            WEAVE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+            WEAVE_RELEASE_BASE_URL: "http://127.0.0.1:1",
           },
           encoding: "utf8",
         },

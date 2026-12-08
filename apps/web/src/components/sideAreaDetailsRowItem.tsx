@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { PanelRightIcon } from "lucide-react";
 
 import { useToolSidebarStore } from "../toolSidebarStore";

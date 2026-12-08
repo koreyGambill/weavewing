@@ -1,4 +1,4 @@
-import type { ScheduledTaskId } from "@t3tools/contracts";
+import type { ScheduledTaskId } from "@weave/contracts";
 
 export function idleCheckinPrompt(taskId: ScheduledTaskId): string {
   return `[Automated cron: idle work check-in, after 30 min idle]

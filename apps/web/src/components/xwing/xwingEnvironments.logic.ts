@@ -2,7 +2,7 @@ import type {
   DevelopmentEnvironmentCheckoutChoice,
   XwingEnvironmentSummary,
   XwingRepositorySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 /** `#1100 loads-panel-testing`, or the name alone for environments without a number. */
 export function xwingEnvironmentLabel(environment: {

@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { type EnvironmentId, RunId, ThreadId } from "@weave/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { CONVERSATION_TAB_ID, getTileGroups } from "./threadTileLayout";
@@ -97,11 +97,11 @@ describe("rightPanelStore", () => {
       getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA));
     store.openView(refA, "checklist", refA, "tile-2");
     store.openView(refA, "links", refB, "tile-2");
-    store.openView(refA, "status", refB, "tile-2");
+    store.openView(refA, "calendar", refB, "tile-2");
     const [main, beside] = groups();
     expect(main?.tabs).toEqual([CONVERSATION_TAB_ID]);
-    expect(beside?.tabs).toEqual(["view:todos", "view:links:env-1:thread-B", "view:status"]);
-    expect(beside?.activeTabId).toBe("view:status");
+    expect(beside?.tabs).toEqual(["view:todos", "view:links:env-1:thread-B", "view:calendar"]);
+    expect(beside?.activeTabId).toBe("view:calendar");
     store.openView(refA, "checklist", null, "tile-2");
     expect(groups()[1]?.activeTabId).toBe("view:todos");
     expect(groups()).toHaveLength(2);
@@ -110,13 +110,13 @@ describe("rightPanelStore", () => {
     expect(surfaces()).toEqual([
       { id: "view:todos", kind: "view", viewId: "checklist" },
       { id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: refB },
-      { id: "view:status", kind: "view", viewId: "status" },
+      { id: "view:calendar", kind: "view", viewId: "calendar" },
     ]);
     await reloadRightPanelStore();
     expect(surfaces().map((surface) => surface.id)).toEqual([
       "view:todos",
       "view:links:env-1:thread-B",
-      "view:status",
+      "view:calendar",
     ]);
   });
 

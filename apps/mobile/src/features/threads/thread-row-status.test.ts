@@ -10,4 +10,7 @@ it("labels a working goal and announces a blocked thread as waiting", () => {
     label: null,
     accessibilityLabel: "Waiting",
   });
+  expect(
+    threadRowStatusPresentation("waiting", false, false, "Waiting on subagent \u201CReview\u201D"),
+  ).toMatchObject({ label: null, accessibilityLabel: "Waiting on subagent \u201CReview\u201D" });
 });

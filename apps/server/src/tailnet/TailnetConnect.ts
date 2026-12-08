@@ -1,12 +1,13 @@
 import * as NodeNet from "node:net";
 
-import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts";
-import { buildPairingAppLink, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import {
-  isTailscaleIpv4Address,
-  type TailscaleNode,
-  type TailscaleWhois,
-} from "@t3tools/tailscale";
+  ENVIRONMENT_DESCRIPTOR_PATH,
+  EnvironmentId,
+  LEGACY_ENVIRONMENT_DESCRIPTOR_PATH,
+  TrimmedNonEmptyString,
+} from "@weave/contracts";
+import { buildPairingAppLink, setPairingTokenOnUrl } from "@weave/shared/remote";
+import { isTailscaleIpv4Address, type TailscaleNode, type TailscaleWhois } from "@weave/tailscale";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -173,7 +174,7 @@ export class TailnetConnect extends Context.Service<
       request: TailnetRequest,
     ) => Effect.Effect<TailnetPairing, TailnetConnectRefusedError | TailnetPairingIssueError>;
   }
->()("t3/tailnet/TailnetConnect") {}
+>()("weave/tailnet/TailnetConnect") {}
 
 const ProbedDescriptor = Schema.Struct({
   environmentId: EnvironmentId,
@@ -261,7 +262,7 @@ const make = Effect.gen(function* () {
       return yield* refuse("disabled", (yield* serverEnvironment.getDescriptor).label);
     }
     const address = tailnetAddress(request.remoteAddress);
-    // Tailscale Serve and T3 Connect reach the server over loopback, so they never count.
+    // Tailscale Serve and other local proxies reach the server over loopback, so they never count.
     if (address === undefined || tailnetAddress(request.localAddress) === undefined) {
       return yield* refuse("not_tailnet");
     }
@@ -317,17 +318,20 @@ const make = Effect.gen(function* () {
   const probe = Effect.fn("TailnetConnect.probe")(
     function* (node: TailscaleNode & { readonly tailnetIpv4Address: string }, port: number) {
       const origin = `http://${node.tailnetIpv4Address}:${port}`;
-      const descriptor = yield* httpClient
-        .execute(
-          HttpClientRequest.get(`${origin}/.well-known/t3/environment`).pipe(
-            HttpClientRequest.acceptJson,
-          ),
-        )
-        .pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap(decodeProbedDescriptor),
-          Effect.timeoutOption(PROBE_TIMEOUT),
-        );
+      const fetchDescriptor = (descriptorPath: string) =>
+        httpClient
+          .execute(
+            HttpClientRequest.get(`${origin}${descriptorPath}`).pipe(HttpClientRequest.acceptJson),
+          )
+          .pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap(decodeProbedDescriptor),
+          );
+      const descriptor = yield* fetchDescriptor(ENVIRONMENT_DESCRIPTOR_PATH).pipe(
+        // A machine on a release from before the Weave rename serves only the old path.
+        Effect.catch(() => fetchDescriptor(LEGACY_ENVIRONMENT_DESCRIPTOR_PATH)),
+        Effect.timeoutOption(PROBE_TIMEOUT),
+      );
       return Option.map(descriptor, (found) => ({
         environmentId: found.environmentId,
         label: found.label,

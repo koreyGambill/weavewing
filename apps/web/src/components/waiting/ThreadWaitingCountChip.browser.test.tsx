@@ -1,10 +1,10 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
   ThreadId,
   type WaitingCounts,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -33,11 +33,11 @@ const questionRow: WaitingItemSummary = {
   title: "Should the pinned HEIC package go on public npm?",
   state: "open",
 };
-const qaRow: WaitingItemSummary = {
-  kind: "qa",
-  ref: "QA1",
-  key: "landing-1/toast",
-  title: "Toast shows the count",
+const taskRow: WaitingItemSummary = {
+  kind: "task",
+  ref: "T1",
+  key: "task-1",
+  title: "Rotate the staging webhook secret",
   state: "open",
 };
 
@@ -49,7 +49,7 @@ it("opens the owning thread and its questions when a question waits", async () =
   navigate.mockClear();
   openThreadQuestions.mockClear();
   await using screen = await render(
-    <Chip counts={{ question: 1, qa: 0, task: 0 }} waiting={[questionRow]} />,
+    <Chip counts={{ question: 1, task: 0 }} waiting={[questionRow]} />,
     { router: false },
   );
   await userEvent.click(screen.getByRole("button", { name: /Open thread/ }));
@@ -64,7 +64,7 @@ it("opens the thread but not the Questions view when no question waits", async (
   navigate.mockClear();
   openThreadQuestions.mockClear();
   await using screen = await render(
-    <Chip counts={{ question: 0, qa: 1, task: 0 }} waiting={[qaRow]} />,
+    <Chip counts={{ question: 0, task: 1 }} waiting={[taskRow]} />,
     { router: false },
   );
   await userEvent.click(screen.getByRole("button", { name: /Open thread/ }));

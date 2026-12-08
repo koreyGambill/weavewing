@@ -5,7 +5,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   mergeWithDefaultKeybindings,
   defaultKeybindingsForMode,
-} from "@t3tools/shared/keybindings";
+} from "@weave/shared/keybindings";
 
 import {
   STATIC_KEYBINDING_COMMANDS,
@@ -13,7 +13,7 @@ import {
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   effectiveShortcutsForCommand,
   formatShortcutLabel,

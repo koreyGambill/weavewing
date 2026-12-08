@@ -9,7 +9,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { CheckIcon, ChevronRightIcon, CopyIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -37,7 +37,7 @@ import {
 } from "./defaultContext.logic";
 
 const CATEGORY_COLORS: Record<DefaultContextItem["category"], string> = {
-  t3: "bg-primary",
+  weave: "bg-primary",
   files: "bg-success",
   skills: "bg-success/60",
   tools: "bg-info",
@@ -137,7 +137,7 @@ export function DefaultContextPanel({
             <p className="text-muted-foreground">
               {preview.lastTurn === null
                 ? "No turn captured yet; everything here is expected."
-                : `Compared with the turn at ${new Date(preview.lastTurn.capturedAt).toLocaleString()}: T3's text ${summary.injectedDiff === 0 ? "matches" : `differs by ${formatBytes(Math.abs(summary.injectedDiff ?? 0))}`}${summary.attention > 0 ? `, ${summary.attention} ${summary.attention === 1 ? "file differs" : "files differ"}` : ""}.`}
+                : `Compared with the turn at ${new Date(preview.lastTurn.capturedAt).toLocaleString()}: Weave's text ${summary.injectedDiff === 0 ? "matches" : `differs by ${formatBytes(Math.abs(summary.injectedDiff ?? 0))}`}${summary.attention > 0 ? `, ${summary.attention} ${summary.attention === 1 ? "file differs" : "files differ"}` : ""}.`}
               {preview.lastTurn !== null && !preview.lastTurn.reportsFiles && preview.filesSupported
                 ? ` ${provider} doesn't report which instruction files it loaded.`
                 : ""}
@@ -209,9 +209,12 @@ export function DefaultContextPanel({
               );
             })}
             {preview.notVisible.length > 0 && (
-              <section aria-label="Not visible to T3" className="space-y-1 text-muted-foreground">
+              <section
+                aria-label="Not visible to Weave"
+                className="space-y-1 text-muted-foreground"
+              >
                 <h3 className="text-3xs font-semibold tracking-wide uppercase">
-                  Not visible to T3
+                  Not visible to Weave
                 </h3>
                 <ul className="space-y-1">
                   {preview.notVisible.map((entry) => (

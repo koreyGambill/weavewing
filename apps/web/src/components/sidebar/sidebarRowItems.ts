@@ -1,10 +1,10 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import type { ClientSettings } from "@weave/contracts";
 import {
   isDefaultThreadRowItems,
   resolveThreadRowLayout,
   type ThreadRowItemSettings,
   type ThreadRowLayout,
-} from "@t3tools/client-runtime/state/sidebar-row-items";
+} from "@weave/client-runtime/state/sidebar-row-items";
 
 type SidebarRowSettings = Pick<
   ClientSettings,

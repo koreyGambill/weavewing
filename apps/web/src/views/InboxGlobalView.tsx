@@ -1,4 +1,5 @@
 import { InboxView } from "../components/inbox/InboxView";
+import { useWaitingOnYou } from "../components/waiting/threadList/waitingOnYou";
 import { ViewCount, type ViewCountProps } from "./ViewCount";
 import { useInboxSignal } from "../state/inbox";
 
@@ -11,8 +12,16 @@ export function InboxGlobalView({ actions }: { actions: HTMLDivElement | null })
   );
 }
 
-/** Unread notifications, from the inbox stream the app already reads. */
+/**
+ * Threads waiting on the user plus unread notifications, the two things the Inbox asks of them.
+ * An unread critical notification turns the mark red.
+ */
 export function InboxUnreadCount({ mark }: ViewCountProps) {
-  const { unread } = useInboxSignal();
-  return unread === 0 ? null : <ViewCount mark={mark}>{unread}</ViewCount>;
+  const { unread, severity } = useInboxSignal();
+  const total = unread + useWaitingOnYou().threads.waiting.length;
+  return total === 0 ? null : (
+    <ViewCount mark={mark} alert={severity === "critical"}>
+      {total}
+    </ViewCount>
+  );
 }

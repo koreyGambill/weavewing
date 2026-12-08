@@ -98,7 +98,7 @@ describe("dialog initial focus", () => {
       <Dialog>
         <DialogTrigger>Open installer</DialogTrigger>
         <DialogPopup>
-          <DialogTitle>Install relay client</DialogTitle>
+          <DialogTitle>Install client</DialogTitle>
           <DialogClose>Cancel</DialogClose>
           <DialogAction>Install</DialogAction>
         </DialogPopup>

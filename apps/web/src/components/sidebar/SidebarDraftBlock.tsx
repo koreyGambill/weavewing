@@ -1,6 +1,6 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
+import { replaceComposerContextReferences } from "@weave/shared/composerContextReferences";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,

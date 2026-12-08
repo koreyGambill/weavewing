@@ -1,6 +1,6 @@
-import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { projectPickerPathLabel } from "@t3tools/client-runtime/project-picker";
+import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadId } from "@weave/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
+import { projectPickerPathLabel } from "@weave/client-runtime/project-picker";
 import { useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Boxes, FolderGit2Icon, FolderIcon, MapPinIcon, PlusIcon } from "lucide-react";
@@ -87,7 +87,7 @@ export function ComposerWhereLine({
     routeTarget.threadRef.environmentId === environmentId &&
     routeTarget.threadRef.threadId === threadId;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the picker key for a started thread, whose place changes through Change folder
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the picker key for a started thread, whose place changes through Change folder
   useEffect(() => {
     if (!started || !ownsRoute) return;
     return registerCommands(

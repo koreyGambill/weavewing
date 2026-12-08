@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
+import type { ResolvedKeybindingsConfig } from "@weave/contracts";
 
 import {
   preventRepeatedTerminalCloseShortcut,

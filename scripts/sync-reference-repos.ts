@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { fromYaml } from "@t3tools/shared/schemaYaml";
+import { fromYaml } from "@weave/shared/schemaYaml";
 
 import { referenceRepos, type ReferenceRepo } from "./lib/reference-repos.ts";
 
@@ -19,6 +19,7 @@ export interface ReferenceRepoSyncOptions {
   readonly rootDir?: string | undefined;
   readonly repoId?: string | undefined;
   readonly latest?: boolean | undefined;
+  readonly force?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
 }
 
@@ -96,7 +97,7 @@ export class ReferenceRepoFileSystemError extends Schema.TaggedError<ReferenceRe
   },
 ) {
   override get message(): string {
-    return `Replacing ${this.prefix} for reference repo "${this.repoId}" failed.`;
+    return `Writing ${this.prefix} for reference repo "${this.repoId}" failed.`;
   }
 }
 
@@ -108,6 +109,18 @@ export type ReferenceRepoSyncError =
   | ReferenceRepoFileSystemError;
 
 const decodeJsonSource = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** Records which upstream ref a fetched `.repos/<id>` holds, so a repeat sync can skip it. */
+export const REFERENCE_REPO_MARKER = ".reference-repo.json";
+
+const ReferenceRepoMarker = Schema.Struct({
+  repository: Schema.String,
+  ref: Schema.String,
+  commit: Schema.String,
+});
+const ReferenceRepoMarkerJson = Schema.fromJsonString(ReferenceRepoMarker);
+const decodeMarker = Schema.decodeUnknownEffect(ReferenceRepoMarkerJson);
+const encodeMarker = Schema.encodeEffect(ReferenceRepoMarkerJson);
 const decodeYamlSource = Schema.decodeEffect(fromYaml(Schema.Unknown));
 
 const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
@@ -208,8 +221,9 @@ export const resolveReferenceRepoRef = Effect.fn("resolveReferenceRepoRef")(func
 });
 
 /**
- * Shallow-clone the upstream ref into a temp dir and copy its files into `.repos/<id>`.
- * Never fetch upstream into this repo: its tags and shallow boundaries break `git fetch`.
+ * Shallow-clone the upstream ref into a temp dir and move its files into the gitignored
+ * `.repos/<id>`. Never fetch upstream into this repo: its tags and shallow boundaries break
+ * `git fetch`.
  */
 export const planReferenceRepoSync = Effect.fn("planReferenceRepoSync")(function* (
   repo: ReferenceRepo,
@@ -300,27 +314,35 @@ const applyReferenceRepoSync = Effect.fn("applyReferenceRepoSync")(function* (
   yield* runGit(plan, rootDir, [...plan.cloneArgs, checkout]);
   const commit = (yield* runGit(plan, checkout, ["rev-parse", "HEAD"])).trim();
 
+  const marker = yield* encodeMarker({ repository: repo.repository, ref: plan.ref, commit }).pipe(
+    mapFsError,
+  );
+
   yield* Effect.gen(function* () {
     yield* fs.remove(path.join(checkout, ".git"), { recursive: true });
+    yield* fs.writeFileString(path.join(checkout, REFERENCE_REPO_MARKER), `${marker}\n`);
     yield* fs.remove(target, { recursive: true, force: true });
     yield* fs.rename(checkout, target);
   }).pipe(mapFsError);
 
-  yield* runGit(plan, rootDir, ["add", "--all", "--", repo.prefix]);
-  const status = yield* runGit(plan, rootDir, ["status", "--porcelain", "--", repo.prefix]);
-  if (status.trim().length === 0) {
-    yield* Console.log(`${repo.id} is already at ${plan.ref}.`);
-    return;
-  }
-  yield* runGit(plan, rootDir, [
-    "commit",
-    "--quiet",
-    "--message",
-    `chore(repos): sync ${repo.id} to ${plan.ref}\n\nUpstream: ${repo.repository} ${commit}`,
-    "--",
-    repo.prefix,
-  ]);
-  yield* Console.log(`Committed ${repo.prefix} at ${plan.ref} (${commit.slice(0, 12)}).`);
+  yield* Console.log(`Fetched ${repo.prefix} at ${plan.ref} (${commit.slice(0, 12)}).`);
+});
+
+/** True when `.repos/<id>` already holds the planned ref from the planned repository. */
+export const isReferenceRepoCurrent = Effect.fn("isReferenceRepoCurrent")(function* (
+  rootDir: string,
+  plan: ReferenceRepoSyncPlan,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const markerPath = path.join(rootDir, plan.repo.prefix, REFERENCE_REPO_MARKER);
+  const marker = yield* fs
+    .readFileString(markerPath)
+    .pipe(Effect.flatMap(decodeMarker), Effect.option);
+  return Option.match(marker, {
+    onNone: () => false,
+    onSome: (current) => current.repository === plan.repo.repository && current.ref === plan.ref,
+  });
 });
 
 export const syncReferenceRepos = Effect.fn("syncReferenceRepos")(function* (
@@ -334,7 +356,13 @@ export const syncReferenceRepos = Effect.fn("syncReferenceRepos")(function* (
   for (const repo of repos) {
     const plan = yield* planReferenceRepoSync(repo, rootDir, options.latest ?? false);
     plans.push(plan);
-    yield* Console.log(`Syncing ${repo.id} from ${plan.ref} (shallow clone, no history).`);
+    // A branch such as `main` moves, so `--latest` always fetches.
+    const refetch = (options.force ?? false) || (options.latest ?? false);
+    if (!refetch && (yield* isReferenceRepoCurrent(rootDir, plan))) {
+      yield* Console.log(`${repo.prefix} is already at ${plan.ref}.`);
+      continue;
+    }
+    yield* Console.log(`Fetching ${repo.id} at ${plan.ref} (shallow clone, no history).`);
     if (!(options.dryRun ?? false)) {
       yield* applyReferenceRepoSync(rootDir, plan).pipe(Effect.scoped);
     }
@@ -356,23 +384,30 @@ export const syncReferenceReposCommand = Command.make(
       ),
       Flag.withDefault(false),
     ),
+    force: Flag.Boolean("force").pipe(
+      Flag.withDescription("Fetch each repo again even when it is already at the planned ref."),
+      Flag.withDefault(false),
+    ),
     root: Flag.String("root").pipe(
       Flag.withDescription("Workspace root used to resolve versions and .repos/ prefixes."),
       Flag.optional,
     ),
     dryRun: Flag.Boolean("dry-run").pipe(
-      Flag.withDescription("Print the planned syncs without cloning or committing."),
+      Flag.withDescription("Print the planned syncs without cloning."),
       Flag.withDefault(false),
     ),
   },
-  ({ repo, latest, root, dryRun }) =>
+  ({ repo, latest, force, root, dryRun }) =>
     syncReferenceRepos({
       repoId: Option.getOrUndefined(repo),
       rootDir: Option.getOrUndefined(root),
       latest,
+      force,
       dryRun,
     }),
-).pipe(Command.withDescription("Sync vendored reference repositories under .repos/."));
+).pipe(
+  Command.withDescription("Fetch the pinned reference repositories into the gitignored .repos/."),
+);
 
 if (import.meta.main) {
   Command.run(syncReferenceReposCommand, { version: "0.0.0" }).pipe(

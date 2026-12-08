@@ -2,13 +2,13 @@ import {
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   type ServerNpmRelease,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
   npmReleaseDatabaseMigration,
-} from "@t3tools/shared/cliRelease";
-import { RELEASE_REPOSITORY, releaseTag } from "@t3tools/shared/releaseIdentity";
+} from "@weave/shared/cliRelease";
+import { RELEASE_REPOSITORY, releaseTag } from "@weave/shared/releaseIdentity";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -23,7 +23,7 @@ const ReleaseIndex = Schema.Array(
     draft: Schema.optionalKey(Schema.Boolean),
   }),
 );
-const Manifest = Schema.Struct({ version: Schema.String, t3code: Schema.Unknown });
+const Manifest = Schema.Struct({ version: Schema.String, weave: Schema.Unknown });
 const decodeIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(Manifest));
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
@@ -35,7 +35,7 @@ export class NpmRelease extends Context.Service<
       input: ServerNpmReleaseInput,
     ) => Effect.Effect<ServerNpmRelease | null, ServerNpmReleaseError>;
   }
->()("t3/cloud/npmRelease") {}
+>()("weave/cloud/npmRelease") {}
 
 const isServerNpmReleaseError = Schema.is(ServerNpmReleaseError);
 

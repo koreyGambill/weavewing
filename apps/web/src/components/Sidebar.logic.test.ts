@@ -1,6 +1,6 @@
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { presentThreadShell } from "@weave/client-runtime/state/models";
+import { threadKey } from "@weave/client-runtime/state/entities";
+import { isThreadWorking as isSidebarThreadWorking } from "@weave/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { deriveActiveWorkStartedAt } from "../session-logic.ts";
 import { describe, expect, it } from "vite-plus/test";
@@ -40,13 +40,13 @@ import {
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
 } from "./Sidebar.logic";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
-} from "@t3tools/client-runtime/state/thread-sort";
+} from "@weave/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import { threadSearchMatchKey } from "@weave/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   ProjectId,
@@ -54,7 +54,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -295,19 +295,6 @@ describe("resolveSidebarThreadStatus", () => {
     ).toBe("approval");
   });
 
-  it("shows a waiting guest message as a Request, below the agent's own requests", () => {
-    expect(resolveSidebarThreadStatus({ ...idle, pendingGuestMessageCount: 1, runtime })).toBe(
-      "request",
-    );
-    expect(
-      resolveSidebarThreadStatus({
-        ...idle,
-        hasPendingUserInput: true,
-        pendingGuestMessageCount: 1,
-      }),
-    ).toBe("input");
-  });
-
   it("keeps usage-limit stops Limited and visible until the thread recovers", () => {
     const limited = {
       ...runtime,
@@ -366,7 +353,6 @@ describe("resolveSidebarThreadStatus", () => {
       [{ ...idle, hasPendingUserInput: true }, "Needs your input"],
       [{ ...idle, runtime: { ...runtime, status: "preparing" as const } }, "Working"],
       [{ ...idle, runtime }, "Working"],
-      [{ ...idle, runtime, pendingGuestMessageCount: 1 }, "Working"],
       [{ ...idle, runtime, blockedOnThreadWait: true }, "Working"],
       [{ ...idle, runtime: { ...runtime, status: "idle" as const } }, null],
       [{ ...idle, runtime: { ...runtime, status: "failed" as const } }, null],
@@ -525,10 +511,21 @@ describe("resolveThreadStatusPill", () => {
   };
 
   it("shows an active thread wait without a pulse and resumes Working when it ends", () => {
-    const blocked = { ...baseThread, blockedOnThreadWait: true };
+    const child = ThreadId.make("child");
+    const blocked = {
+      ...baseThread,
+      blockedOnThreadWait: true,
+      awaitedThreads: [{ threadId: child, delegated: true }],
+    };
     expect(resolveSidebarThreadStatus(blocked)).toBe("waiting");
-    expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({
-      label: "Waiting",
+    expect(
+      resolveThreadStatusPill({
+        thread: blocked,
+        threadTitle: (threadId) => (threadId === child ? "Review the diff" : null),
+      }),
+    ).toMatchObject({
+      label: "Waiting on subagent",
+      detail: "Waiting on subagent \u201CReview the diff\u201D",
       pulse: false,
     });
 
@@ -556,7 +553,8 @@ describe("resolveThreadStatusPill", () => {
         },
       }),
     ).toMatchObject({
-      label: "Waiting",
+      label: "Waiting on monitor",
+      detail: "Waiting on monitor \u201CWatch build\u201D",
       colorClass: "text-sidebar-muted-foreground",
       dotClass: "bg-sidebar-muted-foreground",
       pulse: false,
@@ -585,8 +583,7 @@ describe("resolveThreadStatusPill", () => {
     ["Connecting", { runtime: { ...baseThread.runtime, status: "queued" as const } }],
     ["Awaiting Input", { hasPendingUserInput: true }],
     ["Pending Approval", { hasPendingApprovals: true }],
-    ["Guest Request", { pendingGuestMessageCount: 1 }],
-    ["Waiting", { blockedOnThreadWait: true, runtime: baseThread.runtime }],
+    ["Waiting on a thread", { blockedOnThreadWait: true, runtime: baseThread.runtime }],
     [
       "Failed",
       {
@@ -1124,7 +1121,7 @@ describe("unseen completion with background work", () => {
       task: { kind: "command", awaited: true },
       status: "waiting",
       receded: true,
-      pill: "Waiting",
+      pill: "Waiting on command",
     },
   ] as const)("presents a completed thread with a $roster roster", (expected) => {
     const thread = presentThreadShell(localEnvironmentId, {
@@ -1721,7 +1718,7 @@ describe("sidebarFolderExpansionKeys", () => {
   it("honors a collapse the legacy sidebar saved under a member's cwd", () => {
     const keys = sidebarFolderExpansionKeys({
       projectKey: "github.com/pingdotgg/t3code",
-      memberProjects: [{ physicalProjectKey: "local:/code/t3code", workspaceRoot: "/code/t3code" }],
+      memberProjects: [{ physicalProjectKey: "local:/code/weave", workspaceRoot: "/code/weave" }],
     });
     const cwdKey = keys.at(-1)!;
 
@@ -1734,8 +1731,8 @@ describe("sidebarFolderExpansionKeys", () => {
 describe("groupSidebarThreadsByProject", () => {
   it("puts each thread in its project's folder and drops empty projects unless kept", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-remote");
-    const t3code = ProjectId.make("t3code");
-    const t3codeRemote = ProjectId.make("t3code-remote");
+    const weave = ProjectId.make("weave");
+    const weaveRemote = ProjectId.make("weave-remote");
     const fleet = ProjectId.make("fleet");
     const thread = (id: string, environmentId: EnvironmentId, projectId: ProjectId) => ({
       id,
@@ -1744,10 +1741,10 @@ describe("groupSidebarThreadsByProject", () => {
     });
     const groups = [
       {
-        projectKey: "t3code",
+        projectKey: "weave",
         memberProjectRefs: [
-          { environmentId: localEnvironmentId, projectId: t3code },
-          { environmentId: remoteEnvironmentId, projectId: t3codeRemote },
+          { environmentId: localEnvironmentId, projectId: weave },
+          { environmentId: remoteEnvironmentId, projectId: weaveRemote },
         ],
       },
       {
@@ -1763,9 +1760,9 @@ describe("groupSidebarThreadsByProject", () => {
     ];
 
     const threads = [
-      thread("a", localEnvironmentId, t3code),
+      thread("a", localEnvironmentId, weave),
       thread("orphan", localEnvironmentId, ProjectId.make("deleted")),
-      thread("b", remoteEnvironmentId, t3codeRemote),
+      thread("b", remoteEnvironmentId, weaveRemote),
     ];
     const summarize = (keepEmpty: (group: (typeof groups)[number]) => boolean) =>
       groupSidebarThreadsByProject(groups, threads, keepEmpty).map((folder) => ({
@@ -1774,14 +1771,14 @@ describe("groupSidebarThreadsByProject", () => {
       }));
 
     expect(summarize(() => true)).toEqual([
-      { projectKey: "t3code", threads: ["a", "b"] },
+      { projectKey: "weave", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
       { projectKey: "notes", threads: [] },
     ]);
-    expect(summarize(() => false)).toEqual([{ projectKey: "t3code", threads: ["a", "b"] }]);
+    expect(summarize(() => false)).toEqual([{ projectKey: "weave", threads: ["a", "b"] }]);
     // A pinned project keeps its empty folder while other empty projects drop out.
     expect(summarize((group) => group.projectKey === "fleet")).toEqual([
-      { projectKey: "t3code", threads: ["a", "b"] },
+      { projectKey: "weave", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
   });

@@ -8,7 +8,7 @@ import type {
   ManagedPolicyClient,
   ManagedPolicyDocument,
   ServerAuthPolicy,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   disableTailscaleServe,
   disableTailscaleServeTcp,
@@ -17,12 +17,12 @@ import {
   readTailscaleStatus,
   type TailscaleServeRoute,
   type TailscaleStderrDiagnostic,
-} from "@t3tools/tailscale";
+} from "@weave/tailscale";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@weave/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
 
@@ -32,7 +32,7 @@ export class ManagedPolicyRefusedError extends Schema.TaggedError<ManagedPolicyR
   "ManagedPolicyRefusedError",
   {
     organization: Schema.String,
-    /** What the policy does not allow, for example "T3 Connect". */
+    /** What the policy does not allow, for example "Tailscale Serve". */
     action: Schema.String,
     /** What that means for this request, for example "so the server cannot listen on 0.0.0.0". */
     detail: Schema.optionalKey(Schema.String),
@@ -72,10 +72,6 @@ export function allowsAuthPolicy(policy: PolicyDocument, authPolicy: ServerAuthP
 export const allowsRemoteClients = (policy: PolicyDocument) =>
   allowsAuthPolicy(policy, "remote-reachable");
 
-/** T3 Connect is a way for remote clients in, so a policy without `remote` turns it off too. */
-export const allowsConnect = (policy: PolicyDocument) =>
-  policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
-
 /** Serve also requires remote clients to be allowed. */
 export const allowsTailscaleServe = (policy: PolicyDocument) =>
   policy.document?.limits?.tailscaleServe !== false && allowsRemoteClients(policy);
@@ -86,8 +82,6 @@ const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
     action,
     ...(detail === undefined ? {} : { detail }),
   });
-
-export const refuseConnect = (policy: PolicyDocument) => refuse(policy, "T3 Connect");
 
 // Node throws ENOTDIR, outside the spawner's error mapping, when PATH ends in a file.
 const isMissingCli = (cause: unknown) =>
@@ -231,7 +225,7 @@ export const checkServerReachability = Effect.fn("managedLimits.checkServerReach
       refuseRemoteClients(
         policy,
         input.privateNetworkOnly === true
-          ? "so the background service cannot listen on private networks; set T3CODE_HOST=127.0.0.1 in its service.env"
+          ? "so the background service cannot listen on private networks; set WEAVE_HOST=127.0.0.1 in its service.env"
           : `so the server cannot listen on ${input.host === "" ? "every interface" : (input.host ?? "this host")}`,
       );
     if (!allowsAuthPolicy(policy, input.authPolicy)) {

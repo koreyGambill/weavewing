@@ -7,7 +7,7 @@ import {
   setThreadRowPlacement,
   THREAD_ROW_PLACEMENTS,
   type ThreadRowItem,
-} from "@t3tools/client-runtime/state/sidebar-row-items";
+} from "@weave/client-runtime/state/sidebar-row-items";
 import { AsyncResult } from "effect/reactivity";
 import { Pressable, View } from "react-native";
 

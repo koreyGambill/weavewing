@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -54,7 +54,7 @@ function HandoffWorktreeDialog({
     thread ? scopeProjectRef(threadRef.environmentId, thread.projectId) : null,
   );
   const settings = useEnvironmentSettings(threadRef.environmentId);
-  // Xwing runs an environment's installs itself, so T3's setup script is not offered there.
+  // Xwing runs an environment's installs itself, so Weave's setup script is not offered there.
   const intoEnvironment = settings.worktreeProvider === "xwing";
   const destination = handoffDestination(settings.worktreeProvider);
   const projectDefault = resolveProjectSettings(settings, project?.id ?? null, project ?? undefined)

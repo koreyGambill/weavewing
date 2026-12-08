@@ -7,9 +7,9 @@ import {
   TextGenerationError,
   MonitoringReviewOutput,
   MonitoringAssessment,
-} from "@t3tools/contracts";
-import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
+} from "@weave/contracts";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@weave/shared/git";
+import { extractJsonObject } from "@weave/shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {

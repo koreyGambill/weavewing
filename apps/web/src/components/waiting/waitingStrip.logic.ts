@@ -4,19 +4,17 @@ import {
   type WaitingCounts,
   type WaitingItemKind,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "qa", "task"];
+const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
 
 export const WAITING_KIND_LABEL: Record<WaitingItemKind, { one: string; many: string }> = {
   question: { one: "question", many: "questions" },
-  qa: { one: "change to check", many: "changes to check" },
   task: { one: "task", many: "tasks" },
 };
 
 export const WAITING_KIND_HEADING: Record<WaitingItemKind, string> = {
   question: "Questions",
-  qa: "QA",
   task: "Tasks",
 };
 
@@ -92,15 +90,6 @@ export function groupWaitingItems(
   });
 }
 
-/** `landingId/changeId` back into its parts; null for a key that has no change id. */
-export function qaKeyParts(
-  key: string,
-): { readonly landingId: string; readonly changeId: string } | null {
-  const slash = key.indexOf("/");
-  if (slash <= 0 || slash === key.length - 1) return null;
-  return { landingId: key.slice(0, slash), changeId: key.slice(slash + 1) };
-}
-
 /** The row chip's accessible label, such as "3 waiting on you: 1 question, 2 tasks". */
 export function waitingChipLabel(counts: WaitingCounts): string {
   const parts = WAITING_KINDS.flatMap((kind) =>
@@ -116,10 +105,7 @@ export function waitingChipLabel(counts: WaitingCounts): string {
 
 /**
  * Changes whenever a question or task in the mirror changes, so the thread's workspace read
- * follows them; QA changes live elsewhere and leave it alone.
+ * follows them.
  */
 export const waitingRefreshKey = (waiting: ReadonlyArray<WaitingItemSummary> | undefined) =>
-  (waiting ?? [])
-    .filter((item) => item.kind !== "qa")
-    .map((item) => `${item.ref}:${item.state}:${item.sent === true}`)
-    .join(",");
+  (waiting ?? []).map((item) => `${item.ref}:${item.state}:${item.sent === true}`).join(",");

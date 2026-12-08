@@ -13,32 +13,12 @@ import {
   NotificationUpdateResult,
 } from "./notification.ts";
 import {
-  EvidenceChangeQa,
-  EvidenceBulkSetQaInput,
-  EvidenceBulkSetQaResult,
-  EvidenceCoverageInput,
-  EvidenceError,
-  EvidenceGetInput,
-  EvidenceLanding,
-  EvidenceListInput,
-  EvidenceListResult,
-  EvidenceProjectCoverage,
-  EvidenceSetQaInput,
-  EvidenceThreadInput,
-  EvidenceThreadResult,
-} from "./evidence.ts";
-import {
   MessageFollowUp,
   MessageFollowUpError,
   MessageFollowUpListInput,
   MessageFollowUpUpdateInput,
 } from "./messageFollowUp.ts";
-import {
-  ThreadMark,
-  ThreadMarksGetInput,
-  ThreadMarksAnnotateInput,
-  ThreadMarksError,
-} from "./threadMarks.ts";
+import { ThreadMark, ThreadMarksGetInput, ThreadMarksError } from "./threadMarks.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -70,7 +50,6 @@ import {
   ThreadNotesSaveInput,
   ThreadNotesSettingsInput,
   ThreadNotesUpdateSettingsInput,
-  ThreadNotesSendSelectionInput,
   ThreadNotesSaveImageInput,
   ThreadNotesSavedImage,
   ThreadNotesError,
@@ -85,7 +64,6 @@ import {
   ThreadArtifactVersion,
   ThreadArtifactMetadata,
   ThreadListUpdateInput,
-  ThreadListRewriteInput,
   ThreadArtifactWriteInput,
   ThreadArtifactAnswerInput,
   ThreadArtifactSubmitInput,
@@ -99,17 +77,6 @@ import {
   TrackedAnswersPage,
   TrackedAnswersReadInput,
 } from "./trackedAnswers.ts";
-import {
-  ReviewArtifact,
-  ReviewSummary,
-  ReviewArtifactError,
-  ReviewCreateInput,
-  ReviewListInput,
-  ReviewGetInput,
-  ReviewSaveInput,
-  ReviewSubmitInput,
-  ReviewDueInput,
-} from "./reviewArtifacts.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -284,11 +251,6 @@ import {
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
-  GuestShareCreateError,
-  GuestShareCreateInput,
-  GuestShareCreateResult,
-} from "./guestShare.ts";
-import {
   PullRequestGenerateReviewGuideInput,
   PullRequestReviewGuideResult,
 } from "./pullRequestReviewGuide.ts";
@@ -336,11 +298,6 @@ import {
   PullRequestUpdateInput,
 } from "./pullRequest.ts";
 import {
-  RelayClientInstallFailedError,
-  RelayClientInstallProgressEventSchema,
-  RelayClientStatusSchema,
-} from "./relayClient.ts";
-import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
@@ -358,8 +315,6 @@ import {
   OrchestrationV2ThreadLaunchError,
 } from "./orchestrationV2.ts";
 import {
-  ProjectCreateFromThreadInput,
-  ProjectCreateFromThreadResult,
   ProjectCreateNewInput,
   ProjectCreateNewResult,
   ProjectEnsureScratchResult,
@@ -527,16 +482,15 @@ import {
 } from "./scheduledTask.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
-  StatusSource,
-  StatusSourceList,
-  StatusSourceUpsertInput,
-  StatusSourceDeleteInput,
-  StatusSourceReorderInput,
-  StatusSourceSnoozeInput,
-  StatusSourceRotateWebhookSecretInput,
-  StatusSourceRotateWebhookSecretResult,
-  StatusSourcesError,
-} from "./statusSources.ts";
+  CalendarAgenda,
+  CalendarAgendaInput,
+  CalendarError,
+  CalendarRefreshInput,
+  CalendarSubscription,
+  CalendarSubscriptionDeleteInput,
+  CalendarSubscriptionList,
+  CalendarSubscriptionUpsertInput,
+} from "./calendar.ts";
 import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
@@ -546,8 +500,6 @@ import {
   ProjectCloneSubscribeInput,
 } from "./projectClone.ts";
 import {
-  SourceControlCloneRepositoryInput,
-  SourceControlCloneRepositoryResult,
   SourceControlDiscoveryResult,
   SourceControlPublishRepositoryInput,
   SourceControlPublishRepositoryResult,
@@ -617,7 +569,6 @@ export const WS_METHODS = {
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
-  projectsCreateFromThread: "projects.createFromThread",
   threadsChangeFolder: "threads.changeFolder",
   threadsHandoffToWorktree: "threads.handoffToWorktree",
 
@@ -626,7 +577,6 @@ export const WS_METHODS = {
   filesystemBrowse: "filesystem.browse",
   filesystemGetMetadata: "filesystem.getMetadata",
   threadMarksGet: "threadMarks.get",
-  threadMarksAnnotate: "threadMarks.annotate",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -640,7 +590,6 @@ export const WS_METHODS = {
   threadNotesSave: "threadNotes.save",
   threadNotesSettings: "threadNotes.settings",
   threadNotesUpdateSettings: "threadNotes.updateSettings",
-  threadNotesSendSelection: "threadNotes.sendSelection",
   threadNotesSaveImage: "threadNotes.saveImage",
   threadWorkspaceGet: "threadWorkspace.get",
   threadTrackMessage: "threadWorkspace.trackMessage",
@@ -650,18 +599,11 @@ export const WS_METHODS = {
   threadArtifactRead: "threadWorkspace.artifactRead",
   threadArtifactList: "threadWorkspace.artifactList",
   threadListUpdate: "threadWorkspace.update",
-  threadListRewrite: "threadWorkspace.rewrite",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
   threadArtifactAnswer: "threadWorkspace.artifactAnswer",
   threadArtifactSubmit: "threadWorkspace.artifactSubmit",
   threadQuestionUpdate: "threadWorkspace.questionUpdate",
   threadQuestionDraft: "threadWorkspace.questionDraft",
-  reviewsCreate: "reviews.create",
-  reviewsList: "reviews.list",
-  reviewsGet: "reviews.get",
-  reviewsSave: "reviews.save",
-  reviewsSubmit: "reviews.submit",
-  reviewsDue: "reviews.due",
   xwingEnvironmentsList: "xwingEnvironments.list",
   xwingEnvironmentsInspect: "xwingEnvironments.inspect",
   developmentEnvironmentsListCheckouts: "developmentEnvironments.listCheckouts",
@@ -774,7 +716,6 @@ export const WS_METHODS = {
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
-  serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -808,23 +749,15 @@ export const WS_METHODS = {
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksSubscribeSummaries: "scheduledTasks.subscribeSummaries",
-  statusSourcesSubscribe: "statusSources.subscribe",
-  statusSourcesUpsert: "statusSources.upsert",
-  statusSourcesDelete: "statusSources.delete",
-  statusSourcesReorder: "statusSources.reorder",
-  statusSourcesSnooze: "statusSources.snooze",
-  statusSourcesRotateWebhookSecret: "statusSources.rotateWebhookSecret",
+  calendarSubscribe: "calendar.subscribe",
+  calendarUpsert: "calendar.upsert",
+  calendarDelete: "calendar.delete",
+  calendarRefresh: "calendar.refresh",
+  calendarAgenda: "calendar.agenda",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   notificationsSubscribe: "notifications.subscribe",
   notificationsUpdate: "notifications.update",
   notificationsMarkAllRead: "notifications.markAllRead",
-  evidenceList: "evidence.list",
-  evidenceGet: "evidence.get",
-  evidenceThread: "evidence.thread",
-  evidenceSetQa: "evidence.setQa",
-  evidenceBulkSetQa: "evidence.bulkSetQa",
-  evidenceSubscribe: "evidence.subscribe",
-  evidenceCoverage: "evidence.coverage",
   messageFollowUpsList: "messageFollowUps.list",
   messageFollowUpsUpdate: "messageFollowUps.update",
 
@@ -833,14 +766,10 @@ export const WS_METHODS = {
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
-  guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
   scheduledTasksListRuns: "scheduledTasks.listRuns",
   scheduledTasksSetThreadEnabled: "scheduledTasks.setThreadEnabled",
-
-  cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
-  cloudInstallRelayClient: "cloud.installRelayClient",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -879,7 +808,6 @@ export const WS_METHODS = {
   pullRequestsSetLabels: "pullRequests.setLabels",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
-  sourceControlCloneRepository: "sourceControl.cloneRepository",
   sourceControlPublishRepository: "sourceControl.publishRepository",
   sourceControlSignInStart: "sourceControl.signInStart",
   sourceControlSignInWait: "sourceControl.signInWait",
@@ -1148,13 +1076,6 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
 });
 
-// No in-tree caller; installed Swift TestFlight builds still request it.
-const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
-  payload: Schema.Struct({}),
-  success: ServerSettings,
-  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
-});
-
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ClientServerSettingsPatch,
@@ -1339,19 +1260,6 @@ const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
   error: EnvironmentAuthorizationError,
-});
-
-const WsCloudGetRelayClientStatusRpc = Rpc.make(WS_METHODS.cloudGetRelayClientStatus, {
-  payload: Schema.Struct({}),
-  success: RelayClientStatusSchema,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient, {
-  payload: Schema.Struct({}),
-  success: RelayClientInstallProgressEventSchema,
-  error: Schema.Union([RelayClientInstallFailedError, EnvironmentAuthorizationError]),
-  stream: true,
 });
 
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
@@ -1590,12 +1498,6 @@ const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLook
   error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
 });
 
-const WsSourceControlCloneRepositoryRpc = Rpc.make(WS_METHODS.sourceControlCloneRepository, {
-  payload: SourceControlCloneRepositoryInput,
-  success: SourceControlCloneRepositoryResult,
-  error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
-});
-
 // Starts a device-flow sign-in the server finishes on its own, so a client can leave meanwhile.
 const WsSourceControlSignInStartRpc = Rpc.make(WS_METHODS.sourceControlSignInStart, {
   payload: SourceControlSignInInput,
@@ -1745,12 +1647,6 @@ const WsProjectsCreateNewRpc = Rpc.make(WS_METHODS.projectsCreateNew, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
-const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThread, {
-  payload: ProjectCreateFromThreadInput,
-  success: ProjectCreateFromThreadResult,
-  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
-});
-
 const WsThreadsChangeFolderRpc = Rpc.make(WS_METHODS.threadsChangeFolder, {
   payload: ThreadChangeFolderInput,
   success: DevelopmentEnvironmentSelectCheckoutResult,
@@ -1782,12 +1678,6 @@ const WsFilesystemBrowseRpc = Rpc.make(WS_METHODS.filesystemBrowse, {
 
 const WsThreadMarksGetRpc = Rpc.make(WS_METHODS.threadMarksGet, {
   payload: ThreadMarksGetInput,
-  success: Schema.Array(ThreadMark),
-  error: Schema.Union([ThreadMarksError, EnvironmentAuthorizationError]),
-});
-
-const WsThreadMarksAnnotateRpc = Rpc.make(WS_METHODS.threadMarksAnnotate, {
-  payload: ThreadMarksAnnotateInput,
   success: Schema.Array(ThreadMark),
   error: Schema.Union([ThreadMarksError, EnvironmentAuthorizationError]),
 });
@@ -1865,12 +1755,6 @@ const WsThreadNotesUpdateSettingsRpc = Rpc.make(WS_METHODS.threadNotesUpdateSett
   success: ThreadNotesSettings,
   error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
 });
-const WsThreadNotesSendSelectionRpc = Rpc.make(WS_METHODS.threadNotesSendSelection, {
-  payload: ThreadNotesSendSelectionInput,
-  success: ThreadNote,
-  error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
-});
-
 const WsThreadNotesSaveImageRpc = Rpc.make(WS_METHODS.threadNotesSaveImage, {
   payload: ThreadNotesSaveImageInput,
   success: ThreadNotesSavedImage,
@@ -1917,11 +1801,6 @@ const WsThreadListUpdateRpc = Rpc.make(WS_METHODS.threadListUpdate, {
   success: ThreadWorkspace,
   error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
 });
-const WsThreadListRewriteRpc = Rpc.make(WS_METHODS.threadListRewrite, {
-  payload: ThreadListRewriteInput,
-  success: ThreadWorkspace,
-  error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
-});
 const WsThreadArtifactWriteRpc = Rpc.make(WS_METHODS.threadArtifactWrite, {
   payload: ThreadArtifactWriteInput,
   success: ThreadWorkspace,
@@ -1946,37 +1825,6 @@ const WsThreadQuestionDraftRpc = Rpc.make(WS_METHODS.threadQuestionDraft, {
   payload: ThreadQuestionDraftInput,
   success: ThreadWorkspace,
   error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
-});
-
-const WsReviewsCreateRpc = Rpc.make(WS_METHODS.reviewsCreate, {
-  payload: ReviewCreateInput,
-  success: ReviewArtifact,
-  error: Schema.Union([ReviewArtifactError, EnvironmentAuthorizationError]),
-});
-const WsReviewsListRpc = Rpc.make(WS_METHODS.reviewsList, {
-  payload: ReviewListInput,
-  success: Schema.Array(ReviewSummary),
-  error: Schema.Union([ReviewArtifactError, EnvironmentAuthorizationError]),
-});
-const WsReviewsGetRpc = Rpc.make(WS_METHODS.reviewsGet, {
-  payload: ReviewGetInput,
-  success: ReviewArtifact,
-  error: Schema.Union([ReviewArtifactError, EnvironmentAuthorizationError]),
-});
-const WsReviewsSaveRpc = Rpc.make(WS_METHODS.reviewsSave, {
-  payload: ReviewSaveInput,
-  success: ReviewArtifact,
-  error: Schema.Union([ReviewArtifactError, EnvironmentAuthorizationError]),
-});
-const WsReviewsSubmitRpc = Rpc.make(WS_METHODS.reviewsSubmit, {
-  payload: ReviewSubmitInput,
-  success: ReviewArtifact,
-  error: Schema.Union([ReviewArtifactError, EnvironmentAuthorizationError]),
-});
-const WsReviewsDueRpc = Rpc.make(WS_METHODS.reviewsDue, {
-  payload: ReviewDueInput,
-  success: Schema.Array(ReviewSummary),
-  error: Schema.Union([ReviewArtifactError, EnvironmentAuthorizationError]),
 });
 
 const WsXwingEnvironmentsListRpc = Rpc.make(WS_METHODS.xwingEnvironmentsList, {
@@ -2727,43 +2575,6 @@ const WsNotificationsMarkAllReadRpc = Rpc.make(WS_METHODS.notificationsMarkAllRe
   error: Schema.Union([NotificationError, EnvironmentAuthorizationError]),
 });
 
-const evidenceErrors = Schema.Union([EvidenceError, EnvironmentAuthorizationError]);
-const WsEvidenceListRpc = Rpc.make(WS_METHODS.evidenceList, {
-  payload: EvidenceListInput,
-  success: EvidenceListResult,
-  error: evidenceErrors,
-});
-const WsEvidenceGetRpc = Rpc.make(WS_METHODS.evidenceGet, {
-  payload: EvidenceGetInput,
-  success: EvidenceLanding,
-  error: evidenceErrors,
-});
-const WsEvidenceThreadRpc = Rpc.make(WS_METHODS.evidenceThread, {
-  payload: EvidenceThreadInput,
-  success: EvidenceThreadResult,
-  error: evidenceErrors,
-});
-const WsEvidenceSetQaRpc = Rpc.make(WS_METHODS.evidenceSetQa, {
-  payload: EvidenceSetQaInput,
-  success: EvidenceChangeQa,
-  error: evidenceErrors,
-});
-const WsEvidenceSubscribeRpc = Rpc.make(WS_METHODS.evidenceSubscribe, {
-  payload: Schema.Struct({}),
-  success: Schema.Number,
-  error: evidenceErrors,
-  stream: true,
-});
-const WsEvidenceBulkSetQaRpc = Rpc.make(WS_METHODS.evidenceBulkSetQa, {
-  payload: EvidenceBulkSetQaInput,
-  success: EvidenceBulkSetQaResult,
-  error: evidenceErrors,
-});
-const WsEvidenceCoverageRpc = Rpc.make(WS_METHODS.evidenceCoverage, {
-  payload: EvidenceCoverageInput,
-  success: Schema.Array(EvidenceProjectCoverage),
-  error: evidenceErrors,
-});
 const WsMessageFollowUpsListRpc = Rpc.make(WS_METHODS.messageFollowUpsList, {
   payload: MessageFollowUpListInput,
   success: Schema.Array(MessageFollowUp),
@@ -2775,40 +2586,32 @@ const WsMessageFollowUpsUpdateRpc = Rpc.make(WS_METHODS.messageFollowUpsUpdate, 
   error: Schema.Union([MessageFollowUpError, EnvironmentAuthorizationError]),
 });
 
-const WsStatusSourcesSubscribeRpc = Rpc.make(WS_METHODS.statusSourcesSubscribe, {
+const WsCalendarSubscribeRpc = Rpc.make(WS_METHODS.calendarSubscribe, {
   payload: Schema.Struct({}),
-  success: StatusSourceList,
-  error: Schema.Union([StatusSourcesError, EnvironmentAuthorizationError]),
+  success: CalendarSubscriptionList,
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
   stream: true,
 });
-const WsStatusSourcesUpsertRpc = Rpc.make(WS_METHODS.statusSourcesUpsert, {
-  payload: StatusSourceUpsertInput,
-  success: StatusSource,
-  error: Schema.Union([StatusSourcesError, EnvironmentAuthorizationError]),
+const WsCalendarUpsertRpc = Rpc.make(WS_METHODS.calendarUpsert, {
+  payload: CalendarSubscriptionUpsertInput,
+  success: CalendarSubscription,
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
-const WsStatusSourcesDeleteRpc = Rpc.make(WS_METHODS.statusSourcesDelete, {
-  payload: StatusSourceDeleteInput,
+const WsCalendarDeleteRpc = Rpc.make(WS_METHODS.calendarDelete, {
+  payload: CalendarSubscriptionDeleteInput,
   success: Schema.Void,
-  error: Schema.Union([StatusSourcesError, EnvironmentAuthorizationError]),
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
-const WsStatusSourcesReorderRpc = Rpc.make(WS_METHODS.statusSourcesReorder, {
-  payload: StatusSourceReorderInput,
-  success: Schema.Void,
-  error: Schema.Union([StatusSourcesError, EnvironmentAuthorizationError]),
+const WsCalendarRefreshRpc = Rpc.make(WS_METHODS.calendarRefresh, {
+  payload: CalendarRefreshInput,
+  success: CalendarSubscriptionList,
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
-const WsStatusSourcesSnoozeRpc = Rpc.make(WS_METHODS.statusSourcesSnooze, {
-  payload: StatusSourceSnoozeInput,
-  success: StatusSource,
-  error: Schema.Union([StatusSourcesError, EnvironmentAuthorizationError]),
+const WsCalendarAgendaRpc = Rpc.make(WS_METHODS.calendarAgenda, {
+  payload: CalendarAgendaInput,
+  success: CalendarAgenda,
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
-const WsStatusSourcesRotateWebhookSecretRpc = Rpc.make(
-  WS_METHODS.statusSourcesRotateWebhookSecret,
-  {
-    payload: StatusSourceRotateWebhookSecretInput,
-    success: StatusSourceRotateWebhookSecretResult,
-    error: Schema.Union([StatusSourcesError, EnvironmentAuthorizationError]),
-  },
-);
 
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
@@ -2861,12 +2664,6 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
-const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
-  payload: GuestShareCreateInput,
-  success: GuestShareCreateResult,
-  error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
-});
-
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -2917,12 +2714,11 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
 });
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
-  "t3/contracts/RpcScopeAuthorization",
+  "weave/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
-  WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
@@ -2952,7 +2748,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
-  WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
@@ -2990,23 +2785,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsNotificationsSubscribeRpc,
   WsNotificationsUpdateRpc,
   WsNotificationsMarkAllReadRpc,
-  WsEvidenceListRpc,
-  WsEvidenceGetRpc,
-  WsEvidenceThreadRpc,
-  WsEvidenceSetQaRpc,
-  WsEvidenceBulkSetQaRpc,
-  WsEvidenceSubscribeRpc,
-  WsEvidenceCoverageRpc,
   WsMessageFollowUpsListRpc,
   WsMessageFollowUpsUpdateRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksSubscribeSummariesRpc,
-  WsStatusSourcesSubscribeRpc,
-  WsStatusSourcesUpsertRpc,
-  WsStatusSourcesDeleteRpc,
-  WsStatusSourcesSnoozeRpc,
-  WsStatusSourcesRotateWebhookSecretRpc,
-  WsStatusSourcesReorderRpc,
+  WsCalendarSubscribeRpc,
+  WsCalendarUpsertRpc,
+  WsCalendarDeleteRpc,
+  WsCalendarRefreshRpc,
+  WsCalendarAgendaRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
@@ -3018,8 +2805,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListRunsRpc,
   WsScheduledTasksSetThreadEnabledRpc,
   WsServerReportClientActivityRpc,
-  WsCloudGetRelayClientStatusRpc,
-  WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,
@@ -3056,7 +2841,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsLabelCandidatesRpc,
   WsPullRequestsSetLabelsRpc,
   WsSourceControlLookupRepositoryRpc,
-  WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,
   WsSourceControlSignInStartRpc,
   WsSourceControlSignInWaitRpc,
@@ -3076,7 +2860,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
-  WsProjectsCreateFromThreadRpc,
   WsThreadsChangeFolderRpc,
   WsThreadsHandoffToWorktreeRpc,
   WsProjectsWriteFileRpc,
@@ -3087,7 +2870,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemBrowseRpc,
   WsFilesystemGetMetadataRpc,
   WsThreadMarksGetRpc,
-  WsThreadMarksAnnotateRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,
@@ -3101,7 +2883,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadNotesSaveRpc,
   WsThreadNotesSettingsRpc,
   WsThreadNotesUpdateSettingsRpc,
-  WsThreadNotesSendSelectionRpc,
   WsThreadNotesSaveImageRpc,
   WsThreadWorkspaceGetRpc,
   WsThreadTrackMessageRpc,
@@ -3111,18 +2892,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadArtifactReadRpc,
   WsThreadArtifactListRpc,
   WsThreadListUpdateRpc,
-  WsThreadListRewriteRpc,
   WsThreadArtifactWriteRpc,
   WsThreadArtifactAnswerRpc,
   WsThreadArtifactSubmitRpc,
   WsThreadQuestionUpdateRpc,
   WsThreadQuestionDraftRpc,
-  WsReviewsCreateRpc,
-  WsReviewsListRpc,
-  WsReviewsGetRpc,
-  WsReviewsSaveRpc,
-  WsReviewsSubmitRpc,
-  WsReviewsDueRpc,
   WsXwingEnvironmentsListRpc,
   WsXwingEnvironmentsInspectRpc,
   WsDevelopmentEnvironmentsListCheckoutsRpc,

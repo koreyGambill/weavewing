@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ComposerThreadDraftState, DraftSessionState } from "../../composerDraftStore";

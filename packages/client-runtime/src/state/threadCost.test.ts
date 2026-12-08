@@ -5,7 +5,7 @@ import {
   ProviderTurnId,
   ThreadId,
   type ThreadCostEntry,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 

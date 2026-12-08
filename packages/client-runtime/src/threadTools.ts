@@ -7,7 +7,7 @@ import {
   type ServerSettings,
   type ThreadMcpServer,
   type ThreadToolOverrides,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);

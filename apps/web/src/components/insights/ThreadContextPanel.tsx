@@ -1,4 +1,4 @@
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";

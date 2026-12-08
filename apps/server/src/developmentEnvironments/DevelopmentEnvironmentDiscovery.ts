@@ -4,8 +4,8 @@ import {
   type OrchestrationV2DevelopmentEnvironmentCheckout,
   type ThreadId,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+} from "@weave/contracts";
+import { randomUuidV4 } from "@weave/provider-core/server/randomUuid";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,7 +28,7 @@ export class DevelopmentEnvironmentDiscovery extends Context.Service<
       cwd: string | null,
     ) => Effect.Effect<readonly string[]>;
   }
->()("t3/developmentEnvironments/DevelopmentEnvironmentDiscovery") {}
+>()("weave/developmentEnvironments/DevelopmentEnvironmentDiscovery") {}
 
 const Activity = Schema.Struct({
   type: Schema.String,

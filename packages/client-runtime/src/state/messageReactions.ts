@@ -3,9 +3,9 @@ import type {
   OrchestrationV2ExecutionNode,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
-import { numberedTurnOrigins, parseAssistantReactions } from "@t3tools/shared/messageReactions";
-import { outgoingT3Message } from "../t3ToolSummary.ts";
+} from "@weave/contracts";
+import { numberedTurnOrigins, parseAssistantReactions } from "@weave/shared/messageReactions";
+import { outgoingWeaveMessage } from "../weaveToolSummary.ts";
 
 export interface InputMessageReaction {
   readonly kind: "ack" | "replied" | "info";
@@ -90,7 +90,7 @@ export function buildMessageRows(
     const repliedTo = new Set(
       runItems.flatMap((item) => {
         if (item.type !== "dynamic_tool" || item.status !== "completed") return [];
-        const send = outgoingT3Message(item.toolName ?? undefined, {
+        const send = outgoingWeaveMessage(item.toolName ?? undefined, {
           input: item.input,
           output: item.output,
           outcome: "completed",

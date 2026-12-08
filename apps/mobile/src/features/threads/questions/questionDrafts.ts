@@ -1,5 +1,5 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ThreadWorkspace } from "@t3tools/contracts";
+import { runAtomCommand, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import type { ThreadWorkspace } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../../state/atom-registry";

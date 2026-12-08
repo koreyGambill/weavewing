@@ -1,11 +1,11 @@
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { mapAtomCommandResult, settlePromise } from "@weave/client-runtime/state/runtime";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
+import { planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { type EnvironmentId, type SidebarProjectGroupingMode } from "@weave/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -20,8 +20,8 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
-import { resolveFaviconPathForMember } from "@t3tools/client-runtime/state/projects";
-import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
+import { resolveFaviconPathForMember } from "@weave/client-runtime/state/projects";
+import { derivePhysicalProjectKey } from "@weave/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,

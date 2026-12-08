@@ -1,13 +1,13 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { resolveModelShortName } from "@weave/client-runtime/provider-clients";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@weave/contracts";
 import {
   SidebarGroupBy,
   SidebarThreadOrder,
   SIDEBAR_GROUP_BY_LABEL,
   SIDEBAR_THREAD_ORDER_LABEL,
-} from "@t3tools/client-runtime/state/sidebar-grouping";
+} from "@weave/client-runtime/state/sidebar-grouping";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 

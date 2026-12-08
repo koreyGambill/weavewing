@@ -6,7 +6,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { projectLoadEvent } from "./insightProjection.ts";
@@ -74,7 +74,7 @@ describe("load event projection", () => {
         project({ ...base, type: "command_execution", input: command, output: "notes" }),
       ).toMatchObject({ kind: "knowledge", evidence: "inferred", label: `overwing: ${command}` });
     }
-    for (const toolName of ["mcp__t3_code__list_read", "mcp__t3_code__artifact_read"]) {
+    for (const toolName of ["mcp__weave__list_read", "mcp__weave__artifact_read"]) {
       expect(
         project({
           ...read,

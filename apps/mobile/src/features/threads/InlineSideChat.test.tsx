@@ -1,9 +1,9 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type {
   PendingThreadRequests,
   ThreadApprovalCards,
-} from "@t3tools/client-runtime/state/thread-requests";
-import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+} from "@weave/client-runtime/state/thread-requests";
+import type { ThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -16,7 +16,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
@@ -476,8 +476,8 @@ vi.mock("../../state/use-composer-drafts", () => {
   };
 });
 
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { threadContextRecord } from "@weave/shared/composerContextReferences";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import {

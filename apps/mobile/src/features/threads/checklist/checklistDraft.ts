@@ -1,4 +1,4 @@
-import type { ListItem, ThreadListUpdateInput } from "@t3tools/contracts";
+import type { ListItem, ThreadListUpdateInput } from "@weave/contracts";
 import { useSyncExternalStore } from "react";
 
 import {

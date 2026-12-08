@@ -1,4 +1,4 @@
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@weave/client-runtime/state/runtime";
 import { useState } from "react";
 
 import {

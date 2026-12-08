@@ -1,8 +1,8 @@
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
-import type { ServerProviderSkill } from "@t3tools/contracts";
-import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { fileBasename } from "@t3tools/shared/path";
+import { isProviderSkillUserInvocable } from "@weave/client-runtime/providerSkills";
+import type { ServerProviderSkill } from "@weave/contracts";
+import { assistantCitationLabel } from "@weave/shared/assistantCitations";
+import { formatProviderSkillDisplayName } from "@weave/shared/inlineSkills";
+import { fileBasename } from "@weave/shared/path";
 import {
   CircleDashedIcon,
   ImageIcon,

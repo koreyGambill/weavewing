@@ -5,7 +5,7 @@ import {
   ThreadId,
   XwingEnvironmentId,
   type WorkMapEnvironmentSnapshot,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -13,7 +13,6 @@ import {
   deriveWorkMap,
   mergeWorkMapSnapshots,
   type WorkMapInput,
-  type WorkMapLanding,
   type WorkMapThread,
 } from "./workMap.ts";
 
@@ -43,7 +42,6 @@ interface ThreadSpec {
   readonly completedMin?: number;
   readonly updatedMin?: number;
   readonly questions?: number;
-  readonly qa?: number;
   readonly commandTask?: boolean;
   readonly childTasks?: ReadonlyArray<string>;
   /** Shaped as the server sends it: the run stays `running` while it waits on a thread. */
@@ -104,9 +102,9 @@ function thread(spec: ThreadSpec): WorkMapThread {
     hasPendingApprovals: false,
     hasPendingUserInput: false,
     pendingUserInputAt: null,
-    ...(spec.questions === undefined && spec.qa === undefined
+    ...(spec.questions === undefined
       ? {}
-      : { waitingCounts: { question: spec.questions ?? 0, qa: spec.qa ?? 0, task: 0 } }),
+      : { waitingCounts: { question: spec.questions, task: 0 } }),
     pendingBackgroundTasks: [
       ...(spec.commandTask === true
         ? [{ taskId: `${spec.id}-suite`, kind: "command" as const, command: "vp test run" }]
@@ -172,13 +170,12 @@ const worstThreads: ReadonlyArray<WorkMapThread> = [
     status: "waiting",
     updatedMin: 45,
   }),
-  // Questions and QA on the user across threads: 3 above, then 7, 4 and 4.
+  // Questions on the user across threads: 3 above, then 7, 4 and 4.
   thread({
     id: "docs-lead",
     branch: "docs",
     status: "waiting",
-    questions: 5,
-    qa: 2,
+    questions: 7,
     updatedMin: 15,
   }),
   thread({ id: "chat-d", questions: 4, updatedMin: 30 }),
@@ -352,22 +349,6 @@ describe("deriveWorkMap on yesterday's worst moment, with the inputs later steps
   });
 });
 
-const landing = (spec: {
-  id: string;
-  threadId: string;
-  landedMin: number;
-  pending: number;
-  changeCount?: number;
-}): WorkMapLanding => ({
-  id: spec.id,
-  title: spec.id,
-  threadId: ThreadId.make(spec.threadId),
-  environmentId: PC,
-  landedAt: ago(spec.landedMin),
-  changeCount: spec.changeCount ?? 1,
-  qa: { pending: spec.pending, quiet: 0, confirmed: 0, problem: 0, waived: 0 },
-});
-
 describe("deriveWorkMap on a healthy day", () => {
   const map = deriveWorkMap({
     now: NOW,
@@ -376,32 +357,9 @@ describe("deriveWorkMap on a healthy day", () => {
       thread({ id: "release-lead", status: "running", startedMin: 30 }),
       implementer("alpha", { status: "running", startedMin: 20 }),
       implementer("beta", { status: "running", startedMin: 12 }),
-      implementer("gamma", { status: "completed", completedMin: 90, updatedMin: 90 }),
-      implementer("delta", { status: "completed", completedMin: 70, updatedMin: 70 }),
       implementer("recent", { status: "completed", completedMin: 30, updatedMin: 30 }),
       reviewer("review-recent", "recent", { status: "completed", completedMin: 20 }),
     ],
-    landings: [
-      landing({ id: "land-gamma", threadId: "gamma", landedMin: 60, pending: 0 }),
-      landing({ id: "land-delta", threadId: "delta", landedMin: 40, pending: 1 }),
-      landing({ id: "land-old", threadId: "release-lead", landedMin: 3000, pending: 0 }),
-    ],
-  });
-
-  it("joins a landing to the change whose thread recorded it", () => {
-    expect(item(map, "gamma")).toMatchObject({
-      stage: "landed",
-      stageSource: "evidence",
-      state: "done",
-    });
-    expect(item(map, "delta")).toMatchObject({
-      stage: "your_qa",
-      state: "waits_on_you",
-      blocked: false,
-    });
-    expect(map.lanes.flatMap((entry) => entry.items).map((entry) => entry.title)).not.toContain(
-      "land-old",
-    );
   });
 
   it("keeps a recently reviewed change in review, waiting on its lead rather than a reviewer", () => {
@@ -416,7 +374,7 @@ describe("deriveWorkMap on a healthy day", () => {
   it("names no bottleneck and says what is in flight", () => {
     expect(map.bottleneck).toBeNull();
     expect(map.blocked).toEqual([]);
-    expect(map.headline).toBe("Nothing is blocked: 4 changes in flight.");
+    expect(map.headline).toBe("Nothing is blocked: 3 changes in flight.");
   });
 });
 
@@ -543,29 +501,6 @@ describe("deriveWorkMap edge cases", () => {
     expect(item(map, "change")).toMatchObject({ stage: "in_review", waitsOn: "reviewers" });
   });
 
-  it("shows a lead-recorded landing as its own batch and leaves its children as they were", () => {
-    const map = deriveWorkMap({
-      now: NOW,
-      environments: pcOnly,
-      threads: [
-        thread({ id: "release-lead", waitsOnThreads: true }),
-        implementer("change", { status: "completed", completedMin: 50, updatedMin: 50 }),
-        reviewer("review", "change", { status: "completed", completedMin: 45 }),
-      ],
-      landings: [
-        landing({
-          id: "batch",
-          threadId: "release-lead",
-          landedMin: 10,
-          pending: 0,
-          changeCount: 2,
-        }),
-      ],
-    });
-    expect(item(map, "change").stage).toBe("in_review");
-    expect(item(map, "batch")).toMatchObject({ stage: "landed", reason: "landed 2 changes" });
-  });
-
   it("leaves cached requests from an unreachable environment out of the live counts", () => {
     const map = deriveWorkMap({
       now: NOW,
@@ -610,22 +545,6 @@ describe("deriveWorkMap edge cases", () => {
     ).toEqual(["cli-fix", "stray-review", "web-fix"]);
   });
 
-  it("credits only the thread whose question blocks a change, not one with QA on it", () => {
-    const map = deriveWorkMap({
-      now: NOW,
-      environments: pcOnly,
-      threads: [
-        thread({ id: "release-lead", waitsOnThreads: true }),
-        implementer("change", { status: "waiting", questions: 1, updatedMin: 10 }),
-        reviewer("review", "change", { status: "completed", completedMin: 30, qa: 1 }),
-      ],
-    });
-    expect(map.waitingOnYou.map((entry) => [entry.title, entry.holds])).toEqual([
-      ["change", 1],
-      ["review", 0],
-    ]);
-  });
-
   it("lists unread answers in waiting on you", () => {
     const answered = implementer("answered", { status: "completed", completedMin: 1 });
     const map = deriveWorkMap({
@@ -633,7 +552,7 @@ describe("deriveWorkMap edge cases", () => {
       environments: pcOnly,
       threads: [
         thread({ id: "release-lead", waitsOnThreads: true }),
-        { ...answered, waitingCounts: { question: 0, qa: 0, task: 0, answer: 2 } },
+        { ...answered, waitingCounts: { question: 0, task: 0, answer: 2 } },
       ],
     });
     expect(map.waitingOnYou.map((entry) => [entry.title, entry.count])).toEqual([["answered", 2]]);
@@ -732,7 +651,7 @@ describe("mergeWorkMapSnapshots", () => {
       ],
       pieces: [
         {
-          key: "xwing:aaaa111122223333:/code/weavewing:t3/ready-a",
+          key: "xwing:aaaa111122223333:/code/weavewing:weave/ready-a",
           laneLead: { threadId: ThreadId.make("lead-pc"), title: "Release lead" },
           kind: "xwing",
           xwingEnvironmentId: XwingEnvironmentId.make("aaaa111122223333"),
@@ -742,7 +661,7 @@ describe("mergeWorkMapSnapshots", () => {
           projectId: ProjectId.make("project-1"),
           repositoryName: "weavewing",
           repositorySource: "/code/weavewing",
-          branch: "t3/ready-a",
+          branch: "weave/ready-a",
           title: "Ready piece",
           stage: "ready_to_land",
           state: "blocked",
@@ -764,7 +683,7 @@ describe("mergeWorkMapSnapshots", () => {
             },
           ],
           git: {
-            branch: "t3/ready-a",
+            branch: "weave/ready-a",
             ahead: 2,
             behind: 0,
             dirty: false,

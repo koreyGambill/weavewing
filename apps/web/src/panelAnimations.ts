@@ -7,7 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { type PanelAnimationDurationMs } from "@t3tools/contracts/settings";
+import { type PanelAnimationDurationMs } from "@weave/contracts/settings";
 
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useClientSettings } from "./hooks/useSettings";
@@ -21,7 +21,7 @@ export function usePanelNavigationSuppression(navigationKey: string): boolean {
   const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
   const suppressed = paintedNavigationKey !== navigationKey;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
   useEffect(() => {
     if (!suppressed) return;
     let releaseFrame = 0;
@@ -56,7 +56,7 @@ export function usePanelExpansionMotion(
   const previous = useRef<{ expanded: boolean; width: number; height: number } | null>(null);
   const animation = useRef<Animation | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sample layout size before a maximize or restore changes it
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- sample layout size before a maximize or restore changes it
   useLayoutEffect(() => {
     const panel = ref.current;
     if (!panel) return;

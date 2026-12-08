@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {

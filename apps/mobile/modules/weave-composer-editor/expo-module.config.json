@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["WeaveComposerEditorModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.weavecomposereditor.WeaveComposerEditorModule"]
+  }
+}

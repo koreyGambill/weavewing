@@ -1,13 +1,13 @@
-import { AuthEnvironmentMaintainScope, type EnvironmentId } from "@t3tools/contracts";
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import { AuthEnvironmentMaintainScope, type EnvironmentId } from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -19,7 +19,6 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { RemoveT3ConnectEnvironmentDialog } from "../../clerk/RemoveT3ConnectEnvironmentDialog";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
@@ -39,7 +38,7 @@ import {
   squareKey,
 } from "./reachModel.logic";
 import { AccessLine, ServerAccessDetail } from "./ServerAccessDetail";
-import { LocalServerRow, ServerAccessMenuItems, ServerAccessToggle } from "./ServerRows";
+import { LocalServerRow, ServerAccessToggle } from "./ServerRows";
 import { ConnectWizard } from "./ConnectWizard";
 import { openConnectWizard } from "./connectWizardStore";
 import { ReachGrid } from "./ReachGrid";
@@ -249,7 +248,6 @@ function OtherServerRow({
       accessDetail={
         open ? <ServerAccessDetail model={model} server={server} change={change} /> : null
       }
-      menuItems={<ServerAccessMenuItems server={server} />}
     />
   );
 }
@@ -275,8 +273,6 @@ function OtherServers({
   });
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
   const [removingId, setRemovingId] = useState<EnvironmentId | null>(null);
-  const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
-    useState<EnvironmentPresentation | null>(null);
   const savedEnvironments = allServers
     .map((server) => server.environment)
     .filter((environment) => environment.entry.target._tag !== "PrimaryConnectionTarget");
@@ -305,10 +301,6 @@ function OtherServers({
     }
   };
   const requestRemove = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
-      setPendingT3ConnectRemoval(environment);
-      return;
-    }
     const confirmed = await (requestConfirmDialog(
       `Remove ${environment.label} from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
       { variant: "destructive" },
@@ -363,18 +355,6 @@ function OtherServers({
         savedEnvironments={savedEnvironments}
         onClose={() => setRouteTarget(null)}
       />
-      {hasCloudPublicConfig() ? (
-        <RemoveT3ConnectEnvironmentDialog
-          environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-          environmentId={pendingT3ConnectRemoval?.environmentId ?? null}
-          onCancel={() => setPendingT3ConnectRemoval(null)}
-          onConfirm={() => {
-            if (!pendingT3ConnectRemoval) return;
-            setPendingT3ConnectRemoval(null);
-            void remove(pendingT3ConnectRemoval);
-          }}
-        />
-      ) : null}
     </SettingsSection>
   );
 }
@@ -398,7 +378,7 @@ function Devices({
   readonly change: SquareChangeState;
 }) {
   const devices = deviceParties(model);
-  const nowMs = Date.parse(`${useNowMinute()}Z`);
+  const nowMs = minuteTickMs(useNowMinute());
   return (
     <SettingsSection title="Devices">
       {devices.length === 0 ? <SettingsRow title="None paired yet" /> : null}

@@ -11,7 +11,7 @@ import {
   type XwingEnvironmentId,
   type XwingRepairResult,
   XwingRunId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { ExternalLinkIcon, PlayIcon, ScrollTextIcon, SquareIcon } from "lucide-react";

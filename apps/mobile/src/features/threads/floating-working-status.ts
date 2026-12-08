@@ -1,9 +1,9 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
 import type {
   PendingBackgroundWorkPresentation,
   PendingDelegatedTaskGroup,
-} from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-execution";
+import type { EnvironmentId, OrchestrationV2PendingBackgroundTask } from "@weave/contracts";
 
 export interface FloatingStatusAction {
   readonly label: string;
@@ -102,7 +102,6 @@ export function backgroundWorkFloatingStatus(input: {
 export function connectionFloatingStatus(input: {
   readonly connectionError: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
-  readonly connectionAwaitingApproval?: boolean;
   readonly environmentLabel: string | null;
   readonly onReconnect: () => void;
 }): FloatingWorkingStatus | null {
@@ -114,14 +113,6 @@ export function connectionFloatingStatus(input: {
     onPress: input.onReconnect,
   });
 
-  if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
-    return {
-      kind: "connection",
-      tone: "reconnecting",
-      label: `Waiting for ${environmentLabel} to approve this device`,
-      onPress: input.onReconnect,
-    };
-  }
   switch (input.connectionState) {
     case "connecting":
     case "reconnecting":

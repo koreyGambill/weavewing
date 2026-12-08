@@ -68,7 +68,7 @@ A project on several machines must have every machine connected to pin or archiv
 
 In **Settings → Worktrees → Worktree branch naming**, choose a static prefix,
 a model-selected semantic prefix such as `feat/` or `fix/`, or custom instructions
-for the complete name. The static prefix defaults to `t3/`; a trailing slash is
+for the complete name. The static prefix defaults to `weave/`; a trailing slash is
 optional, and an empty prefix adds nothing. Invalid characters in a static prefix
 are replaced with hyphens. Custom instructions are appended to
 the naming prompt and can specify issue IDs, namespaces, and casing.
@@ -97,15 +97,19 @@ without the agent's context growing. To move a one-thread task, pick another
 thread in its project under **Destination**. Moving such a task to another
 project starts a new thread there on its next run.
 
-On web and desktop, open **Automations** in the side panel and choose **Manage** to browse automations.
-Finished one-time schedules are under **Completed**. Open **Run history** to
+On web and desktop, open **Calendar** in the side panel. **Agenda** lists the
+chosen day's [calendar](calendar.md) events, then the automation runs scheduled for it; automations that run more often than hourly
+show once with how often they repeat, and event, webhook and wake triggers are
+left out because they have no set time. Choose a run to open its automation.
+Choose **Automations** to browse automations.
+Finished one-time schedules are under **Completed**. Open **History** to
 see runs by server, then choose an automation to see only its runs. On mobile,
 tap **Run history** beside an environment in **Settings → Scheduled tasks**, or
 pick it from a task's menu. History covers every project on that environment,
 even when the settings filter names a project. Older servers show one task's
 runs at a time.
 
-On web and desktop, open a main conversation’s **Automations** panel and
+On web and desktop, open a main conversation’s **Calendar** view and
 choose **Enable idle work check-in**. Manage it here in Scheduled tasks. Every
 30 minutes it checks whether that thread is idle with at most one working
 subagent. Busy checks are skipped. Check-ins also skip the model turn when the
@@ -121,15 +125,15 @@ main branch. It can save a one-shot wake condition and end its turn. Thread and
 task wakes fire as soon as that thread or task finishes; landing wakes are checked
 at the saved interval. Each queues one message saying what fired. Git conditions track the commit selected when the wake was saved, so they
 still work after the source branch is deleted. View and cancel wakes in the
-thread’s Automations panel or **Settings → Scheduled tasks**. Pausing or deleting
+thread’s Calendar view or **Settings → Scheduled tasks**. Pausing or deleting
 the task cancels its pending wake.
 
-Choose **Event** under Schedule to run a task when a turn ends, a thread is created or
-settles, or a status source changes. Narrow it to selected projects or watched
+Choose **Event** under Schedule to run a task when a turn ends or a thread is created or
+settles. Narrow it to selected projects or watched
 threads. If you include forks and delegated threads, they must also match the
-project filter. Narrow a status event to one source and the state it changes to.
+project filter.
 The run's prompt ends with what happened. **Cooldown** sets the minimum time between runs for
-the same thread or status source; events during it run once when it ends.
+the same thread; events during it run once when it ends.
 **Coalesce** waits after the first event and runs once with the latest. Event
 tasks run at most 12 times an hour unless **Limits** sets another number; events
 over it wait for the next hour. A task that runs when a turn ends waits 60 seconds
@@ -220,9 +224,10 @@ skills or knowledge. The reviewer never edits those files itself.
 
 In **Settings → Scheduled tasks**, choose **Webhook**
 as a task's schedule to run it whenever another service calls its URL, such as
-GitHub on a new pull request or a CI job that failed. A public URL needs a
-[T3 Connect](remote-access.md) managed tunnel; after you save the task, copy
-its URL from the editor. Without one, the editor shows only the URL's path.
+GitHub on a new pull request or a CI job that failed. After you save the task,
+copy its URL from the editor. The URL works wherever the environment's address
+is reachable, such as over Tailscale or your own public proxy; when the editor
+has no address for the environment, it shows only the URL's path.
 **Rotate** replaces the URL and the old one stops working.
 
 The prompt decides what the agent sees. Placeholders pull values out of the
@@ -278,12 +283,7 @@ permission to operate the environment.
 
 If the environment is offline, the sender gets an error and nothing runs;
 redeliver from the sender, such as GitHub's **Recent Deliveries**, once it is
-back. To have T3 Connect keep requests instead, turn on **Hold webhooks while
-offline** in **Settings → Privacy**. T3 Connect then stores requests to a
-T3 Connect URL for up to 24 hours and delivers them when the environment
-returns. Leave it off if you don't want request bodies stored outside your
-machine. To skip requests that waited too long, set **Skip requests older
-than** on the task.
+back.
 
 ## Defaults and inheritance
 
@@ -295,11 +295,11 @@ project crumb.
 The Projects category, under Code, holds the project's name, icon, actions,
 checkouts and removal. Actions belong to a project: editing them creates the project's own list
 on each selected environment, and reset returns to the environment's shared list. A project's
-`t3.json` actions can be imported there. When a project has several checkouts on one environment,
+`weave.json` actions can be imported there. When a project has several checkouts on one environment,
 choose one in the scope line at the top to see or change only that checkout's settings.
 
-Settings a repository can also declare in `t3.json`, such as the workspace for new threads,
-resolve in one order: a project override, then the environment setting, then `t3.json`, then the
+Settings a repository can also declare in `weave.json`, such as the workspace for new threads,
+resolve in one order: a project override, then the environment setting, then `weave.json`, then the
 built-in default. Leave a setting on **Inherit** to let the next tier decide.
 Browser access changes apply when an agent session next starts.
 
@@ -307,29 +307,29 @@ New worktrees initialize git submodules recursively. If that step is slow becaus
 declares many nested submodules, set **Submodules** in **Settings → Worktrees** under Advanced (with the project
 selected to override it there) to **Top level only** to stop at the ones the repository declares
 itself, or **Skip** to leave them for a setup script. It resolves in the same order as the
-workspace default: a `"worktreeSubmodules"` value in the `t3.json` of the branch being checked out
+workspace default: a `"worktreeSubmodules"` value in the `weave.json` of the branch being checked out
 applies when the project and environment are both on **Inherit**.
 
 ## Worktree location and isolated checkouts
 
-New worktrees go in the `worktrees` folder of the T3 home directory. To put them somewhere else,
+New worktrees go in the `worktrees` folder of the Weave home directory. To put them somewhere else,
 such as another drive, set **Settings → Worktrees → Worktree location** to an absolute path like
 `D:\worktrees` or `~/worktrees`. The setting is per machine. Existing worktrees stay where they
 are, and cleanup covers both the default folder and the custom one.
 
 **Settings → Worktrees → Isolated checkouts** decides what happens on this machine when a thread,
-agent or pull request asks for its own checkout. **T3 worktrees** is the default. **Xwing
+agent or pull request asks for its own checkout. **Weave worktrees** is the default. **Xwing
 environments** gives each new isolated thread its own Xwing environment instead, and the composer
 offers **Xwing environment** in place of **New worktree**. Delegated tasks with worktree isolation
 and worktree handoffs get an Xwing environment too. Pull request review guides read the pull
 request in a temporary checkout that is removed when the guide is written. A thread whose Xwing
 environment was archived gets its checkout back when it next runs or rewinds; if the environment
 was deleted, the thread stays put and the message names the branch its work is on. **Off** keeps every thread in an existing checkout. Under
-either of those, the server refuses anything else that would create a T3 worktree, including pull
+either of those, the server refuses anything else that would create a Weave worktree, including pull
 request checkouts in a worktree and scheduled tasks that start in a new worktree; under **Off** it
 also refuses delegated worktree isolation, worktree handoffs and review guides. The refusal names
 the setting. You can edit or pause a saved task while
-keeping its worktree settings. To run it, choose an existing checkout or re-enable T3 worktrees.
+keeping its worktree settings. To run it, choose an existing checkout or re-enable Weave worktrees.
 
 Weavewing holds each Xwing environment a thread works in, so Xwing's automatic cleanup skips it.
 A thread holds its environment until it settles, and a delegated task holds its environment while
@@ -341,7 +341,7 @@ release as activity, so it archives the environment only after it has been idle 
 `maintenance.archive_after_days` setting from then.
 
 Archiving removes an environment's installed dependencies, such as `node_modules`, and the marker
-files the repository's install command declares, such as Weavewing's own `.t3/setup-done`. Restoring it, from **Restore environment** or when a
+files the repository's install command declares, such as Weavewing's own `.weave/setup-done`. Restoring it, from **Restore environment** or when a
 thread next runs there, brings back the checkouts but not those files, so the environment needs its
 setup run again. An agent whose project instructions check for that marker runs setup when it is
 missing; when the project has a setup action configured, you can also run it again from the thread.
@@ -350,12 +350,12 @@ missing; when the project has a setup action configured, you can also run it aga
 
 Fast worktree checkout is a beta. Turn it on for each Mac in **Settings → Labs → Fast worktree
 checkout**. Weavewing then keeps a few recent checkouts of each repository in the `caches` folder of
-the T3 home directory. A new worktree is cloned from one of them with APFS copy-on-write, which is
+the Weave home directory. A new worktree is cloned from one of them with APFS copy-on-write, which is
 about twice as fast as writing every file and makes the first `git status` in it fast as well.
 Turning it off deletes the cache.
 
 The first worktree of a repository uses Git's normal checkout and fills the cache. It needs Git 2.42
-or newer. Git's normal checkout is also used for worktrees on a different drive from the T3 home
+or newer. Git's normal checkout is also used for worktrees on a different drive from the Weave home
 directory, sparse checkouts, repositories whose attributes use filters such as Git LFS, and
 repositories whose checkout settings changed.
 
@@ -375,7 +375,7 @@ merging, or when they have no commits beyond the default branch and their thread
 archived. Set settled retention to 0 days to remove a worktree at the next cleanup after
 settlement. In repositories without remotes,
 unchanged-worktree cleanup compares against the branch checked out in the project workspace;
-if that checkout has a detached HEAD, the worktree is kept. Only T3-managed worktrees are eligible.
+if that checkout has a detached HEAD, the worktree is kept. Only Weave-managed worktrees are eligible.
 Active sessions and shared worktrees prevent removal. **Keep worktrees with local changes** defaults
 to **Uncommitted changes**, which protects tracked edits and untracked files but deletes ignored
 files such as `.env` and build output. **Any local files** also protects ignored files other than

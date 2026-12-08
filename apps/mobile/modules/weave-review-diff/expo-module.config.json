@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["WeaveReviewDiffModule"],
+    "podspecPath": "WeaveReviewDiffNative.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.weavereviewdiff.WeaveReviewDiffModule"]
+  }
+}

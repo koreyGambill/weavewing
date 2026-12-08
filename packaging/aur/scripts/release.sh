@@ -7,11 +7,11 @@ tag="${RELEASE_TAG:?RELEASE_TAG is required}"
 pkgrel="${PKGREL:-1}"
 
 if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  pkgname='t3code-bin'
-  asset_name='T3-Code-x86_64.AppImage'
+  pkgname='weave-bin'
+  asset_name='Weave-x86_64.AppImage'
 elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]; then
-  pkgname='t3code-nightly-bin'
-  asset_name='T3-Code-Nightly-x86_64.AppImage'
+  pkgname='weave-nightly-bin'
+  asset_name='Weave-Nightly-x86_64.AppImage'
 else
   echo "Release $tag does not publish an AUR package."
   exit 0
@@ -21,7 +21,7 @@ version="${tag#v}"
 pkgver="${version//-/_}"
 release_json="$(gh api "repos/$repo/releases/tags/$tag")"
 # Older releases publish the AppImage under a versioned name.
-for asset_name in "$asset_name" "T3-Code-${version}-x86_64.AppImage"; do
+for asset_name in "$asset_name" "Weave-${version}-x86_64.AppImage"; do
   asset_digest="$(jq -r --arg name "$asset_name" \
     '.assets[] | select(.name == $name) | .digest' <<<"$release_json")"
   appimage_sha256="${asset_digest#sha256:}"
@@ -84,8 +84,8 @@ git clone "ssh://aur@aur.archlinux.org/$pkgname.git" "$aur_dir"
 cp PKGBUILD .SRCINFO "$aur_dir/"
 cd "$aur_dir"
 git rm --ignore-unmatch LICENSE .upstream-commit t3code-icon.png
-git config user.name 't3code-ci'
-git config user.email 't3code-ci@users.noreply.github.com'
+git config user.name 'weave-ci'
+git config user.email 'weave-ci@users.noreply.github.com'
 git add -A
 
 if git diff --cached --quiet; then

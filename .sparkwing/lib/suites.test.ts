@@ -19,21 +19,21 @@ import {
 } from "./suites.ts";
 
 const list = `  typecheck: vp run -r --cache --concurrency-limit 4 typecheck
-  @t3tools/contracts#typecheck: effect-tsgo tsrs --noEmit
-  @t3tools/contracts#test: vp test run
-  @t3tools/web#typecheck: effect-tsgo tsrs --noEmit
-  @t3tools/monorepo#typecheck: vp run -r --cache --concurrency-limit 4 typecheck
-  t3#typecheck:watch: effect-tsgo tsrs --noEmit --watch
+  @weave/contracts#typecheck: effect-tsgo tsrs --noEmit
+  @weave/contracts#test: vp test run
+  @weave/web#typecheck: effect-tsgo tsrs --noEmit
+  @weave/monorepo#typecheck: vp run -r --cache --concurrency-limit 4 typecheck
+  weave#typecheck:watch: effect-tsgo tsrs --noEmit --watch
 `;
 
 test("the task list names each package that defines the task, without the workspace root", () => {
-  assert.deepEqual(parseTaskList(list, "typecheck"), ["@t3tools/contracts", "@t3tools/web"]);
-  assert.deepEqual(parseTaskList(list, "test"), ["@t3tools/contracts"]);
-  assert.deepEqual(parseTaskList("  t3#typecheck:watch: tsgo --watch\n  t3#typecheck: tsgo\n", "typecheck"), ["t3"]);
+  assert.deepEqual(parseTaskList(list, "typecheck"), ["@weave/contracts", "@weave/web"]);
+  assert.deepEqual(parseTaskList(list, "test"), ["@weave/contracts"]);
+  assert.deepEqual(parseTaskList("  weave#typecheck:watch: tsgo --watch\n  weave#typecheck: tsgo\n", "typecheck"), ["weave"]);
 });
 
 test("a task list with any line it cannot read fails instead of dropping packages", () => {
-  assert.throws(() => parseTaskList(`${list}   @t3tools/web#test: vp test run\n`, "test"), /cannot read/);
+  assert.throws(() => parseTaskList(`${list}   @weave/web#test: vp test run\n`, "test"), /cannot read/);
   assert.throws(() => parseTaskList("error: no tasks\n", "typecheck"), /cannot read/);
   assert.throws(() => parseTaskList("\n", "typecheck"), /cannot read/);
 });
@@ -42,13 +42,13 @@ test("failing test files are read from every suite log, once each", () => {
   const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "suite-logs-"));
   try {
     FS.writeFileSync(
-      Path.join(dir, "packages--t3tools-mobile.log"),
+      Path.join(dir, "packages--weave-mobile.log"),
       " FAIL  |react| src/a.test.tsx > case one\n FAIL  |react| src/a.test.tsx > case two\n ✓ src/b.test.ts\n",
     );
     FS.writeFileSync(Path.join(dir, "test-server.log"), " FAIL  src/c.test.ts > case\n");
     FS.writeFileSync(Path.join(dir, "notes.txt"), " FAIL  ignored.test.ts\n");
     assert.deepEqual(failingTestFiles(dir), [
-      { log: "packages--t3tools-mobile", file: "src/a.test.tsx" },
+      { log: "packages--weave-mobile", file: "src/a.test.tsx" },
       { log: "test-server", file: "src/c.test.ts" },
     ]);
     assert.deepEqual(failingTestFiles(Path.join(dir, "missing")), []);
@@ -114,11 +114,11 @@ test("a suite counts as run only when vitest ran test files in the log of each o
     assert.equal(suiteRan(dir, "web"), false, "a summary with no test files");
     FS.writeFileSync(Path.join(dir, "test-web.log"), summary);
     assert.equal(suiteRan(dir, "web"), true, "ran with a failure");
-    FS.writeFileSync(Path.join(dir, "packages--t3tools-a.log"), summary);
-    FS.writeFileSync(Path.join(dir, "packages--t3tools-other.log"), summary);
+    FS.writeFileSync(Path.join(dir, "packages--weave-a.log"), summary);
+    FS.writeFileSync(Path.join(dir, "packages--weave-other.log"), summary);
     assert.equal(suiteRan(dir, "packages", []), false, "no package selected");
-    assert.equal(suiteRan(dir, "packages", ["@t3tools/a", "@t3tools/b"]), false, "a selected package has no log");
-    assert.equal(suiteRan(dir, "packages", ["@t3tools/a"]), true);
+    assert.equal(suiteRan(dir, "packages", ["@weave/a", "@weave/b"]), false, "a selected package has no log");
+    assert.equal(suiteRan(dir, "packages", ["@weave/a"]), true);
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }

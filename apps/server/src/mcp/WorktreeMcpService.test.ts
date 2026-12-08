@@ -11,7 +11,7 @@ import {
   ThreadId,
   WorktreeMcpHandoffInput,
   XwingEnvironmentId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -123,7 +123,7 @@ interface HarnessOptions {
   readonly deleteLocalBranchFails?: boolean;
   readonly createWorktreeGate?: Effect.Effect<void>;
   readonly existsFails?: boolean;
-  readonly worktreeProvider?: "t3" | "xwing" | "off";
+  readonly worktreeProvider?: "weave" | "xwing" | "off";
   readonly prepareLaunchFails?: boolean;
   /** The commit an Xwing checkout reports at HEAD; the planned commit unless set. */
   readonly checkoutHead?: string;
@@ -345,7 +345,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         repositorySource: workspaceRoot,
         checkoutPath: environmentCheckout,
         number: 7,
-        name: "Worktree test thread [t3 1234abcd]",
+        name: "Worktree test thread [weave 1234abcd]",
       },
     }),
   );
@@ -483,7 +483,7 @@ const runStatus = (harness: ReturnType<typeof makeHarness>) =>
 
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
-describe("t3_worktree_handoff", () => {
+describe("weave_worktree_handoff", () => {
   // regression: #22971 a separate send let the detach settle the run before its follow-up existed
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
@@ -865,7 +865,7 @@ describe("t3_worktree_handoff", () => {
   });
 });
 
-describe("t3_worktree_handoff under worktreeProvider xwing", () => {
+describe("weave_worktree_handoff under worktreeProvider xwing", () => {
   const handOffThread = (
     harness: ReturnType<typeof makeHarness>,
     input: Parameters<WorktreeMcpService.WorktreeMcpService["Service"]["handoffThread"]>[1],
@@ -1127,7 +1127,7 @@ describe("t3_worktree_handoff under worktreeProvider xwing", () => {
   });
 });
 
-describe("t3_worktree_status", () => {
+describe("weave_worktree_status", () => {
   it.effect("reports an attached thread's worktree and branch", () => {
     const harness = makeHarness({
       thread: {
@@ -1148,7 +1148,7 @@ describe("t3_worktree_status", () => {
   });
 });
 
-describe("t3_worktree_list", () => {
+describe("weave_worktree_list", () => {
   const listRefs = (harness: ReturnType<typeof makeHarness>, worktreePath: string | null) =>
     Effect.gen(function* () {
       const service = yield* WorktreeMcpService.WorktreeMcpService;

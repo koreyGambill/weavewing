@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScheduledTask, ScheduledTaskRunId } from "@t3tools/contracts";
+import type { EnvironmentId, ScheduledTask, ScheduledTaskRunId } from "@weave/contracts";
 import { useEffect, useRef, useState } from "react";
 
 import { useEnvironment } from "../../state/environments";
@@ -48,7 +48,7 @@ export function EnvironmentAutomationHistory({
   );
   const previousTasks = useRef(tasks);
   const { refresh } = query;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Live task updates invalidate the newest history page.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Live task updates invalidate the newest history page.
   useEffect(() => {
     if (previousTasks.current === tasks) return;
     previousTasks.current = tasks;

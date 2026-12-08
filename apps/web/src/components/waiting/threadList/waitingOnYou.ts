@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { maxNotificationSeverity } from "@t3tools/client-runtime/state/notifications";
+import { maxNotificationSeverity } from "@weave/client-runtime/state/notifications";
 import { Atom } from "effect/reactivity";
 
 import { useEnvironments } from "../../../state/environments";
@@ -30,14 +30,6 @@ export const waitingThreadsAtom = Atom.make((get) => {
     ? previous.value
     : next;
 }).pipe(Atom.withLabel("web-waiting-threads"));
-
-/** Held inbox items from every connected environment, independent of the waiting-cards setting. */
-export function useAlertInboxes() {
-  return useInboxEnvironments().map(({ environment, inbox }) => ({
-    environmentId: environment.environmentId,
-    items: inbox?.items ?? [],
-  }));
-}
 
 /** What the "Waiting on you" row shows, and whether it and its palette entry show at all. */
 export function useWaitingOnYou() {

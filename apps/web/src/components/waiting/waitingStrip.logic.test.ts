@@ -1,10 +1,9 @@
-import { type WaitingCounts, type WaitingItemSummary } from "@t3tools/contracts";
+import { type WaitingCounts, type WaitingItemSummary } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   groupWaitingItems,
   hasLiveQuestions,
-  qaKeyParts,
   trackedAnswerCountLabel,
   waitingChipLabel,
   waitingStripSummary,
@@ -24,7 +23,6 @@ const item = (
 
 const counts = (partial: Partial<WaitingCounts>): WaitingCounts => ({
   question: 0,
-  qa: 0,
   task: 0,
   discussing: 0,
   liveQuestions: 0,
@@ -51,8 +49,8 @@ describe("waitingStripSummary", () => {
     expect(waitingStripSummary(undefined, undefined)).toBeNull();
     expect(
       waitingStripSummary(
-        [item("question", "Q1", "deferred"), item("qa", "QA1", "problem")],
-        counts({ liveQuestions: 1, live: 2 }),
+        [item("question", "Q1", "deferred"), item("task", "T1", "settled")],
+        counts({ liveQuestions: 1, live: 1 }),
       ),
     ).toBeNull();
   });
@@ -60,7 +58,7 @@ describe("waitingStripSummary", () => {
   it("lists only kinds with items waiting and counts discussions apart", () => {
     expect(
       waitingStripSummary(
-        [item("question", "Q1"), item("qa", "QA1", "discussing"), item("task", "T1")],
+        [item("question", "Q1"), item("task", "T2", "discussing"), item("task", "T1")],
         counts({ question: 1, task: 1, discussing: 1, liveQuestions: 1, live: 3 }),
       ),
     ).toEqual({
@@ -78,7 +76,7 @@ describe("waitingStripSummary", () => {
   it.each([31, 60])(
     "takes discussions, questions and what is left out from the counts with %i items",
     (size) => {
-      // The row lists 30 tasks; a discussed QA change and a deferred question sit past the cap.
+      // The row lists 30 tasks; a discussed task and a deferred question sit past the cap.
       const rows = Array.from({ length: 30 }, (_, index) => item("task", `T${index}`));
       const summary = waitingStripSummary(
         rows,
@@ -98,11 +96,11 @@ describe("counts stored before the exact numbers were kept", () => {
   it("derives discussions, questions and the overflow from the rows until the rebuild", () => {
     const rows = [
       item("question", "Q1", "deferred"),
-      item("qa", "QA1", "discussing"),
+      item("task", "T-discussed", "discussing"),
       ...Array.from({ length: 28 }, (_, index) => item("task", `T${index}`)),
     ];
     // As a thread stored before this change decodes: only the per-kind open counts.
-    const stored = { question: 0, qa: 0, task: 28 };
+    const stored = { question: 0, task: 28 };
     expect(waitingStripSummary(rows, stored)).toEqual({
       counts: [{ kind: "task", count: 28 }],
       discussing: 1,
@@ -113,7 +111,7 @@ describe("counts stored before the exact numbers were kept", () => {
     expect(hasLiveQuestions(rows, stored)).toBe(true);
     // A discussion alone keeps the strip, as it did before the numbers existed.
     expect(
-      waitingStripSummary([item("qa", "QA1", "discussing")], { question: 0, qa: 0, task: 0 }),
+      waitingStripSummary([item("task", "T1", "discussing")], { question: 0, task: 0 }),
     ).toMatchObject({ discussing: 1, total: 0 });
     // Present numbers win over the rows, even when they are zero.
     expect(hasLiveQuestions(rows, counts({ task: 28, live: 30 }))).toBe(false);
@@ -121,38 +119,24 @@ describe("counts stored before the exact numbers were kept", () => {
 });
 
 describe("groupWaitingItems", () => {
-  it("groups still-waiting items as questions, QA, then tasks, leaving closed ones out", () => {
+  it("groups still-waiting items as questions, then tasks, leaving closed ones out", () => {
     expect(
       groupWaitingItems([
         item("task", "T1"),
         item("question", "Q2", "dismissed"),
-        item("qa", "QA1", "problem"),
         item("question", "Q1", "deferred"),
       ]).map((group) => [group.kind, group.items.map((entry) => entry.ref)]),
     ).toEqual([
       ["question", ["Q1"]],
-      ["qa", ["QA1"]],
       ["task", ["T1"]],
     ]);
   });
 });
 
-describe("qaKeyParts", () => {
-  it("splits a QA key and refuses one without both parts", () => {
-    expect(qaKeyParts("landing-1/toast-count")).toEqual({
-      landingId: "landing-1",
-      changeId: "toast-count",
-    });
-    expect(qaKeyParts("landing-1")).toBeNull();
-    expect(qaKeyParts("/toast")).toBeNull();
-    expect(qaKeyParts("landing-1/")).toBeNull();
-  });
-});
-
 describe("waitingChipLabel", () => {
   it("names each kind with a count", () => {
-    expect(waitingChipLabel(counts({ question: 1, qa: 2 }))).toBe(
-      "3 waiting on you: 1 question, 2 changes to check",
+    expect(waitingChipLabel(counts({ question: 1, task: 2 }))).toBe(
+      "3 waiting on you: 1 question, 2 tasks",
     );
   });
 });

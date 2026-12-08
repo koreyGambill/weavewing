@@ -159,7 +159,7 @@ function SettingsContentLayout() {
   const hadTile = useRef(false);
   const closeSettings = useEffectEvent(useCloseAppModal());
   const owner = getAppModalReturnThreadTarget();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closing or hiding the host tile leaves the routed Settings page
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- closing or hiding the host tile leaves the routed Settings page
   useEffect(() => {
     if (tileHost) hadTile.current = true;
     else if (hadTile.current && tiled) {
@@ -167,7 +167,7 @@ function SettingsContentLayout() {
       void closeSettings();
     }
   }, [tileHost, tiled]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the host only belongs to this Settings route visit
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the host only belongs to this Settings route visit
   useEffect(() => () => useSettingsTile.setState({ ownerKey: null, host: null }), []);
 
   const content = (
@@ -233,7 +233,7 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
-        pathname === "/settings/status-sources" ||
+        pathname === "/settings/calendar" ||
         pathname === "/settings/agent-context"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}

@@ -1,9 +1,9 @@
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import type { EnvironmentId, RunId, ThreadId } from "@weave/contracts";
+import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = "Remove queued message";
 
@@ -28,8 +28,6 @@ export function resolveThreadQueueRowControls(input: {
   /** Something else holds the composer, such as an open question. */
   readonly editBlocked?: boolean;
   readonly isEditing?: boolean;
-  /** A guest's message keeps the guest's words; the owner can cancel it, not rewrite it. */
-  readonly isGuestMessage?: boolean;
   readonly text: string;
 }): ThreadQueueRowControls {
   const mutationEnabled = !input.busy;
@@ -39,8 +37,7 @@ export function resolveThreadQueueRowControls(input: {
     canDismiss: !input.busy,
     // Re-opening the row already in the composer would reload it and throw
     // away whatever has been typed since.
-    canEdit:
-      mutationEnabled && !isEditing && input.isGuestMessage !== true && input.editBlocked !== true,
+    canEdit: mutationEnabled && !isEditing && input.editBlocked !== true,
     canSend:
       mutationEnabled &&
       (input.canSendNow ||

@@ -9,8 +9,8 @@ import {
   type WaitingItemContextRecord,
   type OrchestrationV2Run,
   type ThreadQuestion,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+} from "@weave/contracts";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

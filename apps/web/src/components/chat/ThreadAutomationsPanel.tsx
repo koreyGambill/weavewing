@@ -1,5 +1,5 @@
 import { useEnvironment } from "../../state/environments";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -12,11 +12,11 @@ import {
   ScheduledTaskId,
   type ScheduledTask,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { cn } from "../../lib/utils";

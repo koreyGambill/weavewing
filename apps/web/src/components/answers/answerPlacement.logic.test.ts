@@ -1,4 +1,4 @@
-import { MessageId, type TrackedAsk } from "@t3tools/contracts";
+import { MessageId, type TrackedAsk } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { withUnplacedAnswerCards } from "./answerPlacement.logic";

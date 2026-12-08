@@ -105,7 +105,7 @@ into the thread menu (**⋯**), where its row shows the same count and opens the
 
 The popover also lists the MCP servers the thread's session can load, read when you open it, and
 marks the ones the current session has not loaded. Switching a server off keeps its tools out of
-the model's context; the server may still connect. T3 Code's own server always stays in.
+the model's context; the server may still connect. Weavewing's own server always stays in.
 
 The claude.ai connectors form a group with one switch. Its description says what is on, such
 as "All 4 connectors on" or "2 of 4 connectors on", and whether that follows the provider setting

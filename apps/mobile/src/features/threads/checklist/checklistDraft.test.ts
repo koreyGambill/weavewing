@@ -1,4 +1,4 @@
-import { ThreadWorkspaceError, type ListItem } from "@t3tools/contracts";
+import { ThreadWorkspaceError, type ListItem } from "@weave/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

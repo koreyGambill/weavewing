@@ -15,7 +15,7 @@ test("packaged updater config must name the fork even when its bundle contains t
   const file = Path.join(root, "app-update.yml");
   try {
     FS.writeFileSync(Path.join(root, "main.js"), 'const repository="koreyGambill/weavewing";');
-    for (const config of ["provider: github\nowner: pingdotgg\nrepo: t3code\n", "provider: github\nowner: koreyGambill\nrepo: t3code\n", "provider: generic\nowner: koreyGambill\nrepo: weavewing\n"]) {
+    for (const config of ["provider: github\nowner: pingdotgg\nrepo: weave\n", "provider: github\nowner: koreyGambill\nrepo: weave\n", "provider: generic\nowner: koreyGambill\nrepo: weavewing\n"]) {
       FS.writeFileSync(file, config);
       assert.throws(() => Release.assertUpdaterConfig(file), /updater/i);
     }
@@ -121,7 +121,13 @@ test("release inputs reject non-stable versions and unknown or duplicate platfor
     assert.throws(() => releaseInputs("0.1.0", platforms));
   assert.equal(releaseInputs("0.1.0", "mac,win").tag, "weavewing-v0.1.0");
   assert.equal(releaseInputs("0.12.3", "linux").version, "0.12.3");
-  assert.equal(expectedAssets("0.1.0", ["linux", "win", "mac"]).length, 15);
+  assert.equal(expectedAssets("0.1.0", ["linux", "win", "mac"]).length, 18);
+  // Installs from before the Weave rename update from the legacy t3 copies.
+  assert.deepEqual(expectedAssets("0.1.0", ["linux", "win", "mac"]).filter((name) => name.startsWith("t3-")), [
+    "t3-0.1.0-darwin-arm64.tar.gz",
+    "t3-0.1.0-linux-x64.tar.gz",
+    "t3-0.1.0-win32-x64.zip",
+  ]);
 });
 
 test("an exact existing tag refuses a release, including a draft rerun", () => {
@@ -438,12 +444,12 @@ test("bundle boundary rejects baked analytics, OTLP endpoints, wrapped tracing d
       FS.writeFileSync(Path.join(root, dir, "main.js"), 'const repository="koreyGambill/weavewing";');
     }
     assertCleanBundle(root);
-    const probes = ["pk_live_abc123", "https://relay.t3.codes", "https://api.axiom.co/v1/traces", "__T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__", 'tracesUrl:readBuildTimeValue("https://telemetry.example/traces")', 'tracesToken:h(`arbitrary-token`)', "analyticsEnabled: true", "phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m", "https://us.i.posthog.com", "https://ingest.t3.codes", 'endpoint="https://collector.example/v1/traces"', 'endpoint="http://collector.example:4318"', 'tracesToken:f(g("t0k3n"))', '"tracesToken":f({value:"t0k3n"})', 'tracesUrl:f(g("https://collector.example"))', 'enabled:Boolean("T3CODE_TELEMETRY_ENABLED").pipe(withDefault(true))', 'enabled:B("T3CODE_TELEMETRY_ENABLED").pipe(D(!0))', 'enabled:withDefault(Boolean("T3CODE_TELEMETRY_ENABLED"),!0)', 'env.T3CODE_TELEMETRY_ENABLED ?? "true"', 'env["T3CODE_TELEMETRY_ENABLED"]||!0'];
+    const probes = ["pk_live_abc123", "https://relay.t3.codes", "https://api.axiom.co/v1/traces", "__WEAVE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__", 'tracesUrl:readBuildTimeValue("https://telemetry.example/traces")', 'tracesToken:h(`arbitrary-token`)', "analyticsEnabled: true", "phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m", "https://us.i.posthog.com", "https://ingest.t3.codes", 'endpoint="https://collector.example/v1/traces"', 'endpoint="http://collector.example:4318"', 'tracesToken:f(g("t0k3n"))', '"tracesToken":f({value:"t0k3n"})', 'tracesUrl:f(g("https://collector.example"))', 'enabled:Boolean("WEAVE_TELEMETRY_ENABLED").pipe(withDefault(true))', 'enabled:B("WEAVE_TELEMETRY_ENABLED").pipe(D(!0))', 'enabled:withDefault(Boolean("WEAVE_TELEMETRY_ENABLED"),!0)', 'env.WEAVE_TELEMETRY_ENABLED ?? "true"', 'env["WEAVE_TELEMETRY_ENABLED"]||!0'];
     for (const value of probes) {
       FS.writeFileSync(Path.join(root, "apps/server/dist/main.js"), value);
       assert.throws(() => assertCleanBundle(root), value);
     }
-    FS.writeFileSync(Path.join(root, "apps/server/dist/main.js"), 'tracesToken:f(g("")),tracesUrl:f(""),enabled:Boolean("T3CODE_TELEMETRY_ENABLED").pipe(withDefault(false))');
+    FS.writeFileSync(Path.join(root, "apps/server/dist/main.js"), 'tracesToken:f(g("")),tracesUrl:f(""),enabled:Boolean("WEAVE_TELEMETRY_ENABLED").pipe(withDefault(false))');
     assertCleanBundle(root);
     const upstream = [
       "https://app.t3.codes/pair",
@@ -461,7 +467,7 @@ test("bundle boundary rejects baked analytics, OTLP endpoints, wrapped tracing d
     }
     // The quoted origin passes on its own; a runtime join such as new URL(path, origin) is not caught.
     FS.writeFileSync(Path.join(root, "apps/web/dist/main.js"), 'v1=`https://app.t3.codes`,o="https://nightly.app.t3.codes",l="Remote: phones, other computers, app.t3.codes",d="the website (app.t3.codes), the",c="Portions by pingdotgg contributors"');
-    FS.writeFileSync(Path.join(root, "apps/web/dist/third-party-licenses.json"), '[{"name":"t3code","sourceUrl":"https://github.com/pingdotgg/t3code","notice":"Copyright (c) 2025 T3 Tools Inc."}]');
+    FS.writeFileSync(Path.join(root, "apps/web/dist/third-party-licenses.json"), '[{"name":"weave","sourceUrl":"https://github.com/pingdotgg/t3code","notice":"Copyright (c) 2025 T3 Tools Inc."}]');
     assertCleanBundle(root);
     FS.mkdirSync(Path.join(root, "apps/web/dist/assets"));
     FS.writeFileSync(Path.join(root, "apps/web/dist/assets/third-party-licenses.json"), '[{"sourceUrl":"https://github.com/pingdotgg/t3code"}]');
@@ -471,9 +477,9 @@ test("bundle boundary rejects baked analytics, OTLP endpoints, wrapped tracing d
     assert.throws(() => assertCleanBundle(root), /Upstream resource/);
     FS.rmSync(Path.join(root, "apps/web/dist/third-party-licenses.json"));
     const env = buildEnvironment("/usr/bin", "/home/build", "/tmp/build");
-    assert.equal(env.T3CODE_DESKTOP_UPDATE_REPOSITORY, "koreyGambill/weavewing");
-    assert.equal(env.T3CODE_CLERK_PUBLISHABLE_KEY, undefined);
-    assert.equal(env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN, undefined);
+    assert.equal(env.WEAVE_DESKTOP_UPDATE_REPOSITORY, "koreyGambill/weavewing");
+    assert.equal(env.WEAVE_CLERK_PUBLISHABLE_KEY, undefined);
+    assert.equal(env.WEAVE_RELAY_CLIENT_OTLP_TRACES_TOKEN, undefined);
     assert.equal(env.GITHUB_REPOSITORY, undefined);
   } finally {
     FS.rmSync(root, { recursive: true });
@@ -498,7 +504,7 @@ test("channel feeds and GitHub flags agree for draft and promotion", () => {
     const feed = channel === "test" ? "nightly" : "latest";
     const names = expectedAssets("0.2.0-nightly.20261117.1", ["linux", "win", "mac"], channel);
     assert.deepEqual(names.filter((name) => name.endsWith(".yml")), [`${feed}-linux.yml`, `${feed}-mac.yml`, `${feed}.yml`]);
-    assert.equal(buildEnvironment("/bin", "/build", "/tmp", channel).T3CODE_DESKTOP_CHANNEL, feed);
+    assert.equal(buildEnvironment("/bin", "/build", "/tmp", channel).WEAVE_DESKTOP_CHANNEL, feed);
     assert.deepEqual(Release.releaseFlags(channel, "draft"), channel === "test" ? ["--prerelease", "--latest=false"] : ["--prerelease=false", "--latest=false"]);
     assert.deepEqual(Release.releaseFlags(channel, "promote"), channel === "test" ? ["--prerelease", "--latest=false"] : ["--prerelease=false", "--latest"]);
   }
@@ -507,8 +513,8 @@ test("channel feeds and GitHub flags agree for draft and promotion", () => {
 test("test AppImage normalization rewrites the nightly feed", () => {
   const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "weavewing-nightly-"));
   try {
-    FS.writeFileSync(Path.join(root, "T3-Code-Nightly-x86_64.AppImage"), "image");
-    FS.writeFileSync(Path.join(root, "nightly-linux.yml"), "path: T3-Code-Nightly-x86_64.AppImage\n");
+    FS.writeFileSync(Path.join(root, "Weave-Nightly-x86_64.AppImage"), "image");
+    FS.writeFileSync(Path.join(root, "nightly-linux.yml"), "path: Weave-Nightly-x86_64.AppImage\n");
     Release.normalizeArtifacts(root, "linux", "0.2.0-nightly.20261117.1", "test");
     assert.match(FS.readFileSync(Path.join(root, "nightly-linux.yml"), "utf8"), /Weavewing-0\.2\.0-nightly\.20261117\.1-x86_64\.AppImage/);
   } finally {

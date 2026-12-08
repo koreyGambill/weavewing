@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { use, useEffect, useRef, useState } from "react";
 
 import { isAppActive, subscribeAppState } from "../../lib/appState";
@@ -22,7 +22,7 @@ export function useDismissThenOpenThread(
   const [open, setOpen] = useState(true);
   const pending = useRef<{ target: ScopedThreadRef; cancelled: boolean } | null>(null);
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native blur can supersede a pending dismissal
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- native blur can supersede a pending dismissal
   useEffect(() => {
     const cancel = () => {
       if (pending.current) pending.current.cancelled = true;

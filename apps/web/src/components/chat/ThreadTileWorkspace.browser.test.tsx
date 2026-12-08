@@ -9,14 +9,14 @@ import {
   compileResolvedKeybindingsConfig,
   defaultKeybindingsForMode,
   DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t3tools/shared/keybindings";
+} from "@weave/shared/keybindings";
 import "../../index.css";
 import {
   DEFAULT_TILE_LAYOUTS,
   EnvironmentId,
   ThreadId,
   type SavedTileLayout,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

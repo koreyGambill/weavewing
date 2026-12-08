@@ -1,9 +1,9 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import {
   AuthFilesystemReadScope,
   type EnvironmentId,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { EllipsisIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -31,7 +31,7 @@ import {
   fileLinkRanges,
   resolveFileRangeActions,
   resolveFileRemoteActions,
-} from "@t3tools/client-runtime/file-remote-actions";
+} from "@weave/client-runtime/file-remote-actions";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 
 /** The file as the file reader takes it: a workspace-relative path with its workspace, or a host path. */

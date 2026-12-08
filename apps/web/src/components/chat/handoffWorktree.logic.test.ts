@@ -1,4 +1,4 @@
-import { WorktreeMcpFailure } from "@t3tools/contracts";
+import { WorktreeMcpFailure } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -91,7 +91,7 @@ describe("handoffSuccessToast", () => {
       title: "Handed off to an Xwing environment",
       description: "/xwing/envs/7/render",
     });
-    expect(handoffDestination("t3")).toBe("a worktree");
+    expect(handoffDestination("weave")).toBe("a worktree");
   });
 
   it("says when the setup script failed", () => {

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
+import { injectHtmlRenderBootstrap } from "@weave/shared/htmlRender";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { flushSync } from "react-dom";
 import { AudioPreview } from "../files/AudioPreview";
@@ -22,7 +22,7 @@ import {
   ThreadId,
   type OrchestrationV2Subagent,
   type ThreadQuestion,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
@@ -56,7 +56,7 @@ import type { Root } from "mdast";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { remarkThoughtPreview, THOUGHT_PREVIEW_MAX_LENGTH } from "./TimelineWorkEntryRow.logic";
 import { TimelineRowCtx } from "./timelineRowContext";
-import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { parseMarkdownWithMath } from "@weave/shared/markdownMath";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { toastManager } from "../ui/toast";
 import type { CitedHistory } from "./citationProcedure";
@@ -65,12 +65,12 @@ import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
+} from "@weave/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+} from "@weave/shared/composerContextReferences";
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
 import { questionReferenceElementId } from "./questionReferences";
 import { revealQuestionReference } from "./questionReferenceReveal";
 
@@ -1196,11 +1196,11 @@ describe("MessagesTimeline messages", () => {
 
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
-      '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
+      '<script>globalThis.__weaveXss = 1</script><img src="x" onerror="globalThis.__weaveXss = 2">';
     await using screen = await renderTimeline([message(source)]);
     expect(screen.text()).toContain(source);
     expect(screen.container.querySelector("script, img")).toBeNull();
-    expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
+    expect((globalThis as { __weaveXss?: number }).__weaveXss).toBeUndefined();
   });
 
   it("keeps single tildes in user paths literal without changing double tildes or assistant text", async () => {
@@ -1226,11 +1226,11 @@ describe("MessagesTimeline messages", () => {
     await using screen = await renderTimeline([
       message(
         [
-          '<details onclick="globalThis.__t3Xss = 1">',
+          '<details onclick="globalThis.__weaveXss = 1">',
           "<summary>Safe details</summary>",
-          "<script>globalThis.__t3Xss = 2</script>",
-          '<img src="x" onerror="globalThis.__t3Xss = 3">',
-          '<a href="javascript:globalThis.__t3Xss = 4">Unsafe link</a>',
+          "<script>globalThis.__weaveXss = 2</script>",
+          '<img src="x" onerror="globalThis.__weaveXss = 3">',
+          '<a href="javascript:globalThis.__weaveXss = 4">Unsafe link</a>',
           "</details>",
         ].join(""),
         { role: "assistant" },
@@ -1243,7 +1243,7 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.querySelector("script, [onclick], [onerror]")).toBeNull();
     expect(screen.container.innerHTML).not.toContain("javascript:");
     await click(screen.button("Safe details"));
-    expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
+    expect((globalThis as { __weaveXss?: number }).__weaveXss).toBeUndefined();
   });
 
   const revealModes = ["inline", "at-end", "delayed", "grouped-delayed", "grouped-end"];

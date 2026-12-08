@@ -1,46 +1,40 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   threadQuestionHasDraft,
   threadQuestionStatus,
-} from "@t3tools/client-runtime/state/thread-questions";
+} from "@weave/client-runtime/state/thread-questions";
 import type {
   ScopedThreadRef,
   ThreadWorkspace,
   TrackedAnswerWaitingRow,
   WaitingItemKind,
   WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState } from "react";
 import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
 
 import { cn } from "~/lib/utils";
-import { evidenceSetQa } from "../../state/evidence";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
-import { QaStatusBadge } from "../evidence/ThreadQaCard";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
 import {
   addQuestionAnswersToComposer,
   removeQuestionAnswerFromComposer,
   useQuestionsInComposer,
 } from "../questions/questionComposer";
-import { questionAnswerForComposer } from "@t3tools/client-runtime/state/thread-question-composer";
+import { questionAnswerForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
-import {
-  revealQuestionInChat,
-  revealQaInChat,
-  revealTaskInChat,
-} from "../questions/questionReveal";
+import { revealQuestionInChat, revealTaskInChat } from "../questions/questionReveal";
 import { QuestionStatusBadge } from "../questions/QuestionStatusBadge";
 import { HelpButton } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { removeWaitingItemDiscuss, useWaitingItemsInComposer } from "./waitingItemComposer";
 import { WAITING_KIND_ICON } from "./waitingKindIcon";
-import { WAITING_KIND_HEADING, qaKeyParts } from "./waitingStrip.logic";
+import { WAITING_KIND_HEADING } from "./waitingStrip.logic";
 
 /**
  * Moves focus from a row the user just settled to the next row's title, or the previous one's,
@@ -126,13 +120,6 @@ export function WaitingItemsList({
           <Button
             variant="link"
             size="micro"
-            onClick={() => sidebar().show("evidence", { thread: threadRef })}
-          >
-            Evidence
-          </Button>
-          <Button
-            variant="link"
-            size="micro"
             onClick={() => sidebar().show("checklist", { thread: threadRef })}
           >
             Checklist
@@ -159,7 +146,6 @@ function WaitingItemRow({
       revealQuestionInChat(threadKey, item.key, () =>
         useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
       );
-    else if (item.kind === "qa") revealQaInChat(threadKey, item);
     else
       revealTaskInChat(threadKey, item.ref, () =>
         useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),
@@ -189,8 +175,6 @@ function WaitingItemRow({
       </button>
       {item.kind === "question" ? (
         <QuestionRowControls threadRef={threadRef} item={item} workspace={workspace} />
-      ) : item.kind === "qa" ? (
-        <QaRowControls threadRef={threadRef} item={item} />
       ) : (
         <TaskRowControls threadRef={threadRef} item={item} workspace={workspace} />
       )}
@@ -262,64 +246,6 @@ function QuestionRowControls({
         }
       >
         {inComposer === "answer" ? "Cancel" : "Answer"}
-      </HelpButton>
-    </>
-  );
-}
-
-function QaRowControls({
-  threadRef,
-  item,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly item: WaitingItemSummary;
-}) {
-  const canAct = useAtomValue(evidenceSetQa.permissionAtom(threadRef.environmentId));
-  const setQa = useAtomCommand(evidenceSetQa, { label: "QA" });
-  const inComposer = useWaitingItemsInComposer(threadRef, "qa").has(item.key);
-  const [busy, setBusy] = useState(false);
-  const parts = qaKeyParts(item.key);
-  const fixing = item.state === "problem";
-  const confirm = async (from: HTMLElement) => {
-    if (parts === null) return;
-    setBusy(true);
-    const result = await setQa({
-      environmentId: threadRef.environmentId,
-      input: { ...parts, state: "confirmed" },
-    });
-    setBusy(false);
-    if (result._tag !== "Success") return;
-    removeWaitingItemDiscuss(threadRef, "qa", item.key);
-    keepFocusInList(from);
-  };
-  return (
-    <>
-      <span className={badgeSlot}>
-        <QaStatusBadge
-          status={
-            fixing
-              ? "agent-fixing"
-              : inComposer
-                ? "in-composer"
-                : item.state === "discussing"
-                  ? "discussing"
-                  : "open"
-          }
-          note=""
-        />
-      </span>
-      <HelpButton
-        help={
-          fixing
-            ? "The agent owes a fix; a later landing closes this."
-            : "You checked it and it works. Nothing is sent to the agent."
-        }
-        variant={canAct && !busy && !fixing ? "default" : "contrast-outline"}
-        disabled={!canAct || busy || fixing || parts === null}
-        aria-label={`Looks good: ${item.ref}`}
-        onClick={(event) => void confirm(event.currentTarget)}
-      >
-        Looks good
       </HelpButton>
     </>
   );

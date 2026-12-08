@@ -3,8 +3,8 @@ import type {
   ScheduledTaskSummary,
   ThreadId,
   VcsStatusResult,
-} from "@t3tools/contracts";
-import type { ThreadPullRequestBadge } from "@t3tools/client-runtime/thread-pull-requests";
+} from "@weave/contracts";
+import type { ThreadPullRequestBadge } from "@weave/client-runtime/thread-pull-requests";
 
 import { resolveDisplayedThreadPr } from "../ThreadStatusIndicators";
 

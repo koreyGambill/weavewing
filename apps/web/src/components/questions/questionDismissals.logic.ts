@@ -1,4 +1,4 @@
-import type { WaitingItemSummary } from "@t3tools/contracts";
+import type { WaitingItemSummary } from "@weave/contracts";
 
 import type { TimelineEntry } from "../../session-logic";
 

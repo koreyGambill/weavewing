@@ -4,20 +4,17 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
-  type AuthPairingLink,
   type AdvertisedEndpoint,
   type DesktopServerExposureState,
   EnvironmentId,
   managedCapabilityDenial,
   resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -31,7 +28,6 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { PrivacyDeviceRows, PrivacySettings } from "./PrivacySettings";
 import { ManagedNotice, ManagedByOrganization } from "../ManagedPolicy";
 import { searchableSetting } from "./settingsSearch";
-import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { TailnetPairingRow } from "./TailnetPairingRow";
 import { Input } from "../ui/input";
 import {
@@ -61,7 +57,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useUiStateStore } from "~/uiStateStore";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { authEnvironment } from "~/state/auth";
 import {
   readEnvironmentScope,
@@ -73,13 +68,10 @@ import {
   desktopNetworkAccessStateAtom,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
-import { useEnvironment, useEnvironments, usePrimaryEnvironment } from "~/state/environments";
-import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { useEnvironment, usePrimaryEnvironment } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
-  sortDesktopPairingLinks,
-  toDesktopPairingLinkRecord,
   selectPairingEndpoint,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
@@ -88,11 +80,6 @@ import {
   toDesktopClientSessionRecord,
 } from "./ConnectionsSettings.logic";
 import { AdvertisedEndpointListRow, NetworkAccessDescription } from "./AuthorizedClientsSettings";
-import { CloudLinkRow, CloudRemoteEnvironmentRows } from "./SavedEnvironmentRows";
-import {
-  type ConnectDeviceRevokeRequest,
-  RevokeConnectDeviceDialog,
-} from "./RevokeConnectDeviceDialog";
 import { APP_BASE_NAME } from "~/branding";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -178,7 +165,6 @@ function ConnectionsSettingsContent({
   readonly accessEnvironmentPicker?: ReactNode;
 }) {
   const desktopBridge = window.desktopBridge;
-  const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
   const accessEnvironment = useEnvironment(accessEnvironmentId);
@@ -187,9 +173,6 @@ function ConnectionsSettingsContent({
     accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
   const accessSessionState = useEnvironmentSessionState(accessEnvironmentId);
   const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
-  const savedEnvironments = environments.filter(
-    (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
-  );
   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<
     string | null
   >(null);
@@ -222,9 +205,7 @@ function ConnectionsSettingsContent({
   );
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
-  const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
-  const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const authAccessChanges = useEnvironmentQuery(
     canReadAccess && accessEnvironmentId !== null
@@ -242,15 +223,6 @@ function ConnectionsSettingsContent({
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
   const desktopServerExposureError =
     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
-  const desktopPairingLinks = (() => {
-    const event = authAccessChanges.data;
-    if (event?.type !== "snapshot") return [];
-    return sortDesktopPairingLinks(
-      event.payload.pairingLinks.map((pairingLink: AuthPairingLink) =>
-        toDesktopPairingLinkRecord(pairingLink),
-      ),
-    );
-  })();
   const isLocalBackendNetworkAccessible =
     desktopBridge && isPrimaryAccess
       ? desktopServerExposureState?.mode === "network-accessible"
@@ -383,32 +355,6 @@ function ConnectionsSettingsContent({
   const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
     setDisableTailscaleServeDialogOpen(true);
   };
-  const connectDeviceRequests = desktopPairingLinks.filter(
-    (pairingLink) => pairingLink.connectDeviceRequest !== undefined,
-  );
-  // Older servers omit the list; they cannot hold devices for approval.
-  const connectDevices =
-    authAccessChanges.data?.type === "snapshot"
-      ? (authAccessChanges.data.payload.connectDevices ?? null)
-      : null;
-  const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
-  const [pendingConnectRevoke, setPendingConnectRevoke] =
-    useState<ConnectDeviceRevokeRequest | null>(null);
-  // With approval off a revoked T3 Connect device signs straight back in, so offer to turn it
-  // on. Older servers have no such setting, and revoking there goes ahead as before.
-  const connectApprovalOff =
-    accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;
-  const requestConnectRevoke = (title: string, revoke: () => Promise<void>) => {
-    if (connectApprovalOff && canWriteAccess) setPendingConnectRevoke({ title, revoke });
-    else void revoke();
-  };
-  const requireConnectApproval = () =>
-    new Promise<boolean>((resolve) =>
-      updateAccessSettings(
-        { requireConnectDeviceApproval: true },
-        { onSaved: () => resolve(true), onFailed: () => resolve(false) },
-      ),
-    );
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
@@ -443,15 +389,6 @@ function ConnectionsSettingsContent({
         }),
       );
     }
-  };
-  // Signing everyone else out also ends T3 Connect devices, so it goes through the same
-  // offer to turn on approval as revoking one of them.
-  const requestRevokeOthers = () => {
-    const endsConnectDevices =
-      (connectDevices?.length ?? 0) > 0 ||
-      otherClientSessions.some((session) => session.subject === "cloud-connect");
-    if (endsConnectDevices) requestConnectRevoke("Sign out everyone else?", revokeOthers);
-    else void revokeOthers();
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
@@ -564,7 +501,7 @@ function ConnectionsSettingsContent({
       description={
         desktopBridge
           ? "This connection cannot view or change network exposure."
-          : "Change this where the server starts: t3 serve --lan or T3CODE_LAN. Phones and computers can connect only after pairing."
+          : "Change this where the server starts: weavewing serve --lan or WEAVE_LAN. Phones and computers can connect only after pairing."
       }
       status={remoteClientsDenial ? <ManagedNotice>{remoteClientsDenial}</ManagedNotice> : null}
       control={
@@ -652,7 +589,7 @@ function ConnectionsSettingsContent({
                 size="sm"
                 variant="destructive-outline"
                 disabled={isRevokingOthers || otherClientSessions.length === 0}
-                onClick={requestRevokeOthers}
+                onClick={() => void revokeOthers()}
               >
                 {isRevokingOthers ? "Signing out…" : "Sign out…"}
               </Button>
@@ -660,44 +597,6 @@ function ConnectionsSettingsContent({
           />
         ) : null}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
-        <SettingsSection title="T3 Connect relay">
-          <CloudLinkRow
-            privacy
-            environmentId={accessEnvironmentId}
-            canReadRelay={canReadRelay}
-            canManageRelay={canManageRelay}
-            connectDeviceApproval={
-              accessServerConfig?.settings.requireConnectDeviceApproval === undefined
-                ? null
-                : {
-                    required: accessServerConfig.settings.requireConnectDeviceApproval,
-                    canManage: canWriteAccess,
-                  }
-            }
-          />
-          <CloudRemoteEnvironmentRows
-            primaryEnvironmentId={primaryEnvironmentId}
-            savedEnvironments={savedEnvironments}
-          />
-        </SettingsSection>
-      ) : null}
-      {canReadAccess &&
-      connectDevices !== null &&
-      (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
-        <ConnectDeviceApprovalSettings
-          environmentId={accessEnvironmentId}
-          requests={connectDeviceRequests}
-          devices={connectDevices}
-          canWrite={canWriteAccess}
-          requestRevoke={requestConnectRevoke}
-        />
-      ) : null}
-      <RevokeConnectDeviceDialog
-        request={pendingConnectRevoke}
-        onClose={() => setPendingConnectRevoke(null)}
-        requireApproval={requireConnectApproval}
-      />
       <PrivacySettings
         environmentId={accessEnvironmentId}
         networkAccessible={
@@ -720,7 +619,7 @@ function ConnectionsSettingsContent({
             <AlertDialogDescription>
               {pendingDesktopServerExposureMode === "network-accessible"
                 ? `Let your other devices connect to ${APP_BASE_NAME} over the network. Pair devices to give them access. ${APP_BASE_NAME} will restart.`
-                : `Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. ${APP_BASE_NAME} will restart.`}
+                : `Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ${APP_BASE_NAME} will restart.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

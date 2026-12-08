@@ -1,11 +1,11 @@
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import { resolveProviderSlashCommandsForCwd } from "@t3tools/client-runtime/providerSkills";
+import type { StartThreadTurnInput } from "@weave/client-runtime/operations";
+import { resolveProviderSlashCommandsForCwd } from "@weave/client-runtime/providerSkills";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/runtime";
+import type { EnvironmentThreadStatus } from "@weave/client-runtime/state/threads";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type EnvironmentId,
@@ -14,7 +14,7 @@ import {
   type RuntimeMode,
   type ServerProvider,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import type { Atom } from "effect/reactivity";
 

@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
-import { T3_CODE_ORCHESTRATION_SECTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { ProviderInstanceId, RunId, ThreadId } from "@weave/contracts";
+import { WEAVE_ORCHESTRATION_SECTIONS } from "@weave/provider-core/server/orchestrationInstructions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,14 +24,14 @@ it("extracts complete child preambles and ignores an unclosed remainder", () => 
 });
 
 it("files a section under its label and counts an update notice as its own part", () => {
-  const orchestration = T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n");
-  const visuals = T3_CODE_ORCHESTRATION_SECTIONS.find((section) =>
+  const orchestration = WEAVE_ORCHESTRATION_SECTIONS.join("\n\n");
+  const visuals = WEAVE_ORCHESTRATION_SECTIONS.find((section) =>
     section.startsWith("### Visuals and preview"),
   )!;
   const notice = `<system-reminder>\n<section name="### Visuals and preview" change="added">\n${visuals}\n</section>\n</system-reminder>`;
   const parts = Footprints.splitPreparedContext([
-    { key: "t3_code_orchestration", text: orchestration },
-    { key: "t3_update_notice", text: notice },
+    { key: "weave_orchestration", text: orchestration },
+    { key: "weave_update_notice", text: notice },
   ]);
   expect(parts.find((part) => part.label === "Visuals and preview")?.bytes).toBe(
     Buffer.byteLength(visuals),
@@ -70,9 +70,9 @@ it.effect(
       const source = path.join(root, "AGENTS.md");
       yield* fs.writeFileString(source, "source instructions");
       const secretText = "Private custom instructions 🔒";
-      const orchestration = T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n");
+      const orchestration = WEAVE_ORCHESTRATION_SECTIONS.join("\n\n");
       const entries = [
-        { key: "t3_code_orchestration", text: orchestration },
+        { key: "weave_orchestration", text: orchestration },
         { key: "custom_claude_append", text: secretText },
       ];
       yield* service.record({
@@ -84,7 +84,7 @@ it.effect(
         providerTurnOrdinal: 1,
         attemptId: "attempt/one",
         source: "actual test payload",
-        injectedTools: ["t3_context_read", "list_read"],
+        injectedTools: ["weave_context_read", "list_read"],
         instructionSources: [source],
         entries,
       });
@@ -113,7 +113,7 @@ it.effect(
         instructionSources: Array.from({ length: 65 }, () => source),
         entries,
         sizedEntries: [
-          { key: "t3:earlier-copy", label: "Earlier copy of ## T3 Code QA", bytes: 700 },
+          { key: "weave:earlier-copy", label: "Earlier copy of ## Weavewing QA", bytes: 700 },
         ],
       });
       const reopened = yield* open();
@@ -127,15 +127,15 @@ it.effect(
       ).toHaveLength(64);
       expect(saved.find((item) => item.attemptId === "attempt/sources-only")?.parts).toContainEqual(
         {
-          key: "t3:earlier-copy",
-          label: "Earlier copy of ## T3 Code QA",
-          category: "t3",
+          key: "weave:earlier-copy",
+          label: "Earlier copy of ## Weavewing QA",
+          category: "weave",
           bytes: 700,
           estimatedTokens: 175,
         },
       );
       expect(saved.find((item) => item.attemptId === "attempt/one")?.injectedTools).toEqual([
-        "t3_context_read",
+        "weave_context_read",
         "list_read",
       ]);
       expect(saved.find((item) => item.attemptId === "attempt/two")).toMatchObject({

@@ -5,7 +5,7 @@ import {
   XwingEnvironmentId,
   type XwingListError,
   type XwingRepositoryDetail,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +15,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as SqlClient from "effect/sql/SqlClient";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { type WorktreeOwnership, WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
@@ -98,7 +98,7 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
       readonly branch: string | null;
     }) => Effect.Effect<void, DevelopmentEnvironmentCheckoutRecoveryError>;
   }
->()("t3/developmentEnvironments/DevelopmentEnvironmentCheckouts") {}
+>()("weave/developmentEnvironments/DevelopmentEnvironmentCheckouts") {}
 
 const decodeXwingEnvironmentId = Schema.decodeUnknownOption(XwingEnvironmentId);
 
@@ -374,7 +374,7 @@ export const makeRemovalOwnership = Effect.gen(function* () {
         }
         return null;
       },
-      // A failed lookup cannot show that T3 may remove the checkout.
+      // A failed lookup cannot show that Weave may remove the checkout.
       Effect.orElseSucceed(() => owner),
     ),
   } satisfies WorktreeOwnership;

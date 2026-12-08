@@ -9,8 +9,6 @@ tools:
 # An explicit include overrides ignore.md, which skips test files for every other check.
 include:
   - "**/*.test.*"
-exclude:
-  - ".repos/**"
 requires:
   - Check
 maxBudgetPerRun: 1

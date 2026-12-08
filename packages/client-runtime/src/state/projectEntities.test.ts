@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type ServerConfig } from "@weave/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -137,13 +137,13 @@ describe("project scratch identity", () => {
             ...v2Project,
             id: ProjectId.make("scratch"),
             title: "No project",
-            workspaceRoot: "/old/.t3/scratch",
+            workspaceRoot: "/old/.weave/scratch",
           },
         ],
       });
       registry.set(configAtom(environmentId), {
         scratchWorkspaceRoot: "/new/code",
-        legacyScratchWorkspaceRoot: "/old/.t3/scratch",
+        legacyScratchWorkspaceRoot: "/old/.weave/scratch",
       });
       const loadedProjects = registry.get(projects.projectsAtom);
       expect(loadedProjects[0]?.isScratch).toBeUndefined();

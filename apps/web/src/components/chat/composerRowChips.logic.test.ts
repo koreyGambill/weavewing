@@ -1,4 +1,4 @@
-import { ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import { ScheduledTaskId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

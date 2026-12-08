@@ -1,7 +1,7 @@
-import { SSH_RELEASE_NOT_FOUND_DIAGNOSTIC } from "@t3tools/contracts";
+import { SSH_RELEASE_NOT_FOUND_DIAGNOSTIC } from "@weave/contracts";
 
 // The remote setup script's message when it could not download this app's version.
-const MISSING_SERVER_RELEASE = /Could not download t3 (\S+) from \S+/u;
+const MISSING_SERVER_RELEASE = /Could not download weave (\S+) from \S+/u;
 const RELEASE_NOT_FOUND = new RegExp(`^${SSH_RELEASE_NOT_FOUND_DIAGNOSTIC} (\\S+)\\r?$`, "mu");
 
 /**

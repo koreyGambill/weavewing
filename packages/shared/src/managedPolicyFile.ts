@@ -2,7 +2,7 @@ import {
   ManagedPolicyClient,
   ManagedPolicyDocument,
   SERVER_EXIT_CODE_MANAGED_POLICY,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -28,7 +28,7 @@ export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFile
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_MANAGED_POLICY;
 
   override get message(): string {
-    return `T3 Code cannot use the managed policy at ${this.path}: ${this.reason}. It will not start until an administrator fixes this.`;
+    return `Weavewing cannot use the managed policy at ${this.path}: ${this.reason}. It will not start until an administrator fixes this.`;
   }
 }
 
@@ -36,10 +36,25 @@ export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFile
 export function managedPolicyPath(platform: NodeJS.Platform): string {
   switch (platform) {
     case "darwin":
-      return "/Library/Application Support/T3Code/policy.json";
+      return "/Library/Application Support/Weave/policy.json";
     case "win32":
       // Not ProgramData, where a user can create the folder first and own it; and not
       // %ProgramFiles%, which a user can point somewhere they write.
+      return "C:\\Program Files\\Weave\\policy.json";
+    default:
+      return "/etc/weave/policy.json";
+  }
+}
+
+/**
+ * Where policies were deployed before the Weave rename. Read when nothing is at the current path,
+ * so an existing deployment keeps applying until an administrator moves it.
+ */
+export function legacyManagedPolicyPath(platform: NodeJS.Platform): string {
+  switch (platform) {
+    case "darwin":
+      return "/Library/Application Support/T3Code/policy.json";
+    case "win32":
       return "C:\\Program Files\\T3Code\\policy.json";
     default:
       return "/etc/t3code/policy.json";
@@ -94,10 +109,16 @@ export const readManagedPolicyFile = Effect.fn("readManagedPolicyFile")(function
   return yield* decodeDocument(path, raw);
 });
 
+/** The preference domain a macOS configuration profile sets, as its payload's `PayloadType`. */
+export const MACOS_MANAGED_PREFERENCES_DOMAIN = "dev.wingstack.weavewing";
 /** Where a configuration profile's managed preferences land on macOS. */
-export const MACOS_MANAGED_PREFERENCES_PATH =
+export const MACOS_MANAGED_PREFERENCES_PATH = `/Library/Managed Preferences/${MACOS_MANAGED_PREFERENCES_DOMAIN}.plist`;
+/** The domain from before the Weave rename, read when no profile sets the current one. */
+const LEGACY_MACOS_MANAGED_PREFERENCES_PATH =
   "/Library/Managed Preferences/com.t3tools.t3code.plist";
-const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
+const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\Weave\\Weave";
+/** The key from before the Weave rename, read when the current key is absent. */
+const LEGACY_WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
 /**
  * The registry key Group Policy and Intune write to on Windows. It holds either the Group Policy
  * template's values, one per control, or a `Policy` string with the whole policy as JSON.
@@ -110,6 +131,7 @@ export const WINDOWS_POLICY_VALUES = {
   SupportUrl: { type: "string", path: ["supportUrl"] },
   Settings: { type: "json", path: ["settings"] },
   MaxRuntimeMode: { type: "string", path: ["limits", "maxRuntimeMode"] },
+  // Retired with T3 Connect: still read so machines that set it keep loading their policy.
   Connect: { type: "boolean", path: ["limits", "connect"] },
   TailscaleServe: { type: "boolean", path: ["limits", "tailscaleServe"] },
   WebhookTasks: { type: "boolean", path: ["limits", "webhookTasks"] },
@@ -123,6 +145,9 @@ export const WINDOWS_POLICY_VALUES = {
   string,
   { readonly type: "string" | "json" | "boolean"; readonly path: ReadonlyArray<string> }
 >;
+
+/** Values the reader still accepts that no Group Policy control writes any more. */
+export const RETIRED_WINDOWS_POLICY_VALUES: ReadonlySet<string> = new Set(["Connect"]);
 
 /** Subkeys of checkboxes: every value set to 1 is one entry of the list at `path`. */
 export const WINDOWS_POLICY_LISTS = {
@@ -173,7 +198,7 @@ export class WindowsRegistry extends Context.Service<
       subkey: string,
     ) => Effect.Effect<RegistryKey | undefined, WindowsRegistryError>;
   }
->()("@t3tools/shared/managedPolicyFile/WindowsRegistry") {}
+>()("@weave/shared/managedPolicyFile/WindowsRegistry") {}
 
 // (HKEY)(LONG)0x80000002, sign-extended to 64 bits.
 const HKEY_LOCAL_MACHINE = -0x7ffffffen;
@@ -214,14 +239,14 @@ export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-r
               throw new Error(`no registry access on ${architecture}`);
             }
             const { DataType, load, open } = await loadFfi();
-            open({ library: "t3-advapi32", path: "advapi32.dll" });
+            open({ library: "weave-advapi32", path: "advapi32.dll" });
             const call = (
               funcName: string,
               paramsType: Array<(typeof DataType)[keyof typeof DataType]>,
               paramsValue: Array<unknown>,
             ): number =>
               load({
-                library: "t3-advapi32",
+                library: "weave-advapi32",
                 funcName,
                 retType: DataType.I32,
                 paramsType,
@@ -428,7 +453,7 @@ function windowsPolicyDocument(
     }
     if (Object.hasOwn(WINDOWS_POLICY_GROUPS, value.name)) continue;
     if (!Object.hasOwn(WINDOWS_POLICY_VALUES, value.name)) {
-      return { error: `${value.name} is not a T3 Code policy value` };
+      return { error: `${value.name} is not a Weavewing policy value` };
     }
     const field = WINDOWS_POLICY_VALUES[value.name as keyof typeof WINDOWS_POLICY_VALUES];
     if (field.type === "boolean") {
@@ -455,7 +480,7 @@ function windowsPolicyDocument(
   if (Object.keys(document).length === 1) return { document: undefined };
   // The schema would name `["organization"]`, which an admin cannot map to a Group Policy setting.
   if (document.organization === undefined) {
-    return { error: "set the Organization policy whenever another T3 Code policy is set" };
+    return { error: "set the Organization policy whenever another Weavewing policy is set" };
   }
   return { document };
 }
@@ -497,16 +522,21 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
   knownDrivers: ReadonlyArray<string>,
 ) {
   if (platform === "darwin") {
-    const path = MACOS_MANAGED_PREFERENCES_PATH;
-    const exists = yield* (yield* FileSystem.FileSystem)
-      .exists(path)
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ManagedPolicyFileError({ path, reason: "the profile cannot be checked", cause }),
-        ),
-      );
-    if (!exists) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const profileExists = (path: string) =>
+      fs
+        .exists(path)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ManagedPolicyFileError({ path, reason: "the profile cannot be checked", cause }),
+          ),
+        );
+    let path = MACOS_MANAGED_PREFERENCES_PATH;
+    if (!(yield* profileExists(path))) {
+      path = LEGACY_MACOS_MANAGED_PREFERENCES_PATH;
+      if (!(yield* profileExists(path))) return undefined;
+    }
     const converted = yield* run(PLUTIL, ["-convert", "json", "-o", "-", path]).pipe(
       Effect.mapError(
         (cause) =>
@@ -519,7 +549,7 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
     return { source: path, document: yield* decodeDocument(path, unwrapForced(converted.stdout)) };
   }
   if (platform === "win32") {
-    const path = WINDOWS_POLICY_KEY;
+    let path = WINDOWS_POLICY_KEY;
     const registry = yield* WindowsRegistry;
     const readKey = (subkey: string) =>
       registry.readMachineKey(subkey).pipe(
@@ -529,14 +559,20 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
               path,
               reason:
                 cause.code === undefined
-                  ? "this T3 Code install cannot load its registry reader; reinstall T3 Code"
+                  ? "this Weavewing install cannot load its registry reader; reinstall Weavewing"
                   : `the registry cannot be read (${cause.message})`,
               cause,
             }),
         ),
       );
     const refuse = (reason: string) => new ManagedPolicyFileError({ path, reason });
-    const root = yield* readKey(WINDOWS_POLICY_SUBKEY);
+    let policySubkey = WINDOWS_POLICY_SUBKEY;
+    let root = yield* readKey(policySubkey);
+    if (root === undefined) {
+      policySubkey = LEGACY_WINDOWS_POLICY_SUBKEY;
+      path = `HKLM\\${policySubkey}`;
+      root = yield* readKey(policySubkey);
+    }
     if (root === undefined) return undefined;
     const json = root.values.find((value) => value.name.toLowerCase() === "policy");
     if (json !== undefined) {
@@ -544,7 +580,7 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
       let templateSettings = root.values.length > 1;
       for (const subkey of root.subkeys) {
         if (templateSettings) break;
-        const child = yield* readKey(`${WINDOWS_POLICY_SUBKEY}\\${subkey}`);
+        const child = yield* readKey(`${policySubkey}\\${subkey}`);
         templateSettings =
           child !== undefined && (child.values.length > 0 || child.subkeys.length > 0);
       }
@@ -562,11 +598,11 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
       const list = Object.keys(WINDOWS_POLICY_LISTS).find(
         (name) => name.toLowerCase() === subkey.toLowerCase(),
       );
-      if (list === undefined) return yield* refuse(`${subkey} is not a T3 Code policy key`);
-      const checkboxes = yield* readKey(`${WINDOWS_POLICY_SUBKEY}\\${subkey}`);
+      if (list === undefined) return yield* refuse(`${subkey} is not a Weavewing policy key`);
+      const checkboxes = yield* readKey(`${policySubkey}\\${subkey}`);
       if (checkboxes === undefined) continue;
       if (checkboxes.subkeys.length > 0) {
-        return yield* refuse(`${subkey}\\${checkboxes.subkeys[0]} is not a T3 Code policy key`);
+        return yield* refuse(`${subkey}\\${checkboxes.subkeys[0]} is not a Weavewing policy key`);
       }
       values.push(...checkboxes.values.map((value) => ({ ...value, key: list })));
     }
@@ -588,10 +624,12 @@ export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
   platform: NodeJS.Platform,
   knownDrivers: ReadonlyArray<string> = [],
 ) {
-  const filePath = managedPolicyPath(platform);
+  const currentPath = managedPolicyPath(platform);
+  const current = yield* readManagedPolicyFile(currentPath);
+  const filePath = current === undefined ? legacyManagedPolicyPath(platform) : currentPath;
   const [platformPolicy, file] = yield* Effect.all([
     readPlatformPolicy(platform, knownDrivers),
-    readManagedPolicyFile(filePath),
+    current === undefined ? readManagedPolicyFile(filePath) : Effect.succeed(current),
   ]);
   if (platformPolicy !== undefined && file !== undefined) {
     return yield* new ManagedPolicyFileError({

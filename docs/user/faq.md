@@ -29,11 +29,7 @@ Weavewing drives Claude through Anthropic's Agent SDK. Anthropic's 5h meter used
 
 ## How do I use Weavewing remotely?
 
-Your agents run wherever Weavewing runs: your desktop, a server, a VPS. You connect to it from other devices. Run `weavewing up` on that machine, then pair over your local network or Tailscale. Weavewing builds omit T3 Connect configuration, so use a direct connection. [Remote access](./remote-access.md)
-
-## What about T3 Connect machine limits and disconnects?
-
-T3 Connect is upstream T3 Code's hosted service and applies only to a build configured for it. Upstream's limits and paid T3 Chat plans are described in [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat), and dropped connections in [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
+Your agents run wherever Weavewing runs: your desktop, a server, a VPS. You connect to it from other devices. Run `weavewing up` on that machine, then pair over your local network or Tailscale. [Remote access](./remote-access.md)
 
 ## How do I use Weavewing on my phone?
 

@@ -15,7 +15,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,7 +27,7 @@ import {
   makeSubagentConversationArtifacts,
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@weave/provider-core/server/subagentProjection";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -83,9 +83,14 @@ function makeParentThread(): OrchestrationV2AppThread {
   };
 }
 
-it("resets a subagent child's snooze, title job and remote delegation but keeps its workspace", () => {
+it("resets a subagent child's snooze, title job, remote delegation and waiting questions but keeps its workspace", () => {
   const parentThread: OrchestrationV2AppThread = {
     ...makeParentThread(),
+    waiting: [{ kind: "question", ref: "Q1", key: "Q1", title: "Ship it?", state: "open" }],
+    waitingCounts: { question: 1, task: 0 },
+    waitingAnswers: [],
+    trackedAnswersRevision: 3,
+    trackedAsks: [],
     titleRegeneration: { requestId: CommandId.make("command:parent-title"), startedAt: snoozedAt },
     delegatedFrom: {
       environmentId: EnvironmentId.make("linked-environment"),
@@ -112,6 +117,12 @@ it("resets a subagent child's snooze, title job and remote delegation but keeps 
   assert.isNull(childThread.snoozedAt);
   assert.isNull(childThread.titleRegeneration);
   assert.isUndefined(childThread.delegatedFrom);
+  // The parent's questions live in the parent's workspace, so the child waits on nobody.
+  assert.isUndefined(childThread.waiting);
+  assert.isUndefined(childThread.waitingCounts);
+  assert.isUndefined(childThread.waitingAnswers);
+  assert.isUndefined(childThread.trackedAnswersRevision);
+  assert.isUndefined(childThread.trackedAsks);
   assert.equal(childThread.projectId, parentThread.projectId);
   assert.equal(childThread.runtimeMode, parentThread.runtimeMode);
   assert.equal(childThread.interactionMode, parentThread.interactionMode);

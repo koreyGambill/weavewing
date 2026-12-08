@@ -5,7 +5,7 @@ import {
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -19,10 +19,10 @@ import type {
   StorageCleanupReport,
   StorageCleanupReportEntry,
   ThreadId,
-} from "@t3tools/contracts";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
-import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+} from "@weave/contracts";
+import { resolveWorktreeCleanup } from "@weave/shared/projectSettings";
+import { resolveWorktreeWeaveHome } from "@weave/shared/devHome";
+import { makeDrainableWorker } from "@weave/shared/DrainableWorker";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -70,10 +70,10 @@ import {
   WorktreeRemovalOwnership,
 } from "./vcs/worktreeRemoval.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { isNetworkPath } from "@t3tools/shared/path";
+import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import { isNetworkPath } from "@weave/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -326,7 +326,7 @@ export class StorageCleanup extends Context.Service<
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
   }
->()("t3/storageCleanup") {}
+>()("weave/storageCleanup") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -955,7 +955,7 @@ const make = Effect.gen(function* () {
             "--max-count=1",
             "HEAD",
             // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
+            "--exclude=refs/weave/*",
             "--all",
             "--reflog",
             "--not",
@@ -1053,7 +1053,7 @@ const make = Effect.gen(function* () {
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
     const isWorktreeDevHome =
-      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
+      (yield* resolveWorktreeWeaveHome(config.baseDir)) === path.resolve(config.baseDir);
     for (const directory of isWorktreeDevHome
       ? [config.worktreesDir]
       : managedWorktreesDirectories(
@@ -1648,7 +1648,7 @@ const make = Effect.gen(function* () {
     rotatedLogs: boolean,
     removed: { files: number; bytes: number },
   ) {
-    // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
+    // A symlinked parent (a linked Weave home) is fine; a symlinked folder is not.
     if (days === null || !(yield* isPlainFolder(root))) return removed;
     const realRoot = yield* fs.realPath(root);
     const visit = Effect.fn("StorageCleanup.visitFiles")(function* (
@@ -1768,8 +1768,8 @@ const make = Effect.gen(function* () {
     const targets = new Map<string, Set<string>>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
-      // another T3 home can own refs in the same Git repository.
-      const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      // another Weave home can own refs in the same Git repository.
+      const prefixes = [`refs/weave/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -1817,7 +1817,7 @@ const make = Effect.gen(function* () {
         const patterns =
           prefixes.size <= 64
             ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-            : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+            : ["refs/weave/checkpoints/", "refs/weave/orchestration-v2/checkpoints/"];
         const result = yield* git.execute({
           operation: "StorageCleanup.listCheckpointRefs",
           cwd,

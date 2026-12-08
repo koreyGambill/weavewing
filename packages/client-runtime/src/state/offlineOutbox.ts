@@ -1,4 +1,4 @@
-import type { CommandId, EnvironmentId } from "@t3tools/contracts";
+import type { CommandId, EnvironmentId } from "@weave/contracts";
 import type { StartThreadTurnInput } from "../operations/commands.ts";
 
 export interface OfflineSubmission {

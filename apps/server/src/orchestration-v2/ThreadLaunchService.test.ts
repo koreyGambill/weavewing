@@ -40,7 +40,7 @@ import {
   VcsProcessExitError,
   XwingEnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -48,7 +48,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -74,7 +73,7 @@ import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -82,7 +81,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const projectId = ProjectId.make("project:launch-test");
 const otherProjectId = ProjectId.make("project:launch-other");
@@ -149,7 +148,7 @@ interface HarnessOptions {
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["getSettings"];
   /** What the settings service reports as the worktree policy alongside `getLaunchSettings`. */
-  readonly launchWorktreeProvider?: "t3" | "xwing" | "off";
+  readonly launchWorktreeProvider?: "weave" | "xwing" | "off";
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly git?: Partial<GitWorkflow.GitWorkflowService["Service"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
@@ -277,7 +276,7 @@ function makeHarness(options: HarnessOptions = {}) {
           ? Layer.empty
           : Layer.mock(ServerSettings.ServerSettingsService)({
               getSettings: options.getLaunchSettings,
-              worktreeProvider: Effect.succeed(options.launchWorktreeProvider ?? "t3"),
+              worktreeProvider: Effect.succeed(options.launchWorktreeProvider ?? "weave"),
             }),
       ),
     ),
@@ -1156,7 +1155,7 @@ it.effect(
       );
       const projection = yield* preparationSettled(launched.threadId);
       assert.equal(projection.runs[0]?.status, "starting");
-      assert.match(projection.thread.branch!, /^t3\/[0-9a-f]{8}$/);
+      assert.match(projection.thread.branch!, /^weave\/[0-9a-f]{8}$/);
       assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
       assert.equal(harness.runSetup.mock.calls.length, 1);
       assert.equal(harness.renameBranch.mock.calls.length, 0);
@@ -1304,7 +1303,7 @@ it.effect("launches a worktree request for Scratch at the root, in its own folde
 });
 
 it.effect.each(["xwing", "off"] as const)(
-  "refuses a T3 worktree launch when worktreeProvider is %s",
+  "refuses a Weave worktree launch when worktreeProvider is %s",
   (worktreeProvider) => {
     const harness = makeHarness({ serverSettings: { worktreeProvider } });
     return Effect.gen(function* () {
@@ -1399,7 +1398,7 @@ function xwingIntake(options: { readonly checkoutUnavailable?: boolean } = {}) {
           return {
             xwingEnvironmentId: XwingEnvironmentId.make("0123abcd"),
             created: prepared.filter((entry) => entry.launchKey === input.launchKey).length === 1,
-            newBranch: { sourcePath: "/repo", name: "t3/new-branch", tip: "0123abcd" },
+            newBranch: { sourcePath: "/repo", name: "weave/new-branch", tip: "0123abcd" },
           };
         }),
       discardLaunch: (input) => Effect.sync(() => void discarded.push(input)),
@@ -1409,7 +1408,9 @@ function xwingIntake(options: { readonly checkoutUnavailable?: boolean } = {}) {
     [];
   const holds: Array<{ readonly id: string; readonly key: string }> = [];
   const layerEnvironments = DevelopmentEnvironments.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-intake-checkouts-" })),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "weave-xwing-intake-checkouts-" }),
+    ),
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(NodeServices.layer),
     Layer.provide(Layer.mock(WorkspacePaths.WorkspacePaths)({})),
@@ -1466,7 +1467,7 @@ function xwingIntake(options: { readonly checkoutUnavailable?: boolean } = {}) {
       harness.layer,
       layerEnvironments,
       Layer.mock(ThreadWorkspace)({}),
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-intake-" }).pipe(
+      ServerConfig.layerTest(process.cwd(), { prefix: "weave-xwing-intake-" }).pipe(
         Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       ),
     ),
@@ -1581,14 +1582,14 @@ it.effect("removes the Xwing environment it made when the launch is not accepted
         xwingEnvironmentId: XwingEnvironmentId.make("0123abcd"),
         holdThreadId: "thread:launch:xwing-request",
         // Xwing keeps branches, so the branch this launch created goes with the environment.
-        newBranch: { sourcePath: "/repo", name: "t3/new-branch", tip: "0123abcd" },
+        newBranch: { sourcePath: "/repo", name: "weave/new-branch", tip: "0123abcd" },
       },
     ]);
   }).pipe(Effect.provide(intake.layer));
 });
 
 it.effect(
-  "prepares a delegated child in the Xwing checkout its delegation binds, without T3 setup",
+  "prepares a delegated child in the Xwing checkout its delegation binds, without Weave setup",
   () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -1645,7 +1646,7 @@ it.effect(
 );
 
 it.effect.each(
-  (["t3", "xwing", "off"] as const).flatMap((worktreeProvider) => [
+  (["weave", "xwing", "off"] as const).flatMap((worktreeProvider) => [
     { scratch: true, worktreeProvider },
     { scratch: false, worktreeProvider },
   ]),
@@ -1659,7 +1660,7 @@ it.effect.each(
         scheduledTaskInput("scheduled-task:plain-upsert", projectId),
       );
       assert.deepEqual(plain.task.workspaceStrategy, { type: "root" });
-      if (worktreeProvider === "t3") {
+      if (worktreeProvider === "weave") {
         const git = yield* tasks.upsert(
           scheduledTaskInput("scheduled-task:git-upsert", otherProjectId),
         );
@@ -1691,7 +1692,7 @@ it.effect.each(["xwing", "off"] as const)(
         ...scheduledTaskInput("scheduled-task:existing", otherProjectId),
         enabled: true,
       };
-      yield* settings.updateSettings({ worktreeProvider: "t3" });
+      yield* settings.updateSettings({ worktreeProvider: "weave" });
       yield* tasks.upsert(existing);
       yield* settings.updateSettings({ worktreeProvider });
       const edited = yield* tasks.upsert({ ...existing, title: "Edited summary" });
@@ -2919,9 +2920,9 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
   const harness = makeHarness();
-  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t3-message-intake-" }).pipe(
-    Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-  );
+  const layerFiles = ServerConfig.layerTest(process.cwd(), {
+    prefix: "weave-message-intake-",
+  }).pipe(Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))));
   return Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
@@ -2948,7 +2949,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       initialMessage: {
         origin: { kind: "user" as const },
         messageId: MessageId.make("intake-first"),
-        text: "First [file](t3-context://v1/file/intake-file)",
+        text: "First [file](weave-context://v1/file/intake-file)",
         context: {
           version: 1 as const,
           records: [
@@ -3158,7 +3159,6 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
         harness.layer,
         layerFiles,
         Layer.mock(DevelopmentEnvironments.DevelopmentEnvironments)({}),
-        Layer.mock(EvidenceService.EvidenceService)({}),
         Layer.mock(ThreadWorkspace)({
           recordTrackedMessages: () => Effect.succeed([]),
           queuedRunDiscussNotes: () => Effect.succeed([]),
@@ -3671,10 +3671,10 @@ it.effect("leaves uncertain Git detection failures to workspace preparation", ()
 );
 
 it.effect.each([
-  { name: "is missing", baseRef: "t3/renamed", startFromOrigin: false, origin: true },
+  { name: "is missing", baseRef: "weave/renamed", startFromOrigin: false, origin: true },
   {
     name: "has no origin to come from",
-    baseRef: "t3/renamed",
+    baseRef: "weave/renamed",
     startFromOrigin: true,
     origin: false,
   },
@@ -3762,7 +3762,7 @@ it.effect.each([
 
 it.effect("replays an accepted send after the project disables the instance", () => {
   const harness = makeHarness();
-  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t3-send-retry-" }).pipe(
+  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "weave-send-retry-" }).pipe(
     Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   );
   return Effect.gen(function* () {

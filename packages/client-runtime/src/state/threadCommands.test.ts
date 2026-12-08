@@ -12,7 +12,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";

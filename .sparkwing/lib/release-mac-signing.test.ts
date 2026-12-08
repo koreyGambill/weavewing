@@ -144,14 +144,14 @@ const notarized = {
   gatekeeper: { status: 0, output: "/Volumes/W/Weavewing.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Example Org (ABCDE12345)\n" },
   stapler: { status: 0, output: "Processing: /Volumes/W/Weavewing.app\nThe validate action worked!\n" },
   app: { status: 0, output: "Identifier=dev.wingstack.weavewing.desktop\nCodeDirectory v=20500 size=1234 flags=0x10000(runtime) hashes=28+7 location=embedded\nAuthority=Developer ID Application: Example Org (ABCDE12345)\nTeamIdentifier=ABCDE12345\n" },
-  cli: { status: 0, output: "Identifier=t3\nCodeDirectory v=20500 size=99 flags=0x10000(runtime) hashes=3+7 location=embedded\nTeamIdentifier=ABCDE12345\n" },
+  cli: { status: 0, output: "Identifier=weave\nCodeDirectory v=20500 size=99 flags=0x10000(runtime) hashes=3+7 location=embedded\nTeamIdentifier=ABCDE12345\n" },
 };
 
 test("a Developer ID build is proven only by a notarized assessment, a stapled ticket, hardened runtime and the configured team", () => {
   const proof = developerIdProof("ABCDE12345", notarized);
   assert.deepEqual(proof.failures, []);
   assert.equal(proof.gatekeeperSource, "Notarized Developer ID");
-  const adHoc = { status: 0, output: "Identifier=t3\nCodeDirectory v=20400 size=99 flags=0x20002(adhoc,linker-signed) hashes=3+0 location=embedded\nSignature=adhoc\nTeamIdentifier=not set\n" };
+  const adHoc = { status: 0, output: "Identifier=weave\nCodeDirectory v=20400 size=99 flags=0x20002(adhoc,linker-signed) hashes=3+0 location=embedded\nSignature=adhoc\nTeamIdentifier=not set\n" };
   const cases = [
     [{ gatekeeper: { status: 3, output: "rejected\nsource=Unnotarized Developer ID\n" } }, /Notarized Developer ID \(source: Unnotarized Developer ID\)/],
     [{ gatekeeper: { status: 0, output: "accepted\nsource=Developer ID\n" } }, /source: Developer ID\)/],

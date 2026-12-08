@@ -1,4 +1,4 @@
-import type { ThreadUsagePoint } from "@t3tools/contracts";
+import type { ThreadUsagePoint } from "@weave/contracts";
 import { usageSegments } from "./insightDisplay";
 
 const number = (value: number | null) => (value === null ? "unknown" : value.toLocaleString());

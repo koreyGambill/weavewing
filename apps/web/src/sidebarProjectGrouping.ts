@@ -1,8 +1,4 @@
-import type {
-  EnvironmentId,
-  ScopedProjectRef,
-  SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef, SidebarProjectGroupingMode } from "@weave/contracts";
 import {
   buildProjectGroups,
   buildProjectPresentationByRef,
@@ -13,7 +9,7 @@ import {
   type ProjectGroupIcon,
   type ProjectGroupPresentation,
   type ProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@weave/client-runtime/state/project-grouping";
 import type { Project } from "./types";
 
 export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string> = {

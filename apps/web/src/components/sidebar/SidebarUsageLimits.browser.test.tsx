@@ -6,8 +6,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-} from "@t3tools/contracts";
-import type { LimitPresentations } from "@t3tools/shared/usageLimits";
+} from "@weave/contracts";
+import type { LimitPresentations } from "@weave/shared/usageLimits";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

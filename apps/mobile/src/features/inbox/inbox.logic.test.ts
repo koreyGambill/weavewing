@@ -1,4 +1,4 @@
-import { EMPTY_NOTIFICATION_INBOX } from "@t3tools/client-runtime/state/notifications";
+import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import {
   EnvironmentId,
   MessageId,
@@ -8,7 +8,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type Notification,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
@@ -354,7 +354,7 @@ describe("item actions", () => {
 });
 
 describe("inboxSourceLabel", () => {
-  it("names the thread, automation, review or status source that raised the item", () => {
+  it("names the thread, automation or review that raised the item", () => {
     const names = { threadTitle: "Fix the build", taskTitle: "Nightly sweep" };
     const task = ScheduledTaskId.make("task-1");
     expect(inboxSourceLabel(notification("a"), names)).toBe("Agent · Fix the build");
@@ -380,12 +380,6 @@ describe("inboxSourceLabel", () => {
         { threadTitle: null, taskTitle: null },
       ),
     ).toBe("Review");
-    expect(
-      inboxSourceLabel(
-        notification("d", { source: { kind: "status-source", sourceId: "ci" } }),
-        names,
-      ),
-    ).toBe("Status source");
   });
 });
 

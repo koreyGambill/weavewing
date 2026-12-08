@@ -7,16 +7,16 @@ import type {
   ProviderInstanceId,
   ServerProvider,
   ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
-} from "@t3tools/shared/model";
+} from "@weave/shared/model";
 import {
   followsCurrentConversation,
   queuedRunsInDeliveryOrder,
-} from "@t3tools/shared/queuedRunOrder";
-import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
+} from "@weave/shared/queuedRunOrder";
+import { formatContextWindowTokens } from "@weave/shared/usageFormat";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";

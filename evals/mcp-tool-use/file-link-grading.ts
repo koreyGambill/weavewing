@@ -1,12 +1,12 @@
 import * as Schema from "effect/Schema";
-import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { splitFilePathPosition } from "@weave/shared/fileLinks";
 import {
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
   parseMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
-} from "@t3tools/shared/markdownLinks";
-import { CHAT_MARKDOWN_REMARK_PLUGINS } from "@t3tools/shared/markdownPipeline";
+} from "@weave/shared/markdownLinks";
+import { CHAT_MARKDOWN_REMARK_PLUGINS } from "@weave/shared/markdownPipeline";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 

@@ -1,4 +1,4 @@
-import { type ScheduledTask, ThreadId } from "@t3tools/contracts";
+import { type ScheduledTask, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { automationHomeThread, automationSections, runCostLabel } from "./automationsView.logic";

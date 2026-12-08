@@ -1,12 +1,12 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
   EnvironmentId,
   MessageId,
   RunId,
   ThreadId,
   type OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
-import type { RewindToReplyProjection } from "@t3tools/shared/orchestrationV2RewindToReply";
+} from "@weave/contracts";
+import type { RewindToReplyProjection } from "@weave/shared/orchestrationV2RewindToReply";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";

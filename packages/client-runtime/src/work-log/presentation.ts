@@ -8,29 +8,29 @@ import {
   type ToolActivityIcon,
   type OrchestrationV2TurnItem,
   type ThreadId,
-} from "@t3tools/contracts";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import type { ToolCallVisibility } from "@weave/contracts/settings";
 import {
-  resolveT3McpSummaryAction,
-  resolveT3McpToolDefinition,
-  type T3McpToolDefinition,
-  type T3McpToolSummaryAction,
-} from "@t3tools/shared/t3McpToolPresentation";
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { formatTokens } from "@t3tools/shared/usageFormat";
-import { isJavaScriptReplTool, classifyToolActivity } from "@t3tools/shared/toolActivity";
-import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
+  resolveWeaveMcpSummaryAction,
+  resolveWeaveMcpToolDefinition,
+  type WeaveMcpToolDefinition,
+  type WeaveMcpToolSummaryAction,
+} from "@weave/shared/weaveMcpToolPresentation";
+import { classifyMarkdownImageSource } from "@weave/client-runtime/markdown-images";
+import { resolveMediaSource } from "@weave/client-runtime/media-source";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import { isWorkspaceImagePreviewPath } from "@weave/shared/mediaPreview";
+import { formatTokens } from "@weave/shared/usageFormat";
+import { isJavaScriptReplTool, classifyToolActivity } from "@weave/shared/toolActivity";
+import { toolOutputIndicatesFailure } from "@weave/shared/toolOutput";
 
 import {
-  summarizeT3ToolCalls,
-  outgoingT3Message,
-  type OutgoingT3Message,
-  t3ToolResultIndicatesFailure,
-  type T3ToolSummaryCall,
-} from "@t3tools/client-runtime/t3ToolSummary";
+  summarizeWeaveToolCalls,
+  outgoingWeaveMessage,
+  type OutgoingWeaveMessage,
+  weaveToolResultIndicatesFailure,
+  type WeaveToolSummaryCall,
+} from "@weave/client-runtime/weaveToolSummary";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
@@ -83,7 +83,7 @@ export function contextCompactionLabel(item: CompactionLabelItem): string {
 }
 
 export interface WorkLogPresentationEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@weave/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly label: string;
@@ -149,7 +149,7 @@ export type WorkLogIconName =
   | "search"
   | "square-pen"
   | "stop"
-  | "t3-code"
+  | "weave"
   | "terminal"
   | "warning"
   | "wrench"
@@ -174,7 +174,7 @@ export const workLogIcons = {
   "square-pen": { iconName: "square-pen", label: "Edited file" },
   terminal: { iconName: "terminal", label: "Ran command" },
   "pull-request": { iconName: "pull-request", label: "Pull request" },
-  "t3-code": { iconName: "t3-code", label: "Created thread" },
+  weave: { iconName: "weave", label: "Created thread" },
   stop: { iconName: "stop", label: "Stopped" },
   lock: { iconName: "lock", label: "Permission request" },
   warning: { iconName: "warning", label: "Warning" },
@@ -206,7 +206,7 @@ export function toolGroupIconPresentation(kind: ToolGroupSummaryKind): WorkLogIc
     case "command":
       return workLogIcons["terminal"];
     case "thread-create":
-      return workLogIcons["t3-code"];
+      return workLogIcons["weave"];
     case "browser":
       return workLogIcons["browser"];
     case "device":
@@ -264,7 +264,7 @@ function workEntryFallbackIconPresentation(
       case "background_task":
         return { iconName: "zap", label: "Background task" };
       case "system":
-        return workLogIcons["t3-code"];
+        return workLogIcons["weave"];
       default:
         source satisfies never;
         return workLogIcons["zap"];
@@ -342,7 +342,7 @@ function workEntryToolName(
     return `${data.server}.${data.tool}`;
   }
   if (typeof data?.toolName === "string") return data.toolName;
-  return resolveT3McpToolDefinition(entry.toolTitle) ? entry.toolTitle : entry.label;
+  return resolveWeaveMcpToolDefinition(entry.toolTitle) ? entry.toolTitle : entry.label;
 }
 
 function workEntryToolInput(
@@ -365,8 +365,8 @@ function workEntryToolOutput(
     : (data?.output ?? data?.result ?? data?.rawOutput ?? data?.content);
 }
 
-function resolveT3McpToolPresentation(
-  definition: T3McpToolDefinition | null,
+function resolveWeaveMcpToolPresentation(
+  definition: WeaveMcpToolDefinition | null,
   status: string | undefined,
   data?: unknown,
 ) {
@@ -431,14 +431,14 @@ export function resolveWorkEntryToolPresentation(
   >,
   fallbackStatus?: "inProgress" | "completed",
 ) {
-  const definition = resolveT3McpToolDefinition(
+  const definition = resolveWeaveMcpToolDefinition(
     workEntryToolName(entry),
     workEntryToolInput(entry),
   );
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
-  return resolveT3McpToolPresentation(
+  return resolveWeaveMcpToolPresentation(
     definition,
-    definition && t3ToolResultIndicatesFailure(workEntryToolOutput(entry)) ? "failed" : status,
+    definition && weaveToolResultIndicatesFailure(workEntryToolOutput(entry)) ? "failed" : status,
     entry.toolData,
   );
 }
@@ -472,8 +472,8 @@ function workEntryIndicatesToolFailureFromOutput(
   // "that exit code 2 is expected" as a failed tool.
   if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
   if (
-    resolveT3McpToolDefinition(workEntryToolName(entry)) &&
-    t3ToolResultIndicatesFailure(workEntryToolOutput(entry))
+    resolveWeaveMcpToolDefinition(workEntryToolName(entry)) &&
+    weaveToolResultIndicatesFailure(workEntryToolOutput(entry))
   ) {
     return true;
   }
@@ -704,7 +704,7 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number): string {
   }
 }
 
-function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
+function weaveToolSummaryCall(entry: WorkLogPresentationEntry): WeaveToolSummaryCall {
   return {
     input: workEntryToolInput(entry),
     output: workEntryToolOutput(entry),
@@ -719,20 +719,20 @@ function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
   };
 }
 
-const outgoingMessageCache = new WeakMap<WorkLogPresentationEntry, OutgoingT3Message | null>();
+const outgoingMessageCache = new WeakMap<WorkLogPresentationEntry, OutgoingWeaveMessage | null>();
 
 /** Outgoing messages stay visible when the surrounding work folds. */
 export function workEntryOutgoingMessage(
   entry: WorkLogPresentationEntry,
-): OutgoingT3Message | null {
+): OutgoingWeaveMessage | null {
   const cached = outgoingMessageCache.get(entry);
   if (cached !== undefined) return cached;
-  const message = outgoingT3Message(workEntryToolName(entry), t3ToolSummaryCall(entry));
+  const message = outgoingWeaveMessage(workEntryToolName(entry), weaveToolSummaryCall(entry));
   outgoingMessageCache.set(entry, message);
   return message;
 }
 
-function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction): number {
+function summaryActionPriority(action: ToolGroupAction | WeaveMcpToolSummaryAction): number {
   switch (action) {
     case "command":
     case "edit":
@@ -789,35 +789,35 @@ export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEnt
   }
   entries = toolEntries;
   const groups = new Map<
-    ToolGroupAction | T3McpToolSummaryAction,
+    ToolGroupAction | WeaveMcpToolSummaryAction,
     {
       action: ToolGroupAction;
-      t3Action: T3McpToolSummaryAction | null;
+      weaveAction: WeaveMcpToolSummaryAction | null;
       entries: WorkLogPresentationEntry[];
     }
   >();
   const sources = new Map<string, ToolActivitySource>();
   for (const entry of entries) {
-    const t3Action = resolveT3McpSummaryAction(
+    const weaveAction = resolveWeaveMcpSummaryAction(
       workEntryToolName(entry),
-      t3ToolSummaryCall(entry).input,
+      weaveToolSummaryCall(entry).input,
     );
-    if (entry.toolSource && t3Action === null) {
+    if (entry.toolSource && weaveAction === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
     }
     const action = toolGroupAction(entry);
-    const key = t3Action ?? action;
+    const key = weaveAction ?? action;
     const group = groups.get(key);
     if (group) group.entries.push(entry);
-    else groups.set(key, { action, t3Action, entries: [entry] });
+    else groups.set(key, { action, weaveAction, entries: [entry] });
   }
   const summaries = [...groups].map(([action, group], index) => ({
     index,
     count: group.entries.length,
     priority: summaryActionPriority(action),
-    ...(group.t3Action
-      ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall))
+    ...(group.weaveAction
+      ? summarizeWeaveToolCalls(group.weaveAction, group.entries.map(weaveToolSummaryCall))
       : {
           label: toolGroupActionLabel(
             group.action,
@@ -848,7 +848,7 @@ export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEnt
   const sourcedCount = entries.filter(
     (entry) =>
       entry.toolSource !== undefined &&
-      resolveT3McpToolDefinition(workEntryToolName(entry)) === null,
+      resolveWeaveMcpToolDefinition(workEntryToolName(entry)) === null,
   ).length;
   const remainingCount =
     entries.length - sourcedCount - selected.reduce((count, group) => count + group.count, 0);

@@ -1,4 +1,4 @@
-import { RunId, TurnItemId, type ThreadLoadEvent, type ThreadUsagePoint } from "@t3tools/contracts";
+import { RunId, TurnItemId, type ThreadLoadEvent, type ThreadUsagePoint } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -144,7 +144,7 @@ describe("usage", () => {
       usageTotals([
         point(),
         point({ turnId: "t2", inputTokens: 500, outputTokens: null, status: "partial" }),
-        point({ turnId: "t3", localCommand: true, inputTokens: 9999 }),
+        point({ turnId: "weave", localCommand: true, inputTokens: 9999 }),
       ]),
     ).toEqual({ input: 1500, output: 200, measuredTurns: 2, complete: false });
     expect(
@@ -170,7 +170,7 @@ describe("usage", () => {
         outputTokens: null,
         status: "unavailable",
       }),
-      point({ turnId: "t3", ordinal: 3, localCommand: true, inputTokens: 5000 }),
+      point({ turnId: "weave", ordinal: 3, localCommand: true, inputTokens: 5000 }),
     ]);
     expect(full).toMatchObject({
       summary: "1,000 in · 500 out",

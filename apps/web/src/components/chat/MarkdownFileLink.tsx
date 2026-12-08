@@ -1,18 +1,18 @@
 import { useAssetUrlState } from "../../assets/assetUrls";
-import { fileLinkShownPath } from "@t3tools/client-runtime/workspace-basename-lookup";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { fileLinkShownPath } from "@weave/client-runtime/workspace-basename-lookup";
+import { formatFilePathForClipboard } from "@weave/client-runtime/media-actions";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import type {
   ContextMenuSource,
   EnvironmentId,
   FilesystemEntryMetadata,
   ScopedThreadRef,
   SourceControlFileLink,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { FolderIcon } from "lucide-react";
 
@@ -36,7 +36,7 @@ import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 import {
   pressTimeFileActions,
   resolvePressedFileAction,
-} from "@t3tools/client-runtime/file-remote-actions";
+} from "@weave/client-runtime/file-remote-actions";
 import { useRunFileRemoteAction } from "../files/FileRemoteActions";
 
 interface MarkdownFileLinkProps {

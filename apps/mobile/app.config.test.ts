@@ -20,12 +20,10 @@ vi.mock("../../scripts/lib/public-config.ts", async (importOriginal) => ({
 }));
 
 const DISTRIBUTION_SETTINGS = {
-  T3CODE_APPLE_TEAM_ID: "ABCDE12345",
-  T3CODE_EXPO_OWNER: "example-owner",
-  T3CODE_EXPO_PROJECT_ID: "00000000-0000-4000-8000-000000000000",
+  WEAVE_APPLE_TEAM_ID: "ABCDE12345",
+  WEAVE_EXPO_OWNER: "example-owner",
+  WEAVE_EXPO_PROJECT_ID: "00000000-0000-4000-8000-000000000000",
 };
-// pk_test_ followed by base64 of "clerk.example.com$".
-const CLERK_PUBLISHABLE_KEY = `pk_test_${btoa("clerk.example.com$")}`;
 const VARIANT_IDENTIFIERS = {
   development: "dev.wingstack.weavewing.mobile.dev",
   preview: "dev.wingstack.weavewing.mobile.preview",
@@ -60,13 +58,6 @@ async function introspectIos(config: Awaited<ReturnType<typeof loadConfig>>) {
   return { entitlements: compiled.ios?.entitlements, infoPlist: compiled.ios?.infoPlist };
 }
 
-function clerkPluginOptions(config: Awaited<ReturnType<typeof loadConfig>>) {
-  const plugin = config.plugins?.find(
-    (entry) => Array.isArray(entry) && entry[0] === "@clerk/expo",
-  );
-  return Array.isArray(plugin) ? plugin[1] : undefined;
-}
-
 it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",
@@ -83,17 +74,17 @@ it.each([
   expect(config.name).toBe(name);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
-  expect(config.ios?.appleTeamId).toBe(DISTRIBUTION_SETTINGS.T3CODE_APPLE_TEAM_ID);
-  expect(config.owner).toBe(DISTRIBUTION_SETTINGS.T3CODE_EXPO_OWNER);
-  expect(config.extra?.eas?.projectId).toBe(DISTRIBUTION_SETTINGS.T3CODE_EXPO_PROJECT_ID);
+  expect(config.ios?.appleTeamId).toBe(DISTRIBUTION_SETTINGS.WEAVE_APPLE_TEAM_ID);
+  expect(config.owner).toBe(DISTRIBUTION_SETTINGS.WEAVE_EXPO_OWNER);
+  expect(config.extra?.eas?.projectId).toBe(DISTRIBUTION_SETTINGS.WEAVE_EXPO_PROJECT_ID);
   expect(config.updates).toEqual({ enabled: false });
   const withUpdates = await loadConfig(value, {
     ...DISTRIBUTION_SETTINGS,
-    T3CODE_MOBILE_UPDATES_ENABLED: "1",
+    WEAVE_MOBILE_UPDATES_ENABLED: "1",
   });
   expect(withUpdates.updates).toMatchObject({
     enabled: true,
-    url: `https://u.expo.dev/${DISTRIBUTION_SETTINGS.T3CODE_EXPO_PROJECT_ID}`,
+    url: `https://u.expo.dev/${DISTRIBUTION_SETTINGS.WEAVE_EXPO_PROJECT_ID}`,
   });
   expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
     `$(AppIdentifierPrefix)${identifier}`,
@@ -130,9 +121,9 @@ it.each(["preview", "production"])(
   "names the missing Expo settings when APP_VARIANT=%s loads",
   async (variant) => {
     await expect(
-      loadConfig(variant, { T3CODE_EXPO_OWNER: DISTRIBUTION_SETTINGS.T3CODE_EXPO_OWNER }),
+      loadConfig(variant, { WEAVE_EXPO_OWNER: DISTRIBUTION_SETTINGS.WEAVE_EXPO_OWNER }),
     ).rejects.toThrow(
-      `APP_VARIANT=${variant} needs T3CODE_EXPO_PROJECT_ID. Set them in the repository-root .env.local or as EAS environment variables`,
+      `APP_VARIANT=${variant} needs WEAVE_EXPO_PROJECT_ID. Set them in the repository-root .env.local or as EAS environment variables`,
     );
   },
 );
@@ -140,11 +131,11 @@ it.each(["preview", "production"])(
 it.each(["preview", "production"])(
   "requires the Apple team only to prebuild iOS for APP_VARIANT=%s",
   async (variant) => {
-    const { T3CODE_APPLE_TEAM_ID: _, ...expoSettings } = DISTRIBUTION_SETTINGS;
+    const { WEAVE_APPLE_TEAM_ID: _, ...expoSettings } = DISTRIBUTION_SETTINGS;
     const config = await loadConfig(variant, expoSettings);
     await expect(prebuild(config, "android")).resolves.toBeDefined();
     await expect(prebuild(config, "ios")).rejects.toThrow(
-      `APP_VARIANT=${variant} needs T3CODE_APPLE_TEAM_ID.`,
+      `APP_VARIANT=${variant} needs WEAVE_APPLE_TEAM_ID.`,
     );
   },
 );
@@ -154,10 +145,10 @@ it("loads the production identity with no variant named but refuses to prebuild 
   expect(config.ios?.bundleIdentifier).toBe(VARIANT_IDENTIFIERS.production);
   expect(config.updates).toEqual({ enabled: false });
   await expect(prebuild(config, "ios")).rejects.toThrow(
-    "APP_VARIANT=production (the default) needs T3CODE_APPLE_TEAM_ID, T3CODE_EXPO_OWNER, T3CODE_EXPO_PROJECT_ID.",
+    "APP_VARIANT=production (the default) needs WEAVE_APPLE_TEAM_ID, WEAVE_EXPO_OWNER, WEAVE_EXPO_PROJECT_ID.",
   );
   await expect(prebuild(config, "android")).rejects.toThrow(
-    "APP_VARIANT=production (the default) needs T3CODE_EXPO_OWNER, T3CODE_EXPO_PROJECT_ID.",
+    "APP_VARIANT=production (the default) needs WEAVE_EXPO_OWNER, WEAVE_EXPO_PROJECT_ID.",
   );
 });
 
@@ -172,36 +163,36 @@ it("builds development without account settings, with updates off", async () => 
 });
 
 it("prebuilds a local iOS archive with the production identity and no Expo project", async () => {
-  const env = { T3CODE_IOS_LOCAL_ARCHIVE: "1" };
+  const env = { WEAVE_IOS_LOCAL_ARCHIVE: "1" };
   const config = await loadConfig("production", {
     ...env,
-    T3CODE_APPLE_TEAM_ID: DISTRIBUTION_SETTINGS.T3CODE_APPLE_TEAM_ID,
+    WEAVE_APPLE_TEAM_ID: DISTRIBUTION_SETTINGS.WEAVE_APPLE_TEAM_ID,
   });
   expect(config.ios?.bundleIdentifier).toBe(VARIANT_IDENTIFIERS.production);
-  expect(config.ios?.appleTeamId).toBe(DISTRIBUTION_SETTINGS.T3CODE_APPLE_TEAM_ID);
+  expect(config.ios?.appleTeamId).toBe(DISTRIBUTION_SETTINGS.WEAVE_APPLE_TEAM_ID);
   expect(config.extra?.eas?.projectId).toBeUndefined();
   expect(config.updates).toEqual({ enabled: false });
   await expect(prebuild(config, "ios")).resolves.toBeDefined();
   await expect(prebuild(config, "android")).rejects.toThrow(
-    "APP_VARIANT=production needs T3CODE_EXPO_OWNER, T3CODE_EXPO_PROJECT_ID.",
+    "APP_VARIANT=production needs WEAVE_EXPO_OWNER, WEAVE_EXPO_PROJECT_ID.",
   );
 
   await expect(prebuild(await loadConfig("production", env), "ios")).rejects.toThrow(
-    "APP_VARIANT=production needs T3CODE_APPLE_TEAM_ID.",
+    "APP_VARIANT=production needs WEAVE_APPLE_TEAM_ID.",
   );
 
   const configured = await loadConfig("production", {
     ...DISTRIBUTION_SETTINGS,
     ...env,
-    T3CODE_MOBILE_UPDATES_ENABLED: "1",
+    WEAVE_MOBILE_UPDATES_ENABLED: "1",
   });
   expect(configured.updates).toEqual({ enabled: false });
 });
 
 it("builds a Personal Team iOS release without account settings, but not Android", async () => {
   const config = await loadConfig("production", {
-    T3CODE_IOS_PERSONAL_TEAM: "1",
-    T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.example.weavewing",
+    WEAVE_IOS_PERSONAL_TEAM: "1",
+    WEAVE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.example.weavewing",
   });
   expect(config.ios?.bundleIdentifier).toBe("com.example.weavewing");
   expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
@@ -210,33 +201,26 @@ it("builds a Personal Team iOS release without account settings, but not Android
   expect(config.updates).toEqual({ enabled: false });
   await expect(prebuild(config, "ios")).resolves.toBeDefined();
   await expect(prebuild(config, "android")).rejects.toThrow(
-    "APP_VARIANT=production needs T3CODE_EXPO_OWNER, T3CODE_EXPO_PROJECT_ID.",
+    "APP_VARIANT=production needs WEAVE_EXPO_OWNER, WEAVE_EXPO_PROJECT_ID.",
   );
 });
 
-it("omits associated domains and Sign in with Apple without Clerk or a hosted app", async () => {
+it("omits associated domains without a hosted app", async () => {
   const config = await loadConfig("production", DISTRIBUTION_SETTINGS);
   expect(config.ios?.associatedDomains).toBeUndefined();
   expect(config.android?.intentFilters).toBeUndefined();
-  expect(clerkPluginOptions(config)).toMatchObject({ appleSignIn: false });
   expect(config.extra?.hostedApp).toEqual({ url: null });
 });
 
-it("entitles the configured Clerk and hosted app hosts", async () => {
+it("entitles the configured hosted app host", async () => {
   const config = await loadConfig("production", {
     ...DISTRIBUTION_SETTINGS,
-    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: CLERK_PUBLISHABLE_KEY,
-    T3CODE_HOSTED_APP_URL: "https://app.example.com",
+    WEAVE_HOSTED_APP_URL: "https://app.example.com",
   });
-  expect(config.ios?.associatedDomains).toEqual([
-    "applinks:clerk.example.com",
-    "webcredentials:clerk.example.com",
-    "applinks:app.example.com",
-  ]);
+  expect(config.ios?.associatedDomains).toEqual(["applinks:app.example.com"]);
   expect(config.android?.intentFilters?.[0]?.data).toEqual([
     { scheme: "https", host: "app.example.com", pathPrefix: "/threads/" },
   ]);
-  expect(clerkPluginOptions(config)).toMatchObject({ appleSignIn: true });
   expect(config.extra?.hostedApp).toEqual({ url: "https://app.example.com" });
 });
 
@@ -246,9 +230,8 @@ it.each([
   [
     "production",
     {
-      T3CODE_IOS_PERSONAL_TEAM: "1",
-      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.example.weavewing",
-      T3CODE_RELAY_URL: "https://relay.example.com",
+      WEAVE_IOS_PERSONAL_TEAM: "1",
+      WEAVE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.example.weavewing",
     },
   ],
 ])("requests no push entitlement for APP_VARIANT=%s with %o", async (variant, env) => {
@@ -257,22 +240,11 @@ it.each([
   expect(infoPlist?.ExpoWidgets_EnablePushNotifications).not.toBe(true);
 });
 
-it("requests push for the widgets and the app when a relay is configured", async () => {
-  const { entitlements, infoPlist } = await introspectIos(
-    await loadConfig("production", {
-      ...DISTRIBUTION_SETTINGS,
-      T3CODE_RELAY_URL: "https://relay.example.com",
-    }),
-  );
-  expect(entitlements).toHaveProperty("aps-environment");
-  expect(infoPlist?.ExpoWidgets_EnablePushNotifications).toBe(true);
-});
-
 it.each(["app.example.com", "http://app.example.com"])(
   "rejects the hosted app URL %s",
   async (value) => {
-    await expect(loadConfig("development", { T3CODE_HOSTED_APP_URL: value })).rejects.toThrow(
-      "T3CODE_HOSTED_APP_URL must be an https URL",
+    await expect(loadConfig("development", { WEAVE_HOSTED_APP_URL: value })).rejects.toThrow(
+      "WEAVE_HOSTED_APP_URL must be an https URL",
     );
   },
 );

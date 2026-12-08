@@ -1,15 +1,12 @@
-import {
-  BearerConnectionTarget,
-  PrimaryConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { BearerConnectionTarget, PrimaryConnectionTarget } from "@weave/client-runtime/connection";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
   type KnownTerminalSession,
-} from "@t3tools/client-runtime/state/terminal";
-import { DROPDOWN_TERMINAL_THREAD_ID, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+} from "@weave/client-runtime/state/terminal";
+import { DROPDOWN_TERMINAL_THREAD_ID, EnvironmentId, ThreadId } from "@weave/contracts";
+import { isMacPlatform } from "@weave/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -76,7 +73,7 @@ vi.mock("../state/session", async (load) => ({
 vi.mock("../state/terminalSessions", async (load) => {
   const { Atom } = await import("effect/reactivity");
   const { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } =
-    await import("@t3tools/client-runtime/state/terminal");
+    await import("@weave/client-runtime/state/terminal");
   const sessions = Atom.family((key: string) => {
     const [threadId, terminalId, cwd]: [ThreadId, string, string] = JSON.parse(key);
     return Atom.make({

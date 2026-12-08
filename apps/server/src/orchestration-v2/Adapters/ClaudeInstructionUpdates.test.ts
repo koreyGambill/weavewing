@@ -13,10 +13,10 @@ import {
   type ClaudeAppendSection,
 } from "./ClaudeInstructionUpdates.ts";
 
-const tools = { hasT3Mcp: true, deviceTools: false, questionTools: true } as const;
+const tools = { hasWeaveMcp: true, deviceTools: false, questionTools: true } as const;
 const append = claudeSystemPromptAppend({ ...tools, launchAppend: ["Answer in French."] });
 const sections = claudeSystemPromptSections({ ...tools, append });
-const VISUALS = "t3:0:### Visuals and preview";
+const VISUALS = "weave:0:### Visuals and preview";
 const named = (name: string) => {
   const section = sections.find((candidate) => candidate.name === name);
   if (section === undefined) throw new Error(`No section ${name}`);
@@ -31,23 +31,28 @@ describe("claudeAppendSections", () => {
     expect(sections.map((section) => section.text).join("")).toBe(append);
     expect(sections.map((section) => section.name)).toEqual(
       expect.arrayContaining([
-        "t3:0:<runtime_info>",
-        "t3:0:<pull_request_linking>",
-        "t3:0:## T3 Code orchestration",
+        "weave:0:<runtime_info>",
+        "weave:0:<pull_request_linking>",
+        "weave:0:## Weavewing orchestration",
         VISUALS,
-        "t3:0:### Visuals and preview",
-        "t3:0:## T3 Code questions",
+        "weave:0:### Visuals and preview",
+        "weave:0:## Weavewing questions",
         "custom",
       ]),
     );
-    expect(named("t3:0:## T3 Code orchestration").text).toContain("`list_read`");
+    expect(named("weave:0:## Weavewing orchestration").text).toContain("`list_read`");
   });
 
   it("gives repeated headings identities that no heading text can collide with", () => {
     const text = "## Name\n\na\n\n## Name\n\nb\n\n## Name (2)\n\nc\n\n## Name#1\n\nd";
     const names = claudeAppendSections(text, text).map((section) => section.name);
     expect(new Set(names).size).toBe(4);
-    expect(names).toEqual(["t3:0:## Name", "t3:1:## Name", "t3:0:## Name (2)", "t3:0:## Name#1"]);
+    expect(names).toEqual([
+      "weave:0:## Name",
+      "weave:1:## Name",
+      "weave:0:## Name (2)",
+      "weave:0:## Name#1",
+    ]);
   });
 });
 
@@ -70,7 +75,7 @@ describe("claudeInstructionUpdate", () => {
     expect(update.notice?.split("\n")[1]).toBe(CLAUDE_INSTRUCTION_NOTICE_MARKER);
     expect(update.notice).toContain('<section name="### Visuals and preview" change="added">');
     expect(update.notice).toContain(named(VISUALS).text.trim());
-    expect(update.notice).not.toContain("## T3 Code orchestration");
+    expect(update.notice).not.toContain("## Weavewing orchestration");
     expect(update.notice).not.toContain("Answer in French.");
     expect(update.next).toEqual({
       start: claudeInstructionRecord(without(VISUALS)).start,
@@ -83,7 +88,7 @@ describe("claudeInstructionUpdate", () => {
     const update = claudeInstructionUpdate({
       record: claudeInstructionRecord([
         ...old,
-        { name: "t3:0:## Retired", text: "\n\n## Retired" },
+        { name: "weave:0:## Retired", text: "\n\n## Retired" },
       ]),
       sections,
       cut: false,
@@ -95,8 +100,8 @@ describe("claudeInstructionUpdate", () => {
 
   it("delivers a changed indentation as it is, so the digest and the body agree", () => {
     // A launch-argument append whose first line is indented, then the same append unindented.
-    const indented = claudeAppendSections("T3 text\n\n  - keep two spaces", "T3 text");
-    const flat = claudeAppendSections("T3 text\n\n- keep two spaces", "T3 text");
+    const indented = claudeAppendSections("Weave text\n\n  - keep two spaces", "Weave text");
+    const flat = claudeAppendSections("Weave text\n\n- keep two spaces", "Weave text");
     const update = claudeInstructionUpdate({
       record: claudeInstructionRecord(flat),
       sections: indented,
@@ -117,7 +122,7 @@ describe("claudeInstructionUpdate", () => {
     const update = claudeInstructionUpdate({ record: undefined, sections, cut: false });
     expect(update.notice).toContain("here is the complete current set");
     expect(update.notice).toContain(
-      "any section of T3 Code's earlier instructions that is not repeated here no longer applies",
+      "any section of Weavewing's earlier instructions that is not repeated here no longer applies",
     );
     expect(update.notice).toContain('<section name="### Visuals and preview">');
     expect(update.notice).toContain('<section name="Custom system prompt append">');

@@ -17,7 +17,7 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -38,9 +38,9 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -857,7 +857,7 @@ it.effect.each(["agents", "user first", "cancelled", "resumed user", "explicit s
           if (scenario !== "resumed user" && scenario !== "explicit steer") {
             assert.include(input, 'reply="expected"');
             assert.include(input, 'reply="not expected"');
-            assert.equal(input.match(/<t3_origin /g)?.length, scenario === "cancelled" ? 2 : 3);
+            assert.equal(input.match(/<weave_origin /g)?.length, scenario === "cancelled" ? 2 : 3);
           }
           if (scenario === "user first") assert.isTrue(input.startsWith("user direction"));
           if (scenario === "cancelled") assert.notInclude(input, "lane two");

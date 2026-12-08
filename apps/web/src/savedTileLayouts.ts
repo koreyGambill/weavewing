@@ -6,8 +6,8 @@ import type {
   ServerSettings,
   ServerSettingsPatch,
   TileLayoutArea,
-} from "@t3tools/contracts";
-import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
+} from "@weave/contracts";
+import { clearProjectSettingsOverrides } from "@weave/shared/projectSettings";
 
 import {
   CONVERSATION_TAB_ID,

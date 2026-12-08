@@ -12,14 +12,14 @@ import { pinGitWake, wakeReason } from "./WakeState.ts";
 
 const gitLayer = GitVcsDriver.layer.pipe(
   Layer.provide(VcsProcess.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-wake-git-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-wake-git-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 it.live("a pinned branch wakes after landing even after the source branch is deleted", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const repoPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wake-" });
+    const repoPath = yield* fs.makeTempDirectoryScoped({ prefix: "weave-wake-" });
     const git = yield* GitVcsDriver.GitVcsDriver;
     const run = (...args: string[]) =>
       git.execute({ operation: "test.gitWake", cwd: repoPath, args });

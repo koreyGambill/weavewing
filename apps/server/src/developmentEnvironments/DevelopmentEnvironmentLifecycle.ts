@@ -25,7 +25,7 @@ import {
   type XwingOperationError,
   type XwingRepairResult,
   type XwingRestoreResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the assessment fingerprint is a plain digest.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
@@ -51,7 +51,7 @@ import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 import { holdKey } from "./DevelopmentEnvironmentHolds.ts";
-import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
+import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@weave/shared/git";
 
 export { DevelopmentEnvironmentLifecycleError };
 
@@ -65,7 +65,7 @@ export interface LaunchBranch {
 }
 
 /**
- * Creates, sets up, runs apps in and cleans up Xwing environments for T3 Code. Every error it
+ * Creates, sets up, runs apps in and cleans up Xwing environments for Weavewing. Every error it
  * returns is safe to send to a client: Xwing's output stays in the server log. Cleanup is only
  * ever an assessment followed by a confirmation of that exact assessment; nothing here deletes an
  * environment or releases a hold because a thread settled.
@@ -127,7 +127,7 @@ export class DevelopmentEnvironmentLifecycle extends Context.Service<
       readonly newBranch?: LaunchBranch | undefined;
     }) => Effect.Effect<void>;
   }
->()("t3/developmentEnvironments/DevelopmentEnvironmentLifecycle") {}
+>()("weave/developmentEnvironments/DevelopmentEnvironmentLifecycle") {}
 
 const lifecycleError = (
   operation: DevelopmentEnvironmentLifecycleOperation,
@@ -671,7 +671,7 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const sourcePath = yield* projectSource("create", input.projectId);
     const key = NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8);
-    const marker = `[t3 ${key}]`;
+    const marker = `[weave ${key}]`;
     const branch =
       input.branch ??
       `${WORKTREE_BRANCH_PREFIX}/${sanitizeBranchFragment(input.title).slice(0, 40)}-${key}`;
@@ -709,7 +709,7 @@ const make = Effect.gen(function* () {
         return yield* lifecycleError("attach", result.failure.reason, existing.id);
       return { xwingEnvironmentId: existing.id, created: false };
     }
-    const title = input.title.replace(/\s+/g, " ").trim() || "T3 thread";
+    const title = input.title.replace(/\s+/g, " ").trim() || "Weave thread";
     const created = yield* operations
       .create({ name: `${title.slice(0, 180)} ${marker}` })
       .pipe(Effect.catch((error) => Effect.flip(sanitized("create")(error))));

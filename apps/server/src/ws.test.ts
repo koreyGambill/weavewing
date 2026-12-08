@@ -1,6 +1,5 @@
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
-import * as EvidenceService from "./evidence/EvidenceService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as MonitoringDialogue from "./monitoring/MonitoringDialogue.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
@@ -10,8 +9,7 @@ import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
-import * as ReviewArtifacts from "./reviewArtifacts/ReviewArtifacts.ts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@weave/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
@@ -31,21 +29,16 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   VcsProcessSpawnError,
   ProviderThreadId,
-  AuthTerminalOperateScope,
   EnvironmentId,
   EventId,
   GitManagerError,
   MessageId,
-  OrchestrationDispatchCommandError,
   ProjectId,
   ThreadId,
   TurnItemId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
-  SETTINGS_SECRET_REFERENCES_CAPABILITY,
-  TerminalCwdStatError,
-  TerminalWorkspaceChangedError,
   SourceControlRepositoryError,
   WS_METHODS,
   WsRpcGroup,
@@ -60,11 +53,11 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@weave/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ProviderInstance } from "@weave/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -94,8 +87,8 @@ import { vi } from "vite-plus/test";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistryRuntimeCoordinator from "@weave/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@weave/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionProgress from "./project/AgentSessionProgress.ts";
@@ -139,22 +132,20 @@ import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderLatestVersions from "@weave/provider-core/server/ProviderLatestVersions";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as RelayClient from "@t3tools/shared/relayClient";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import * as StatusSources from "./statusSources/StatusSources.ts";
+import * as CalendarService from "./calendar/CalendarService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
-import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -186,7 +177,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ServerConfigModule from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import { USAGE_LIMITS_COMMAND } from "@weave/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -198,14 +189,13 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
-import { readClientWireCapabilities } from "./upstreamClientCompat.ts";
 import {
   layerWsRpc,
   resolveOpenDiscoveryForConfig,
@@ -863,7 +853,6 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(NotificationService.NotificationService)({}),
-  Layer.mock(EvidenceService.EvidenceService)({}),
   Layer.mock(MessageFollowUpService.MessageFollowUpService)({}),
   Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),
   Layer.mock(DocumentText.DocumentText)({}),
@@ -881,7 +870,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
   Layer.mock(AgentSessionProgress.AgentSessionProgress)({}),
-  Layer.mock(ReviewArtifacts.ReviewArtifacts)({}),
   Layer.mock(ThreadWorkspace.ThreadWorkspace)({}),
   Layer.mock(ThreadMarks.ThreadMarks)({}),
   Layer.mock(ThreadInsights.ThreadInsights)({}),
@@ -929,23 +917,18 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService.PullRequestService)({}),
   Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
-  Layer.mock(RelayClient.RelayClient)({}),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
   Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
-  Layer.mock(StatusSources.StatusSources)({
-    list: () => Effect.succeed([]),
-    subscribe: () => Stream.empty,
-  }),
+  Layer.mock(CalendarService.CalendarService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(SecretResolver.SecretResolver)({}),
-  Layer.mock(GuestShareService.GuestShareService)({}),
   Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),
   Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
   Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
   Layer.mock(NpmRelease.NpmRelease)({}),
-  Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieName: undefined }),
+  Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieNames: [] }),
   Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
   Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
   Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
@@ -979,7 +962,7 @@ const layerConfigSources = Layer.mergeAll(
   Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
   Layer.provideMerge(
     Layer.fresh(
-      ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-config-subscription-test-" }),
+      ServerConfigModule.layerTest(process.cwd(), { prefix: "weave-config-subscription-test-" }),
     ),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -989,7 +972,6 @@ it.live.each([
   { subject: "desktop-bootstrap", extensions: "", framed: false },
   { subject: "desktop-bootstrap", extensions: "", framed: true },
   { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
-  { subject: "cloud-connect", extensions: "permessage-deflate", framed: false },
 ])(
   "negotiates compression for $subject sessions (framed=$framed)",
   ({ subject, extensions, framed }) =>
@@ -1010,7 +992,7 @@ it.live.each([
         }),
         Layer.mock(SessionStore.SessionStore)({
           cookieName: "compression-test",
-          legacyCookieName: undefined,
+          legacyCookieNames: [],
           markConnected: () => Effect.void,
           markDisconnected: () => Effect.void,
           awaitInvalidation: () => Effect.never,
@@ -1060,7 +1042,7 @@ it.live.each([
             new WebSocket(
               `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
               {
-                origin: "t3code://app",
+                origin: "weave://app",
               },
             ),
         ),
@@ -1224,15 +1206,6 @@ it.effect.each([
             {},
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            {
-              secretReferences: true,
-              scheduledTaskSkippedStatus: true,
-              peerLinkUnauthorizedStatus: true,
-              terminalWorkspaceChangedError: true,
-              scheduledTaskEventSchedule: true,
-              automations: true,
-              bookmarkReminderNotifications: true,
-            },
           ).pipe(
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
             Layer.provide(configRpcServices),
@@ -1283,7 +1256,7 @@ it.effect.each([
         command: "workspace.tile.splitRight",
       });
       const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
-        ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
+        ServerSettings.redactServerSettingsForClient(value),
       );
       const expectedKeybindings = [duringAck.keybindings, latestKeybindings.keybindings];
       // The two sources can interleave, but each must retain its own publication order.
@@ -1314,7 +1287,7 @@ it.effect.each([
         assert.deepEqual(resolved.config.remoteOpenTargets, targets);
         assert.deepEqual(
           resolved.config.settings,
-          ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
+          ServerSettings.redactServerSettingsForClient(latestSettings),
         );
         assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
         yield* acknowledge;
@@ -1340,9 +1313,7 @@ it.effect.each([
           assert.deepEqual(resolved.config.directEndpoints, endpoints);
           assert.deepEqual(
             resolved.config.settings,
-            ServerSettings.redactServerSettingsForClient(latestSettings, {
-              secretReferences: true,
-            }),
+            ServerSettings.redactServerSettingsForClient(latestSettings),
           );
           assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
           yield* acknowledge;
@@ -1381,7 +1352,7 @@ it.effect(
         layerUnusedConfigRpcServices,
         Layer.succeed(ServerConfigModule.ServerConfig, {
           ...baseConfig,
-          baseDir: "/opt/worker-one/.t3",
+          baseDir: "/opt/worker-one/.weave",
         }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () => Effect.succeed([]),
@@ -1448,15 +1419,6 @@ it.effect(
                 {},
                 yield* ServerBrowser.ServerBrowser,
                 () => Effect.void,
-                {
-                  secretReferences: true,
-                  scheduledTaskSkippedStatus: true,
-                  peerLinkUnauthorizedStatus: true,
-                  terminalWorkspaceChangedError: true,
-                  scheduledTaskEventSchedule: true,
-                  automations: true,
-                  bookmarkReminderNotifications: true,
-                },
               ).pipe(Layer.merge(RpcAuthorization.layer(scopes)), Layer.provide(configRpcServices)),
             ),
           );
@@ -1471,7 +1433,7 @@ it.effect(
         });
 
       const orchestrationOnly = yield* fetchConfigForScopes([AuthOrchestrationReadScope]);
-      assert.equal(orchestrationOnly.legacyScratchWorkspaceRoot, "/opt/worker-one/.t3/scratch");
+      assert.equal(orchestrationOnly.legacyScratchWorkspaceRoot, "/opt/worker-one/.weave/scratch");
       assert.isFalse("homeDirectory" in orchestrationOnly);
       assert.isUndefined(orchestrationOnly.homeDirectory);
 
@@ -1479,7 +1441,7 @@ it.effect(
         AuthOrchestrationReadScope,
         AuthFilesystemReadScope,
       ]);
-      assert.equal(withFilesystemRead.legacyScratchWorkspaceRoot, "/opt/worker-one/.t3/scratch");
+      assert.equal(withFilesystemRead.legacyScratchWorkspaceRoot, "/opt/worker-one/.weave/scratch");
       assert.equal(withFilesystemRead.homeDirectory, "/home/devbox");
     }).pipe(
       Effect.scoped,
@@ -1532,15 +1494,6 @@ it.effect("access changes made while the snapshot loads reach the client after i
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          {
-            secretReferences: true,
-            scheduledTaskSkippedStatus: true,
-            peerLinkUnauthorizedStatus: true,
-            terminalWorkspaceChangedError: true,
-            scheduledTaskEventSchedule: true,
-            automations: true,
-            bookmarkReminderNotifications: true,
-          },
         ).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
           Layer.provide(
@@ -1557,7 +1510,6 @@ it.effect("access changes made while the snapshot loads reach the client after i
               Layer.mock(ServerEnvironment.ServerEnvironment)({}),
               Layer.mock(EnvironmentAuth.EnvironmentAuth)({
                 listPairingLinks: () => Effect.succeed([]),
-                listConnectDevices: () => Effect.succeed([]),
                 // Another client revokes a session after the snapshot read it.
                 listClientSessions: () =>
                   PubSub.publish(sessionChanges, {
@@ -1570,7 +1522,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
               }),
               Layer.mock(SessionStore.SessionStore)({
                 cookieName: "auth-access-test",
-                legacyCookieName: undefined,
+                legacyCookieNames: [],
                 streamChanges: subscribe(sessionChanges),
               }),
             ),
@@ -1603,16 +1555,6 @@ it.effect("access changes made while the snapshot loads reach the client after i
     });
     yield* server.write(0, { _tag: "Ack", requestId });
     assert.equal((yield* Queue.take(responses)).type, "pairingLinkRemoved");
-    yield* server.write(0, { _tag: "Ack", requestId });
-
-    // Device trust has no incremental event, so a change re-sends the whole snapshot.
-    yield* PubSub.publish(pairingChanges, { type: "connectDevicesChanged" });
-    assert.deepEqual(yield* Queue.take(responses), {
-      version: 1,
-      revision: 4,
-      type: "snapshot",
-      payload: { pairingLinks: [], clientSessions: [], connectDevices: [] },
-    });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(
     Effect.provide(
@@ -1623,135 +1565,6 @@ it.effect("access changes made while the snapshot loads reach the client after i
       ),
     ),
   ),
-);
-
-/** One request from a client that declared only upstream's capabilities, answered by `services`. */
-const upstreamClientRequest = Effect.fn("wsTest.upstreamClientRequest")(function* (
-  request: {
-    readonly tag: RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
-    readonly payload: Record<string, unknown>;
-  },
-  scope: AuthEnvironmentScope,
-  services: Layer.Layer<never>,
-) {
-  const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
-  const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
-    ...WS_RPC_SERVER_OPTIONS,
-    onFromServer: (response) =>
-      response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
-  }).pipe(
-    Effect.provide(
-      layerWsRpc(
-        {
-          sessionId: AuthSessionId.make("upstream-client"),
-          subject: "upstream-client",
-          method: "browser-session-cookie",
-          scopes: [],
-        },
-        {},
-        yield* ServerBrowser.ServerBrowser,
-        () => Effect.void,
-        readClientWireCapabilities(SETTINGS_SECRET_REFERENCES_CAPABILITY),
-      ).pipe(
-        Layer.merge(RpcAuthorization.layer([scope])),
-        Layer.provide(
-          Layer.mergeAll(
-            layerUnusedConfigRpcServices,
-            Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-            Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-            Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-            Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: "/unused",
-            }),
-            Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-            Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-            services,
-          ),
-        ),
-      ),
-    ),
-  );
-  yield* server.write(0, {
-    _tag: "Request",
-    id: RpcMessage.RequestId("upstream-client"),
-    tag: request.tag,
-    // The decoded payload's type depends on the tag; these requests carry plain encoded fields.
-    payload: request.payload as never,
-    headers: Headers.empty,
-  });
-  return yield* Queue.take(exits);
-});
-
-const upstreamClientServices = Layer.mergeAll(
-  Layer.fresh(layerConfigSources),
-  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-  Layer.mock(ServerBrowser.ServerBrowser)({}),
-);
-
-it.effect("lists an unauthorized peer link as expired to a client that has not declared it", () =>
-  Effect.gen(function* () {
-    const at = DateTime.makeUnsafe("2026-11-13T00:00:00.000Z");
-    const link = {
-      environmentId: EnvironmentId.make("peer"),
-      label: "Peer",
-      urls: ["http://peer.test"],
-      access: "read-only" as const,
-      linkedAt: at,
-      expiresAt: at,
-      lastReachedAt: null,
-      lastError: null,
-      status: "unauthorized" as const,
-    };
-    const exit = yield* upstreamClientRequest(
-      { tag: WS_METHODS.peerLinksList, payload: {} },
-      AuthAccessReadScope,
-      Layer.mock(PeerLinks.PeerLinks)({ list: Effect.succeed([link]) }),
-    );
-
-    assert.deepEqual(exit, Exit.succeed({ links: [{ ...link, status: "expired" }] }));
-  }).pipe(Effect.provide(upstreamClientServices)),
-);
-
-it.effect(
-  "fails a moved thread's terminal with a cwd error for a client that has not declared it",
-  () =>
-    Effect.gen(function* () {
-      const moved = new TerminalWorkspaceChangedError({
-        threadId: "thread",
-        terminalId: "default",
-        worktreePath: "/work/new",
-      });
-      const exit = yield* upstreamClientRequest(
-        {
-          tag: WS_METHODS.terminalWrite,
-          payload: { threadId: "thread", terminalId: "default", data: "ls\n" },
-        },
-        AuthTerminalOperateScope,
-        Layer.mock(TerminalManager.TerminalManager)({ write: () => Effect.fail(moved) }),
-      );
-
-      assert.deepEqual(
-        Exit.findErrorOption(exit),
-        Option.some(new TerminalCwdStatError({ cwd: moved.message, cause: moved })),
-      );
-    }).pipe(Effect.provide(upstreamClientServices)),
-);
-
-it.effect("refuses to turn a thread into a project and names Change folder", () =>
-  Effect.gen(function* () {
-    const exit = yield* upstreamClientRequest(
-      { tag: WS_METHODS.projectsCreateFromThread, payload: { threadId: "thread" } },
-      AuthOrchestrationOperateScope,
-      Layer.empty,
-    );
-
-    const error = Exit.findErrorOption(exit).pipe(
-      Option.filter(Schema.is(OrchestrationDispatchCommandError)),
-    );
-    assert.include(Option.getOrThrow(error).message, "Change folder");
-  }).pipe(Effect.provide(upstreamClientServices)),
 );
 
 it.effect("on-demand clients get provider config without workspace snapshots", () =>
@@ -1883,15 +1696,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          {
-            secretReferences: true,
-            scheduledTaskSkippedStatus: true,
-            peerLinkUnauthorizedStatus: true,
-            terminalWorkspaceChangedError: true,
-            scheduledTaskEventSchedule: true,
-            automations: true,
-            bookmarkReminderNotifications: true,
-          },
         ).pipe(Layer.provide(configRpcServices)),
       ),
     );
@@ -2123,19 +1927,19 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const projectId = ProjectId.make("project:skills");
     const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-missing-worktree-project-",
+      prefix: "weave-missing-worktree-project-",
     });
     const skillPath = path.join(workspaceRoot, ".claude", "skills", "finalize", "SKILL.md");
     yield* fileSystem.makeDirectory(path.dirname(skillPath), { recursive: true });
     yield* fileSystem.writeFileString(skillPath, "---\nname: finalize\n---\n");
     // Removed with `git worktree remove`; only the next turn start recreates it.
-    const worktreePath = path.join(serverConfig.worktreesDir, "proj", "t3-6f94fb95");
+    const worktreePath = path.join(serverConfig.worktreesDir, "proj", "weave-6f94fb95");
     const thread = {
       id: ThreadId.make("thread:worktree"),
       projectId,
       archivedAt: null,
       worktreePath,
-      branch: "t3/reply-ok",
+      branch: "weave/reply-ok",
     } as unknown as OrchestrationV2ThreadShell;
     const project = {
       id: projectId,
@@ -2251,15 +2055,6 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          {
-            secretReferences: true,
-            scheduledTaskSkippedStatus: true,
-            peerLinkUnauthorizedStatus: true,
-            terminalWorkspaceChangedError: true,
-            scheduledTaskEventSchedule: true,
-            automations: true,
-            bookmarkReminderNotifications: true,
-          },
         ).pipe(Layer.provide(services)),
       ),
     );
@@ -2337,15 +2132,6 @@ it.effect("a git action that fails partway still refreshes the repository status
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          {
-            secretReferences: true,
-            scheduledTaskSkippedStatus: true,
-            peerLinkUnauthorizedStatus: true,
-            terminalWorkspaceChangedError: true,
-            scheduledTaskEventSchedule: true,
-            automations: true,
-            bookmarkReminderNotifications: true,
-          },
         ).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
@@ -2424,15 +2210,6 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          {
-            secretReferences: true,
-            scheduledTaskSkippedStatus: true,
-            peerLinkUnauthorizedStatus: true,
-            terminalWorkspaceChangedError: true,
-            scheduledTaskEventSchedule: true,
-            automations: true,
-            bookmarkReminderNotifications: true,
-          },
         ).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
@@ -2662,11 +2439,11 @@ it.effect.each([
       `;
       const identity = isRepository
         ? ({
-            canonicalKey: "github.com/t3/idle",
+            canonicalKey: "github.com/weave/idle",
             locator: {
               source: "git-remote",
               remoteName: "origin",
-              remoteUrl: "git@github.com:t3/idle",
+              remoteUrl: "git@github.com:weave/idle",
             },
           } as const)
         : null;
@@ -2868,7 +2645,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
     const complete = yield* seedAcpThread("complete", { imported: true, ran: false });
     const ran = yield* seedAcpThread("ran", { imported: false, ran: true });
-    const owned = yield* seedAcpThread("existing-t3-thread", {
+    const owned = yield* seedAcpThread("existing-weave-thread", {
       imported: false,
       ran: true,
       nativeId: "owned-session",
@@ -2964,15 +2741,6 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          {
-            secretReferences: true,
-            scheduledTaskSkippedStatus: true,
-            peerLinkUnauthorizedStatus: true,
-            terminalWorkspaceChangedError: true,
-            scheduledTaskEventSchedule: true,
-            automations: true,
-            bookmarkReminderNotifications: true,
-          },
         ).pipe(
           Layer.provide(services),
           Layer.merge(

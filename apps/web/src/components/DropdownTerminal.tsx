@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
+import { selectRunningSubprocessTerminalIds } from "@weave/client-runtime/state/terminal";
 import {
   AuthTerminalOperateScope,
   type EnvironmentId,
   type KeybindingCommand,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
+import { resolveTerminalSessionLabel } from "@weave/shared/terminalLabels";
 import * as Schema from "effect/Schema";
 import {
   Check,
@@ -111,8 +111,8 @@ import {
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
-const HEIGHT_STORAGE_KEY = "t3code:dropdown-terminal-height";
-const PIN_STORAGE_KEY = "t3code:dropdown-terminal-pinned";
+const HEIGHT_STORAGE_KEY = "weave:dropdown-terminal-height";
+const PIN_STORAGE_KEY = "weave:dropdown-terminal-pinned";
 const NO_PENDING_SURFACES: ReadonlySet<string> = new Set();
 const TAB_JUMP_COMMAND = /^terminal\.dropdownTab\.[1-9]$/;
 const noop = () => {};
@@ -120,7 +120,7 @@ const noop = () => {};
 /** Owns the toggle key and mounts the panel only while it is open. */
 export function DropdownTerminalHost() {
   const open = useDropdownTerminalStore((state) => state.open);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the app-wide toggle key once
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the app-wide toggle key once
   useEffect(
     () =>
       registerCommands(
@@ -548,11 +548,11 @@ function DropdownTerminalPanel() {
   const sideAreaOpen = useToolSidebarStore((state) => state.open);
   const sideAreaBeside = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const sideSheetOpen = sideAreaOpen && !sideAreaBeside;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening the drop-down asks the side area, a separate store, to make room for it.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Opening the drop-down asks the side area, a separate store, to make room for it.
   useEffect(() => makeRoomForDropdownTerminal(), []);
   const [pinned, setPinned] = useLocalStorage(PIN_STORAGE_KEY, false, Schema.Boolean);
   const togglePinFromShortcut = useEffectEvent(() => setPinned((value) => !value));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pin command is available while the panel is open
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the pin command is available while the panel is open
   useEffect(
     () =>
       registerCommands(
@@ -619,7 +619,7 @@ function DropdownTerminalPanel() {
   const target = tabTarget(activeTab);
   const targetEnvironmentId = target?.environmentId ?? null;
   const environment = environments.find((entry) => entry.environmentId === targetEnvironmentId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the tab remembers its machine as last seen, so it keeps it across disconnects and restarts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the tab remembers its machine as last seen, so it keeps it across disconnects and restarts
   useEffect(() => {
     const saved = activeTab.target;
     if (
@@ -665,9 +665,9 @@ function DropdownTerminalPanel() {
     useDropdownTerminalStore.getState().selectTab(tab.id);
     return true;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tab jump keys apply while focus is in the open panel
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tab jump keys apply while focus is in the open panel
   useEffect(() => registerCommands({}, { capture: true, onKeyDown: jumpToTab }), []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the portaled header reserves the space occupied by the fixed window controls
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the portaled header reserves the space occupied by the fixed window controls
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
@@ -694,7 +694,7 @@ function DropdownTerminalPanel() {
   const pointerStartedOutside = useRef(false);
   const insideClicks = useRef(new WeakSet<Event>());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses on document clicks, including controls that stop propagation
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- dismisses on document clicks, including controls that stop propagation
   useEffect(() => {
     if (pinned) return;
     let pending: number | undefined;
@@ -966,7 +966,7 @@ function DropdownTerminalWorkspace({
       focusTerminal(ref, terminalId);
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening or restoring the operate grant focuses or starts the machine's shell
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opening or restoring the operate grant focuses or starts the machine's shell
   useEffect(() => {
     if (canOperate) focusOnOpen();
   }, [canOperate]);
@@ -974,7 +974,7 @@ function DropdownTerminalWorkspace({
   // Closing a tab's last terminal closes the tab; the only tab hides the drop-down instead.
   const [hadTerminals, setHadTerminals] = useState(false);
   if (terminals.length > 0 && !hadTerminals) setHadTerminals(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the panel through its store once its last terminal is gone
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- hides the panel through its store once its last terminal is gone
   useEffect(() => {
     if (hadTerminals && terminals.length === 0)
       useDropdownTerminalStore.getState().removeTab(tabId);

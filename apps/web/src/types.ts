@@ -1,4 +1,4 @@
-import { imageMimeType } from "@t3tools/shared/image";
+import { imageMimeType } from "@weave/shared/image";
 import type {
   ChatFileAttachment as ContractChatFileAttachment,
   ChatImageAttachment as ContractChatImageAttachment,
@@ -16,16 +16,16 @@ import type {
   OrchestrationV2LinkedSender,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
   ThreadRuntimeSummary,
-} from "@t3tools/client-runtime/state/shell";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@weave/client-runtime/state/shell";
+import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
+import { videoMimeType } from "@weave/shared/video";
 
-export { videoMimeType } from "@t3tools/shared/video";
+export { videoMimeType } from "@weave/shared/video";
 
 export type SessionPhase = "disconnected" | "connecting" | "ready" | "running";
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
@@ -67,23 +67,23 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 
 export interface ChatMessage {
   readonly reaction?:
-    | import("@t3tools/client-runtime/state/message-reactions").InputMessageReaction
+    | import("@weave/client-runtime/state/message-reactions").InputMessageReaction
     | undefined;
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?: import("@weave/contracts").OrchestrationMessageContext | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
-  readonly origin?: import("@t3tools/contracts").TurnOrigin;
+  readonly origin?: import("@weave/contracts").TurnOrigin;
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
-  readonly delegatedCompletion?: import("@t3tools/contracts").OrchestrationV2ConversationMessage["delegatedCompletion"];
+  readonly delegatedCompletion?: import("@weave/contracts").OrchestrationV2ConversationMessage["delegatedCompletion"];
   readonly linkedSender?: OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+  readonly idleCompaction?: import("@weave/contracts").OrchestrationV2IdleCompaction;
   readonly summary?: string;
   readonly createdAt: string;
   readonly updatedAt: string;

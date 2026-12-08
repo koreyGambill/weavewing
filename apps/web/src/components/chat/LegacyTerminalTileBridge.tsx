@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { useEffect } from "react";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
@@ -10,7 +10,7 @@ export function LegacyTerminalTileBridge({ threadRef }: { readonly threadRef: Sc
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Migrates persisted drawer placements when the tiled client mounts.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Migrates persisted drawer placements when the tiled client mounts.
   useEffect(() => {
     if (!terminalState.terminalOpen) return;
     const panel = useRightPanelStore.getState();

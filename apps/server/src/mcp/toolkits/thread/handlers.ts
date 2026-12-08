@@ -12,11 +12,11 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
   type OrchestrationV2LinkOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
-import { modelSelectionCommandType } from "@t3tools/shared/model";
-import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
+import { modelSelectionCommandType } from "@weave/shared/model";
+import { topOfPinnedRunOrderKey } from "@weave/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
@@ -182,7 +182,7 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
   );
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
-  t3_context_read: McpToolAccess.reads((input) =>
+  weave_context_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const { projection } = yield* readThread(input.threadId, []);
       return yield* (yield* ContextRecords.ContextRecords)
@@ -217,10 +217,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .pipe(Effect.mapError(unavailable));
       }),
   ),
-  t3_notify: McpToolAccess.actsAsCaller(({ threadId, importance, ...input }) =>
+  weave_notify: McpToolAccess.actsAsCaller(({ threadId, importance, ...input }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
-        Effect.flatMap((context) => McpInvocationContext.requireThreadScope(context, "t3_notify")),
+        Effect.flatMap((context) =>
+          McpInvocationContext.requireThreadScope(context, "weave_notify"),
+        ),
       );
       const threads = yield* ThreadManagement.ThreadManagementService;
       const callerId = scope.thread.threadId;
@@ -291,7 +293,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_search: McpToolAccess.reads((input) =>
+  weave_thread_search: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -308,7 +310,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_transfer: McpToolAccess.either(
+  weave_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -436,7 +438,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   // Asks for no mode, so the call gets the narrower of the sender's limit and the link's access,
   // which bounds the moved thread's mode.
-  t3_thread_handoff_receive: McpToolAccess.startsThreads(
+  weave_thread_handoff_receive: McpToolAccess.startsThreads(
     () => ({}),
     (input, { interactionMode, runtimeMode, linkOrigin }) =>
       Effect.gen(function* () {
@@ -460,7 +462,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     "stamped",
   ),
-  t3_thread_handoff_check: McpToolAccess.startsThreads(
+  weave_thread_handoff_check: McpToolAccess.startsThreads(
     () => ({}),
     (input, { runtimeMode, linkOrigin }) =>
       Effect.gen(function* () {
@@ -487,7 +489,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     "stamped",
   ),
-  t3_thread_configure: McpToolAccess.either(
+  weave_thread_configure: McpToolAccess.either(
     (input) => input.modelSelection === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -517,7 +519,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_pending_request: McpToolAccess.either(
+  weave_pending_request: McpToolAccess.either(
     (input) => input.action !== "respond",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -555,7 +557,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_queue: McpToolAccess.either(
+  weave_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -632,7 +634,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
+  weave_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };

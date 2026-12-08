@@ -1,4 +1,9 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
+import {
+  defaultHomeDirName,
+  LEGACY_HOME_DIR_NAME,
+  WEAVE_HOME_DIR_NAME,
+} from "@weave/shared/weaveHome";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -8,7 +13,7 @@ import {
   readPathFromLaunchctl,
   resolveWindowsEnvironment,
   setWindowsPath,
-} from "@t3tools/shared/shell";
+} from "@weave/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -232,7 +237,17 @@ export const expandHomePath = Effect.fn(function* (input: string) {
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   const { join, resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+    const home = yield* HostProcess.HomeDirectory;
+    const fs = yield* FileSystem.FileSystem;
+    const existing = new Set<string>();
+    for (const relative of [WEAVE_HOME_DIR_NAME, `${LEGACY_HOME_DIR_NAME}/userdata`]) {
+      if (yield* fs.exists(join(home, relative)).pipe(Effect.orElseSucceed(() => false)))
+        existing.add(relative);
+    }
+    return join(
+      home,
+      defaultHomeDirName((relative) => existing.has(relative)),
+    );
   }
   return resolve(yield* expandHomePath(raw.trim()));
 });

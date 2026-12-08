@@ -1,6 +1,6 @@
-import { ComposerContextId } from "@t3tools/contracts";
-import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { ComposerContextId } from "@weave/contracts";
+import { formatAssistantCitationHref } from "@weave/shared/assistantCitations";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
@@ -113,18 +113,5 @@ describe("threadQueueControlPresentation", () => {
     expect(editing.canEdit).toBe(false);
     expect(editing.canSend).toBe(false);
     expect(editing.canDismiss).toBe(true);
-  });
-
-  it("lets the owner cancel a guest's queued message but not rewrite it", () => {
-    const guest = resolveThreadQueueRowControls({
-      busy: false,
-      canPromoteToSteer: true,
-      canSendNow: false,
-      isGuestMessage: true,
-      text: "Why?",
-    });
-
-    expect(guest.canEdit).toBe(false);
-    expect(guest.canDismiss).toBe(true);
   });
 });

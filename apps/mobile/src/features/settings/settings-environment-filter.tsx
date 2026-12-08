@@ -1,7 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentId } from "@weave/contracts";
+import { buildProjectGroups } from "@weave/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
 import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
@@ -116,7 +116,7 @@ export function SettingsEnvironmentFilterProvider(props: {
     setSelectedIds(null);
     setSelectedProjectKey(null);
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the selection read by native handlers when Settings closes
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the selection read by native handlers when Settings closes
   useLayoutEffect(() => {
     if (!props.open) currentProjectKey.current = null;
   }, [props.open]);

@@ -1,17 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, vi } from "vite-plus/test";
-import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
+import { providerMessageTextWithAttachmentPaths } from "@weave/provider-core/server/attachmentPrompt";
 import {
   estimateTextTokens,
   historyResponseItems,
-} from "@t3tools/provider-core/server/handoffBudget";
+} from "@weave/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   type ChatAttachment,
   EventId,
-  GuestMessageId,
-  GuestShareId,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -35,8 +33,8 @@ import {
   type ThreadToolOverrides,
   TurnItemId,
   ProviderDriverKind,
-} from "@t3tools/contracts";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@weave/contracts";
+import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -61,7 +59,7 @@ import {
   CodexProviderCapabilitiesV2,
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilitiesV2 } from "@weave/provider-acp/server/adapter";
 import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
 import { importedMessageEvents } from "../importedHistory.ts";
 import * as EventSink from "../EventSink.ts";
@@ -79,15 +77,15 @@ import * as ProjectionReplay from "./ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
   GROK_MODEL_SELECTION,
 } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -1433,7 +1431,7 @@ describe("context carry on a provider switch", () => {
       assert.lengthOf(result.codexTurns, 1);
       const text = result.codexTurns[0]!.text;
       assert.include(text, summaryMarkdown);
-      assert.include(text, "t3_thread_read");
+      assert.include(text, "weave_thread_read");
       assert.include(text, "Switch 1");
       assert.notInclude(text, "ANSWER-1 ");
 
@@ -1732,7 +1730,7 @@ describe("context carry on a provider switch", () => {
   );
 
   it.live(
-    "preserves pendingContextCarry for older clients' implicit whole (normal send and guest approval) and honors explicit whole override",
+    "preserves pendingContextCarry for older clients' implicit whole on a normal send and honors explicit whole override",
     () =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("imported-carry-compat");
@@ -1847,55 +1845,7 @@ describe("context carry on a provider switch", () => {
           yield* waitForIdle(olderNormalId);
           yield* worker.drain();
 
-          // 2. Older client implicit whole on guest approval preserves pendingContextCarry: summary.
-          const olderGuestId = ThreadId.make("thread:compat-older-guest");
-          const shareId = GuestShareId.make("guest-share:compat");
-          const guestMessageId = GuestMessageId.make("guest-msg:compat");
-          yield* seedImported(olderGuestId, "compat-older-guest");
-          const guestExpiresAt = DateTime.formatIso(
-            DateTime.add(yield* DateTime.now, { hours: 24 }),
-          );
-          yield* orchestrator.dispatch({
-            type: "thread.guest-share.open",
-            commandId: CommandId.make("compat-guest:open"),
-            threadId: olderGuestId,
-            shareId,
-            host: "env.t3.test",
-            expiresAt: guestExpiresAt,
-          });
-          yield* orchestrator.dispatch({
-            type: "thread.guest-share.redeem",
-            commandId: CommandId.make("compat-guest:redeem"),
-            threadId: olderGuestId,
-            shareId,
-            guestName: "Sam",
-          });
-          yield* orchestrator.dispatch({
-            type: "thread.guest-message.submit",
-            commandId: CommandId.make("compat-guest:submit"),
-            threadId: olderGuestId,
-            shareId,
-            guestMessageId,
-            text: "Guest question from older client",
-          });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make("compat-guest:approve"),
-            threadId: olderGuestId,
-            messageId: MessageId.make("compat-guest:approve-msg"),
-            guestMessageId,
-            text: "",
-            attachments: [],
-            contextCarry: { mode: "whole" },
-            origin: { kind: "user" },
-            createdBy: "user",
-            creationSource: "web",
-            dispatchMode: { type: "queue_after_active" },
-          });
-          yield* waitForIdle(olderGuestId);
-          yield* worker.drain();
-
-          // 3. Stage-3 explicit whole override replaces pendingContextCarry: summary with whole.
+          // 2. Stage-3 explicit whole override replaces pendingContextCarry: summary with whole.
           const explicitWholeId = ThreadId.make("thread:compat-explicit-whole");
           yield* seedImported(explicitWholeId, "compat-explicit-whole");
           yield* orchestrator.dispatch({
@@ -1917,14 +1867,12 @@ describe("context carry on a provider switch", () => {
           yield* worker.drain();
 
           const turns = yield* Ref.get(capturedTurns);
-          assert.lengthOf(turns, 3);
+          assert.lengthOf(turns, 2);
           assert.include(turns[0]!.text, summaryMarkdown);
           assert.notInclude(turns[0]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
-          assert.include(turns[1]!.text, summaryMarkdown);
-          assert.notInclude(turns[1]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
-          assert.notInclude(turns[2]!.text, summaryMarkdown);
-          assert.include(turns[2]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
-          assert.include(turns[2]!.text, "VERBATIM_IMPORTED_SECRET_REPLY");
+          assert.notInclude(turns[1]!.text, summaryMarkdown);
+          assert.include(turns[1]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
+          assert.include(turns[1]!.text, "VERBATIM_IMPORTED_SECRET_REPLY");
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -4843,7 +4791,7 @@ describe("orchestration v2 provider switching", () => {
           (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status,
           "completed",
         );
-        // A second generation means T3 discarded the native session as full.
+        // A second generation means Weave discarded the native session as full.
         assert.equal(yield* Ref.get(generation), 1);
       }).pipe(
         Effect.provide(
@@ -5423,7 +5371,7 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  // regression: #15993 t3_worktree_handoff releases the Claude session that runs it. Nothing
+  // regression: #15993 weave_worktree_handoff releases the Claude session that runs it. Nothing
   // was left to report how the call ended, so it stayed running and the thread stayed Waiting.
   it.live("interrupts the handoff tool call that releases its own session", () =>
     Effect.gen(function* () {
@@ -5444,7 +5392,7 @@ describe("orchestration v2 provider switching", () => {
           holdFirstTurn: started,
           heldRunningToolCall: {
             id: toolCallId,
-            toolName: "mcp__t3-code__t3_worktree_handoff",
+            toolName: "mcp__weave__weave_worktree_handoff",
           },
           backgroundTasksEndWithProcess: true,
         }),
@@ -5511,10 +5459,10 @@ describe("orchestration v2 provider switching", () => {
           type: "thread.metadata.update",
           commandId: CommandId.make(`command:${key}:release`),
           threadId: scenarioThreadId,
-          branch: `t3/${key}`,
+          branch: `weave/${key}`,
           worktreePath,
           expectedWorktreePath: null,
-          // As t3_worktree_handoff sends it; a client change would be refused mid-run.
+          // As weave_worktree_handoff sends it; a client change would be refused mid-run.
           workspaceChange: "agent-handoff",
         });
         yield* worker.drain();
@@ -10283,16 +10231,16 @@ describe("orchestration v2 provider switching", () => {
       }),
     );
 
-    it.live("stores omitted MCP servers but never T3 Code's own", () =>
+    it.live("stores omitted MCP servers but never Weavewing's own", () =>
       Effect.gen(function* () {
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const layer = yield* harness("tool-overrides-mcp", { capturedTurns });
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           yield* createThread(toolsThreadId, CLAUDE_MODEL_SELECTION);
-          const refused = yield* setTools(toolsThreadId, "t3", {
+          const refused = yield* setTools(toolsThreadId, "weave", {
             ...wakeupAndConnectors,
-            omittedMcpServers: ["fixture-notes", "t3-code"],
+            omittedMcpServers: ["fixture-notes", "weave"],
           }).pipe(Effect.flip);
           assert.deepInclude(refused, {
             _tag: "OrchestratorThreadToolOverridesRejectedError",
@@ -10302,7 +10250,7 @@ describe("orchestration v2 provider switching", () => {
           for (const [key, server] of [
             ["delimiter", "fixture__notes"],
             ["spaces", "fixture  notes"],
-            ["t3-tool", "t3-code__thread_send"],
+            ["weave-tool", "weave__thread_send"],
           ] as const) {
             const invalid = yield* setTools(toolsThreadId, key, {
               ...wakeupAndConnectors,

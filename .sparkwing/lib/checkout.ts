@@ -186,17 +186,16 @@ export interface CheckChangedInputs {
   readonly memoizable: boolean;
 }
 
-// Ignored dependencies, build outputs, caches and dev state. They are not inputs: installed packages
-// count through the lockfile and install metadata, and a check that reads a file under the others
-// needs `--no-memo`.
-const IGNORED_SKIP = /(^|\/)(node_modules|dist|dist-[^/]+|target|\.t3|\.alchemy|\.turbo|\.cache)(\/|$)|\.tsbuildinfo$/;
+// Ignored dependencies, build outputs, caches, dev state and the fetched reference repos. They are
+// not inputs: installed packages count through the lockfile and install metadata, the reference
+// repos through the versions that pin them, and a check that reads a file under the others needs
+// `--no-memo`.
+const IGNORED_SKIP = /(^|\/)(node_modules|dist|dist-[^/]+|target|\.weave|\.alchemy|\.turbo|\.cache|\.repos)(\/|$)|\.tsbuildinfo$/;
 // Variables that the checks, their configs or the tests read to decide behaviour, and the locale
 // and time zone that date and text tests format with. Node's compile cache location changes no
 // result, since Node checks each entry against the source it compiles.
-const CHECK_ENV = /^(CI|CHECK_CHANGED_\w+|NODE_\w+|VITE_\w+|VITEST_\w+|T3CODE_\w+|T3_\w+|EFFECT_\w+|PLAYWRIGHT_\w+|VERCEL_\w+|GITHUB_REPOSITORY|APP_VERSION|PORT|HOST|TZ|LANG|LC_\w+)$/;
+const CHECK_ENV = /^(CI|CHECK_CHANGED_\w+|NODE_\w+|VITE_\w+|VITEST_\w+|WEAVE_\w+|WEAVE_\w+|EFFECT_\w+|PLAYWRIGHT_\w+|VERCEL_\w+|GITHUB_REPOSITORY|APP_VERSION|PORT|HOST|TZ|LANG|LC_\w+)$/;
 const CACHE_LOCATIONS = new Set(["NODE_COMPILE_CACHE"]);
-// A vendored tool link into the reference checkout's own node_modules, which no check reads.
-const UNREAD_LINKS = new Set([".repos/alchemy-effect/.vscode/tsrs-tsdk/tsgo"]);
 
 /**
  * The content check:changed reads, never where it sits, so checkouts of one tree share a pass:
@@ -279,7 +278,6 @@ export function checkChangedInputs(
     .split("\0")
     .filter((entry) => entry.startsWith("120000 "))
     .map((entry) => entry.slice(entry.indexOf("\t") + 1))
-    .filter((file) => !UNREAD_LINKS.has(file))
     .every((file) => {
       const link = NodePath.join(realRoot, file);
       if (!NodeFS.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) return true;

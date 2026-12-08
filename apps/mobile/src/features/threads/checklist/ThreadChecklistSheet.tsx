@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
-import {
-  AuthOrchestrationReadScope,
-  type ListItem,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type ListItem, type ScopedThreadRef } from "@weave/contracts";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -490,7 +486,7 @@ function ChecklistEditor(props: {
     >
       <Text
         accessibilityRole="header"
-        className="font-t3-medium text-sm text-foreground"
+        className="font-weave-medium text-sm text-foreground"
         textRole="footnote"
       >
         {draft.saving ? `${heading} · Saving…` : heading}

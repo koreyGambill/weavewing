@@ -1,4 +1,4 @@
-import type { ThreadQuestionSentNote } from "@t3tools/contracts";
+import type { ThreadQuestionSentNote } from "@weave/contracts";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -24,7 +24,7 @@ export function QuestionSentNotes(props: {
   const threadKey = scopedThreadKey(props.threadRef.environmentId, props.threadRef.threadId);
   return (
     <View className="gap-2">
-      <Text className="font-t3-bold text-2xs text-foreground-muted">Sent</Text>
+      <Text className="font-weave-bold text-2xs text-foreground-muted">Sent</Text>
       {props.notes.map((entry) => (
         <SentNote
           key={entry.messageId}

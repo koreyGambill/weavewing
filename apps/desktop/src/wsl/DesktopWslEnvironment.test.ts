@@ -14,7 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
-import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import { ManagedPolicyFileError } from "@weave/shared/managedPolicyFile";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
@@ -92,7 +92,7 @@ const readField = (stdout: string, field: string) => {
   return line.slice(field.length + 1).trim();
 };
 
-const SERVER_ENTRY_SOURCE = '#!/bin/sh\necho "t3code wsl runtime test server 0.0.0"\n';
+const SERVER_ENTRY_SOURCE = '#!/bin/sh\necho "weave wsl runtime test server 0.0.0"\n';
 
 describe("WSL runtime cache", () => {
   it.each([
@@ -124,12 +124,12 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       [
         "set -eu",
         "work=$(mktemp -d)",
-        'stage="$work/stage/t3-0.0.0-linux-x64"',
+        'stage="$work/stage/weave-0.0.0-linux-x64"',
         'mkdir -p "$stage/node_modules/node-pty/build/Release" "$work/home"',
-        `printf '%s' ${sh(serverEntry)} > "$stage/t3"`,
-        'chmod +x "$stage/t3"',
+        `printf '%s' ${sh(serverEntry)} > "$stage/weave"`,
+        'chmod +x "$stage/weave"',
         `printf '%s' 'pty-native-payload' > "$stage/node_modules/node-pty/build/Release/pty.node"`,
-        `tar -czf "$work/wsl-runtime.tar.gz" -C "$work/stage" t3-0.0.0-linux-x64`,
+        `tar -czf "$work/wsl-runtime.tar.gz" -C "$work/stage" weave-0.0.0-linux-x64`,
         `printf 'work:%s\\n' "$work"`,
         `printf 'archiveSha:%s\\n' "$(sha256sum "$work/wsl-runtime.tar.gz" | cut -d ' ' -f 1)"`,
       ].join("\n"),
@@ -153,10 +153,10 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       archivePath,
       archiveSha,
       runtimeId,
-      runtimeParent: `${work}/home/.t3/wsl-runtime`,
-      runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
-      serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
-      commandShim: `${work}/home/.t3/command/weavewing`,
+      runtimeParent: `${work}/home/.weave/wsl-runtime`,
+      runtimeRoot: `${work}/home/.weave/wsl-runtime/${runtimeId}`,
+      serverEntry: `${work}/home/.weave/wsl-runtime/${runtimeId}/weave`,
+      commandShim: `${work}/home/.weave/command/weavewing`,
       publish: (id = runtimeId) =>
         runShell(
           [`HOME=${sh(`${work}/home`)}`, "export HOME", buildWslCommandShimScript(id)].join("\n"),
@@ -169,9 +169,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
   it("reads the launched server's dev identity instead of the production identity", () => {
     const fixture = createFixture();
     const setup =
-      runShell(`mkdir -p ${sh(`${fixture.work}/home/.t3/userdata`)} ${sh(`${fixture.work}/home/.t3/dev`)}
-      printf 'production-id\\n' > ${sh(`${fixture.work}/home/.t3/userdata/environment-id`)}
-      printf 'development-id\\n' > ${sh(`${fixture.work}/home/.t3/dev/environment-id`)}`);
+      runShell(`mkdir -p ${sh(`${fixture.work}/home/.weave/userdata`)} ${sh(`${fixture.work}/home/.weave/dev`)}
+      printf 'production-id\\n' > ${sh(`${fixture.work}/home/.weave/userdata/environment-id`)}
+      printf 'development-id\\n' > ${sh(`${fixture.work}/home/.weave/dev/environment-id`)}`);
     expect(setup.status, setup.stderr).toBe(0);
     const dev = runShell(
       fixture.installScript(undefined, undefined, new URL("http://localhost:5173")),
@@ -184,15 +184,15 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
   });
 
   it("moves the weavewing command only when a runtime is published, not when one is staged", () => {
-    const fixture = createFixture('#!/bin/sh\necho "first $T3CODE_HOME $*"\n');
+    const fixture = createFixture('#!/bin/sh\necho "first $WEAVE_HOME $*"\n');
     const second = runShell(
       [
         "set -eu",
         `cd ${sh(fixture.work)}`,
-        "mkdir -p second/t3-1.1.1-linux-x64",
-        `printf '%s' ${sh('#!/bin/sh\necho "second $T3CODE_HOME $*"\n')} > second/t3-1.1.1-linux-x64/t3`,
-        "chmod +x second/t3-1.1.1-linux-x64/t3",
-        "tar -czf second.tar.gz -C second t3-1.1.1-linux-x64",
+        "mkdir -p second/weave-1.1.1-linux-x64",
+        `printf '%s' ${sh('#!/bin/sh\necho "second $WEAVE_HOME $*"\n')} > second/weave-1.1.1-linux-x64/weave`,
+        "chmod +x second/weave-1.1.1-linux-x64/weave",
+        "tar -czf second.tar.gz -C second weave-1.1.1-linux-x64",
         `printf 'archiveSha:%s\\n' "$(sha256sum second.tar.gz | cut -d ' ' -f 1)"`,
       ].join("\n"),
     );
@@ -201,9 +201,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     const secondId = `sha256-${secondSha}`;
     const runCommand = () =>
       runShell(
-        `env -u T3CODE_HOME ${sh(fixture.commandShim)} __ssh-helper; stat -c %a ${sh(fixture.commandShim)}`,
+        `env -u WEAVE_HOME ${sh(fixture.commandShim)} __ssh-helper; stat -c %a ${sh(fixture.commandShim)}`,
       ).stdout;
-    const home = `${fixture.work}/home/.t3`;
+    const home = `${fixture.work}/home/.weave`;
 
     expect(fixture.install().status).toBe(0);
     expect(runShell(`test -e ${sh(fixture.commandShim)}`).status).not.toBe(0);
@@ -245,11 +245,11 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     "leaves the weavewing command alone for %s",
     (reason) => {
       const fixture = createFixture();
-      const existing = '#!/bin/sh\nexec /opt/elsewhere/t3 "$@"\n';
+      const existing = '#!/bin/sh\nexec /opt/elsewhere/weave "$@"\n';
       expect(fixture.install().status).toBe(0);
       expect(
         runShell(
-          `mkdir -p ${sh(`${fixture.work}/home/.t3/command`)} && printf '%s' ${sh(existing)} > ${sh(fixture.commandShim)}`,
+          `mkdir -p ${sh(`${fixture.work}/home/.weave/command`)} && printf '%s' ${sh(existing)} > ${sh(fixture.commandShim)}`,
         ).status,
       ).toBe(0);
 
@@ -270,8 +270,8 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       runShell(
         [
           "set -eu",
-          `head -n 1 ${sh(`${fixture.runtimeRoot}/.t3code-wsl-runtime-ready`)} > ${sh(`${fixture.work}/old-receipt`)}`,
-          `mv ${sh(`${fixture.work}/old-receipt`)} ${sh(`${fixture.runtimeRoot}/.t3code-wsl-runtime-ready`)}`,
+          `head -n 1 ${sh(`${fixture.runtimeRoot}/.weave-wsl-runtime-ready`)} > ${sh(`${fixture.work}/old-receipt`)}`,
+          `mv ${sh(`${fixture.work}/old-receipt`)} ${sh(`${fixture.runtimeRoot}/.weave-wsl-runtime-ready`)}`,
           `rm ${sh(fixture.archivePath)}`,
         ].join("\n"),
       ).status,
@@ -346,7 +346,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "set -eu",
         `printf '%s' ${sh(brokenEntry)} > ${sh(fixture.serverEntry)}`,
         `chmod +x ${sh(fixture.serverEntry)}`,
-        `sha256sum ${sh(fixture.serverEntry)} | cut -d ' ' -f 1 > ${sh(`${fixture.runtimeRoot}/.t3code-wsl-runtime-ready`)}`,
+        `sha256sum ${sh(fixture.serverEntry)} | cut -d ' ' -f 1 > ${sh(`${fixture.runtimeRoot}/.weave-wsl-runtime-ready`)}`,
       ].join("\n"),
     );
     expect(corrupt.status, corrupt.stderr).toBe(0);
@@ -384,9 +384,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         ': > "$work/tar-calls"',
         'PATH="$work/bin:$PATH"',
         "export PATH",
-        `cat > "$work/install.sh" <<'T3CODE_INSTALL_SCRIPT'`,
+        `cat > "$work/install.sh" <<'WEAVE_INSTALL_SCRIPT'`,
         fixture.installScript(),
-        "T3CODE_INSTALL_SCRIPT",
+        "WEAVE_INSTALL_SCRIPT",
         // Keep runtime roots out of both racers' argv so their /proc scans cannot match themselves.
         'sh "$work/install.sh" > "$work/first.out" 2>&1 &',
         "first=$!",
@@ -458,13 +458,13 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "set -eu",
         `runtime_parent=${sh(fixture.runtimeParent)}`,
         'mkdir -p "$runtime_parent/sha256-current" "$runtime_parent/sha256-previous"',
-        'printf ready > "$runtime_parent/sha256-current/.t3code-wsl-runtime-ready"',
-        'printf ready > "$runtime_parent/sha256-previous/.t3code-wsl-runtime-ready"',
+        'printf ready > "$runtime_parent/sha256-current/.weave-wsl-runtime-ready"',
+        'printf ready > "$runtime_parent/sha256-previous/.weave-wsl-runtime-ready"',
         `touch -d "10 minutes ago" ${sh(fixture.runtimeRoot)}`,
         'touch -d "1 minute ago" "$runtime_parent/sha256-previous"',
-        `cat > ${sh(`${fixture.work}/select.sh`)} <<'T3CODE_SELECT_SCRIPT'`,
+        `cat > ${sh(`${fixture.work}/select.sh`)} <<'WEAVE_SELECT_SCRIPT'`,
         fixture.installScript(),
-        "T3CODE_SELECT_SCRIPT",
+        "WEAVE_SELECT_SCRIPT",
         `sh ${sh(`${fixture.work}/select.sh`)}`,
         `HOME=${sh(`${fixture.work}/home`)}`,
         "export HOME",
@@ -550,9 +550,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         expect(translated._tag).toBe("None");
 
         const fs = yield* FileSystem.FileSystem;
-        yield* fs.makeDirectory(`${fixture.work}/home/.t3/userdata`, { recursive: true });
+        yield* fs.makeDirectory(`${fixture.work}/home/.weave/userdata`, { recursive: true });
         yield* fs.writeFileString(
-          `${fixture.work}/home/.t3/userdata/environment-id`,
+          `${fixture.work}/home/.weave/userdata/environment-id`,
           "fixture-environment\n",
         );
         const prepared = yield* wsl.prepareRuntime("Ubuntu", {
@@ -568,7 +568,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         });
         const version = runShell(`${sh(fixture.serverEntry)} --version`);
         expect(version.status, version.stderr).toBe(0);
-        expect(version.stdout).toBe("t3code wsl runtime test server 0.0.0\n");
+        expect(version.stdout).toBe("weave wsl runtime test server 0.0.0\n");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(layerWslEnvironment(`${fixture.work}/home`), NodeServices.layer),
@@ -583,9 +583,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "set -eu",
         "work=$(mktemp -d)",
         'home="$work/home"',
-        'runtime_parent="$home/.t3/wsl-runtime"',
+        'runtime_parent="$home/.weave/wsl-runtime"',
         'mkdir -p "$runtime_parent"',
-        'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
+        'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.weave-wsl-runtime-ready"; }',
         "make_ready sha256-current",
         "make_ready sha256-previous",
         "make_ready sha256-active",

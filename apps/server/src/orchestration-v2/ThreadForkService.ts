@@ -12,7 +12,8 @@ import {
   OrchestrationV2ThreadProjection,
   type SideChatAnchor,
   ThreadId,
-} from "@t3tools/contracts";
+  withoutWaitingMirror,
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -136,7 +137,7 @@ export interface ThreadForkServiceV2Shape {
 export class ThreadForkServiceV2 extends Context.Service<
   ThreadForkServiceV2,
   ThreadForkServiceV2Shape
->()("t3/orchestration-v2/ThreadForkService/ThreadForkServiceV2") {}
+>()("weave/orchestration-v2/ThreadForkService/ThreadForkServiceV2") {}
 
 export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
   ThreadForkServiceV2,
@@ -182,7 +183,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         contextRewind: _contextRewind,
         contextSplit: _contextSplit,
         ...inherited
-      } = input.sourceProjection.thread;
+      } = withoutWaitingMirror(input.sourceProjection.thread);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(inherited.developmentEnvironment == null
@@ -228,8 +229,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         pinOrderKey: null,
         activeOrderKey: null,
         autoSettleDisabledAt: null,
-        // A guest link belongs to the thread it was made for.
-        guestShare: null,
         lastVisitedAt: null,
         // A fork is a new thread; it does not inherit how often the source was opened.
         opens: null,

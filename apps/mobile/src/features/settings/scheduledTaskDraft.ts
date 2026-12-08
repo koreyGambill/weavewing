@@ -9,7 +9,7 @@ import {
   ScheduledTaskReviewAgent,
   scheduledTaskEventProjectIds,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type {
   ModelSelection,
   ServerConfig,
@@ -24,24 +24,22 @@ import type {
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookSignature,
-  StatusState,
   ThreadId,
   WorktreeProvider,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import {
-  parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookFilterDrafts,
   webhookFilterDraftsChanged,
   type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
+} from "@weave/client-runtime/scheduled-task-webhook";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
+} from "@weave/shared/projectSettings";
 import {
   buildModelOptions,
   resolveDefaultableModelSelection,
@@ -79,7 +77,6 @@ export type ScheduleDraft = {
   readonly weekdays: ReadonlyArray<number>;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
-  readonly maxDeliveryAgeMinutes: string;
   readonly replayKey: string;
   readonly coalesceKey: string;
   readonly coalesceWindowSeconds: string;
@@ -97,9 +94,6 @@ export type EventTriggerDraft = {
   readonly projectIds: ReadonlyArray<ProjectId> | null;
   readonly threadIds: ReadonlyArray<ThreadId>;
   readonly includeDescendants: boolean;
-  /** Empty matches any source. */
-  readonly statusSource: string;
-  readonly toState: StatusState | "";
   readonly cooldownSeconds: string;
   readonly coalesceSeconds: string;
   /**
@@ -141,33 +135,21 @@ const THREAD_FILTER_DEFAULTS = {
   includeDescendants: false,
 } as const;
 
-/**
- * Picks another kind for a trigger that is not saved yet; a saved task keeps its kind. Filters
- * the new kind ignores go back to their defaults, so they never come back unseen.
- */
+/** Picks another kind for a trigger that is not saved yet; a saved task keeps its kind. */
 export function changeDraftEventKind(
   draft: ScheduledTaskDraft,
   kind: ScheduledTaskEventKind,
 ): ScheduledTaskDraft {
   if (draft.task?.schedule.type === "event") return draft;
-  return updateEventTrigger(draft, (event) => {
-    const toStatus = kind === "status_transition";
-    const fromStatus = event.saved.event === "status_transition";
-    return {
-      ...event,
-      ...(toStatus === fromStatus
-        ? {}
-        : toStatus
-          ? THREAD_FILTER_DEFAULTS
-          : { statusSource: "", toState: "" as const }),
-      saved: { type: "event", event: kind },
-    };
-  });
+  return updateEventTrigger(draft, (event) => ({
+    ...event,
+    saved: { type: "event", event: kind },
+  }));
 }
 
-/** Projects, threads and status sources belong to one environment, so another one starts clear. */
+/** Projects and threads belong to one environment, so another one starts clear. */
 export function eventTriggerForNewEnvironment(event: EventTriggerDraft): EventTriggerDraft {
-  return { ...event, ...THREAD_FILTER_DEFAULTS, statusSource: "" };
+  return { ...event, ...THREAD_FILTER_DEFAULTS };
 }
 
 /** A trigger with no project filter matches every project, so it opens as "All projects". */
@@ -180,8 +162,6 @@ export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTr
         : scheduledTaskEventProjectIds(schedule),
     threadIds: schedule.threadIds ?? [],
     includeDescendants: schedule.includeDescendants === true,
-    statusSource: schedule.statusSource ?? "",
-    toState: schedule.toState ?? "",
     cooldownSeconds: schedule.cooldownSeconds === undefined ? "" : String(schedule.cooldownSeconds),
     coalesceSeconds: schedule.coalesceSeconds === undefined ? "" : String(schedule.coalesceSeconds),
   };
@@ -209,12 +189,10 @@ export function eventTriggerErrors(event: EventTriggerDraft): ReadonlyArray<stri
     errors.push("Cooldown must be whole seconds from 0 to 86400, or blank.");
   if (parseWholeSeconds(event.coalesceSeconds, 3600) === null)
     errors.push("Coalesce must be whole seconds from 0 to 3600, or blank.");
-  if (event.saved.event !== "status_transition") {
-    if (event.projectIds?.length === 0)
-      errors.push("Choose at least one trigger project, or All projects.");
-    if (event.threadIds.length > MAX_EVENT_FILTER_THREADS)
-      errors.push(`Watch at most ${MAX_EVENT_FILTER_THREADS} threads.`);
-  }
+  if (event.projectIds?.length === 0)
+    errors.push("Choose at least one trigger project, or All projects.");
+  if (event.threadIds.length > MAX_EVENT_FILTER_THREADS)
+    errors.push(`Watch at most ${MAX_EVENT_FILTER_THREADS} threads.`);
   return errors;
 }
 
@@ -277,18 +255,6 @@ export function eventScheduleFromDraft(
     ...(cooldownSeconds === undefined ? {} : { cooldownSeconds }),
     ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
   };
-  if (saved.event === "status_transition") {
-    const statusSource = event.statusSource.trim();
-    return {
-      type: "event",
-      event: saved.event,
-      ...(statusSource ? { statusSource } : {}),
-      ...(event.toState ? { toState: event.toState } : {}),
-      ...(saved.threadIds?.length === 0 ? { threadIds: saved.threadIds } : {}),
-      ...(saved.includeDescendants === false ? { includeDescendants: false } : {}),
-      ...timing,
-    };
-  }
   const opened = eventTriggerDraft(saved);
   const selectedProjects = event.projectIds ?? [];
   const [firstProject] = selectedProjects;
@@ -328,7 +294,6 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   weekdays: [1, 2, 3, 4, 5],
   intervalMinutes: "15",
   signature: null,
-  maxDeliveryAgeMinutes: "",
   replayKey: "",
   coalesceKey: "",
   coalesceWindowSeconds: "",
@@ -367,10 +332,6 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
           task.schedule.dedupe?.coalesceWindowSeconds === undefined
             ? ""
             : String(task.schedule.dedupe.coalesceWindowSeconds),
-        maxDeliveryAgeMinutes:
-          task.schedule.maxDeliveryAgeMinutes == null
-            ? ""
-            : String(task.schedule.maxDeliveryAgeMinutes),
         filters: webhookFilterDrafts(task.schedule.filters),
         savedFilters: webhookFilterDrafts(task.schedule.filters),
       };
@@ -384,8 +345,6 @@ export function parseIntervalMinutes(value: string): number {
 export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
   if (draft.mode === "event") return draft.event ? eventScheduleFromDraft(draft.event) : null;
   if (draft.mode === "webhook") {
-    const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
-    if (maxDeliveryAgeMinutes === undefined) return null;
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
     if ([replayKey, coalesceKey].some((key) => key && !isWebhookDedupeTemplate(key))) return null;
@@ -412,7 +371,6 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
               encoding: draft.signature.encoding,
               prefix: draft.signature.prefix,
             },
-      maxDeliveryAgeMinutes,
       ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
         ? {
             dedupe: {
@@ -794,7 +752,7 @@ export function toggleReviewThread(
 
 type Workspace = "worktree" | "root" | "existing_worktree";
 
-/** Default new tasks to the project checkout when T3 worktrees are unavailable. */
+/** Default new tasks to the project checkout when Weave worktrees are unavailable. */
 export function draftWorkspace(
   draft: {
     readonly workspace: Workspace;
@@ -803,7 +761,7 @@ export function draftWorkspace(
   worktreeProvider: WorktreeProvider,
 ): Workspace {
   return draft.workspace === "worktree" &&
-    worktreeProvider !== "t3" &&
+    worktreeProvider !== "weave" &&
     draft.task?.workspaceStrategy.type !== "worktree"
     ? "root"
     : draft.workspace;
@@ -846,7 +804,6 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
-    draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
     draft.schedule.coalesceKey,
     draft.schedule.coalesceWindowSeconds,
@@ -860,8 +817,6 @@ function draftSignature(draft: ScheduledTaskDraft): string {
             : [...draft.schedule.event.projectIds].sort(),
           [...draft.schedule.event.threadIds].sort(),
           draft.schedule.event.includeDescendants,
-          draft.schedule.event.statusSource,
-          draft.schedule.event.toState,
           draft.schedule.event.cooldownSeconds,
           draft.schedule.event.coalesceSeconds,
         ]

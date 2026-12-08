@@ -5,7 +5,7 @@ import {
   type KnownComposerContextKind,
   type KnownComposerContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {

@@ -11,8 +11,8 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTask,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Deferred from "effect/Deferred";
@@ -119,7 +119,7 @@ it.effect(
             Layer.mock(Delivery.MonitoringDelivery)({}),
             Layer.mock(Registry.ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
             notificationsLayer(),
-            ServerConfig.layerTest("/workspace", { prefix: "t3-monitor-runner-" }),
+            ServerConfig.layerTest("/workspace", { prefix: "weave-monitor-runner-" }),
           ),
         ),
         Layer.provide(baseLayers),
@@ -149,7 +149,7 @@ it.effect("claims a review before its asynchronous work and releases it when int
               ),
           }),
           notificationsLayer(),
-          ServerConfig.layerTest("/workspace", { prefix: "t3-monitor-runner-" }),
+          ServerConfig.layerTest("/workspace", { prefix: "weave-monitor-runner-" }),
         ),
       ),
       Layer.provide(baseLayers),
@@ -318,7 +318,7 @@ function runnerLayer(
   store: Partial<Store.MonitoringStore["Service"]>,
   snapshot: Snapshot.MonitoringSnapshot["Service"],
   generate: NonNullable<
-    import("@t3tools/provider-core/server/textGeneration").ProviderTextGeneration["generateMonitoringReview"]
+    import("@weave/provider-core/server/textGeneration").ProviderTextGeneration["generateMonitoringReview"]
   >,
   deliver: Delivery.MonitoringDelivery["Service"]["deliver"] = () =>
     Effect.succeed({ delivery: "workspace", messageId: null }),
@@ -362,7 +362,7 @@ function runnerLayer(
               },
             } as never),
         }),
-        ServerConfig.layerTest("/workspace", { prefix: "t3-monitor-runner-" }),
+        ServerConfig.layerTest("/workspace", { prefix: "weave-monitor-runner-" }),
       ),
     ),
     Layer.provideMerge(baseLayers),

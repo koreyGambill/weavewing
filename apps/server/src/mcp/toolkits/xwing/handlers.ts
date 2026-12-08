@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
 import * as DevelopmentEnvironments from "../../../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -18,7 +18,7 @@ const failure = (error: { readonly _tag: string; readonly message: string }) =>
       });
 
 export const layer = McpToolAccess.toLayer(XwingToolkit, {
-  t3_xwing_environment_list: McpToolAccess.reads((input) =>
+  weave_xwing_environment_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const caller = yield* readCaller();
       // Only a linked machine's own server lists every environment here.
@@ -31,7 +31,7 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
       return yield* environments.listCheckouts({ projectId }).pipe(Effect.mapError(failure));
     }),
   ),
-  t3_xwing_environment_threads: McpToolAccess.reads((input) =>
+  weave_xwing_environment_threads: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       yield* readCaller();
       const environments = yield* DevelopmentEnvironments.DevelopmentEnvironments;
@@ -40,7 +40,7 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
         .pipe(Effect.mapError(failure));
     }),
   ),
-  t3_xwing_environment_pull: McpToolAccess.writesEnvironment((input) =>
+  weave_xwing_environment_pull: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
       return yield* pulls.pull(input);
@@ -65,7 +65,7 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
       }),
     { linkedCallers: "allowed" },
   ),
-  t3_xwing_environment_select: McpToolAccess.writesThreads(
+  weave_xwing_environment_select: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {
@@ -74,7 +74,7 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:
-              "Your own thread is running this call; move another stopped thread, or launch a new one with `t3_thread_launch`.",
+              "Your own thread is running this call; move another stopped thread, or launch a new one with `weave_thread_launch`.",
           });
         const shell = yield* threads
           .getThreadShell(input.threadId)

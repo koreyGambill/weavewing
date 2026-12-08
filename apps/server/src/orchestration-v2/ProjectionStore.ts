@@ -1,17 +1,16 @@
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { isReactionOnlyAssistantText } from "@t3tools/shared/messageReactions";
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
+import type { ProjectThreadAwarenessV2Input } from "@weave/shared/agentAwareness";
 import {
   APPROVAL_DISCUSSION_MESSAGE_PREFIX,
   applyOrchestrationV2ThreadVisit,
   mergeProviderTurnTokenUsage,
-  pendingGuestMessageCount,
   ScheduledTaskId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import type {
@@ -19,17 +18,18 @@ import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
-} from "@t3tools/contracts";
-import { waitingDisplayRows } from "@t3tools/contracts";
+} from "@weave/contracts";
+import { waitingDisplayRows } from "@weave/contracts";
 import {
   latestRootProviderFailure,
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@weave/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2AwaitedThread,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
   OrchestrationV2ExecutionNode,
@@ -52,11 +52,10 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  GuestShareId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
@@ -92,15 +91,16 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   createOrchestrationV2TurnItemVisibility,
   orchestrationV2RunHoldsQueuedInput,
-} from "@t3tools/shared/orchestrationV2Timeline";
+} from "@weave/shared/orchestrationV2Timeline";
 import {
+  deriveAwaitedThreads,
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -111,8 +111,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { currentUserMessage, type CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import type * as Statement from "effect/sql/Statement";
 
-import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { filedTasksFromToolItem } from "@t3tools/shared/toolOutput";
+import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
+import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
@@ -249,7 +249,6 @@ export type ProjectionSettlementCandidate = Pick<
   | "activityRunStatus"
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
-  | "pendingGuestMessageCount"
   | "waiting"
   | "waitingCounts"
   | "waitingAnswers"
@@ -663,10 +662,6 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
-  /** The thread whose current guest share has this id. Scans thread rows; only redeem uses it. */
-  readonly findGuestShareThreadId: (
-    shareId: GuestShareId,
-  ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
   readonly getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
@@ -930,7 +925,7 @@ type ProjectionWindow = Omit<
 };
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
-  "t3/orchestration-v2/ProjectionStore/ProjectionStoreV2",
+  "weave/orchestration-v2/ProjectionStore/ProjectionStoreV2",
 ) {}
 
 // The provider batch owns the writer, so no other write can change these rows before it commits.
@@ -941,7 +936,7 @@ export interface ProviderBatchProjection {
 }
 export class ProviderBatchProjectionState extends Context.Reference<
   ProviderBatchProjection | undefined
->("t3/orchestration-v2/ProjectionStore/ProviderBatchProjectionState", {
+>("weave/orchestration-v2/ProjectionStore/ProviderBatchProjectionState", {
   defaultValue: () => undefined,
 }) {}
 
@@ -1075,6 +1070,7 @@ export function applyToProjection(
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
+    // Retired guest links; an old event still carries a full thread.
     case "thread.guest-share-updated":
       return {
         ...base,
@@ -1240,7 +1236,6 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "archivedAt"
     | "snoozedUntil"
     | "snoozedAt"
-    | "pendingGuestMessageCount"
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
@@ -1880,6 +1875,15 @@ const SHELL_OPEN_RUN_STATUSES: ReadonlySet<
   OrchestrationV2ThreadProjection["runs"][number]["status"]
 > = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
+// Most shells wait on nothing, so the field stays off the wire until a run names a thread.
+const awaitedThreadsField = (awaitedThreads: ReadonlyArray<OrchestrationV2AwaitedThread>) =>
+  awaitedThreads.length === 0 ? {} : { awaitedThreads };
+
+const threadWaitState = (input: Parameters<typeof deriveAwaitedThreads>[0]) => ({
+  blockedOnThreadWait: deriveBlockedOnThreadWait(input),
+  awaitedThreads: deriveAwaitedThreads(input),
+});
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -1890,7 +1894,7 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // T3 Code's own idle compactions stay out of the shell unless they fail, so thread lists,
+  // Weavewing's own idle compactions stay out of the shell unless they fail, so thread lists,
   // notifications and the relay keep presenting the user's last turn.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
   const latestRun =
@@ -2045,6 +2049,7 @@ export function threadShellFromProjection(
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
+    ...awaitedThreadsField(deriveAwaitedThreads({ activeRun, turnItems: projection.turnItems })),
     workInFlight: threadWorkInFlight(projection),
     hasQueuedRun: threadHasHeldQueuedRun(projection),
     activityRunStatus: activityRun?.status ?? null,
@@ -2066,7 +2071,6 @@ export function threadShellFromProjection(
     )
       ? { discussingApproval: true }
       : {}),
-    pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     ...waitingShellFields(projection.thread),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
@@ -2204,6 +2208,7 @@ type ShellThreadState = {
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
+  readonly awaitedThreads: ReadonlyArray<OrchestrationV2AwaitedThread>;
   readonly workInFlight: boolean;
   readonly hasQueuedRun: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
@@ -2407,6 +2412,7 @@ function shellFromState(input: {
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
+    ...awaitedThreadsField(input.state.awaitedThreads),
     workInFlight: input.state.workInFlight,
     hasQueuedRun: input.state.hasQueuedRun,
     activityRunStatus: input.state.activityRunStatus,
@@ -2418,7 +2424,6 @@ function shellFromState(input: {
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     ...(input.state.discussingApproval ? { discussingApproval: true } : {}),
-    pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     ...waitingShellFields(input.state.thread),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
@@ -7123,15 +7128,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ),
             ),
         );
-        // A guest's waiting files are pending uploads that no message row holds yet.
-        const guestFiles = yield* sql<{ id: string }>`
-          SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
-          FROM orchestration_v2_projection_threads AS thread,
-            json_each(thread.payload_json, '$.guestShare.messages') AS message,
-            json_each(message.value, '$.attachments') AS attachment
-          WHERE thread.thread_id = ${threadId}
-            AND json_extract(message.value, '$.status') = 'pending'
-        `;
         return [
           ...new Set([
             ...(yield* unshownRunAttachmentIds(
@@ -7139,7 +7135,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               options?.includeShownByLiveFork ? -1 : afterRun(own.with_fork),
               Number.MAX_SAFE_INTEGER,
             )),
-            ...guestFiles.map((row) => row.id),
             ...released.flat(),
           ]),
         ];
@@ -9367,7 +9362,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,
-                  pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   ...waitingShellFields(thread),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
@@ -9616,7 +9610,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunStopRequested,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
-          blockedOnThreadWait: deriveBlockedOnThreadWait({
+          ...threadWaitState({
             activeRun:
               row.active_run_id === null || row.active_run_status !== "running"
                 ? null
@@ -9888,7 +9882,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
-              pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,
@@ -10123,18 +10116,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
-    const findGuestShareThreadId = Effect.fn("ProjectionStore.findGuestShareThreadId")(function* (
-      shareId: GuestShareId,
-    ) {
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id
-        FROM orchestration_v2_projection_threads
-        WHERE json_extract(payload_json, '$.guestShare.id') = ${shareId}
-        LIMIT 1
-      `;
-      return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
-    }, Effect.mapError(shellSnapshotReadError));
-
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -10288,7 +10269,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
-      findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       getThread: readOnReader(getThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),

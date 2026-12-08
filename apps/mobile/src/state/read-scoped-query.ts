@@ -1,4 +1,4 @@
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@weave/contracts";
 import type { AsyncResult, Atom } from "effect/reactivity";
 
 import { useEnvironmentQuery } from "./query";

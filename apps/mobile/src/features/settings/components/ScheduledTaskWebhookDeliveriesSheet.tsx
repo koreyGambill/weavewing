@@ -4,7 +4,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskWebhookDelivery,
   type ScheduledTaskWebhookDeliverySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -91,7 +91,7 @@ export function ScheduledTaskWebhookDeliveriesSheet({
         header={null}
         contentContainerClassName="gap-3 px-5 pt-4"
       >
-        <Text className="font-t3-medium text-base">{task.title}</Text>
+        <Text className="font-weave-medium text-base">{task.title}</Text>
         {!canOperate ? (
           <Text className="text-sm text-foreground-muted">
             Viewing deliveries needs permission to operate this environment.
@@ -184,7 +184,7 @@ function DeliveryRow({
       className="min-h-11 flex-row items-center gap-2 py-2 active:opacity-60"
     >
       <View className="min-w-0 flex-1 gap-1">
-        <Text className={`font-t3-medium text-sm ${webhookDeliveryLabelClassName(delivery)}`}>
+        <Text className={`font-weave-medium text-sm ${webhookDeliveryLabelClassName(delivery)}`}>
           {label}
         </Text>
         <Text className="text-sm text-foreground-secondary">
@@ -265,7 +265,7 @@ function DeliveryFields({ delivery }: { readonly delivery: ScheduledTaskWebhookD
   return (
     <View className="gap-4">
       <View className="gap-1">
-        <Text className={`font-t3-medium text-base ${webhookDeliveryLabelClassName(delivery)}`}>
+        <Text className={`font-weave-medium text-base ${webhookDeliveryLabelClassName(delivery)}`}>
           {webhookDeliveryLabel(delivery)}
         </Text>
         <Text className="text-sm text-foreground-secondary">
@@ -325,7 +325,7 @@ function DeliveryBlock({
 }) {
   return (
     <View className="gap-1">
-      <Text className="font-t3-medium text-sm text-foreground-secondary">{title}</Text>
+      <Text className="font-weave-medium text-sm text-foreground-secondary">{title}</Text>
       <View className="rounded-lg bg-subtle px-3 py-2">
         <Text className="font-mono text-xs text-foreground">{children}</Text>
       </View>

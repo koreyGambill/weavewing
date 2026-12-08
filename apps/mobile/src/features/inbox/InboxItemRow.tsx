@@ -1,12 +1,9 @@
-import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
+import { isIndefiniteThreadSnooze } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { NotificationTab } from "@t3tools/client-runtime/state/notifications";
-import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-} from "@t3tools/client-runtime/state/thread-settled";
-import type { NotificationAction } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { NotificationTab } from "@weave/client-runtime/state/notifications";
+import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
+import type { NotificationAction } from "@weave/contracts";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -143,7 +140,7 @@ export function InboxItemRow(props: {
             <Text
               className={cn(
                 "text-sm",
-                unread ? "font-t3-bold text-foreground" : "font-sans text-foreground-secondary",
+                unread ? "font-weave-bold text-foreground" : "font-sans text-foreground-secondary",
               )}
               numberOfLines={2}
             >
@@ -158,7 +155,7 @@ export function InboxItemRow(props: {
               {severity === null ? null : (
                 <Text
                   className={cn(
-                    "font-t3-medium text-xs",
+                    "font-weave-medium text-xs",
                     notification.severity === "critical"
                       ? "text-danger-foreground"
                       : "text-warning-foreground",
@@ -255,10 +252,10 @@ function InboxItemDetail(props: {
   return (
     <View className="ml-4 gap-3 rounded-2xl border border-border-subtle bg-card px-3.5 py-3">
       <View className="gap-1">
-        <Text selectable className="font-t3-bold text-sm text-foreground">
+        <Text selectable className="font-weave-bold text-sm text-foreground">
           {notification.title}
         </Text>
-        <Text className="font-t3-medium text-xs text-foreground-muted">{facts.join(" · ")}</Text>
+        <Text className="font-weave-medium text-xs text-foreground-muted">{facts.join(" · ")}</Text>
         <Text selectable className="font-sans text-xs text-foreground-muted">
           {raised.join(" · ")}
         </Text>

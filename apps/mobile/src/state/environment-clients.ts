@@ -1,13 +1,13 @@
-import { subscribeDynamic } from "@t3tools/client-runtime/rpc";
+import { subscribeDynamic } from "@weave/client-runtime/rpc";
 import {
   applyAuthAccessStreamEvent,
   EMPTY_AUTH_ACCESS_SNAPSHOT,
-} from "@t3tools/client-runtime/state/auth";
+} from "@weave/client-runtime/state/auth";
 import {
   environmentConnectionAtom,
   followStreamInEnvironment,
-} from "@t3tools/client-runtime/state/runtime";
-import { type AuthAccessSnapshot, type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import { type AuthAccessSnapshot, type EnvironmentId, WS_METHODS } from "@weave/contracts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import {
   ThreadMarksError,
@@ -11,8 +11,8 @@ import {
   XwingEnvironmentId,
   type ThreadMark,
   type ThreadMarksGetInput,
-} from "@t3tools/contracts";
-import { collectWorkspaceMarks } from "@t3tools/shared/workspaceMarks";
+} from "@weave/contracts";
+import { collectWorkspaceMarks } from "@weave/shared/workspaceMarks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -109,7 +109,7 @@ export class ThreadMarks extends Context.Service<
       input: ThreadMarksGetInput,
     ) => Effect.Effect<ReadonlyArray<ThreadMark>, ThreadMarksError>;
   }
->()("t3/threadWorkspace/ThreadMarks") {}
+>()("weave/threadWorkspace/ThreadMarks") {}
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;

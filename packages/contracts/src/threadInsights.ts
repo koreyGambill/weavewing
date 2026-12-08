@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  LiteralsWithLegacy,
 } from "./baseSchemas.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { OrchestrationV2RunStatus } from "./orchestrationV2.ts";
@@ -17,7 +18,7 @@ import { OrchestrationV2RunStatus } from "./orchestrationV2.ts";
 export const InstructionFootprintPart = Schema.Struct({
   key: Schema.String,
   label: Schema.String,
-  category: Schema.Literals(["t3", "app-context", "custom"]),
+  category: LiteralsWithLegacy(["weave", "app-context", "custom"], { t3: "weave" }),
   bytes: NonNegativeInt,
   estimatedTokens: NonNegativeInt,
 });
@@ -152,7 +153,9 @@ export type ThreadContextResult = typeof ThreadContextResult.Type;
 
 export const DefaultContextItem = Schema.Struct({
   id: Schema.String,
-  category: Schema.Literals(["t3", "app-context", "custom", "files", "skills", "tools"]),
+  category: LiteralsWithLegacy(["weave", "app-context", "custom", "files", "skills", "tools"], {
+    t3: "weave",
+  }),
   label: Schema.String,
   source: Schema.String,
   delivery: Schema.Literals(["every-turn", "first-prompt", "session-start", "on-demand"]),
@@ -196,7 +199,7 @@ export const DefaultContextPreview = Schema.Struct({
       capturedAt: IsoDateTime,
       model: Schema.String,
       reportsFiles: Schema.Boolean,
-      /** T3, app-context and custom bytes sent that turn. */
+      /** Weave, app-context and custom bytes sent that turn. */
       injectedBytes: NonNegativeInt,
     }),
   ),

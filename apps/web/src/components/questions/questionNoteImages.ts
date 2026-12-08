@@ -6,7 +6,7 @@ import {
   threadQuestionImagesWithoutMarkers,
   threadQuestionMarkersDroppedByChip,
   withoutThreadQuestionImageMarkers,
-} from "@t3tools/client-runtime/state/thread-questions";
+} from "@weave/client-runtime/state/thread-questions";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -15,7 +15,7 @@ import {
   type ThreadQuestion,
   type ThreadWorkspace,
   threadQuestionAnswerable,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   threadQuestionNoteImageDraftId,

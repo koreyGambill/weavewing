@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@t3tools/contracts";
+import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@weave/contracts";
 import type {
   Heading,
   Link,
@@ -31,7 +31,7 @@ import {
   normalizeMarkdownLinkDestination,
 } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
-import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
+import { LEGACY_THREAD_LINK_PROTOCOL, THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
 
 export { remarkEnableOrderedListNumbers } from "./markdownOrderedListNumbers.ts";
 
@@ -182,7 +182,7 @@ function rehypePreserveImageSourceMeta() {
   };
 }
 
-const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "weave-context"];
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted editor links first.
 function rehypeNormalizeLocalEditorLinks() {
@@ -232,9 +232,13 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     href: [
       ...(defaultSchema.protocols?.href ?? []),
       "file",
+      "weave-citation",
+      "weave-context",
+      THREAD_LINK_PROTOCOL,
+      // Schemes saved in messages before the Weave rename.
       "t3-citation",
       "t3-context",
-      THREAD_LINK_PROTOCOL,
+      LEGACY_THREAD_LINK_PROTOCOL,
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],

@@ -52,8 +52,8 @@ import {
   type ThreadArtifactWriteInput,
   type ThreadArtifactReadInput,
   type ThreadArtifactVersion,
-} from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+} from "@weave/contracts";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -79,7 +79,7 @@ import {
   formatComposerContextHref,
   sanitizeComposerContextLabel,
   trackedAskContextForMessage,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import { migrateAnnotations } from "./ThreadMarks.ts";
 import {
   citedDiscussNotes,
@@ -268,7 +268,7 @@ export class ThreadWorkspace extends Context.Service<
       ThreadWorkspaceError
     >;
   }
->()("t3/threadWorkspace/ThreadWorkspace") {}
+>()("weave/threadWorkspace/ThreadWorkspace") {}
 
 /** Who writes the list: the user, or an agent calling from the thread whose turn it is. */
 export type ListCaller =
@@ -1044,7 +1044,6 @@ const make = Effect.gen(function* () {
         message.role === "user" &&
         message.createdBy === "user" &&
         (message.origin?.kind ?? "user") === "user" &&
-        message.context?.guest === undefined &&
         (editing ||
           message.context?.trackedAsk !== undefined ||
           message.context?.discussAnswers?.length),
@@ -1125,7 +1124,7 @@ const make = Effect.gen(function* () {
   }, lock.withPermit);
   const recordTrackedRunRemoval = Effect.fn("ThreadWorkspace.recordTrackedRunRemoval")(function* (
     threadId: ThreadId,
-    run: import("@t3tools/contracts").OrchestrationV2Run,
+    run: import("@weave/contracts").OrchestrationV2Run,
   ) {
     if (run.status !== "rolled_back" && (run.status !== "cancelled" || run.mergedIntoRunId)) return;
     const current = yield* load(threadId);
@@ -1275,8 +1274,7 @@ const make = Effect.gen(function* () {
       if (
         message.role !== "user" ||
         message.createdBy !== "user" ||
-        (message.origin?.kind ?? "user") !== "user" ||
-        message.context?.guest !== undefined
+        (message.origin?.kind ?? "user") !== "user"
       )
         return yield* invalidAsk("You can only track an answer to your own message.");
       const { ask, workspace } = addTrackedAsk(

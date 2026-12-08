@@ -8,7 +8,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { getOnboardingProviderState } from "./providerReadiness.logic";
 
@@ -137,7 +137,6 @@ export function codexNeedsSetup(
   );
 }
 
-// Weavewing: pairing is available without a relay account.
 export function welcomeOffersPhone(input: {
   readonly isPrimary: boolean;
   readonly canShare: boolean;

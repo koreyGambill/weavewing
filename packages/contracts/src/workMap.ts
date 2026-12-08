@@ -11,7 +11,6 @@ export const WorkMapStage = Schema.Literals([
   "ready_to_land",
   "batch_and_verify",
   "landed",
-  "your_qa",
 ]);
 export type WorkMapStage = typeof WorkMapStage.Type;
 

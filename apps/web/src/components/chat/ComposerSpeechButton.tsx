@@ -1,4 +1,4 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputState } from "@weave/client-runtime/voice-input";
 import { CheckIcon, MicIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
 import { COMPOSER_ICON_COLOR } from "./ComposerControl";
@@ -47,7 +47,7 @@ function formatElapsed(seconds: number) {
 function RecordingStatus(props: { level: number; recordingLimitSeconds?: number | undefined }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the timer displaying the native recording duration
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- owns the timer displaying the native recording duration
   useEffect(() => {
     const startedAt = Date.now();
     const timer = window.setInterval(

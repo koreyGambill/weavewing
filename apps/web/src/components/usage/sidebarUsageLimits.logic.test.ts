@@ -4,8 +4,8 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
-import { collectLimitAccounts, type LimitPresentations } from "@t3tools/shared/usageLimits";
+} from "@weave/contracts";
+import { collectLimitAccounts, type LimitPresentations } from "@weave/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
 
 import { sidebarLimitReading } from "./sidebarUsageLimits.logic";

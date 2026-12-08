@@ -1,5 +1,5 @@
-import type { AgentSessionProjectCandidate, EnvironmentId } from "@t3tools/contracts";
-import { AgentSessionSource, ProviderDriverKind } from "@t3tools/contracts";
+import type { AgentSessionProjectCandidate, EnvironmentId } from "@weave/contracts";
+import { AgentSessionSource, ProviderDriverKind } from "@weave/contracts";
 import { ChevronRightIcon } from "lucide-react";
 
 import {

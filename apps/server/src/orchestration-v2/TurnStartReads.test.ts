@@ -14,7 +14,7 @@ import {
   TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -448,7 +448,7 @@ it.effect.each(["sqlite"] as const)(
           ...item,
           id: TurnItemId.make("attachment:recording"),
           type: "dynamic_tool",
-          toolName: "mcp__t3-code__preview_recording_stop",
+          toolName: "mcp__weave__preview_recording_stop",
           input: {},
           output: [
             { type: "text", text: JSON.stringify({ id: recordingId, mimeType: "video/webm" }) },
@@ -637,7 +637,7 @@ it.effect("dates the user's previous own message only while a question has a use
       lastVisitedAt: null,
       deletedAt: null,
       waiting: [{ kind: "question", ref: "Q1", key: "Q1", title: "Ship?", state: "open" }],
-      waitingCounts: { question: 1, qa: 0, task: 0, discussing: 0, liveQuestions: 1, live: 1 },
+      waitingCounts: { question: 1, task: 0, discussing: 0, liveQuestions: 1, live: 1 },
     };
     const putThread = (value: OrchestrationV2AppThread, key: string) =>
       store.apply({

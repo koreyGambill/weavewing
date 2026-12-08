@@ -2,7 +2,7 @@ import type {
   RepositoryIdentity,
   SourceControlFileLink,
   SourceControlFileLinkTarget,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { PRODUCT_NAME } from "./productName.ts";

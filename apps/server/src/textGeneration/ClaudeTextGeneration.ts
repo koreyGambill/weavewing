@@ -8,23 +8,23 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { type ClaudeSettings, TextGenerationError } from "@t3tools/contracts";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { NATIVE_HANDOFF_SUMMARY_PROMPT } from "@t3tools/provider-core/server/textGenerationPrompts";
+import { type ClaudeSettings, TextGenerationError } from "@weave/contracts";
+import { resolveSpawnCommand } from "@weave/shared/shell";
+import type { ProviderTextGeneration } from "@weave/provider-core/server/textGeneration";
+import { NATIVE_HANDOFF_SUMMARY_PROMPT } from "@weave/provider-core/server/textGenerationPrompts";
 import { compileClaudeModelSelection } from "../claudeModelOptions.ts";
 
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as TextGenerationOperations from "@weave/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
   toJsonSchemaObject,
-} from "@t3tools/provider-core/server/textGenerationUtils";
+} from "@weave/provider-core/server/textGenerationUtils";
 import {
   applyClaudePromptEffortPrefix,
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
-} from "@t3tools/shared/model";
+} from "@weave/shared/model";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
@@ -355,7 +355,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       // Context reviews must reflect only the supplied records, without automatic project loads.
       (operation === "generateMonitoringReview" && maxBudgetUsd !== undefined)
         ? yield* fileSystem
-            .makeTempDirectoryScoped({ prefix: "t3code-claude-title-" })
+            .makeTempDirectoryScoped({ prefix: "weave-claude-title-" })
             .pipe(
               Effect.mapError((cause) =>
                 normalizeCliError("claude", operation, cause, "Failed to create title directory"),

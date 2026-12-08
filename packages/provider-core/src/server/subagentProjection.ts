@@ -1,7 +1,7 @@
 import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
-} from "@t3tools/shared/messageReactions";
+} from "@weave/shared/messageReactions";
 import type {
   EventId,
   MessageId,
@@ -21,12 +21,13 @@ import type {
   ProviderTurnId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@weave/contracts";
+import { withoutWaitingMirror } from "@weave/contracts";
+import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@weave/contracts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -66,7 +67,7 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
-  const { delegatedFrom: _delegatedFrom, ...inherited } = input.parentThread;
+  const { delegatedFrom: _delegatedFrom, ...inherited } = withoutWaitingMirror(input.parentThread);
   return {
     ...inherited,
     createdBy: input.createdBy,
@@ -99,8 +100,6 @@ export function makeSubagentChildThread(input: {
     pinnedAt: null,
     pinOrderKey: null,
     autoSettleDisabledAt: null,
-    // A guest link belongs to the thread it was made for.
-    guestShare: null,
     lastVisitedAt: null,
     deletedAt: null,
   };

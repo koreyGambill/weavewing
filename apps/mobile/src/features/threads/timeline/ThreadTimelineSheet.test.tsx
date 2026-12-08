@@ -4,7 +4,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ThreadTimeline,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -97,7 +97,7 @@ vi.mock("../useMessageTimeFormatter", () => ({
   useMessageTimeFormatter: () => (iso: string) => iso.slice(11, 16),
 }));
 vi.mock("../../../lib/clock", () => ({ useNowMinuteMs: () => harness.now }));
-vi.mock("@t3tools/client-runtime/clock", () => ({
+vi.mock("@weave/client-runtime/clock", () => ({
   toServerClock: (_environment: string, now: number) => now + harness.clockOffset,
 }));
 vi.mock("../../../state/thread-timeline", () => ({ useThreadTimeline: () => harness.read }));

@@ -1,13 +1,13 @@
 import { expect } from "e2e";
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./weave.ts";
 
 test(
   "opens a side chat from an assistant selection and navigates back to it",
   WEB,
-  async ({ app, browser, screen, t3 }) => {
-    const project = await t3.project("side-chat-demo");
-    const thread = await t3.thread({ project, title: "Main conversation", messages: ["Start"] });
-    await t3.open(thread);
+  async ({ app, browser, screen, weave }) => {
+    const project = await weave.project("side-chat-demo");
+    const thread = await weave.thread({ project, title: "Main conversation", messages: ["Start"] });
+    await weave.open(thread);
     await expect(screen.getByRole("heading", "Main conversation")).toBeVisible({
       timeout: 60_000,
     });

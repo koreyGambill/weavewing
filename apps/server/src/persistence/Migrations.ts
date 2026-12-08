@@ -5,7 +5,7 @@ import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
-} from "@t3tools/shared/databaseMigrationLog";
+} from "@weave/shared/databaseMigrationLog";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
 import Migration0084 from "./Migrations/084_RemoteThreadReplies.ts";
@@ -130,6 +130,9 @@ import Migration0117 from "./Migrations/117_EvidenceQaRefs.ts";
 import Migration0118 from "./Migrations/118_TurnItemSearchMessageIndex.ts";
 import Migration0119 from "./Migrations/119_MessageBookmarkReminders.ts";
 import Migration0120 from "./Migrations/120_TaskCardInlineWorkOutput.ts";
+import Migration0121 from "./Migrations/121_DropEvidence.ts";
+import Migration0122 from "./Migrations/122_DropStatusSources.ts";
+import Migration0123 from "./Migrations/123_RetireT3Connect.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -253,6 +256,9 @@ const migrationEntries = [
   [118, "TurnItemSearchMessageIndex", Migration0118, false],
   [119, "MessageBookmarkReminders", Migration0119, false],
   [120, "TaskCardInlineWorkOutput", Migration0120, false],
+  [121, "DropEvidence", Migration0121, true],
+  [122, "DropStatusSources", Migration0122, true],
+  [123, "RetireT3Connect", Migration0123, true],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

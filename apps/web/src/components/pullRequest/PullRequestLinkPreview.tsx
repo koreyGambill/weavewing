@@ -1,7 +1,7 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
-import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
+import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
+import { parsePullRequestAnchor, pullRequestLinkCommit } from "@weave/shared/pullRequestAnchor";
+import type { EnvironmentId, PullRequestRef } from "@weave/contracts";
 import {
   cloneElement,
   useRef,

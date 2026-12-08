@@ -1,5 +1,5 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import { createEnvironmentGuardedRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { WS_METHODS } from "@weave/contracts";
+import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

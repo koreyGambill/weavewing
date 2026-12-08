@@ -1,4 +1,4 @@
-import type { DefaultContextGetInput, ScopedThreadRef } from "@t3tools/contracts";
+import type { DefaultContextGetInput, ScopedThreadRef } from "@weave/contracts";
 import { CoinsIcon, FileTextIcon, LayersIcon, ListStartIcon } from "lucide-react";
 
 import { Toggle, ToggleGroup } from "../ui/toggle-group";

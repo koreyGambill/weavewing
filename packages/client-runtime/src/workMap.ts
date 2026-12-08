@@ -1,14 +1,13 @@
 import {
   waitingTotalWithAnswers,
   type EnvironmentId,
-  type EvidenceLandingSummary,
   type ThreadId,
   type WorkMapEnvironmentSnapshot,
   type WorkMapServerLane,
   type WorkMapServerPiece,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
 
@@ -19,8 +18,7 @@ export type WorkMapStage =
   | "fixing"
   | "ready_to_land"
   | "batch_and_verify"
-  | "landed"
-  | "your_qa";
+  | "landed";
 
 const WORK_MAP_STAGES: ReadonlyArray<WorkMapStage> = [
   "briefed",
@@ -30,7 +28,6 @@ const WORK_MAP_STAGES: ReadonlyArray<WorkMapStage> = [
   "ready_to_land",
   "batch_and_verify",
   "landed",
-  "your_qa",
 ];
 
 export type WorkMapItemState =
@@ -118,16 +115,6 @@ export interface WorkMapEnvironment {
   };
 }
 
-/**
- * A landing summary from `evidence.list`, scoped to the environment that recorded it. A summary
- * names only its recording thread, so it joins the change that thread belongs to; one a lead
- * recorded shows as its own landed batch.
- */
-export type WorkMapLanding = Pick<
-  EvidenceLandingSummary,
-  "id" | "title" | "threadId" | "landedAt" | "qa" | "changeCount"
-> & { readonly environmentId: EnvironmentId };
-
 /** What a lead declares about a change. No surface declares these yet. */
 export interface WorkMapDeclaration {
   readonly stage?: WorkMapStage;
@@ -140,7 +127,6 @@ export interface WorkMapInput {
   readonly threads: ReadonlyArray<WorkMapThread>;
   /** A thread whose environment is not listed reads as unknown. */
   readonly environments: ReadonlyArray<WorkMapEnvironment>;
-  readonly landings?: ReadonlyArray<WorkMapLanding>;
   /** Main's health. No surface reports it to the client yet. */
   readonly main?: { readonly red: boolean; readonly knownFailures?: number };
   /** Declarations keyed by `WorkMapItem.key`. */
@@ -171,7 +157,7 @@ export interface WorkMapItem {
   readonly threads: ReadonlyArray<WorkMapThreadRef>;
   readonly stage: WorkMapStage;
   /** Inferred stages are labeled so until a lead declares them. */
-  readonly stageSource: "inferred" | "declared" | "evidence";
+  readonly stageSource: "inferred" | "declared";
   readonly state: WorkMapItemState;
   readonly waitsOn: WorkMapResourceKey | null;
   /** Counts toward its resource's blocked change-hours. */
@@ -203,7 +189,7 @@ export interface WorkMapResource {
   readonly waiting: number;
   readonly blocked: number;
   readonly blockedChangeHours: number;
-  /** Items waiting on the user: questions, QA and tasks, across threads. Set on `you` only. */
+  /** Items waiting on the user: questions and tasks, across threads. Set on `you` only. */
   readonly openItems?: number;
   readonly lastSeenAt?: string | null;
   readonly knownFailures?: number;
@@ -251,7 +237,6 @@ const SILENT_RUN_MS = 15 * MINUTE;
 const IDLE_TREE_MS = 30 * MINUTE;
 const STALLED_MS = 30 * MINUTE;
 const READY_TO_LAND_MS = 3 * HOUR;
-const LANDED_WINDOW_MS = 24 * HOUR;
 
 const threadKey = (ref: { readonly environmentId: string; readonly threadId: string }) =>
   `${ref.environmentId}:${ref.threadId}`;
@@ -305,7 +290,7 @@ const pendingRequest = (thread: WorkMapThread) =>
 const userWaitCount = (thread: WorkMapThread) =>
   waitingTotalWithAnswers(thread.waitingCounts) || pendingRequest(thread);
 
-// QA is about a change that already landed, so only questions and tasks hold work in flight.
+// An unread answer holds no work in flight, so only questions and tasks block a change.
 const userBlockCount = (thread: WorkMapThread) =>
   (thread.waitingCounts?.question ?? 0) + (thread.waitingCounts?.task ?? 0) ||
   pendingRequest(thread);
@@ -352,7 +337,6 @@ interface ChangeGroup {
   branch: string | null;
   implementers: WorkMapThread[];
   reviewers: WorkMapThread[];
-  landing: WorkMapLanding | null;
 }
 
 const sameChange = (change: ChangeGroup, thread: WorkMapThread) =>
@@ -380,7 +364,7 @@ interface LaneDraft {
   changes: ChangeGroup[];
 }
 
-/** Builds the work map from client-held thread shells and landing summaries. */
+/** Builds the work map from client-held thread shells. */
 export function deriveWorkMap(input: WorkMapInput): WorkMap {
   const environments = new Map(input.environments.map((env) => [env.environmentId, env]));
   const threads = input.threads.filter(
@@ -437,7 +421,6 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
       branch: thread.branch,
       implementers: [],
       reviewers: [],
-      landing: null,
     };
     lane.changes.push(change);
     return change;
@@ -465,37 +448,6 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
     // A lead with no implementation children that works on a branch is its own change.
     if (lane.changes.length === 0 && lane.lead !== null && lane.lead.branch !== null) {
       changeFor(lane, lane.lead).implementers.push(lane.lead);
-    }
-  }
-
-  for (const landing of input.landings ?? []) {
-    const landedMs = parse(landing.landedAt) ?? 0;
-    if (input.now - landedMs > LANDED_WINDOW_MS && landing.qa.pending === 0) continue;
-    const recorder = threadKey({
-      environmentId: landing.environmentId,
-      threadId: landing.threadId,
-    });
-    const recordedBy = byKey.get(recorder);
-    if (recordedBy === undefined) continue;
-    const lane = laneFor(rootKey(recordedBy), recordedBy);
-    const match = lane.changes.find(
-      (change) =>
-        change.landing === null &&
-        [...change.implementers, ...change.reviewers].some(
-          (thread) => threadKey(refOf(thread)) === recorder,
-        ),
-    );
-    if (match !== undefined) {
-      match.landing = landing;
-    } else {
-      lane.changes.push({
-        key: `${lane.key}:landing:${landing.id}`,
-        projectId: recordedBy.projectId,
-        branch: null,
-        implementers: [],
-        reviewers: [],
-        landing,
-      });
     }
   }
 
@@ -587,7 +539,7 @@ function deriveItem(
     key: change.key,
     laneKey: lane.key,
     environmentId,
-    title: primary?.title ?? change.landing?.title ?? lane.title,
+    title: primary?.title ?? lane.title,
     branch: change.branch,
     threads: [...change.implementers, ...change.reviewers].map(refOf),
   };
@@ -605,22 +557,11 @@ function deriveItem(
     stageSource,
     state,
     waitsOn,
-    blocked: state === "blocked" || (state === "waits_on_you" && stage !== "your_qa"),
+    blocked: state === "blocked" || state === "waits_on_you",
     sinceMs,
     reason,
     lastSeenAt,
   });
-
-  if (change.landing !== null) {
-    const landedMs = parse(change.landing.landedAt);
-    const reason =
-      primary === undefined
-        ? `landed ${plural(change.landing.changeCount, "change", "changes")}`
-        : null;
-    return change.landing.qa.pending > 0
-      ? make("your_qa", "evidence", "waits_on_you", "you", landedMs, reason)
-      : make("landed", "evidence", "done", null, landedMs, reason);
-  }
 
   // Cached threads from an unreachable environment say nothing current about the change.
   const live = {

@@ -1,4 +1,4 @@
-import { isManagedSettingPath } from "@t3tools/contracts";
+import { isManagedSettingPath } from "@weave/contracts";
 import { ManagedNotice } from "../ManagedPolicy";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";

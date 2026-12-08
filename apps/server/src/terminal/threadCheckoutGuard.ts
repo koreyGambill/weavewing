@@ -3,7 +3,7 @@ import {
   TerminalMoveRefusedError,
   ThreadId,
   TerminalWorkspaceChangedError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

@@ -7,7 +7,7 @@ import {
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 import {
   buildThreadLabelFilterMenuItems,
   type HomeListFilterMenuEnvironment,

@@ -5,7 +5,7 @@ import {
   ThreadId,
   ThreadWorkspaceError,
   type ThreadArtifactVersion,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act, useSyncExternalStore, type ReactNode } from "react";
@@ -124,7 +124,7 @@ vi.mock("../../../state/session", () => ({
   readEnvironmentScope: (_environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope ? harness.canAnswer : harness.canRead,
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: (result: { cause: Cause.Cause<unknown> }) => Cause.squash(result.cause),
 }));
 vi.mock("./artifactAnswerComposer", () => ({
@@ -149,7 +149,7 @@ const version = (
   version: number,
   title: "Rollout plan",
   format: "markdown",
-  content: "Intro\n```t3-question\n{}\n```\nMiddle\n```t3-question\n{}\n```\nEnd",
+  content: "Intro\n```weave-question\n{}\n```\nMiddle\n```weave-question\n{}\n```\nEnd",
   createdAt: "2026-01-01T00:00:00.000Z",
   questions: [
     {

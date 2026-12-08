@@ -1,5 +1,5 @@
-import { CONTEXT_CARRY_CHOICES } from "@t3tools/client-runtime/handoff";
-import type { OrchestrationV2ContextCarry } from "@t3tools/contracts";
+import { CONTEXT_CARRY_CHOICES } from "@weave/client-runtime/handoff";
+import type { OrchestrationV2ContextCarry } from "@weave/contracts";
 
 export const RECENT_CARRY_CHOICE = CONTEXT_CARRY_CHOICES.find(
   (choice) => choice.mode === "recent",

@@ -7,7 +7,7 @@ import {
   type XwingEnvironmentDetail,
   type XwingEnvironmentEvent,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -65,7 +65,7 @@ it.effect(
           implId,
           {
             title: "Impl piece",
-            branch: "t3/sql-piece",
+            branch: "weave/sql-piece",
             delegateRole: "implementation",
             lineage: {
               parentThreadId: leadId,
@@ -87,7 +87,7 @@ it.effect(
           revId,
           {
             title: "Review #2250",
-            branch: "t3/sql-piece",
+            branch: "weave/sql-piece",
             delegateRole: "review",
             lineage: {
               parentThreadId: leadId,
@@ -159,7 +159,7 @@ it.effect(
                         name: "weavewing",
                         sourcePath: "/code/weavewing",
                         path: "/home/dev/.xwing/envs/2250/weavewing",
-                        branch: "t3/sql-piece",
+                        branch: "weave/sql-piece",
                         present: true,
                       },
                     ],
@@ -186,7 +186,7 @@ it.effect(
                       name: "weavewing",
                       sourcePath: "/code/weavewing",
                       path: "/home/dev/.xwing/envs/2250/weavewing",
-                      branch: "t3/sql-piece",
+                      branch: "weave/sql-piece",
                       base: "origin/main",
                       headRevision: "sha-sql",
                       ahead: 1,

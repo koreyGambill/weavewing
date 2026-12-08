@@ -1,7 +1,7 @@
 import { clampTileSplitRatio } from "../../threadTileLayout";
-import { leaderEnabled, isMacPlatform } from "@t3tools/shared/keybindings";
+import { leaderEnabled, isMacPlatform } from "@weave/shared/keybindings";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
 import {
   resizeTileSplits,
@@ -39,7 +39,7 @@ export function useTileResizeGesture(input: {
     modifiers: { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean };
   } | null>(null);
   const { environmentId, threadId } = input.threadRef;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the held keyboard gesture and window pointer, release, blur, and visibility listeners
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- owns the held keyboard gesture and window pointer, release, blur, and visibility listeners
   useEffect(() => {
     const threadRef = { environmentId, threadId };
     const finish = (commit: boolean) => {

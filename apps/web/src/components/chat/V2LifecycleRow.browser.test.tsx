@@ -1,10 +1,10 @@
-import { describeHandoffCarry } from "@t3tools/client-runtime/handoff";
+import { describeHandoffCarry } from "@weave/client-runtime/handoff";
 import {
   EnvironmentId,
   ProviderInstanceId,
   type OrchestrationV2HandoffCarry,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

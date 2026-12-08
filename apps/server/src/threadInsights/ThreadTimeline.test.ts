@@ -4,7 +4,7 @@ import {
   THREAD_TIMELINE_RUN_LIMIT,
   THREAD_USER_TURN_LIMIT,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

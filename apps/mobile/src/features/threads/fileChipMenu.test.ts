@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,7 +7,7 @@ import {
   fileChipShareSource,
   resolveFileChipTarget,
 } from "./fileChipMenu";
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { classifyMarkdownImageSource } from "@weave/client-runtime/markdown-images";
 
 it("copies native paths from a relative file chip in a Windows workspace", () => {
   const target = resolveFileChipTarget("reports/Device Users.csv", "C:/repo");

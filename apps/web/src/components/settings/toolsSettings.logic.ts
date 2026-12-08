@@ -8,11 +8,11 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderSkill,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
+} from "@weave/client-runtime/providerSkills";
 
 export type ToolsTab = "skills" | "mcp";
 
@@ -517,8 +517,8 @@ export function mcpServerFromDraft(
       ok: false,
       field: "name",
       message:
-        name === "t3-code"
-          ? "t3-code is reserved for T3 Code's own server."
+        name === "weave"
+          ? "weave is reserved for Weavewing's own server."
           : "Use lowercase letters, digits, - or _, starting with a letter.",
     };
   }

@@ -1,4 +1,4 @@
-import type { ScheduledTaskId } from "@t3tools/contracts";
+import type { ScheduledTaskId } from "@weave/contracts";
 
 const TITLE_MAX = 120;
 const BODY_MAX = 4000;

@@ -5,7 +5,7 @@ import {
   type MessageFollowUpUpdateInput,
   type NotificationStreamEvent,
   type SideChatAnchor,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

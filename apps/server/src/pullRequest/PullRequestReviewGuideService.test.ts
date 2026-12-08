@@ -19,7 +19,7 @@ import {
   type PullRequestDetail,
   type PullRequestStack,
   type PullRequestRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -64,7 +64,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 
 const makeRepositories = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-guide-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-review-guide-" });
   const remote = `${root}/remote`;
   const workspace = `${root}/workspace`;
   yield* fs.makeDirectory(remote);
@@ -243,12 +243,12 @@ const makeLayer = (input: {
         ...input.serverSettings,
       }),
     ),
-    Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
+    Layer.provide(ServerConfig.layerTest(input.root, { prefix: "weave-review-guide-config-" })),
   );
 
 const layerBase = Layer.mergeAll(
   GitVcsDriver.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-review-guide-git-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-review-guide-git-" })),
     Layer.provideMerge(VcsProcess.layer),
   ),
   SqlitePersistence.layerMemory,
@@ -554,7 +554,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const failure = yield* Effect.flip(service.generate(reference));
       assert.include(failure.message, `\`worktreeProvider\` server setting (${worktreeProvider})`);
       assert.include(failure.message, "temporary checkout");
-      assert.notInclude(failure.message, "need a T3 worktree");
+      assert.notInclude(failure.message, "need a Weave worktree");
       assert.strictEqual(yield* Ref.get(generated), 0);
       const worktrees = yield* git(repositories.workspace, ["worktree", "list", "--porcelain"]);
       assert.strictEqual(worktrees.match(/^worktree /gm)?.length, 1);
@@ -562,7 +562,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
   );
 
   it.effect.each([
-    { worktreeProvider: "t3", inWorktreesDir: true },
+    { worktreeProvider: "weave", inWorktreesDir: true },
     { worktreeProvider: "xwing", inWorktreesDir: false },
   ] as const)(
     "reads the change from a scratch checkout removed afterwards under worktreeProvider $worktreeProvider",
@@ -587,7 +587,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         ).generate(reference);
         const cwd = yield* Deferred.await(checkout);
         yield* Deferred.await(stored);
-        // T3 worktrees live in `<base>/worktrees`; Xwing machines keep that folder free of them.
+        // Weave worktrees live in `<base>/worktrees`; Xwing machines keep that folder free of them.
         const scratch = cwd.slice(0, cwd.lastIndexOf("/"));
         const parent = scratch.slice(0, scratch.lastIndexOf("/"));
         assert.strictEqual(parent.endsWith("/worktrees"), inWorktreesDir);

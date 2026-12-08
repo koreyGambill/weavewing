@@ -5,8 +5,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import * as McpProviderSession from "@weave/provider-core/server/mcpSession";
+import { discardResponseBody, responsePayloads } from "@weave/shared/mcpResponsePayloads";
 
 const MAX_CONNECTIONS = 16;
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
@@ -171,7 +171,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             abortRequest();
             yield* discardResponseBody(response);
             return yield* new AcpMcpOverAcpError({
-              message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+              message: `Weavewing MCP endpoint responded with HTTP ${response.status}.`,
             });
           }
           let stoppedEarly = false;
@@ -223,7 +223,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
         });
         if (!response.ok && response.status !== 404) {
           return yield* new AcpMcpOverAcpError({
-            message: `T3 Code MCP endpoint rejected disconnect with HTTP ${response.status}.`,
+            message: `Weavewing MCP endpoint rejected disconnect with HTTP ${response.status}.`,
           });
         }
         yield* discardResponseBody(response);
@@ -237,7 +237,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
 
   return {
     connect: Effect.fn("mcpOverAcpBridge.connect")(function* (request) {
-      if (request.serverId !== "t3-code") {
+      if (request.serverId !== "weave") {
         return yield* new AcpMcpOverAcpError({
           message: `Unknown ACP MCP server "${request.serverId}".`,
         });

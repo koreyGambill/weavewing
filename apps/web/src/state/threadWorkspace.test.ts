@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "@effect/vitest";
@@ -8,7 +8,7 @@ const fetches = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 // Each evaluation of a query atom stands for one fetch.
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   createEnvironmentRpcQueryAtomFamily: (options: { readonly label: string }) => {
     const family = Atom.family((_key: string) => Atom.make(() => ++fetches.count));
     return (target: object) => family(`${options.label} ${JSON.stringify(target)}`);

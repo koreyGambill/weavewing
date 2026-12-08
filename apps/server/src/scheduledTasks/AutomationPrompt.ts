@@ -7,7 +7,7 @@ export function automationRunPreface(title: string, trigger: RunTrigger): string
   // A person who pressed Run now may be reading along.
   const notify =
     trigger.type === "manual"
-      ? "Use t3_notify for anything the user must see."
-      : "Nobody is watching live; use t3_notify for anything the user must see.";
+      ? "Use weave_notify for anything the user must see."
+      : "Nobody is watching live; use weave_notify for anything the user must see.";
   return `[Automated run of "${title}" (${why}). ${notify}]\n\n`;
 }

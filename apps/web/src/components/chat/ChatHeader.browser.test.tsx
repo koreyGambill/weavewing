@@ -1,5 +1,5 @@
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, RunId, ThreadId } from "@weave/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

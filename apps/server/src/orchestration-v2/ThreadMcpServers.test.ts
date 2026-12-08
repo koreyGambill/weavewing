@@ -7,8 +7,8 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
-} from "@t3tools/contracts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/contracts";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -113,7 +113,7 @@ it.effect("answers from the live session when it already loaded the connectors",
     Effect.provide(
       layer({
         live: [
-          server("t3-code", "dynamic"),
+          server("weave", "dynamic"),
           server("managed-docs", "dynamic"),
           server("claude.ai Fixture Board", "claudeai"),
           server("fixture-notes", "user"),

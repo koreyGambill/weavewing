@@ -1,5 +1,5 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthTerminalOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { runAtomCommand } from "@weave/client-runtime/state/runtime";
+import { AuthTerminalOperateScope, type ScopedThreadRef } from "@weave/contracts";
 
 import { markDraftTerminalUsed } from "../composerDraftStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";

@@ -8,7 +8,7 @@ import {
   type OrchestrationV2ThreadShell,
   type Project,
   type RepositoryIdentity,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -352,7 +352,7 @@ it.effect("resolves the identity of a project whose remote was added during the 
     const fileSystem = yield* FileSystem.FileSystem;
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-run-finalization-identity-test-",
+      prefix: "weave-run-finalization-identity-test-",
     });
     const git = (args: ReadonlyArray<string>) =>
       processRunner.run({ command: "git", args: ["-C", workspaceRoot, ...args] });

@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 
-const SETTINGS_FLOATING_STORAGE_KEY = "t3code:settings-floating";
+const SETTINGS_FLOATING_STORAGE_KEY = "weave:settings-floating";
 const SETTINGS_FLOAT_MEDIA_QUERY = "(min-width: 1024px)";
 
 function isSettingsPage(pathname: string) {

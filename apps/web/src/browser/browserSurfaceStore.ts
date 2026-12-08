@@ -1,5 +1,11 @@
 import { create } from "zustand";
 
+/**
+ * Where a tile's browser page paints. Pages mount at the app root, above the tiles they sit over,
+ * so anything that must cover a tile, such as the side panel, layers higher than this.
+ */
+export const BROWSER_SURFACE_Z_INDEX = 30;
+
 export interface BrowserSurfaceRect {
   readonly x: number;
   readonly y: number;
@@ -104,7 +110,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           [tabId]: {
             rect: current?.rect ?? null,
             visible: false,
-            zIndex: current?.zIndex ?? 30,
+            zIndex: current?.zIndex ?? BROWSER_SURFACE_Z_INDEX,
             content: current?.content ?? null,
             fittedSourceContent: fitSourceContent ? (current?.content ?? null) : null,
             fitSourceContent,
@@ -145,7 +151,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             [tabId]: {
               rect: null,
               visible: false,
-              zIndex: 30,
+              zIndex: BROWSER_SURFACE_Z_INDEX,
               content,
               fittedSourceContent: null,
               fitSourceContent: false,
@@ -216,7 +222,7 @@ export function acquireBrowserSurface(
   useBrowserSurfaceStore.getState().claim(tabId, owner, fitSourceContent);
 
   return {
-    present: (rect, visible, cornerRadius = 0, zIndex = 30) => {
+    present: (rect, visible, cornerRadius = 0, zIndex = BROWSER_SURFACE_Z_INDEX) => {
       if (released) return false;
       if (useBrowserSurfaceStore.getState().byTabId[tabId]?.owner !== owner) return false;
       useBrowserSurfaceStore.getState().present(tabId, owner, rect, visible, cornerRadius, zIndex);

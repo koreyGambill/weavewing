@@ -4,7 +4,7 @@ import { useThreadContextSidebarStore } from "./threadContextSidebarStore";
 import { useToolSidebarStore } from "./toolSidebarStore";
 
 const SIDE_KEY = "weavewing_tool_sidebar";
-const RAIL_KEY = "t3code:thread-context-sidebar";
+const RAIL_KEY = "weave:thread-context-sidebar";
 
 function memoryStorage(entries: Record<string, string>) {
   const values = new Map(Object.entries(entries));
@@ -69,9 +69,9 @@ describe("upgrading from the left rail", () => {
       { open: true, view: "links", width: 480, threadView: "links" },
     ],
     [
-      "an open side panel saved on Status",
+      "an open side panel saved on the removed Status view",
       { [RAIL_KEY]: rail("todos", "todos"), [SIDE_KEY]: basePanel(true, "status") },
-      { open: true, view: "status", width: 480, threadView: "checklist" },
+      { open: true, view: "inbox", width: 480, threadView: "checklist" },
     ],
     [
       "the rail on the thread list",
@@ -114,9 +114,9 @@ describe("upgrading from the left rail", () => {
     vi.stubGlobal("document", { activeElement: null });
     vi.stubGlobal("HTMLElement", Object);
     useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" });
-    useToolSidebarStore.getState().dispatch({ type: "show", view: "status" });
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" });
     expect(read(storage.values.get(SIDE_KEY))?.state).toMatchObject({
-      view: "status",
+      view: "calendar",
       threadView: "timeline",
     });
     useToolSidebarStore.getState().dispatch({ type: "show", view: "checklist" });
@@ -150,12 +150,9 @@ it.each([
   [["links"], []],
   [["related"], []],
   [["links", "related"], ["links"]],
-  [["timeline"], []],
-  [["evidence"], ["evidence"]],
-  [
-    ["timeline", "evidence"],
-    ["activity", "evidence"],
-  ],
+  [["timeline"], ["activity"]],
+  [["evidence"], []],
+  [["timeline", "evidence"], ["activity"]],
   [["environments", "inspect"], []],
   [["details", "inspect"], []],
   [["details", "environments"], []],
@@ -163,11 +160,11 @@ it.each([
   [["details", "environments", "context"], ["details"]],
   [
     ["inbox", "calendar", "status", "unrecognized"],
-    ["inbox", "calendar", "status"],
+    ["inbox", "calendar"],
   ],
   [
     ["todos", "artifacts", "links", "related", "timeline", "details", "environments", "inspect"],
-    ["checklist", "artifacts", "links", "details"],
+    ["checklist", "artifacts", "links", "activity", "details"],
   ],
   [
     [
@@ -183,7 +180,7 @@ it.each([
     ],
     // The old rail predates Questions, so it stays visible as the thread view here, and the
     // migration keeps Checklist hidden instead of forcing it back to hold the last thread view.
-    ["checklist", "artifacts", "links", "activity", "details", "evidence"],
+    ["checklist", "artifacts", "links", "activity", "details"],
   ],
 ])("migrates and reloads picker visibility from the old rail list %j", async (hidden, expected) => {
   const storage = memoryStorage({

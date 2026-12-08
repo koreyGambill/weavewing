@@ -6,7 +6,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 /**
  * Claude Code built-in tools a user may leave out; ToolSearch and Skill cost more to remove than
  * they save. `estimatedTokens` is a measured estimate. A tool with `leftOutOnlyWith` duplicates a
- * T3 tool and is left out only while T3 offers it: its question tools, or any T3 MCP tools.
+ * Weave tool and is left out only while Weave offers it: its question tools, or any Weave MCP tools.
  */
 export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
   {
@@ -62,71 +62,71 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     value: "PushNotification",
     estimatedTokens: 500,
     label: "PushNotification",
-    description: "Send Claude's own push notifications instead of T3 notifications",
-    leftOutOnlyWith: "t3-tools",
+    description: "Send Claude's own push notifications instead of Weave notifications",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "CronCreate",
     estimatedTokens: 1_200,
     label: "CronCreate",
-    description: "Schedule Claude's own recurring prompts instead of T3 scheduled tasks",
-    leftOutOnlyWith: "t3-tools",
+    description: "Schedule Claude's own recurring prompts instead of Weave scheduled tasks",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "CronDelete",
     estimatedTokens: 110,
     label: "CronDelete",
     description: "Delete Claude's own scheduled prompts",
-    leftOutOnlyWith: "t3-tools",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "CronList",
     estimatedTokens: 70,
     label: "CronList",
     description: "List Claude's own scheduled prompts",
-    leftOutOnlyWith: "t3-tools",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "RemoteTrigger",
     estimatedTokens: 500,
     label: "RemoteTrigger",
-    description: "Manage claude.ai remote triggers instead of T3 scheduled tasks",
-    leftOutOnlyWith: "t3-tools",
+    description: "Manage claude.ai remote triggers instead of Weave scheduled tasks",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "EnterWorktree",
     estimatedTokens: 1_000,
     label: "EnterWorktree",
-    description: "Move Claude into a git worktree it creates instead of T3 worktrees",
-    leftOutOnlyWith: "t3-tools",
+    description: "Move Claude into a git worktree it creates instead of Weave worktrees",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "ExitWorktree",
     estimatedTokens: 730,
     label: "ExitWorktree",
     description: "Leave a worktree EnterWorktree made",
-    leftOutOnlyWith: "t3-tools",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "SendMessage",
     estimatedTokens: 1_550,
     label: "SendMessage",
-    description: "Message Claude's own agents and sessions instead of T3 threads",
-    leftOutOnlyWith: "t3-tools",
+    description: "Message Claude's own agents and sessions instead of Weave threads",
+    leftOutOnlyWith: "weave-tools",
   },
   {
     value: "ListAgents",
     estimatedTokens: 490,
     label: "ListAgents",
     description: "List the agents and sessions SendMessage can reach",
-    leftOutOnlyWith: "t3-tools",
+    leftOutOnlyWith: "weave-tools",
   },
 ] as const satisfies ReadonlyArray<{
   readonly value: string;
   readonly label: string;
   readonly description: string;
   readonly estimatedTokens: number;
-  readonly leftOutOnlyWith?: "question-tools" | "t3-tools";
+  readonly leftOutOnlyWith?: "question-tools" | "weave-tools";
 }>;
 
 export const ClaudeRemovableBuiltinTool = Schema.Literals(
@@ -253,8 +253,8 @@ export const ThreadToolOverridesInput = StrictStoredThreadToolOverrides.pipe(
 );
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
-/** The MCP server that carries a thread's T3 tools; a thread can never leave it out. */
-export const T3_MCP_SERVER_NAME = "t3-code";
+/** The MCP server that carries a thread's Weave tools; a thread can never leave it out. */
+export const WEAVE_MCP_SERVER_NAME = "weave";
 
 /** An MCP server a Claude thread's session can load, as Claude Code reports it. */
 export const ThreadMcpServer = Schema.Struct({

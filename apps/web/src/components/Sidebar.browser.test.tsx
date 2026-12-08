@@ -2,18 +2,18 @@ import appCss from "../index.css?inline";
 import {
   BearerConnectionTarget,
   type EnvironmentServerConfig,
-} from "@t3tools/client-runtime/connection";
+} from "@weave/client-runtime/connection";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+} from "@weave/contracts";
+import { isMacPlatform } from "@weave/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -58,7 +58,7 @@ vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@weave/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
@@ -381,7 +381,7 @@ describe("sidebar computer filter", () => {
   const desk = EnvironmentId.make("desk-env");
   const laptopThreadId = ThreadId.make("laptop-1");
   const deskThreadId = ThreadId.make("desk-1");
-  const groupsKey = "t3code:sidebar:thread-groups:v1";
+  const groupsKey = "weave:sidebar:thread-groups:v1";
 
   // Two servers on two computers, one project and one thread on each.
   function computerFixture(

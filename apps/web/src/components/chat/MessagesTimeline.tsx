@@ -9,7 +9,7 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { WorktreeSetupSnapshot } from "@weave/contracts";
 import { groupContextArchiveEntries, type ContextArchiveRange } from "./contextArchiveEntries";
 import {
   deriveTimelineMinimapItems,
@@ -30,10 +30,10 @@ import {
   type RunId,
   ThreadId,
   type ThreadUserTurn,
-} from "@t3tools/contracts";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
-import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
+} from "@weave/contracts";
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import { resolveWorkGroupScrollAnchor } from "@weave/client-runtime/work-log/scroll-anchor";
+import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
@@ -45,7 +45,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
-import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { resolveChatListAnchoredEndSpace } from "@weave/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   Fragment,
@@ -66,7 +66,7 @@ import {
   type MaintainScrollAtEndOptions,
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
-import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import type { CodexArtifactTemplate } from "@weave/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
@@ -90,7 +90,7 @@ import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
@@ -113,7 +113,7 @@ import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
-import { type TimestampFormat } from "@t3tools/contracts/settings";
+import { type TimestampFormat } from "@weave/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
@@ -122,19 +122,16 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import { BookmarkRail } from "./BookmarkRail";
 import { QuestionDismissedTimelineRow } from "../questions/QuestionDismissedTimelineRow";
 import { ThreadQuestionsTimelineRow } from "../questions/ThreadQuestionsTimelineRow";
-import { ThreadEvidenceTimelineRow } from "../evidence/ThreadEvidenceTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
   parseAnswerReveal,
-  qaRevealLandingId,
-  revealQaInChat,
   revealQuestionInChat,
   revealTaskInChat,
   revealTrackedMessageInChat,
   taskRevealRef,
 } from "../questions/questionReveal";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadAnswerCard } from "../answers/ThreadAnswerCard";
@@ -221,7 +218,7 @@ function TimelineListFooter({
   readonly children?: ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports growth of the footer's content, which the list does not follow
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reports growth of the footer's content, which the list does not follow
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content || !onGrow) return;
@@ -1036,7 +1033,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   useQuestionReveal(routeThreadKey, rows.length, (target, notFound) => {
     const answer = parseAnswerReveal(target);
-    const landingId = qaRevealLandingId(target);
     const taskRef = taskRevealRef(target);
     return revealOrSearch({
       notFound,
@@ -1051,9 +1047,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ? row.kind === "message" && row.message.id === answer.id
               : taskRef !== null
                 ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
-                : landingId === null
-                  ? row.kind === "thread-questions" && row.questionIds.includes(target)
-                  : row.kind === "thread-evidence" && row.landingIds.includes(landingId),
+                : row.kind === "thread-questions" && row.questionIds.includes(target),
         ),
     });
   });
@@ -1086,7 +1080,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // must land before paint, after LegendList's own layout effects applied the
   // new data. A citation request that arrives mid-restore takes over.
   const { findOpenAtOpening } = identityChanged ? { findOpenAtOpening: findOpen } : listState;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
     const list = listRef.current;
     const viewport = viewportRef.current;
@@ -1269,7 +1263,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
     if (!restoringThreadPosition) scheduleMinimapRefresh();
   }, [restoringThreadPosition, scheduleMinimapRefresh]);
@@ -1892,7 +1886,7 @@ function isMessageRow(row: MessagesTimelineRow) {
 // moves a native selection's ends onto other rows. Pin the selected rows.
 function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
   useEffect(() => {
     if (!viewport) return;
     const update = () => {
@@ -1989,7 +1983,6 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
           revealQuestionInChat(key, ask.about.ref, () =>
             useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
           );
-        else if (ask.about?.kind === "qa") revealQaInChat(key, ask.about);
         else if (ask.about?.kind === "task")
           revealTaskInChat(key, ask.about.ref, () =>
             useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),
@@ -1998,13 +1991,6 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
       }}
     />
   );
-}
-
-function ThreadEvidenceRow({ landingIds }: { landingIds: ReadonlyArray<string> }) {
-  const ctx = use(TimelineRowCtx);
-  return ctx.threadRef ? (
-    <ThreadEvidenceTimelineRow threadRef={ctx.threadRef} landingIds={landingIds} />
-  ) : null;
 }
 
 function keyExtractor(item: MessagesTimelineRow) {
@@ -2052,7 +2038,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "sent-message" ||
                   row.kind === "thread-questions" ||
                   row.kind === "thread-tasks" ||
-                  row.kind === "thread-evidence" ||
                   row.kind === "question-dismissed" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
@@ -2110,7 +2095,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       ) : null}
       {row.kind === "thread-tasks" ? <ThreadTasksRow taskRefs={row.taskRefs} /> : null}
       {row.kind === "thread-answer" ? <ThreadAnswerRow answerRef={row.answerRef} /> : null}
-      {row.kind === "thread-evidence" ? <ThreadEvidenceRow landingIds={row.landingIds} /> : null}
       {row.kind === "question-dismissed" ? (
         <QuestionDismissedRow questionId={row.questionId} title={row.title} />
       ) : null}
@@ -2221,7 +2205,7 @@ function useDeferredWorkLoading(
     );
   };
   const loadOnExpand = useEffectEvent(load);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
   useEffect(() => {
     if (row.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
   }, [row.expanded, anchorsKey, environmentId, threadId]);

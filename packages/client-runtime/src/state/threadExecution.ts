@@ -4,7 +4,7 @@ import {
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@weave/shared/orchestrationV2ThreadError";
 import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -26,19 +26,21 @@ import {
   type EnvironmentId,
   type OrchestrationV2Subagent,
   type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   threadBackgroundWorkHoldsCompletion,
+  threadBackgroundTasksHoldingCompletion,
   derivePendingBackgroundWork,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+  isPullRequestWatchTask,
+} from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentLabel,
   getProviderOptionStatedValue,
   resolveSelectableModel,
   withLegacyUltracodeEffort,
-} from "@t3tools/shared/model";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@weave/shared/model";
+import { formatDuration } from "@weave/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -48,6 +50,7 @@ import {
   type ThreadStructure,
   type ThreadStructureRuntime,
   type ThreadStructureTurnItem,
+  type EnvironmentThreadShell,
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
@@ -510,6 +513,10 @@ const BACKGROUND_WORK_KINDS: Record<
   background_task: { order: 3, singular: "background task", plural: "background tasks" },
 };
 
+/** "subagent", "background task": a kind of background work as a singular noun. */
+export const backgroundWorkKindNoun = (kind: BackgroundWorkKind): string =>
+  BACKGROUND_WORK_KINDS[kind].singular;
+
 export interface RunStopPresentation {
   /** `unresponsive`: the provider did not confirm the stop in time, so Force stop is offered. */
   readonly state: "stopping" | "unresponsive";
@@ -743,7 +750,7 @@ export function presentPendingBackgroundWork(
     const noun = BACKGROUND_WORK_KINDS[only.kind].singular;
     const named = only.label !== noun;
     const title = named
-      ? `${waiting ? "Waiting" : "Running"} · ${only.label}`
+      ? `${waiting ? `Waiting on ${noun}` : "Running"} · ${only.label}`
       : waiting
         ? `Waiting on a ${noun}`
         : `Running a ${noun}`;
@@ -761,6 +768,138 @@ export function presentPendingBackgroundWork(
     waiting,
     groups,
   };
+}
+
+export interface ThreadWaitPresentation {
+  /** Short enough for a list row, such as "Waiting on subagent". */
+  readonly label: `Waiting on ${string}`;
+  /** Names what is awaited, for tooltips and accessible labels. */
+  readonly detail: string;
+}
+
+/** Titles of threads the client holds; unknown threads fall back to their task's own text. */
+export type ThreadWaitTitleLookup = (threadId: ThreadId) => string | null | undefined;
+
+interface ThreadWaitSource {
+  readonly runtime: Pick<ThreadRuntimeSummary, "status"> | null;
+  readonly blockedOnThreadWait?: boolean | undefined;
+  readonly awaitedThreads?: EnvironmentThreadShell["awaitedThreads"] | undefined;
+  readonly pendingBackgroundTasks: EnvironmentThreadShell["pendingBackgroundTasks"];
+  readonly lineage?: Pick<EnvironmentThreadShell["lineage"], "relationshipToParent"> | undefined;
+}
+
+interface WaitNoun {
+  readonly singular: string;
+  readonly plural: string;
+  /** The detail for one named item. */
+  readonly named: (name: string) => string;
+}
+
+const quoted = (name: string) => `\u201C${name}\u201D`;
+
+const nounFor = (singular: string, plural: string): WaitNoun => ({
+  singular,
+  plural,
+  named: (name) => `Waiting on ${singular} ${quoted(name)}`,
+});
+
+const PULL_REQUEST_CHECKS_NOUN: WaitNoun = {
+  singular: "PR checks",
+  plural: "PR checks",
+  named: (name) => `Waiting on checks for ${name}`,
+};
+
+/** "Waiting on 2 subagents: “A”, “B” and 1 more" from the names the client could find. */
+function presentWaitItems(
+  items: ReadonlyArray<{ readonly noun: WaitNoun; readonly name: string | null }>,
+): ThreadWaitPresentation | null {
+  const [only] = items;
+  if (only === undefined) return null;
+  if (items.length === 1) {
+    return {
+      label: `Waiting on ${only.noun.singular}`,
+      detail:
+        only.name === null
+          ? `Waiting for the ${only.noun.singular} to finish`
+          : only.noun.named(only.name),
+    };
+  }
+  const counts = new Map<WaitNoun, number>();
+  for (const item of items) counts.set(item.noun, (counts.get(item.noun) ?? 0) + 1);
+  const countLabel = (noun: WaitNoun, count: number) =>
+    `${count} ${count === 1 ? noun.singular : noun.plural}`;
+  const [sole] = counts.size === 1 ? counts.keys() : [];
+  const names = items.flatMap((item) => (item.name === null ? [] : [quoted(item.name)]));
+  const unnamed = items.length - names.length;
+  const nameList =
+    names.length === 0
+      ? ""
+      : `: ${joinWithAnd(unnamed === 0 ? names : [...names, `${unnamed} more`])}`;
+  return {
+    label: `Waiting on ${sole === undefined ? `${items.length} tasks` : countLabel(sole, items.length)}`,
+    detail: `Waiting on ${joinWithAnd(Array.from(counts, ([noun, count]) => countLabel(noun, count)))}${nameList}`,
+  };
+}
+
+/** The threads `presentThreadWait` can name, for clients to look their titles up. */
+export function threadWaitThreadIds(
+  thread: Pick<ThreadWaitSource, "awaitedThreads" | "pendingBackgroundTasks">,
+): ReadonlyArray<ThreadId> {
+  return [
+    ...(thread.awaitedThreads ?? []).map((entry) => entry.threadId),
+    ...thread.pendingBackgroundTasks.flatMap((task) =>
+      task.kind === "subagent" && task.childThreadId !== undefined ? [task.childThreadId] : [],
+    ),
+  ];
+}
+
+/**
+ * What a waiting thread waits on: the threads its blocked run named, or the background work that
+ * holds its completion. Null when it waits on nothing. "Waiting on you" is a different state.
+ */
+export function presentThreadWait(
+  thread: ThreadWaitSource,
+  threadTitle: ThreadWaitTitleLookup = () => null,
+): ThreadWaitPresentation | null {
+  const titleOf = (threadId: ThreadId | undefined) => {
+    const title = threadId === undefined ? null : threadTitle(threadId)?.trim();
+    return title ? title : null;
+  };
+  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+    const awaited = thread.awaitedThreads ?? [];
+    // Older servers, and waits on a thread in a linked environment, name nothing here.
+    if (awaited.length === 0) {
+      return { label: "Waiting on a thread", detail: "Waiting for another thread to finish" };
+    }
+    const subagent = nounFor("subagent", "subagents");
+    const other = nounFor("thread", "threads");
+    return presentWaitItems(
+      awaited.map((entry) => ({
+        noun: entry.delegated ? subagent : other,
+        name: titleOf(entry.threadId),
+      })),
+    );
+  }
+  const holding = threadBackgroundTasksHoldingCompletion(thread);
+  const presentation = presentPendingBackgroundWork(holding, thread.lineage);
+  if (presentation === null) return null;
+  const nouns = new Map<BackgroundWorkKind, WaitNoun>();
+  return presentWaitItems(
+    presentation.items.map((item) => {
+      const task = holding.find((candidate) => candidate.taskId === item.taskId);
+      if (task !== undefined && isPullRequestWatchTask(task)) {
+        const pullRequest = /pull request #\d+/u.exec(task.description ?? "")?.[0] ?? null;
+        return { noun: PULL_REQUEST_CHECKS_NOUN, name: pullRequest };
+      }
+      const kind = BACKGROUND_WORK_KINDS[item.kind];
+      const noun = nouns.get(item.kind) ?? nounFor(kind.singular, kind.plural);
+      nouns.set(item.kind, noun);
+      return {
+        noun,
+        name: titleOf(item.childThreadId) ?? (item.label === kind.singular ? null : item.label),
+      };
+    }),
+  );
 }
 
 export interface ProviderGoalPresentation {

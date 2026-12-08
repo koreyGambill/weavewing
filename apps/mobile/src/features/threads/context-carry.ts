@@ -3,13 +3,13 @@ import {
   CONTEXT_CARRY_CHOICES,
   describeHandoffCarry,
   RECENT_CARRY_TOKEN_PRESETS,
-} from "@t3tools/client-runtime/handoff";
+} from "@weave/client-runtime/handoff";
 import type {
   ModelSelection,
   OrchestrationV2ContextCarry,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
-import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
+} from "@weave/contracts";
+import { formatContextWindowTokens } from "@weave/shared/usageFormat";
 
 /** A committed handoff row's carry line, or null for an item without a carry. */
 export function handoffCarryLine(

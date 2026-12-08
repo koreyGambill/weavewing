@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import { useWorkspaceNavigation } from "./workspaceNavigation";
 it("keeps unique recents while preserving a browser cursor and truncating the forward branch", () => {

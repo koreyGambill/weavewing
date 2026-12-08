@@ -2,19 +2,18 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   type ComposerContextRecord,
-  type EvidenceChangeQa,
   type MessageId,
   type OrchestrationMessageContext,
   type ThreadQuestion,
   type ThreadWorkspace,
   type TrackedAsk,
   type WaitingItemContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 
 import {
   threadQuestionImageMarkerNumbers,
@@ -24,7 +23,6 @@ import {
 /** The waiting item a card shows, as its references name it. */
 export type ReferencedItem =
   | { readonly kind: "question"; readonly questionId: string }
-  | { readonly kind: "qa"; readonly landingId: string; readonly changeId: string }
   | { readonly kind: "task"; readonly taskId: string }
   | { readonly kind: "answer"; readonly answerId: TrackedAsk["id"] };
 
@@ -33,8 +31,6 @@ export const referencedItemKey = (item: ReferencedItem): string => {
   switch (item.kind) {
     case "question":
       return `question:${item.questionId}`;
-    case "qa":
-      return `qa:${item.landingId}/${item.changeId}`;
     case "task":
       return `task:${item.taskId}`;
     case "answer":
@@ -135,15 +131,6 @@ export const questionPointers = (
   question.settledFromMessageId,
 ];
 
-/**
- * The messages a QA change names itself: only the user's Discuss message. The message an agent
- * recorded its outcome from is left out, because a landing re-recorded with a later landing time
- * can make that pointer name a later, unrelated message; messages that cite the card still count.
- */
-export const qaPointers = (
-  qa: Pick<EvidenceChangeQa, "discussedMessageId" | "messageId">,
-): ReadonlyArray<MessageId | undefined> => [qa.discussedMessageId];
-
 export const trackedAnswerPointers = (
   ask: Pick<TrackedAsk, "askedInMessageId" | "followUps">,
 ): ReadonlyArray<MessageId> => [
@@ -159,19 +146,14 @@ export function nextReferencePosition(shown: number | null, count: number): numb
   return shown === null || shown < 0 || shown >= count - 1 ? 0 : shown + 1;
 }
 
-/**
- * The Discuss reference for one waiting item, labelled `<ref> · discuss · <title>`. A QA change
- * passes its landing's commit as `sha`.
- */
+/** The Discuss reference for one waiting item, labelled `<ref> · discuss · <title>`. */
 export function waitingItemDiscussRecord(item: {
   readonly itemKind: WaitingItemContextRecord["itemKind"];
   readonly key: string;
   readonly ref: string;
   readonly title: string;
-  readonly sha?: string;
 }): WaitingItemContextRecord {
-  // QA keys keep their earlier ids, so a reference already in a draft still matches its card.
-  const scopedKey = item.itemKind === "qa" ? item.key : `${item.itemKind}:${item.key}`;
+  const scopedKey = `${item.itemKind}:${item.key}`;
   return {
     version: 1,
     kind: "waiting-item",
@@ -181,14 +163,12 @@ export function waitingItemDiscussRecord(item: {
     key: item.key,
     ref: item.ref,
     title: item.title.slice(0, 2048),
-    ...(item.sha === undefined ? {} : { sha: item.sha }),
   };
 }
 
 /**
  * The composer's Discuss references without those for questions and tasks that no longer wait
- * on the user, read from a workspace snapshot; null when every reference still applies. QA
- * references are left alone, since the workspace does not hold QA.
+ * on the user, read from a workspace snapshot; null when every reference still applies.
  */
 export function discussesStillWaiting(
   records: ReadonlyArray<WaitingItemContextRecord>,
@@ -202,11 +182,9 @@ export function discussesStillWaiting(
           (question.state === "open" || question.state === "deferred") &&
           question.sentInMessageId === undefined,
       );
-    if (record.itemKind === "task")
-      return workspace.items.some(
-        (item) => item.id === record.key && item.owner === "you" && item.state === "open",
-      );
-    return true;
+    return workspace.items.some(
+      (item) => item.id === record.key && item.owner === "you" && item.state === "open",
+    );
   });
   return kept.length === records.length ? null : kept;
 }

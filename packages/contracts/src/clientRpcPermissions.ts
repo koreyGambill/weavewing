@@ -21,7 +21,6 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadListUpdate]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadListRewrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadArtifactWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadArtifactAnswer]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadArtifactSubmit]: AuthOrchestrationOperateScope,
@@ -29,19 +28,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadTrackMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadUpdateAsk]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadQuestionDraft]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadMarksAnnotate]: AuthOrchestrationOperateScope,
 
   [WS_METHODS.threadNotesSave]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadNotesSendSelection]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesSaveImage]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesUpdateSettings]: AuthEnvironmentMaintainScope,
-  [WS_METHODS.reviewsCreate]: AuthOrchestrationOperateScope,
-  [WS_METHODS.reviewsSave]: AuthOrchestrationOperateScope,
-  [WS_METHODS.reviewsSubmit]: AuthOrchestrationOperateScope,
   // Moving a thread closes its idle terminals and provider sessions in the old checkout.
   [WS_METHODS.developmentEnvironmentsSelectCheckout]: AuthOrchestrationOperateScope,
   [WS_METHODS.developmentEnvironmentsUnlink]: AuthOrchestrationOperateScope,
-  [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   // A grant can make ~/.bashrc or ~/.gitconfig writable, which runs code like a terminal does.
   // Callers also need filesystem:write; see clientRpcRequiredScopes.
   [WS_METHODS.projectsAllowOutsideEdits]: AuthTerminalOperateScope,
@@ -91,7 +84,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Makes a worktree and a branch, as creating a worktree does, then moves the thread there.
   // Callers also need orchestration:operate; see clientRpcRequiredScopes.
   [WS_METHODS.threadsHandoffToWorktree]: AuthSourceControlWriteScope,
-  [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,
   // Signing in replaces the server's GitHub credential, as saving a token in Settings does.
@@ -117,14 +109,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.notificationsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.notificationsMarkAllRead]: AuthOrchestrationOperateScope,
-  [WS_METHODS.evidenceSetQa]: AuthOrchestrationOperateScope,
-  [WS_METHODS.evidenceBulkSetQa]: AuthOrchestrationOperateScope,
   [WS_METHODS.messageFollowUpsUpdate]: AuthOrchestrationOperateScope,
-  [WS_METHODS.statusSourcesUpsert]: AuthSettingsWriteScope,
-  [WS_METHODS.statusSourcesDelete]: AuthSettingsWriteScope,
-  [WS_METHODS.statusSourcesReorder]: AuthSettingsWriteScope,
-  [WS_METHODS.statusSourcesSnooze]: AuthOrchestrationOperateScope,
-  [WS_METHODS.statusSourcesRotateWebhookSecret]: AuthSettingsWriteScope,
+  // A feed link is a credential the server stores and fetches with.
+  [WS_METHODS.calendarUpsert]: AuthSettingsWriteScope,
+  [WS_METHODS.calendarDelete]: AuthSettingsWriteScope,
+  [WS_METHODS.calendarRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetThreadEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
@@ -139,8 +128,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides]: AuthOrchestrationOperateScope,
   // Listing starts the thread's configured MCP servers in a probe when no session is live.
   [ORCHESTRATION_V2_WS_METHODS.listThreadMcpServers]: AuthOrchestrationReadScope,
-  // A guest link hands thread access to someone outside, like a pairing link.
-  [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
@@ -186,12 +173,6 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.agentContextSave
   )
     return [AuthFilesystemWriteScope, AuthTerminalOperateScope];
-  // A command source runs a shell command on the server, like a terminal.
-  if (
-    method === WS_METHODS.statusSourcesUpsert &&
-    (input as { kind?: unknown } | undefined)?.kind === "command"
-  )
-    return [AuthSettingsWriteScope, AuthTerminalOperateScope];
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]
     : [];

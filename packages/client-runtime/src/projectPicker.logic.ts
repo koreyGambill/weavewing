@@ -1,5 +1,5 @@
 import { ensureBrowseDirectoryPath, getBrowseDirectoryPath } from "./state/projects.ts";
-import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
+import { scoreQueryMatch } from "@weave/shared/searchRanking";
 
 interface PickerProject {
   readonly key: string;

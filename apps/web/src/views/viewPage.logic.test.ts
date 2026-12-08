@@ -30,7 +30,7 @@ const pullRequests = view({
 });
 const links = view({ id: "links", scope: "thread" });
 // A wide global view without a page, such as a board before it gets one.
-const board = view({ id: "status", minWidthPx: 720 });
+const board = view({ id: "throughput", minWidthPx: 720 });
 const definitions = [calendar, pullRequests, links, board];
 
 describe("view pages", () => {
@@ -47,7 +47,7 @@ describe("view pages", () => {
       kind: "thread-view",
       definition: links,
     });
-    expect(resolveViewPage("status", definitions)).toEqual({ kind: "unknown" });
+    expect(resolveViewPage("throughput", definitions)).toEqual({ kind: "unknown" });
     expect(resolveViewPage("nope", definitions)).toEqual({ kind: "unknown" });
   });
 

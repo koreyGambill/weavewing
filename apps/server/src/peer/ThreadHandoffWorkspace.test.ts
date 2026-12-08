@@ -33,10 +33,10 @@ import {
   DevelopmentEnvironmentLifecycleError,
   XwingEnvironmentId,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import type { ProviderInstance } from "@weave/provider-core/server/driver";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -116,7 +116,7 @@ const olderBox = descriptorOf("box", "Box");
 
 const layerGit = WorkspaceTransfer.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-git-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
@@ -144,7 +144,7 @@ const makeMachines = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-workspace-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-handoff-workspace-" }),
   );
   const origin = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
@@ -240,7 +240,7 @@ const appIdentity: RepositoryIdentity = {
 const identityMocks = (
   workspaceRoot: string,
   providerHomes: ProviderHomes,
-  worktreeProvider: "xwing" | "t3" = "xwing",
+  worktreeProvider: "xwing" | "weave" = "xwing",
   identity: RepositoryIdentity = appIdentity,
   /** The project's default runtime mode, which new threads here start at. */
   projectRuntimeMode?: RuntimeMode,
@@ -484,7 +484,7 @@ const markedEnvironment = (input: {
   repositorySource: input.repositorySource,
   checkoutPath: input.checkoutPath,
   number: 1,
-  name: `${input.title} [t3 ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`,
+  name: `${input.title} [weave ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`,
   selectedAt: DateTime.makeUnsafe(now),
 });
 
@@ -597,7 +597,7 @@ const serveBox = (
   descriptor: ExecutionEnvironmentDescriptor,
   launches: Array<{ branch: string; worktreePath: string }>,
   options: {
-    readonly worktreeProvider?: "xwing" | "t3";
+    readonly worktreeProvider?: "xwing" | "weave";
     readonly interrupt?: { afterAttach?: number; afterBind: number };
     /** This machine's own link back to the source, which the notice's pull calls name. */
     readonly linkedBackTo?: EnvironmentId;
@@ -673,7 +673,7 @@ const serveBox = (
         ),
         Layer.provide(Layer.succeed(HostProcess.HomeDirectory, machines.boxHome)),
         Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-box-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-box-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -1005,7 +1005,7 @@ const laptopHandoff = (
     const whileReceiving: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const lossy = PeerMcpClient.PeerMcpClient.of({
       call: (input) =>
-        (input.tool === "t3_thread_handoff_receive"
+        (input.tool === "weave_thread_handoff_receive"
           ? Effect.suspend(() => {
               const effect = whileReceiving.effect;
               whileReceiving.effect = Effect.void;
@@ -1015,7 +1015,7 @@ const laptopHandoff = (
         ).pipe(
           Effect.andThen(client.call(input)),
           Effect.flatMap((answer) => {
-            if (input.tool !== "t3_thread_handoff_receive" || lose === 0) {
+            if (input.tool !== "weave_thread_handoff_receive" || lose === 0) {
               return Effect.succeed(answer);
             }
             lose--;
@@ -1045,7 +1045,7 @@ const laptopHandoff = (
         Layer.provideMerge(layerRecords),
         Layer.provideMerge(layerThreads(dispatched)),
         Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-laptop-state-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-laptop-state-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -1076,7 +1076,7 @@ const laptopHandoff = (
             HandoffBlobs.layer.pipe(
               Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
               Layer.provide(
-                ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-laptop-" }),
+                ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-laptop-" }),
               ),
               Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
             ),
@@ -1695,7 +1695,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(notice?.type === "system_notice" ? notice.message : "", "environments 2064");
         assert.include(
           notice?.type === "system_notice" ? notice.message : "",
-          '`t3_xwing_environment_pull {"source":"laptop","xwingEnvironment":"2064"}`',
+          '`weave_xwing_environment_pull {"source":"laptop","xwingEnvironment":"2064"}`',
         );
         assert.include(
           notice?.type === "system_notice" ? notice.message : "",
@@ -2074,7 +2074,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
                 tip: yield* git(
                   siblings.busy,
                   "rev-parse",
-                  "refs/t3/handoff/xwing-pull%3A0970abcd%3Aweavewing",
+                  "refs/weave/handoff/xwing-pull%3A0970abcd%3Aweavewing",
                 ),
               },
             ],
@@ -2088,7 +2088,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(notice, "environments 2064, 971, which stay there");
         assert.include(
           notice,
-          '`t3_xwing_environment_pull {"source":"laptop","xwingEnvironment":"971"}`',
+          '`weave_xwing_environment_pull {"source":"laptop","xwingEnvironment":"971"}`',
         );
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -2746,7 +2746,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
   it.effect("stops nothing when the destination does not use Xwing environments", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
-      const { peer } = yield* serveBox(machines, workspaceCapable, [], { worktreeProvider: "t3" });
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], {
+        worktreeProvider: "weave",
+      });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         running: true,
@@ -2795,7 +2797,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.notInclude(message, "x".repeat(201));
       assert.include(message, "2046");
       // None of these ids is plain enough to quote in a call.
-      assert.notInclude(message, "`t3_xwing_environment_pull {");
+      assert.notInclude(message, "`weave_xwing_environment_pull {");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -2803,7 +2805,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     Effect.gen(function* () {
       const message = yield* noticeFor(["2064"], undefined);
       assert.include(message, "environments 2064");
-      assert.notInclude(message, "`t3_xwing_environment_pull {");
+      assert.notInclude(message, "`weave_xwing_environment_pull {");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

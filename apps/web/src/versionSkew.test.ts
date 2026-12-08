@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { EnvironmentId } from "@weave/contracts";
+import type { ServerUpdateState } from "@weave/client-runtime/state/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_BASE_NAME: "Weavewing", APP_VERSION: "0.0.34" }));
@@ -21,13 +21,11 @@ const MISMATCH_HINT =
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
-    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t3@0.0.45",
-    );
+    // No npm package is Weavewing's, so an npm-based install is never told to install one.
     expect(
-      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
-    expect(manualServerUpdateCommand("0.0.45", { kind: "bunx" })).toBe("bunx t3@0.0.45");
+      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" }),
+    ).toBeNull();
+    expect(manualServerUpdateCommand("0.0.45", { kind: "bunx" })).toBeNull();
     // A host that reported no installation gets no invented command; the install guide covers it.
     expect(manualServerUpdateCommand("0.0.45", undefined)).toBeNull();
     // A Windows launcher runs from PowerShell, which needs the call operator and its own quoting.
@@ -35,29 +33,29 @@ describe("versionSkew", () => {
       manualServerUpdateCommand(
         "0.0.45",
         {
-          kind: "t3-launcher",
+          kind: "weave-launcher",
           launcher: "C:\\Users\\Maria O'Neil\\.local\\bin\\weavewing.cmd",
-          baseDir: "C:\\Users\\Maria O'Neil\\.t3",
+          baseDir: "C:\\Users\\Maria O'Neil\\.weave",
         },
         "windows",
       ),
     ).toBe(
-      "& 'C:\\Users\\Maria O''Neil\\.local\\bin\\weavewing.cmd' update --base-dir 'C:\\Users\\Maria O''Neil\\.t3' 0.0.45",
+      "& 'C:\\Users\\Maria O''Neil\\.local\\bin\\weavewing.cmd' update --base-dir 'C:\\Users\\Maria O''Neil\\.weave' 0.0.45",
     );
     expect(
       manualServerUpdateCommand("0.0.45", {
-        kind: "t3-launcher",
-        launcher: "t3",
-        baseDir: "/home/u/.t3",
+        kind: "weave-launcher",
+        launcher: "weavewing",
+        baseDir: "/home/u/.weave",
       }),
-    ).toBe("'t3' update --base-dir '/home/u/.t3' 0.0.45");
+    ).toBe("'weavewing' update --base-dir '/home/u/.weave' 0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
-        kind: "t3-launcher",
-        launcher: "/opt/maria's bin/t3",
-        baseDir: "/data/t3 home",
+        kind: "weave-launcher",
+        launcher: "/opt/maria's bin/weavewing",
+        baseDir: "/data/weave home",
       }),
-    ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' 0.0.45");
+    ).toBe("'/opt/maria'\\''s bin/weavewing' update --base-dir '/data/weave home' 0.0.45");
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";

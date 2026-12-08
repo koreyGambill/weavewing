@@ -1,23 +1,23 @@
 import { uuidv4 } from "../../lib/uuid";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
-import { contextCarryLabel } from "@t3tools/client-runtime/handoff";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { contextCarryLabel } from "@weave/client-runtime/handoff";
+import { offersLinkedEnvironments } from "@weave/client-runtime/link-request";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
   conversationOnlyReason,
   handoffResultSummary,
   linkContextCarryNote,
   linkConversationOnlyReason,
-} from "@t3tools/client-runtime/thread-transfer";
+} from "@weave/client-runtime/thread-transfer";
 import {
   CommandId,
   type EnvironmentId,
   type OrchestrationV2ContextCarry,
   type ScopedThreadRef,
   type ThreadHandoffResult,
-} from "@t3tools/contracts";
-import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
+} from "@weave/contracts";
+import { formatContextWindowTokens } from "@weave/shared/usageFormat";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -112,7 +112,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const queued = shell?.hasQueuedRun === true;
   const stopFirst = !queued && shell?.workInFlight === true;
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the native dismissal fallback when the sheet unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- release the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
   const { presentation } = useEnvironmentPresentation(result?.environmentId ?? null);
   const connected = presentation?.connection.phase === "connected";

@@ -6,7 +6,7 @@ import {
   type OrchestrationV2ShellStreamItem,
   ThreadId,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -383,7 +383,7 @@ describe("environment shell synchronization", () => {
     const rows = [
       { kind: "task" as const, ref: "T1", key: "t1", title: "Task T1", state: "open" as const },
     ];
-    const waitingCounts = { question: 0, qa: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 };
+    const waitingCounts = { question: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 };
     const update = (sequence: number, waiting?: typeof rows): OrchestrationV2ShellStreamItem => ({
       kind: "thread.updated",
       sequence,
@@ -1735,7 +1735,7 @@ describe("environment shell cold start", () => {
         location: "active",
         thread: {
           ...thread,
-          waitingCounts: { question: 0, qa: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 },
+          waitingCounts: { question: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 },
         },
         waitingUnchanged: true,
       });

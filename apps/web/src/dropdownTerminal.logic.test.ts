@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { BearerConnectionTarget } from "@weave/client-runtime/connection";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 
 import {
   clampDropdownTerminalHeight,

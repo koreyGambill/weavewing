@@ -1,33 +1,33 @@
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_SECTIONS,
-  T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
-  T3_CODE_TRACKED_ANSWER_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+  WEAVE_BROWSER_TOOL_INSTRUCTIONS,
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS,
+  WEAVE_ORCHESTRATION_SECTIONS,
+  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+} from "@weave/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
-export interface T3CodeToolAvailability {
+export interface WeaveToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
   readonly questions?: boolean;
 }
 
 const normalizeAvailability = (
-  availability: boolean | T3CodeToolAvailability,
-): T3CodeToolAvailability =>
+  availability: boolean | WeaveToolAvailability,
+): WeaveToolAvailability =>
   typeof availability === "boolean" ? { browser: availability, device: false } : availability;
 
 /** Instructions for unavailable tools would steer the model away from its remaining automation. */
-const toolInstructions = (tools: T3CodeToolAvailability): string =>
+const toolInstructions = (tools: WeaveToolAvailability): string =>
   [
-    tools.browser ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS : "",
-    tools.device ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS : "",
+    tools.browser ? WEAVE_BROWSER_TOOL_INSTRUCTIONS : "",
+    tools.device ? WEAVE_DEVICE_TOOL_INSTRUCTIONS : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -41,33 +41,33 @@ export interface CodexRuntimeInfo {
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
-  toolsAvailable: boolean | T3CodeToolAvailability = true,
+  toolsAvailable: boolean | WeaveToolAvailability = true,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      T3_CODE_ORCHESTRATION_SECTIONS.map((section, index) => [
-        `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
+      WEAVE_ORCHESTRATION_SECTIONS.map((section, index) => [
+        `weave_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),
     ),
-    t3_code_runtime: {
+    weave_runtime: {
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
-    ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+    ...(tools ? { weave_tools: { kind: "application", value: tools } } : {}),
     // Its own entry: beside the browser and device blocks it outgrows the per-entry cap.
     ...(availability.questions
       ? {
-          t3_code_tools_questions: {
+          weave_tools_questions: {
             kind: "application",
-            value: T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
+            value: WEAVE_QUESTION_TOOL_INSTRUCTIONS,
           },
-          t3_code_tools_tracked_answers: {
+          weave_tools_tracked_answers: {
             kind: "application",
-            value: T3_CODE_TRACKED_ANSWER_INSTRUCTIONS,
+            value: WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
           },
         }
       : {}),

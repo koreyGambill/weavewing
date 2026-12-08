@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { recordServerClock } from "@t3tools/client-runtime/clock";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { recordServerClock } from "@weave/client-runtime/clock";
+import type { RpcSession } from "@weave/client-runtime/rpc";
 import {
   AuthAccessReadScope,
   type AuthAccessStreamEvent,
@@ -17,7 +17,7 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
   type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -61,12 +61,12 @@ const mocks = vi.hoisted(() => ({
   focused: true,
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   isAtomCommandInterrupted: () => false,
   environmentConnectionAtom: () => connection,
   followStreamInEnvironment: (_environment: unknown, stream: unknown) => stream,
 }));
-vi.mock("@t3tools/client-runtime/rpc", () => ({ subscribeDynamic: mocks.subscribe }));
+vi.mock("@weave/client-runtime/rpc", () => ({ subscribeDynamic: mocks.subscribe }));
 vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: Atom.runtime(Layer.empty) }));
 vi.mock("../../state/auth", () => ({
   authEnvironment: {
@@ -290,11 +290,6 @@ const fullLink: AuthPairingLink = {
   label: "Fixture invite 192.0.2.20",
   createdAt: DateTime.makeUnsafe(0),
   expiresAt: DateTime.makeUnsafe(LINK_EXPIRES_MS),
-};
-const connectLink: AuthPairingLink = {
-  ...fullLink,
-  id: "fixture-link-connect",
-  connectDeviceRequest: { verificationCode: "ABCD-EFGH" },
 };
 const expiredLink: AuthPairingLink = {
   ...fullLink,
@@ -554,8 +549,8 @@ it("reports a failed revoke with neutral copy", async () => {
   expect(view.revokeButton()?.disabled).toBe(false);
 });
 
-it("reads clients and unused links through one access subscription, leaving Connect requests to their prompt", async () => {
-  await using view = await renderClients([connectLink, expiredLink, fullLink]);
+it("reads clients and unused links through one access subscription", async () => {
+  await using view = await renderClients([expiredLink, fullLink]);
   expect(mocks.subscribe).toHaveBeenCalledTimes(1);
   expect(view.container.textContent).toContain("Full access");
   expect(view.linkRevokeButtons()).toHaveLength(1);
@@ -588,7 +583,6 @@ it("revokes the exact unused link once per confirmation without naming its label
 });
 
 it.each([
-  ["a Connect request", connectLink],
   ["a proof-bound Connect credential", { ...fullLink, subject: "cloud-connect" }],
   ["an internal startup credential", { ...fullLink, subject: "administrative-bootstrap" }],
 ])("sends no link revoke when the selected link is replaced by %s", async (_name, replacement) => {
@@ -659,8 +653,7 @@ it("always confirms signing everyone else out, says what it leaves open, and sen
   expect(canceled.confirmText).toBe("Sign out");
   expect(canceled.message).toContain("Fixture host");
   expect(canceled.message).toContain("This device stays signed in");
-  expect(canceled.message).toContain("unused pairing links still work");
-  expect(canceled.message).toContain("Check Require approval for new devices on the host");
+  expect(canceled.message).toContain("Unused pairing links still work");
   await act(() => {
     canceled.onCancel?.();
     canceled.onConfirm();

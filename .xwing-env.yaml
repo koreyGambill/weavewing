@@ -1,19 +1,19 @@
-# Xwing application declaration. Dev state stays in the worktree's .t3; see
+# Xwing application declaration. Dev state stays in the worktree's .weave; see
 # docs/operations/development.md.
-project: t3code
+project: weave
 profiles: [local]
 generated:
   - apps/mobile/.generated
   - apps/desktop/dist-electron
   - apps/desktop/node_modules
 variables:
-  T3CODE_PORT: { secret: false }
-  T3CODE_WEB_PORT: { secret: false }
+  WEAVE_PORT: { secret: false }
+  WEAVE_WEB_PORT: { secret: false }
   WEAVEWING_SPARKWING_CHECKOUT: { secret: false }
 commands:
   install:
     argv: [node, scripts/setup-worktree.ts]
-    outputs: [.t3/setup-done]
+    outputs: [.weave/setup-done]
     description: Install dependencies and link the main checkout's env files
   build:
     argv: [vp, run, build]
@@ -40,5 +40,5 @@ commands:
     description: Server and web dev servers with single-origin Vite proxying
 app:
   ports:
-    server: { preferred: 13773, env: T3CODE_PORT }
-    web: { preferred: 5733, env: T3CODE_WEB_PORT }
+    server: { preferred: 13773, env: WEAVE_PORT }
+    web: { preferred: 5733, env: WEAVE_WEB_PORT }

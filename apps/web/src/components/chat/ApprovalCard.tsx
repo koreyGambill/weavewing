@@ -8,9 +8,9 @@ import {
   fullAccessOverrideExplanation,
   isOpenDiscussion,
   type ThreadApprovalStatus,
-} from "@t3tools/client-runtime/state/thread-requests";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-requests";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
+import type { ProviderApprovalDecision, ProviderApprovalOption } from "@weave/contracts";
 import {
   EyeIcon,
   HammerIcon,

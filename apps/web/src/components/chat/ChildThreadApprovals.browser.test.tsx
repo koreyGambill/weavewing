@@ -1,6 +1,6 @@
-import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type { ChildThreadApproval } from "@weave/client-runtime/state/thread-requests";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

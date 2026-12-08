@@ -2,7 +2,7 @@
 
 ## First checkout
 
-T3 Code uses [Vite+](https://viteplus.dev/guide/). Install its global `vp` command:
+Weavewing uses [Vite+](https://viteplus.dev/guide/). Install its global `vp` command:
 
 ```sh
 curl -fsSL https://vite.plus | bash
@@ -49,24 +49,27 @@ Use `vp run dev` for server and web, or `vp run dev:desktop` for the Electron cl
 `dev:server` and `dev:web` start those processes separately.
 See the [mobile README](../../apps/mobile/README.md) for native builds and Metro.
 
-Flags go directly after the task name, for example `vp run dev --home-dir /tmp/t3code-dev`.
+Flags go directly after the task name, for example `vp run dev --home-dir /tmp/weave-dev`.
 Add `--browser` to open a browser automatically.
 
 To stop a worktree's dev stack when its thread settles, import the **Dev** action from
-`t3.json` in Settings > Projects > Actions and start it through the action menu or its
-keybinding. Its `stopOnSettle` option lets T3 stop the terminal and its child processes.
+`weave.json` in Settings > Projects > Actions and start it through the action menu or its
+keybinding. Its `stopOnSettle` option lets Weave stop the terminal and its child processes.
 Running `vp run dev` through an agent's own shell tool does not attach it to this lifecycle.
 
 ### State and ports
 
-Linked worktrees default to their own `.t3/userdata`, even when `T3CODE_HOME` is set.
-The main checkout defaults to `~/.t3/dev`. An explicit `--home-dir` wins in both cases.
-The first start in a worktree seeds its empty database from a read-only copy of
-`~/.t3/userdata/statev2.sqlite` if the source is at most 500 MiB. Larger sources warn
-and dev starts with an empty database. `--no-seed` or `T3CODE_DEV_SEED=0` skips seeding.
+Linked worktrees default to their own `.weave/userdata`, even when `WEAVE_HOME` is set.
+The main checkout defaults to `~/.weave/dev`, or `~/.t3/dev` while the live home is still `~/.t3`.
+An explicit `--home-dir` wins in both cases.
+The first start in a worktree seeds its empty database from a read-only copy of the live
+`userdata/statev2.sqlite`: `~/.weave/userdata`, or `~/.t3/userdata` on an install that hasn't
+run `weavewing migrate-home`. Seeding and `vp run migrate-dev-db` find it the same way. The
+source must be at most 500 MiB. Larger sources warn
+and dev starts with an empty database. `--no-seed` or `WEAVE_DEV_SEED=0` skips seeding.
 To copy a larger source, or to refresh a seeded worktree, run `vp run migrate-dev-db` with dev
 stopped. It may use substantial disk space before pruning. It rebuilds
-`<worktree>/.t3/userdata/statev2.sqlite` from a read-only snapshot of the live database and keeps
+`<worktree>/.weave/userdata/statev2.sqlite` from a read-only snapshot of the live database and keeps
 recent projects and their stopped threads. It drops scheduled tasks, pending work, auth sessions,
 and links to other environments, so the dev server never runs the developer's agents or reaches
 their other machines. Raise `--projects` and `--threads-per-project` for more data.
@@ -76,16 +79,16 @@ needs them. Copy data in, never symlink it; data flows into the worktree, never 
 The first start in any checkout also builds the native resource monitor with Cargo when
 `native/resource-monitor/target` has no binary. Without Rust, dev starts with a warning
 and no process telemetry; install Rust and run `vp run build:resource-monitor`.
-Never run a development server against the live `~/.t3/userdata`, open it read-write, or clean it up.
+Never run a development server against the live `~/.weave/userdata` or `~/.t3/userdata`, open either read-write, or clean either up. `~/.t3` is not stale while `~/.weave` is missing, and after a migration it is the developer's to delete.
 
 Read ports from the `[dev-runner]` output. Worktrees derive stable preferences from their paths,
-but occupied ports can shift them. `T3CODE_PORT_OFFSET` or `T3CODE_DEV_INSTANCE` can select a
-different preference when needed. `--port`/`T3CODE_PORT` and `--web-port`/`T3CODE_WEB_PORT` pin the
+but occupied ports can shift them. `WEAVE_PORT_OFFSET` or `WEAVE_DEV_INSTANCE` can select a
+different preference when needed. `--port`/`WEAVE_PORT` and `--web-port`/`WEAVE_WEB_PORT` pin the
 backend and web ports instead; dev refuses to start when a pinned port is in use.
 
 `.xwing-env.yaml` declares the same workflow for Xwing. `xwing app run` pins both ports through
 those variables and reports their loopback URLs, and `xwing app install` runs the worktree setup
-script. Outside T3's setup action, that script finds the main checkout's env files through Git.
+script. Outside Weave's setup action, that script finds the main checkout's env files through Git.
 
 ### Replay provider
 
@@ -103,9 +106,9 @@ and vendor frames, so Grok and fx recordings lose their vendor-only behavior.
 ### Profiling dev startup
 
 Run `vp run profile:startup` to capture the first 20 seconds of inherited Node processes under
-`.t3/startup-profiles/<timestamp>`. Workers that execute the preload get separate profiles.
+`.weave/startup-profiles/<timestamp>`. Workers that execute the preload get separate profiles.
 It starts the normal dev runner and accepts its flags.
-Stop it with Ctrl+C after the capture. Set `T3CODE_STARTUP_PROFILE_DIR` to choose another output
+Stop it with Ctrl+C after the capture. Set `WEAVE_STARTUP_PROFILE_DIR` to choose another output
 directory. Profiling adds overhead, so compare readiness with an ordinary `vp run dev` run.
 
 Open a `.cpuprofile` in Chrome DevTools' Performance panel for sampled function stacks and source
@@ -114,7 +117,7 @@ synchronous subprocess calls, and startup measures. Per-file records include imp
 source loading, preparation, recursive dependency linking, and top-level evaluation. Preparation
 uses synchronous loader boundaries; linking includes dependencies, and CommonJS evaluation can
 include nested `require` calls. Some ESM/CommonJS interop reports a combined stage. `.process.json` records the process, Node version, and capture window.
-The server's nested Effect and SQL spans remain in `.t3/userdata/logs/server.trace.ndjson`.
+The server's nested Effect and SQL spans remain in `.weave/userdata/logs/server.trace.ndjson`.
 
 The preload temporarily adds module-body timing markers and uses one automatic debugger pause
 to instrument the live Node loader. The launcher adds `--no-node-snapshot` to inherited
@@ -144,7 +147,7 @@ Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset. Vite proxies the backend through 
 origin so the same build works over localhost and remote connections.
 
 Shared runs enable bundled dev to avoid a network round trip for each import level.
-`T3CODE_BUNDLED_DEV=0` opts out when debugging bundler differences. These traps matter
+`WEAVE_BUNDLED_DEV=0` opts out when debugging bundler differences. These traps matter
 when changing this setup:
 
 - The web entry must dynamically import the app so React refresh initializes before application
@@ -174,7 +177,7 @@ reloads by itself. The license manifest is not generated in this mode. `--built`
 
 Use this only on a hostname where you trust every service. Browsers send cookies to all ports
 on that hostname. Any service you visit there can receive the reusable admin credential,
-including services unrelated to T3 Code. If you run untrusted services on that hostname, keep
+including services unrelated to Weavewing. If you run untrusted services on that hostname, keep
 normal per-environment pairing instead.
 
 To use one browser profile across web dev worktrees on the same hostname, generate one fixed
@@ -187,16 +190,16 @@ openssl rand -hex 32
 Put that value in the main checkout's gitignored `.env`:
 
 ```dotenv
-T3CODE_DEV_AUTH_TOKEN=<the value generated above>
+WEAVE_DEV_AUTH_TOKEN=<the value generated above>
 ```
 
-The `t3.json` Setup Worktree action links that file to each worktree's `.env`. The dev runner reads repository env files at startup. `.env.local` and inherited process
+The `weave.json` Setup Worktree action links that file to each worktree's `.env`. The dev runner reads repository env files at startup. `.env.local` and inherited process
 environment values override `.env`, so no per-worktree export is needed after setup.
 
 For a manual worktree or launcher without that link, export the same fixed value instead:
 
 ```sh
-export T3CODE_DEV_AUTH_TOKEN="<the value generated above>"
+export WEAVE_DEV_AUTH_TOKEN="<the value generated above>"
 ```
 
 Do not generate a new value at startup. Start or restart `vp run dev --share` after configuration,
@@ -408,8 +411,15 @@ passed as `--wsl-runtime`; see the
 ### Signing and passkeys
 
 Add `--signed` after configuring the platform credentials in the
-[release runbook](./release.md). macOS passkeys need a signed, provisioned app; follow the
-[Connect setup](./connect-setup.md#desktop-passkeys) for local signing and renderer HMR.
+[release runbook](./release.md). Passkeys in the in-app browser need a signed app built with a
+provisioning profile that grants them; set `WEAVE_APPLE_TEAM_ID` and
+`WEAVE_MACOS_PROVISIONING_PROFILE` in `.env` for a local signed build.
+
+The ordinary `dev:desktop` launcher is unsigned and cannot exercise macOS passkeys. For renderer
+HMR, install a signed build, start `vp run dev:web`, and launch the installed executable with
+`VITE_DEV_SERVER_URL` and `WEAVE_PORT` set to the actual web and server ports. Rebuild the signed
+app after native dependency, main-process, preload, entitlement, provisioning, or signing changes;
+renderer edits can reuse it.
 
 ### Local Windows candidate staging
 
@@ -422,7 +432,7 @@ vp run desktop:update-local \
   --vp-home /absolute/path/to/vite-plus \
   --patchelf-dir /absolute/path/to/patchelf/bin \
   --linux-monitor-dir /absolute/path/to/linux/resource-monitor \
-  --windows-monitor /absolute/path/to/t3-resource-monitor.exe \
+  --windows-monitor /absolute/path/to/weave-resource-monitor.exe \
   --prepare-only
 ```
 
@@ -502,7 +512,7 @@ Activation writes fresh backup paths and peer-link baselines outside the sealed 
 failure before shutdown leaves the prepared output available for another activation attempt.
 
 Activation proceeds without waiting for active turns. `--wsl-distro` defaults to `WSL_DISTRO_NAME`
-and `--wsl-home` to `~/.t3`. The install must have a healthy runtime and `Start Weavewing.cmd`.
+and `--wsl-home` to `~/.weave`. The install must have a healthy runtime and `Start Weavewing.cmd`.
 
 The fast path sends SIGTERM to the verified WSL runtime and allows five seconds for shutdown,
 then uses SIGKILL if that same process remains. The receipt records `runtimeStop.forced`.
@@ -566,7 +576,7 @@ Check `receipt.json` and `activation.log` in the output directory after restart.
 records exceptions as `failed` with an error message, including setup failures. The detached driver's
 output also points to `detached.stderr` for startup diagnostics.
 The receipt links `helpers/`, which records every helper PID at spawn.
-`--notify-thread ID` additionally sends the result and any error with `t3 thread send`, which queues
+`--notify-thread ID` additionally sends the result and any error with `weavewing thread send`, which queues
 behind a running turn; the receipt's `notification` records whether it was sent.
 
 The staging helper remains available as `scripts/stage-windows-desktop.ps1`. Run its adjacent fixture

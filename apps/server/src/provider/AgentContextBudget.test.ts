@@ -1,13 +1,12 @@
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { MonitoringDialogue } from "../monitoring/MonitoringDialogue.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
-import { EvidenceService } from "../evidence/EvidenceService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
-import { T3_CODE_ORCHESTRATION_SECTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { ProviderInstanceId } from "@weave/contracts";
+import { McpProviderSessions } from "@weave/provider-core/server/McpProviderSessions";
+import { WEAVE_ORCHESTRATION_SECTIONS } from "@weave/provider-core/server/orchestrationInstructions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,7 +33,6 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
-import { ReviewArtifacts } from "../reviewArtifacts/ReviewArtifacts.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -52,7 +50,7 @@ import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewG
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
-import { StatusSources } from "../statusSources/StatusSources.ts";
+import { CalendarService } from "../calendar/CalendarService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
@@ -71,7 +69,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(MonitoringDialogue)({}),
   Layer.mock(XwingEnvironmentPull)({}),
   Layer.mock(NotificationService)({}),
-  Layer.mock(EvidenceService)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
@@ -98,14 +95,13 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),
   Layer.mock(RemoteDelegation)({}),
-  Layer.mock(ReviewArtifacts)({}),
   Layer.mock(ThreadWorkspace)({}),
   Layer.mock(ThreadMarks)({}),
   Layer.mock(ScheduledTaskService)({}),
-  Layer.mock(StatusSources)({}),
+  Layer.mock(CalendarService)({}),
   Layer.mock(HostResources)({}),
   Layer.mock(SecretRequests)({}),
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "weave-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
   Layer.mock(ServerSettingsService)({}),
@@ -129,7 +125,7 @@ const claudeSystemAppend = () => {
     nativeThreadId: "context-budget",
     resume: false,
     cwd: null,
-    mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    mcpServers: { weave: { type: "http", url: "http://127.0.0.1/mcp" } },
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
 };
@@ -144,10 +140,11 @@ const codexAdditionalContext = () =>
     .map((entry) => entry.value)
     .join("");
 
-// T3 never lists these to an agent, only to a linked environment's server.
-const seenByAgents = ({ annotations }: McpServer.McpServer["Service"]["tools"][number]) =>
+// Weave never lists these to an agent: tools only a linked environment's server sees, and the
+// pre-rename `t3_` aliases, which answer calls but tools/list hides.
+const seenByAgents = ({ annotations, tool }: McpServer.McpServer["Service"]["tools"][number]) =>
   Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
-  McpInvocationContext.onlyForLinkedServers;
+    McpInvocationContext.onlyForLinkedServers && !McpHttpServer.isLegacyToolAlias(tool.name);
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -179,7 +176,7 @@ it.effect(
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
-    for (const section of T3_CODE_ORCHESTRATION_SECTIONS) {
+    for (const section of WEAVE_ORCHESTRATION_SECTIONS) {
       expect(utf8Bytes(section)).toBeLessThan(4_000);
     }
     const measured = {

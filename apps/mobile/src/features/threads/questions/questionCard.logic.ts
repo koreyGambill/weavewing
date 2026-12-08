@@ -1,4 +1,4 @@
-import type { ThreadQuestionStatus } from "@t3tools/client-runtime/state/thread-questions";
+import type { ThreadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
 import {
   threadQuestionAnswerable,
   threadQuestionTitle,
@@ -6,7 +6,7 @@ import {
   type ThreadWorkspace,
   type WaitingCounts,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 export interface QuestionDraft {
   readonly chosenOptionIds: ReadonlyArray<string>;

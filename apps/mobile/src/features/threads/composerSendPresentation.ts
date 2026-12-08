@@ -1,7 +1,7 @@
 import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@weave/client-runtime/state/composer-dispatch";
 
 import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
 

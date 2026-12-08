@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";

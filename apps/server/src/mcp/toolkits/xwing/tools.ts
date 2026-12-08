@@ -11,7 +11,7 @@ import {
   XwingEnvironmentId,
   XwingEnvironmentPullResult,
   XwingEnvironmentSelector,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -32,10 +32,10 @@ const shared = {
   ],
 };
 
-const XwingEnvironmentListTool = Tool.make("t3_xwing_environment_list", {
+const XwingEnvironmentListTool = Tool.make("weave_xwing_environment_list", {
   ...shared,
   description:
-    "For another machine, pass its environmentId from `t3_environment_links` and no projectId to list every Xwing environment there. Without environmentId: this machine's, with a checkout of a project (default: yours). One row per present repository checkout. Launch in one with `t3_thread_launch` `workspaceStrategy: {type: 'xwing_environment', xwingEnvironmentId}`.",
+    "For another machine, pass its environmentId from `weave_environment_links` and no projectId to list every Xwing environment there. Without environmentId: this machine's, with a checkout of a project (default: yours). One row per present repository checkout. Launch in one with `weave_thread_launch` `workspaceStrategy: {type: 'xwing_environment', xwingEnvironmentId}`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -45,7 +45,7 @@ const XwingEnvironmentListTool = Tool.make("t3_xwing_environment_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-const XwingEnvironmentThreadsTool = Tool.make("t3_xwing_environment_threads", {
+const XwingEnvironmentThreadsTool = Tool.make("weave_xwing_environment_threads", {
   ...shared,
   description:
     "List every thread that has worked in one Xwing environment, including archived and settled ones, newest first. `current` marks threads still there.",
@@ -58,7 +58,7 @@ const XwingEnvironmentThreadsTool = Tool.make("t3_xwing_environment_threads", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-const XwingEnvironmentSelectTool = Tool.make("t3_xwing_environment_select", {
+const XwingEnvironmentSelectTool = Tool.make("weave_xwing_environment_select", {
   ...shared,
   description:
     "Move another stopped thread into an Xwing environment's checkout of its project. Fails while it runs; ends its sessions and idle terminals in the old checkout. Not for your own thread.",
@@ -79,15 +79,15 @@ const pullDependencies = [
   XwingEnvironmentPull.XwingEnvironmentPull,
 ];
 
-const XwingEnvironmentPullTool = Tool.make("t3_xwing_environment_pull", {
+const XwingEnvironmentPullTool = Tool.make("weave_xwing_environment_pull", {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: pullDependencies,
   description:
-    "Copy an Xwing environment from a linked machine to this one: each repository's branch, unpushed commits and uncommitted edits land in one new Xwing environment here, unbound (move a thread in with `t3_xwing_environment_select`). Needs this machine's own link to `source` with full access. Pushes nothing and leaves existing branches and the source as they are.",
+    "Copy an Xwing environment from a linked machine to this one: each repository's branch, unpushed commits and uncommitted edits land in one new Xwing environment here, unbound (move a thread in with `weave_xwing_environment_select`). Needs this machine's own link to `source` with full access. Pushes nothing and leaves existing branches and the source as they are.",
   parameters: Schema.Struct({
     source: EnvironmentId.annotate({
-      description: "The linked machine with the environment, from `t3_environment_links`.",
+      description: "The linked machine with the environment, from `weave_environment_links`.",
     }),
     xwingEnvironment: XwingEnvironmentSelector.annotate({
       description: "Its number, id or exact name there.",
@@ -105,7 +105,7 @@ const XwingEnvironmentCaptureTool = Tool.make(XwingEnvironmentPull.CAPTURE_TOOL,
   failureMode: "return" as const,
   dependencies: pullDependencies,
   description:
-    "For linked servers: capture an Xwing environment's repositories for t3_xwing_environment_pull, each as a bundle to download once. Changes no checkout.",
+    "For linked servers: capture an Xwing environment's repositories for weave_xwing_environment_pull, each as a bundle to download once. Changes no checkout.",
   parameters: Schema.Struct({
     xwingEnvironment: XwingEnvironmentSelector,
     /** Grouping keys of the repositories the puller has projects for; only these are captured. */

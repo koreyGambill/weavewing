@@ -50,7 +50,6 @@ const candidates = values.shard
 const filters = positionals.map((path) => NodePath.relative(root, NodePath.resolve(path)));
 const isSelectable = (file: string) =>
   /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
-  !file.startsWith(".repos/") &&
   NodeFS.existsSync(NodePath.join(root, file)) &&
   matchesTestPath(file, filters);
 if (values.shard) {
@@ -69,7 +68,7 @@ console.log(
 const run = NodeCrypto.randomBytes(16).toString("hex");
 const env = {
   ...process.env,
-  T3_CACHED_TESTS: JSON.stringify({
+  WEAVE_CACHED_TESTS: JSON.stringify({
     run,
     files,
     groupSize,

@@ -1,11 +1,11 @@
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { PullRequestProviderError } from "@weave/source-control-core/server/PullRequestProvider";
+import { SourceControlProviderKind } from "@weave/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
-import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -44,7 +44,7 @@ import {
   ScheduledTaskId,
   type ThreadChangeFolderInput,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -70,7 +70,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ProviderInstance } from "@weave/provider-core/server/driver";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -112,11 +112,8 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
-import { QaPaused } from "../evidence/QaPaused.ts";
-import * as WaitingItems from "../waitingItems/WaitingItems.ts";
 
 const layerPlatformTest = Layer.merge(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -131,7 +128,7 @@ const layerRuntime = RuntimeLayer.layer.pipe(
 );
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-orchestration-v2-runtime-layer-",
+  prefix: "weave-orchestration-v2-runtime-layer-",
 });
 
 const modelSelection = {
@@ -1423,7 +1420,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: `/tmp/t3-${name}`,
+        worktreePath: `/tmp/weave-${name}`,
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -1457,7 +1454,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               parentCheckpointId: null,
               ordinalWithinScope: 0,
               appRunOrdinal: null,
-              ref: CheckpointRef.make(`refs/t3/${name}`),
+              ref: CheckpointRef.make(`refs/weave/${name}`),
               status: "ready",
               files: [],
               capturedAt: now,
@@ -1520,7 +1517,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-non-git-rewind-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-non-git-rewind-" });
       const threadId = ThreadId.make("runtime-non-git-rewind");
       const rollbackThread = vi.fn(
         ({ providerThread }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
@@ -1791,7 +1788,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
                 parentCheckpointId: null,
                 ordinalWithinScope: 0,
                 appRunOrdinal: null,
-                ref: CheckpointRef.make(`refs/t3/runtime-rollback-${status}`),
+                ref: CheckpointRef.make(`refs/weave/runtime-rollback-${status}`),
                 status,
                 files: [],
                 capturedAt: now,
@@ -3868,7 +3865,7 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
           startedAt: now,
           completedAt: now,
           updatedAt: now,
-          toolName: "mcp__t3-code__html_render",
+          toolName: "mcp__weave__html_render",
           input: {},
           output: [
             {
@@ -3924,7 +3921,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         title: "Renamed lifecycle thread",
         glyphSeed: 17,
         branch: "feature/v2",
-        worktreePath: "/tmp/t3-v2-worktree",
+        worktreePath: "/tmp/weave-v2-worktree",
       });
       const staleWorkspaceUpdate = yield* orchestrator
         .dispatch({
@@ -3939,7 +3936,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.instanceOf(staleWorkspaceUpdate, Orchestrator.OrchestratorDispatchError);
       const projectionAfterStaleWorkspaceUpdate = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projectionAfterStaleWorkspaceUpdate.thread.branch, "feature/v2");
-      assert.equal(projectionAfterStaleWorkspaceUpdate.thread.worktreePath, "/tmp/t3-v2-worktree");
+      assert.equal(
+        projectionAfterStaleWorkspaceUpdate.thread.worktreePath,
+        "/tmp/weave-v2-worktree",
+      );
       assert.equal(projectionAfterStaleWorkspaceUpdate.thread.glyphSeed, 17);
       const pullRequestSnapshot = yield* orchestrator.getShellSnapshot();
       assert.equal(
@@ -3963,7 +3963,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: {
             workspaceRoot: "/workspace/project",
             branch: "feature/v2",
-            worktreePath: "/tmp/t3-v2-worktree",
+            worktreePath: "/tmp/weave-v2-worktree",
             linkedPullRequest: null,
             branchPullRequest: null,
           },
@@ -3988,7 +3988,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         expected: {
           workspaceRoot: "/workspace/project",
           branch: "feature/v2",
-          worktreePath: "/tmp/t3-v2-worktree",
+          worktreePath: "/tmp/weave-v2-worktree",
           linkedPullRequest: null,
           branchPullRequest: null,
         },
@@ -4008,7 +4008,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: {
             workspaceRoot: "/workspace/project",
             branch: "feature/v2",
-            worktreePath: "/tmp/t3-v2-worktree",
+            worktreePath: "/tmp/weave-v2-worktree",
             linkedPullRequest: null,
             branchPullRequest: null,
           },
@@ -4026,7 +4026,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: {
             workspaceRoot: "/workspace/project",
             branch: "feature/v2",
-            worktreePath: "/tmp/t3-v2-worktree",
+            worktreePath: "/tmp/weave-v2-worktree",
             linkedPullRequest: null,
             branchPullRequest: pullRequest,
           },
@@ -4344,7 +4344,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.title, "Renamed lifecycle thread");
       assert.equal(projection.thread.branch, "feature/v2");
-      assert.equal(projection.thread.worktreePath, "/tmp/t3-v2-worktree");
+      assert.equal(projection.thread.worktreePath, "/tmp/weave-v2-worktree");
       assert.equal(projection.thread.runtimeMode, "approval-required");
       assert.equal(projection.thread.interactionMode, "plan");
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
@@ -7811,7 +7811,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           notification: {
             source: { kind: "system" as const },
             outcome: "updated" as const,
-            summary: "T3 Code restarted and resumed this turn",
+            summary: "Weavewing restarted and resumed this turn",
             detail: "Continue where you left off.",
           },
           attachments: [],
@@ -7832,7 +7832,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           continuationItems.flatMap((item) =>
             item.type === "notification" ? [[item.summary, item.detail]] : [],
           ),
-          ["T3 Code restarted and resumed this turn", "Continue where you left off."],
+          ["Weavewing restarted and resumed this turn", "Continue where you left off."],
         );
         yield* orchestrator.dispatch({
           ...command,
@@ -7935,7 +7935,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           commandId: CommandId.make(`restart-${status}-${kind}-continuation`),
           threadId,
           messageId: MessageId.make(`restart-${status}-${kind}-continuation`),
-          text: "Note: the T3 server restarted.",
+          text: "Note: the Weave server restarted.",
           attachments: [],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
@@ -10110,7 +10110,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           creationSource: "web",
         });
       }
-      // What t3_thread_send dispatches: no model of its own.
+      // What weave_thread_send dispatches: no model of its own.
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         origin: { kind: "user" as const },
@@ -13594,153 +13594,3 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
-
-// The waiting mirror as the server composes it: its own evidence store at the default pause,
-// over the real orchestrator and thread workspaces.
-const layerEvidenceTest = EvidenceService.layer.pipe(
-  Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
-);
-const layerWaitingItemsTest = WaitingItems.layer.pipe(
-  Layer.provideMerge(layerEvidenceTest),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      layerRuntime,
-      RuntimeLayer.layerThreadWorkspaceProvided,
-      ProjectStore.layer,
-      ProjectionStore.layer,
-    ),
-  ),
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provideMerge(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provideMerge(layerPlatformTest),
-);
-
-it.layer(layerWaitingItemsTest)("waiting mirror while QA is paused", (it) => {
-  it.effect(
-    "the startup rebuild clears QA a mirror already holds and leaves the stored QA alone",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const workspaces = yield* ThreadWorkspace;
-        const waitingItems = yield* WaitingItems.WaitingItems;
-        const sql = yield* SqlClient.SqlClient;
-        const projectId = ProjectId.make("waiting-pause-project");
-        yield* seedProject({
-          projectId,
-          title: "Waiting project",
-          workspaceRoot: "/workspace/waiting",
-          defaultModelSelection: null,
-          createdAt: "2026-11-20T00:00:00.000Z",
-        });
-        const qaOnly = ThreadId.make("waiting-pause-qa-only");
-        const withQuestion = ThreadId.make("waiting-pause-with-question");
-        for (const threadId of [qaOnly, withQuestion]) {
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make(`create:${threadId}`),
-            threadId,
-            projectId,
-            title: "Waiting thread",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          });
-        }
-        yield* workspaces.questionAsk({
-          threadId: withQuestion,
-          questions: [{ prompt: "Which database?" }],
-        });
-
-        // A database from before the pause: recorded QA, and mirrors that list it.
-        const record = Effect.gen(function* () {
-          const evidence = yield* EvidenceService.EvidenceService;
-          for (const threadId of [qaOnly, withQuestion]) {
-            yield* evidence.record({
-              id: `landing:${threadId}`,
-              title: "Landing",
-              target: { branch: "main", sha: "abc1234" },
-              verifications: [{ label: "gate", result: "pass" }],
-              changes: [
-                {
-                  id: "a",
-                  ask: "Ask for a",
-                  commits: ["a1b2c3d"],
-                  summary: "Changed a",
-                  review: { verdict: "approved", by: "opus" },
-                  captures: [],
-                  gaps: ["Not tried on a slow network."],
-                  attention: "needs_you",
-                },
-              ],
-              threadId,
-              projectId,
-            });
-          }
-        });
-        yield* record.pipe(
-          Effect.provide(Layer.fresh(layerEvidenceTest)),
-          Effect.provideService(QaPaused, false),
-        );
-        const staleQa = {
-          kind: "qa" as const,
-          ref: "QA1",
-          key: "landing/a",
-          title: "Changed a",
-          state: "open" as const,
-        };
-        yield* orchestrator.dispatch({
-          type: "thread.waiting.sync",
-          commandId: CommandId.make("waiting-pause-stale-qa-only"),
-          threadId: qaOnly,
-          items: [staleQa],
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.waiting.sync",
-          commandId: CommandId.make("waiting-pause-stale-with-question"),
-          threadId: withQuestion,
-          items: [
-            { kind: "question", ref: "Q1", key: "Q1", title: "Which database?", state: "open" },
-            staleQa,
-          ],
-        });
-        const shells = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
-          Object.fromEntries(
-            snapshot.threads.map((thread) => [
-              thread.id,
-              {
-                refs: (thread.waiting ?? []).map((item) => item.ref),
-                question: thread.waitingCounts?.question,
-                qa: thread.waitingCounts?.qa,
-              },
-            ]),
-          ),
-        );
-        assert.deepStrictEqual(yield* shells, {
-          [qaOnly]: { refs: ["QA1"], question: 0, qa: 1 },
-          [withQuestion]: { refs: ["Q1", "QA1"], question: 1, qa: 1 },
-        });
-        const storedQa = sql`SELECT * FROM evidence_qa ORDER BY landing_id, change_id`;
-        const before = yield* storedQa;
-        assert.lengthOf(before, 2);
-
-        yield* waitingItems.reconcile;
-
-        assert.deepStrictEqual(yield* shells, {
-          [qaOnly]: { refs: [], question: 0, qa: 0 },
-          [withQuestion]: { refs: ["Q1"], question: 1, qa: 0 },
-        });
-        assert.deepStrictEqual(yield* storedQa, before);
-      }),
-  );
-});

@@ -1,4 +1,4 @@
-import type { ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTask } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { automationAppliesTo, automationThreadContext, runOutcomeLabel } from "./automations.ts";
@@ -25,7 +25,6 @@ it.each([
     { threadId: null, schedule: { type: "interval", everyMs: 60_000 } },
     null,
   ],
-  ["status events", event({ event: "status_transition" }), null],
   ["every thread", event({}), "event"],
   ["its project", event({ projectId: "project:a" }), "event"],
   ["another project", event({ projectId: "project:b" }), null],

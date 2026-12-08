@@ -1,12 +1,12 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { SummaryHandoffAction } from "./SummaryHandoffAction";
 import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
-} from "@t3tools/shared/messageReactions";
-import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/markdownPipeline";
-import { MessageId, type RunId, type ThreadId, type TurnItemId } from "@t3tools/contracts";
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
+} from "@weave/shared/messageReactions";
+import { shouldPreserveAssistantLineBreaks } from "@weave/shared/markdownPipeline";
+import { MessageId, type RunId, type ThreadId, type TurnItemId } from "@weave/contracts";
+import { canForkProjectedAssistantItem } from "@weave/client-runtime/state/thread-workflows";
 import { Fragment, memo, use, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
@@ -22,7 +22,7 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { checkpointFileTotals } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { checkpointFileTotals } from "@weave/client-runtime/state/thread-checkpoints";
 import { ChangedFilesCard } from "./ChangedFilesTree";
 import { useFileContextMenuHandler } from "../../fileContextMenu";
 import {
@@ -129,7 +129,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         : next,
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an anchor's block is known only from the rendered text, and the drill-in must move there before paint
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- an anchor's block is known only from the rendered text, and the drill-in must move there before paint
   useLayoutEffect(
     () => placeSideChats(),
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new anchors or new text can move a passage to another block.

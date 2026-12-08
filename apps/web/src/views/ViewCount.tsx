@@ -33,7 +33,10 @@ export function ViewCount({
   return (
     <span
       data-view-mark
-      className="pointer-events-none absolute -right-2 -top-2 min-w-3.5 rounded-full bg-primary px-0.5 text-center text-3xs leading-3.5 text-primary-foreground ring-2 ring-background"
+      className={cn(
+        "pointer-events-none absolute -right-2 -top-2 min-w-3.5 rounded-full px-0.5 text-center text-3xs leading-3.5 ring-2 ring-background",
+        alert ? "bg-destructive text-white" : "bg-primary text-primary-foreground",
+      )}
     >
       {children > 99 ? "99+" : children}
     </span>

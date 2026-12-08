@@ -1,6 +1,6 @@
 import "~/index.css";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -58,8 +58,8 @@ vi.mock(import("../../state/use-atom-command"), () => ({
       : AsyncResult.failure(Cause.fail(new Error("Connection lost")))) as never,
 }));
 
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";

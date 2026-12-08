@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@weave/contracts";
 import {
   EnvironmentId,
   ProjectId,
@@ -8,7 +8,7 @@ import {
   PullRequestOperationError,
   type PullRequestListResult,
   type PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -23,9 +23,8 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
     useAtomValue: (atom: Atom.Atom<unknown>) => registry.get(atom),
   };
 });
-vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
+vi.mock("@weave/client-runtime/state/pull-requests", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@weave/client-runtime/state/pull-requests")>();
   return {
     ...actual,
     createPullRequestEnvironmentAtoms: (
@@ -297,7 +296,7 @@ describe("pull request list answers across a reload", () => {
       provider: SourceControlProviderKind.make("github"),
       host: "github.com",
       projectId: ProjectId.make("project-1"),
-      projectTitle: "t3code",
+      projectTitle: "weave",
       repository: "pingdotgg/t3code",
       number,
       title: `Pull request ${number}`,
@@ -329,7 +328,7 @@ describe("pull request list answers across a reload", () => {
           detail: null,
         },
       ],
-      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "t3code", message: "boom" }],
+      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "weave", message: "boom" }],
       truncated: true,
       nextCursors: { "pingdotgg/t3code": "cursor-1" },
     }) as PullRequestListResult;
@@ -543,7 +542,7 @@ describe("pull request list answers across a reload", () => {
       Atom.make(
         AsyncResult.failure(
           Cause.fail(
-            new Error("Relay could not reach the environment endpoint (endpoint_request_failed)."),
+            new Error("Could not reach the environment endpoint (endpoint_request_failed)."),
           ),
         ),
       ),
@@ -557,19 +556,19 @@ describe("pull request list answers across a reload", () => {
     expect(view.data?.entries.map((row) => [row.environmentId, row.number])).toEqual([[local, 1]]);
     expect(view.error).toEqual({
       environmentId: remote,
-      message: "Relay could not reach the environment endpoint (endpoint_request_failed).",
+      message: "Could not reach the environment endpoint (endpoint_request_failed).",
     });
   });
 
   it("removes the composite snapshots it replaced", () => {
     const storage = makeStorage();
-    storage.held.set("t3.pullRequests.list:env-local,env-remote", "{}");
-    storage.held.set("t3.pullRequests.list:env-local", "{}");
-    storage.held.set("t3.other", "kept");
+    storage.held.set("weave.pullRequests.list:env-local,env-remote", "{}");
+    storage.held.set("weave.pullRequests.list:env-local", "{}");
+    storage.held.set("weave.other", "kept");
     rememberPullRequestListAnswer(storage, { environmentId: local, input }, answer([]));
     expect(
-      [...storage.held.keys()].filter((key) => key.startsWith("t3.pullRequests.list:")),
+      [...storage.held.keys()].filter((key) => key.startsWith("weave.pullRequests.list:")),
     ).toEqual([]);
-    expect(storage.held.get("t3.other")).toBe("kept");
+    expect(storage.held.get("weave.other")).toBe("kept");
   });
 });

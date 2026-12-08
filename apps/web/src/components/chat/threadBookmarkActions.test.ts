@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId, type MessageFollowUp } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, type MessageFollowUp } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

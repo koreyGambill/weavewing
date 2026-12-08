@@ -1,4 +1,4 @@
-import { ClaudeSettings } from "@t3tools/contracts";
+import { ClaudeSettings } from "@weave/contracts";
 import {
   forkSession,
   query,
@@ -10,14 +10,14 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { SpawnExecutableResolution } from "@weave/shared/shell";
 import {
   ProviderReplayEntry,
   type ModelSelection,
   type ProviderApprovalDecision,
   type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -37,16 +37,16 @@ import {
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import { claudeTaskOutputRoot } from "./ClaudeTaskOutputTail.ts";
 import { withoutClaudeInstructionNotice } from "./ClaudeInstructionUpdates.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
+import { ProviderAdapterDriverCreateError } from "@weave/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@weave/provider-core/server/randomUuid";
 import {
   makeReplayServerConfig,
   type OrchestratorV2ProviderReplayHarness,
 } from "../testkit/ProviderReplayHarness.ts";
-import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import type { ProviderReplayGate } from "@weave/provider-testing/replayGate";
 
 export const CLAUDE_AGENT_SDK_REPLAY_PROTOCOL = "claude-agent-sdk.query" as const;
 export const claudeBackgroundWakeResultLabel = (wakeNumber: number) =>
@@ -292,7 +292,7 @@ function stableStringify(value: unknown): string {
 }
 
 function normalizeContextHandoffText(value: string): string {
-  const origin = /^<t3_origin [^\n]*<\/t3_origin>\n\n/.exec(value)?.[0] ?? "";
+  const origin = /^<weave_origin [^\n]*<\/weave_origin>\n\n/.exec(value)?.[0] ?? "";
   if (!value.slice(origin.length).startsWith("Context handoff (")) {
     return value;
   }
@@ -329,7 +329,7 @@ export interface ClaudeReplayInstructionNotice {
 type PromptContent = SDKUserMessage["message"]["content"];
 
 /**
- * Takes T3's instruction-update notice out of an outbound prompt. The notice carries the current
+ * Takes Weave's instruction-update notice out of an outbound prompt. The notice carries the current
  * instruction text, so recorded prompts leave it out and stay valid when that text changes; the
  * adapter tests assert the notice itself. The adapter turns a string prompt into blocks to put the
  * notice first, so a lone remaining text block goes back to a string when the recording has one.

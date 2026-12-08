@@ -8,7 +8,6 @@ import {
   ChatAttachmentId,
   CommandId,
   EventId,
-  GuestMessageId,
   MessageId,
   RunId,
   RuntimeRequestId,
@@ -20,7 +19,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type UserInputAttachments,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +29,6 @@ import {
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -40,12 +38,7 @@ import {
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { dispatchCommand } from "./ThreadMessageIntake.ts";
 import type { DiscussNote } from "../threadWorkspace/questionDelivery.ts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-
-const discussed: EvidenceService.MarkDiscussedInput[] = [];
-const layerEvidence = Layer.mock(EvidenceService.EvidenceService)({
-  markDiscussed: (input) => Effect.sync(() => void discussed.push(input)),
-});
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 
 const discussedWork: Array<{
   readonly messageId: string;
@@ -71,11 +64,10 @@ const layerWorkspace = Layer.mock(ThreadWorkspace)({
 });
 
 const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-question-intake-",
+  prefix: "weave-question-intake-",
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(layerEvidence),
   Layer.provideMerge(layerWorkspace),
 );
 
@@ -410,61 +402,6 @@ it.effect("a retried response re-claims the preserved pending uploads", () =>
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
-it.effect("sends a guest message with the guest's files, never ones the client names", () =>
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const guestFile = {
-      type: "image" as const,
-      id: ChatAttachmentId.make(createAttachmentId("thread-guest")!),
-      name: "screen.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-    };
-    NodeFS.writeFileSync(
-      NodePath.join(config.attachmentsDir, `${guestFile.id}.png`),
-      new Uint8Array([1, 2, 3]),
-    );
-    const guestMessageId = GuestMessageId.make("guest-message:files");
-    const captured: OrchestrationV2ServerCommand[] = [];
-    const layerGuestShare = Layer.mock(ThreadManagementService.ThreadManagementService)({
-      dispatch: layerFailingDispatchHandler(captured),
-      // Only the share is read.
-      getThreadSnapshotWindow: () =>
-        Effect.succeed({
-          projection: {
-            thread: {
-              guestShare: {
-                messages: [{ id: guestMessageId, status: "pending", attachments: [guestFile] }],
-              },
-            },
-          },
-        } as unknown as Effect.Success<
-          ReturnType<
-            ThreadManagementService.ThreadManagementServiceShape["getThreadSnapshotWindow"]
-          >
-        >),
-    });
-    yield* dispatchCommand({
-      type: "message.dispatch",
-      origin: { kind: "user" as const },
-      commandId: CommandId.make("send-guest-message"),
-      threadId: ThreadId.make("thread-guest"),
-      messageId: MessageId.make("message-guest"),
-      guestMessageId,
-      text: "",
-      attachments: [{ ...guestFile, id: ChatAttachmentId.make("thread-guest-owner-file") }],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "user",
-      creationSource: "web",
-    }).pipe(Effect.provide(layerGuestShare), Effect.result);
-    const command = captured[0];
-    if (command?.type !== "message.dispatch") throw new Error("Expected a message dispatch.");
-    expect(command.attachments).toHaveLength(1);
-    // The guest's file, which is already the thread's.
-    expect(command.attachments).toEqual([guestFile]);
-  }).pipe(Effect.provide(layerIntakeTest)),
-);
-
 it.effect("refuses a queued edit that keeps a file another edit already deleted", () =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -515,29 +452,19 @@ it.effect("refuses a queued edit that keeps a file another edit already deleted"
 
 it.effect("marks the items a user's Discuss message is about once it is accepted", () =>
   Effect.gen(function* () {
-    discussed.length = 0;
     discussedWork.length = 0;
     const accepted = Layer.mock(ThreadManagementService.ThreadManagementService)({
       dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
     });
-    const reference: WaitingItemContextRecord = {
+    const question: WaitingItemContextRecord = {
       version: 1,
       kind: "waiting-item",
-      contextId: ComposerContextId.make("waiting-item_first-a"),
-      label: "QA1 · discuss · Toast shows the retry count",
-      itemKind: "qa",
-      key: "first/a",
-      ref: "QA1",
-      title: "Toast shows the retry count",
-      sha: "abc1234",
-    };
-    const { sha: _sha, ...withoutSha } = reference;
-    const question: WaitingItemContextRecord = {
-      ...withoutSha,
       contextId: ComposerContextId.make("waiting-item_Q2"),
+      label: "Q2 · discuss · Toast shows the retry count",
       itemKind: "question",
       key: "Q2",
       ref: "Q2",
+      title: "Toast shows the retry count",
     };
     const task: WaitingItemContextRecord = {
       ...question,
@@ -557,20 +484,13 @@ it.effect("marks the items a user's Discuss message is about once it is accepted
         createdBy,
         creationSource: "web",
         origin: { kind: "user" },
-        context: { version: 1, records: [reference, question, task] },
+        context: { version: 1, records: [question, task] },
         dispatchMode: { type: "queue_after_active" },
       };
       return dispatchCommand(command).pipe(Effect.provide(accepted));
     };
     yield* send("message-user", "user");
     yield* send("message-agent", "agent");
-    expect(discussed).toEqual([
-      {
-        threadId: "thread-discuss",
-        messageId: "message-user",
-        changes: [{ landingId: "first", changeId: "a" }],
-      },
-    ]);
     expect(discussedWork).toEqual([
       { messageId: "message-user", questionIds: ["Q2"], taskIds: ["task-1"] },
     ]);

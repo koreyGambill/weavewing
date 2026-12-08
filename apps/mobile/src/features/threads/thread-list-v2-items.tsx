@@ -1,6 +1,6 @@
-import { threadLabelAccent } from "@t3tools/client-runtime/state/sidebar-grouping";
+import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { ThreadTag } from "@t3tools/contracts";
+import { ThreadTag } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
@@ -23,22 +23,22 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type { PresentedEnvironmentProject } from "../home/homeThreadList";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import type { EnvironmentThreadSearchMatch } from "@weave/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+} from "@weave/client-runtime/state/models";
+import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
-} from "@t3tools/contracts";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+} from "@weave/contracts";
+import { toServerClock } from "@weave/client-runtime/clock";
+import type { SnoozePresetSetting } from "@weave/contracts/settings";
+import { canSnooze } from "@weave/client-runtime/state/thread-settled";
+import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
@@ -83,7 +83,7 @@ import {
   checkoutDiffAtom,
   NO_CHECKOUT_DIFF_ATOM,
   type ThreadRowItemId,
-} from "@t3tools/client-runtime/state/sidebar-row-items";
+} from "@weave/client-runtime/state/sidebar-row-items";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { useThreadRowLayout } from "./thread-row-layout";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
@@ -105,6 +105,7 @@ import {
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { ThreadWaitingBadge } from "./waiting/ThreadWaitingBadge";
+import { useThreadWaitDetail } from "./useThreadWaitDetail";
 import { waitingBadgeLabel } from "./waiting/waitingStrip.logic";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
@@ -187,7 +188,7 @@ function ThreadListV2Section(props: {
       {props.labelColor ? <ThreadLabelDot color={props.labelColor} /> : null}
       <Text
         className={cn(
-          "text-xs font-t3-medium",
+          "text-xs font-weave-medium",
           sidebarPane
             ? "text-drawer-foreground-muted"
             : snoozed
@@ -361,8 +362,8 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       <Text
         className={
           props.pane === "sidebar"
-            ? "text-xs font-t3-medium text-drawer-foreground-muted"
-            : "text-xs font-t3-medium text-foreground-muted"
+            ? "text-xs font-weave-medium text-drawer-foreground-muted"
+            : "text-xs font-weave-medium text-foreground-muted"
         }
       >
         {label}
@@ -458,7 +459,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         ) : null}
         <Text
           className={cn(
-            "flex-1 text-base font-t3-medium",
+            "flex-1 text-base font-weave-medium",
             selected
               ? selectedThreadRowColors.foregroundClassName
               : rowAppearance.foregroundClassName,
@@ -492,7 +493,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
             />
             <Text
               className={cn(
-                "text-xs font-t3-bold",
+                "text-xs font-weave-bold",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
                   : "text-adaptive-amber-700-300",
@@ -738,10 +739,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
+  const waitDetail = useThreadWaitDetail(thread, status);
   const statusLabel = threadRowStatusPresentation(
     status,
     thread.goal?.status === "active",
     isUnread,
+    waitDetail,
   );
   const glyphWorking = resolveThreadListV2GlyphWorking(thread, rawStatus);
   const recede = shouldRecedeThreadRow({ status, selected, working: glyphWorking });
@@ -1290,7 +1293,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           isUnread ||
           status === "approval" ||
           status === "input" ||
-          status === "request" ||
           status === "failed" ||
           status === "limited"
         }
@@ -1360,7 +1362,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <Text
             className={cn(
               "min-w-0 flex-1 text-lg",
-              !recede && "font-t3-medium",
+              !recede && "font-weave-medium",
               selected
                 ? selectedThreadRowColors.foregroundClassName
                 : rowAppearance.foregroundClassName,
@@ -1425,7 +1427,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 />
                 <Text
                   className={cn(
-                    "text-xs font-t3-bold",
+                    "text-xs font-weave-bold",
                     selected
                       ? selectedThreadRowColors.foregroundClassName
                       : "text-warning-foreground",
@@ -1451,7 +1453,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ) : null}
                 <Text
                   className={cn(
-                    "text-xs font-t3-bold",
+                    "text-xs font-weave-bold",
                     selected ? selectedThreadRowColors.foregroundClassName : statusLabel.className,
                   )}
                 >
@@ -1695,10 +1697,12 @@ export function RecentThreadRow(
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const working = resolveThreadListV2GlyphWorking(thread, resolveThreadListV2Status(thread));
+  const waitDetail = useThreadWaitDetail(thread, status);
   const statusLabel = threadRowStatusPresentation(
     status,
     thread.goal?.status === "active",
     isUnread,
+    waitDetail,
   );
   const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
@@ -1765,7 +1769,6 @@ export function RecentThreadRow(
           isUnread ||
           status === "approval" ||
           status === "input" ||
-          status === "request" ||
           status === "failed" ||
           status === "limited"
         }
@@ -1773,7 +1776,7 @@ export function RecentThreadRow(
       <View className="min-w-0 flex-1">
         <View className="flex-row items-start gap-2">
           <Text
-            className="min-w-0 flex-1 text-lg font-t3-medium"
+            className="min-w-0 flex-1 text-lg font-weave-medium"
             numberOfLines={wrapTitle ? undefined : 2}
           >
             {thread.title}

@@ -2,7 +2,7 @@
 export function isServerRuntimeEnvKey(key: string): boolean {
   const normalized = key.toUpperCase();
   return (
-    normalized.startsWith("T3CODE_") ||
+    normalized.startsWith("WEAVE_") ||
     normalized.startsWith("VITE_") ||
     normalized === "PORT" ||
     normalized === "ELECTRON_RENDERER_PORT" ||

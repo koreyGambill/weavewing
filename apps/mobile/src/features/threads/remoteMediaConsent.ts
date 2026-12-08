@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import type { EnvironmentId } from "@weave/contracts";
+import { normalizeMarkdownLinkDestination } from "@weave/shared/markdownLinks";
 import { Atom } from "effect/reactivity";
 import { createContext, useEffect, useMemo, useState } from "react";
 
@@ -127,7 +127,7 @@ export function useRemoteMediaImageSource(
   const [held] = useState(
     () => new Map<string, { href: string; waiter: Waiter; consent: Promise<void> }>(),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops this owner's holds from the shared consent registry when it unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- drops this owner's holds from the shared consent registry when it unmounts
   useEffect(
     () => () => {
       for (const { href, waiter } of held.values()) forgetWaiter(href, waiter);

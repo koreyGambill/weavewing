@@ -7,12 +7,12 @@ import {
   type ThreadArtifact,
   type ThreadArtifactVersion,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { CheckIcon, MessageSquarePlusIcon, SendIcon } from "lucide-react";
-import { toComposerContextId } from "@t3tools/shared/composerContextReferences";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
+import { toComposerContextId } from "@weave/shared/composerContextReferences";
+import type { ThreadStructureVisibleTurnItem } from "@weave/client-runtime/state/models";
 import { environmentThreadDetails } from "../../state/threads";
 import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
 import { randomUUID } from "../../lib/utils";

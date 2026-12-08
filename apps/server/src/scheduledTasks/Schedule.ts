@@ -3,7 +3,7 @@ import {
   isEventDrivenWake,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   type ScheduledTaskSchedule,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -78,8 +78,6 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
         JSON.stringify([...new Set(scheduledTaskEventProjectIds(b))].sort()) &&
       (a.threadIds ?? []).join(",") === (b.threadIds ?? []).join(",") &&
       (a.includeDescendants ?? false) === (b.includeDescendants ?? false) &&
-      a.statusSource === b.statusSource &&
-      a.toState === b.toState &&
       (a.cooldownSeconds ?? 0) === (b.cooldownSeconds ?? 0) &&
       (a.coalesceSeconds ?? 0) === (b.coalesceSeconds ?? 0)
     );

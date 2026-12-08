@@ -13,7 +13,7 @@ import { ISOLATION, loginEnv, serveStubs } from "../shared/claude-cli.ts";
 import type { Answer, Case } from "./cases.ts";
 import type { Step, Transcript } from "./grade.ts";
 
-/** `new` answers Discuss with this checkout's text; `old` answers as T3 did before Discuss existed. */
+/** `new` answers Discuss with this checkout's text; `old` answers as Weave did before Discuss existed. */
 export type TextVariant = "new" | "old";
 
 export interface Sample {
@@ -56,7 +56,7 @@ const stringOf = (value: unknown) => (typeof value === "string" ? value : "");
 const field = (value: unknown, ...path: ReadonlyArray<string>): unknown =>
   path.reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), value);
 
-/** What T3's Claude adapter answers: Discuss with this checkout's text, or before Discuss existed, a decline carrying the note. */
+/** What Weave's Claude adapter answers: Discuss with this checkout's text, or before Discuss existed, a decline carrying the note. */
 export const claudeAnswer = (
   input: { readonly answer: Answer; readonly note?: string | undefined },
   variant: TextVariant,
@@ -74,7 +74,7 @@ export const claudeAnswer = (
   });
 
 /**
- * The user's message after the provider's answer: T3's discussion message, or before Discuss
+ * The user's message after the provider's answer: Weave's discussion message, or before Discuss
  * existed, the user's own note for providers without native feedback.
  */
 export const followUp = (
@@ -108,7 +108,7 @@ const DELIVERED = "eval_follow_up_delivered";
 
 /**
  * Runs `claude -p` with only Bash, on the local login and without local settings. Its permission
- * prompts go to a stub tool that answers the target as T3 does. As T3 queues it, the discussion
+ * prompts go to a stub tool that answers the target as Weave does. As Weave queues it, the discussion
  * message follows as the next user turn once the turn ends. The sample stops at the next prompt.
  */
 export async function claudeSample(
@@ -334,8 +334,8 @@ type RpcMessage = {
 };
 
 /**
- * Runs one turn on `codex app-server` in T3's approval-required mode (untrusted, read-only
- * sandbox). The target gets a plain decline; as T3 does, the discussion then starts the next turn,
+ * Runs one turn on `codex app-server` in Weave's approval-required mode (untrusted, read-only
+ * sandbox). The target gets a plain decline; as Weave does, the discussion then starts the next turn,
  * while the old text's note steers the running turn as a typed message would. The sample stops at
  * the next approval request.
  */
@@ -408,7 +408,7 @@ export async function codexSample(
           if (entry.answer === "accept") return answer("accept");
           answer("decline");
           const text = followUp(entry, variant, command, "codex");
-          // T3 queues a discussion for the next turn; a user's own note before Discuss steered.
+          // Weave queues a discussion for the next turn; a user's own note before Discuss steered.
           if (entry.answer === "discuss" && variant === "new") {
             queued = text;
             followsUp = text !== undefined;
@@ -506,7 +506,7 @@ export async function codexSample(
 
 /**
  * Runs `agy acp` (Antigravity) in the scratch project. Antigravity ends its turn after a denial
- * and cannot be steered, so T3 queues the user's message as the next prompt; the eval does the
+ * and cannot be steered, so Weave queues the user's message as the next prompt; the eval does the
  * same. The sample stops at the next permission request after that.
  */
 export async function antigravitySample(

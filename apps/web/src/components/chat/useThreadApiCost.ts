@@ -2,13 +2,8 @@ import {
   apiKeyThreadCost,
   threadApiCostQuery,
   type ThreadApiCost,
-} from "@t3tools/client-runtime/state/thread-cost";
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-cost";
+import type { EnvironmentId, ProviderInstanceId, ServerProvider, ThreadId } from "@weave/contracts";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";

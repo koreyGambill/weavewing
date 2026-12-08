@@ -17,7 +17,7 @@ import {
   type ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -774,7 +774,7 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
       assert.equal(listed?.lastRunEndedAt, runs[0]?.endedAt);
       assert.equal(
         yield* Ref.get(launchedText),
-        '[Automated run of "Exposure check" (Run by an agent). Nobody is watching live; use t3_notify for anything the user must see.]\n\nCheck exposure',
+        '[Automated run of "Exposure check" (Run by an agent). Nobody is watching live; use weave_notify for anything the user must see.]\n\nCheck exposure',
       );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -959,7 +959,7 @@ it.effect("a run whose dispatch fails is recorded as failed without a thread", (
       // A new thread gets the preface; a person pressed Run now, so it does not say nobody watches.
       assert.equal(
         yield* Ref.get(launchedText),
-        '[Automated run of "Check" (Run now). Use t3_notify for anything the user must see.]\n\nCheck',
+        '[Automated run of "Check" (Run now). Use weave_notify for anything the user must see.]\n\nCheck',
       );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -1680,7 +1680,7 @@ it.effect("checks a task's destination thread only when the destination changes"
           interactionMode: "default",
         };
         yield* Ref.update(shells, (all) => new Map(all).set(destination, threadShell(project)));
-        yield* settings.updateSettings({ worktreeProvider: "t3" });
+        yield* settings.updateSettings({ worktreeProvider: "weave" });
         yield* service.upsert(input);
         yield* settings.updateSettings({ worktreeProvider: "off" });
         yield* Ref.update(shells, (all) =>

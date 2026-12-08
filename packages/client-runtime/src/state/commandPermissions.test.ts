@@ -23,7 +23,7 @@ import {
   WS_METHODS,
   type AuthSessionState,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -267,11 +267,9 @@ describe("command permissions", () => {
     WS_METHODS.threadsChangeFolder,
     WS_METHODS.developmentEnvironmentsUnlink,
     WS_METHODS.threadListUpdate,
-    WS_METHODS.threadListRewrite,
     WS_METHODS.threadArtifactWrite,
     WS_METHODS.threadArtifactAnswer,
     WS_METHODS.threadArtifactSubmit,
-    WS_METHODS.threadMarksAnnotate,
   ])("guards %s with the destination operate grant", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;

@@ -1,4 +1,4 @@
-import type { InputMessageReaction } from "@t3tools/client-runtime/state/message-reactions";
+import type { InputMessageReaction } from "@weave/client-runtime/state/message-reactions";
 import { InfoIcon, ReplyIcon, ThumbsUpIcon } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

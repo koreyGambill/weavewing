@@ -1,12 +1,11 @@
 import {
   AuthAccessStreamError,
   type AuthClientSession,
-  type AuthConnectDevice,
   type AuthPairingLink,
   AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentAuthorizationError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -140,38 +139,17 @@ describe("environmentClientsView", () => {
 
 describe("canSignOutOtherClients", () => {
   const current = session({ current: true });
-  const connectCurrent = session({ current: true, method: "dpop-access-token" });
-  const device = (proofKeyThumbprint: string): AuthConnectDevice => ({
-    proofKeyThumbprint,
-    verificationCode: "ABCD-EFGH",
-    approvedAt: DateTime.makeUnsafe(NOW_MS),
-  });
   it.each([
-    ["only this device", [current], undefined, false],
-    ["another session", [current, session()], undefined, true],
-    ["a trusted Connect device while this one is not on Connect", [current], [device("a")], true],
-    ["this Connect device's own key", [connectCurrent], [device("a")], false],
+    ["only this device", [current], false],
+    ["another session", [current, session()], true],
+    ["no current session listed", [session()], false],
     [
-      "a second trusted Connect key while this device uses Connect",
-      [connectCurrent],
-      [device("a"), device("b")],
+      "this device on a cookie session",
+      [session({ current: true, method: "browser-session-cookie" }), session()],
       false,
     ],
-    [
-      "another session while this device uses Connect",
-      [connectCurrent, session()],
-      undefined,
-      false,
-    ],
-    ["one key with no current session listed", [], [device("a")], false],
-  ] as const)("offers bulk sign-out for %s", (_name, clientSessions, connectDevices, expected) => {
-    expect(
-      canSignOutOtherClients({
-        pairingLinks: [],
-        clientSessions,
-        ...(connectDevices ? { connectDevices } : {}),
-      }),
-    ).toBe(expected);
+  ] as const)("offers bulk sign-out for %s", (_name, clientSessions, expected) => {
+    expect(canSignOutOtherClients({ pairingLinks: [], clientSessions })).toBe(expected);
   });
 });
 
@@ -217,7 +195,6 @@ describe("environmentPairingLinkRows", () => {
         link({ id: "settings", permissions: ["orchestration:read", "settings:write"] }),
         link({ id: "retired", permissions: ["orchestration:read", "review:write"] }),
         legacy,
-        link({ id: "connect", connectDeviceRequest: { verificationCode: "ABCD-EFGH" } }),
         link({ id: "trusted-connect", subject: "cloud-connect" }),
         link({ id: "startup", subject: "administrative-bootstrap" }),
         link({ id: "other", subject: "internal-example" }),

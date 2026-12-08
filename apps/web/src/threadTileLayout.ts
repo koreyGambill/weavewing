@@ -1,4 +1,4 @@
-import type { TileLayoutArea, ViewTileLayoutArea } from "@t3tools/contracts";
+import type { TileLayoutArea, ViewTileLayoutArea } from "@weave/contracts";
 import { isViewArea, normalizeStoredViewTabId } from "./views/viewTiles.logic";
 
 /** An area a tile can wait for: one of the saved-layout areas, or a side panel view. */

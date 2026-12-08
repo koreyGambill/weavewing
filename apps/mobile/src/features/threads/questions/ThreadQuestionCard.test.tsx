@@ -3,9 +3,9 @@ import {
   ThreadId,
   type OrchestrationMessageContext,
   type ThreadQuestion,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+} from "@weave/contracts";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";

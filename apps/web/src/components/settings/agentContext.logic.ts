@@ -1,13 +1,13 @@
 import {
   findProjectByPath,
   normalizeProjectPathForComparison,
-} from "@t3tools/client-runtime/state/projects";
+} from "@weave/client-runtime/state/projects";
 import {
   type AgentContextGeneratedRange,
   type AgentContextOverview,
   type LoadWatcher,
   loadWatcherError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 /** What a new session pays for instructions, and each turn for the skill listing. */
 export function agentContextTotals(overview: AgentContextOverview) {

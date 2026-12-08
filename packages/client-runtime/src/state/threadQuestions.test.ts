@@ -1,4 +1,4 @@
-import { THREAD_QUESTIONS_REFRESH_REQUEST, type ThreadQuestion } from "@t3tools/contracts";
+import { THREAD_QUESTIONS_REFRESH_REQUEST, type ThreadQuestion } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

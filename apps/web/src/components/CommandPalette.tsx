@@ -18,14 +18,14 @@ import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { changeThreadFolder } from "../state/xwingEnvironments";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
-import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { threadPullRequestLinkMode } from "@weave/client-runtime/thread-pull-request-compatibility";
+import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
 
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+} from "@weave/client-runtime/environment";
 import {
   canCreateProjectInEnvironment,
   getCloneDestinationBrowsePath,
@@ -46,22 +46,22 @@ import {
   sortAddProjectProviderSources,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
-} from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { connectionStatusText } from "@t3tools/client-runtime/connection";
-import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
+} from "@weave/client-runtime/operations/projects";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import { connectionStatusText } from "@weave/client-runtime/connection";
+import { resolveThreadReferenceCopyTarget } from "@weave/client-runtime/thread-reference";
 import {
   canPreloadBrowsePath,
   createBrowseNavigationCoordinator,
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
-} from "@t3tools/client-runtime/state/filesystem";
+} from "@weave/client-runtime/state/filesystem";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -72,7 +72,7 @@ import {
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
@@ -98,13 +98,12 @@ import {
   MonitorIcon,
   PinIcon,
   PinOffIcon,
-  PlugIcon,
   SquarePenIcon,
   TextSearchIcon,
-  UserPlusIcon,
   UserRoundIcon,
   CalendarClockIcon,
-  ClipboardCheckIcon,
+  CalendarDaysIcon,
+  CalendarPlusIcon,
   ExternalLinkIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -156,7 +155,7 @@ import { useOpenLink } from "../browser/useOpenLink";
 import {
   fileLinkPreflight,
   resolveFileRemoteActions,
-} from "@t3tools/client-runtime/file-remote-actions";
+} from "@weave/client-runtime/file-remote-actions";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
@@ -178,7 +177,7 @@ import {
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
-import { isShownUnderParent, visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
+import { isShownUnderParent, visibleLinkedThreads } from "@weave/client-runtime/state/threads";
 import {
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
@@ -195,8 +194,8 @@ import {
   isFilesystemBrowseQuery,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
-} from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@weave/client-runtime/state/projects";
+import { resolvePastedPath } from "@weave/shared/path";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -220,7 +219,7 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { getLatestThreadForProject } from "@t3tools/client-runtime/state/thread-sort";
+import { getLatestThreadForProject } from "@weave/client-runtime/state/thread-sort";
 import {
   cn,
   getLocalFileManagerName,
@@ -300,9 +299,6 @@ import { Checkbox } from "./ui/checkbox";
 import { SearchDialog } from "./SearchDialog";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
-import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -319,9 +315,9 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { pickableProjectGroups } from "@weave/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
-import { threadRecentUse } from "@t3tools/shared/paletteSearch";
+import { threadRecentUse } from "@weave/shared/paletteSearch";
 import { APP_BASE_NAME } from "~/branding";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
@@ -670,9 +666,6 @@ function OpenCommandPaletteDialog(props: {
       ? cannotHandoffThreadAtom
       : canHandoffThreadAtom(activeThread.environmentId),
   );
-  const canShareActiveThreadWithGuest = useAtomValue(
-    canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
-  );
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
       ? null
@@ -955,7 +948,7 @@ function OpenCommandPaletteDialog(props: {
     });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates the browse navigation coordinator and in-flight clone lookups when the palette session unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- invalidates the browse navigation coordinator and in-flight clone lookups when the palette session unmounts
   useEffect(
     () => () => {
       browseNavigation.invalidate();
@@ -1660,20 +1653,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null && canShareActiveThreadWithGuest) {
-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
-      kind: "action",
-      value: "action:share-thread-with-guest",
-      searchTerms: ["share", "guest", "invite", "link", "teammate"],
-      title: "Share with guest",
-      icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openGuestShareDialog(threadRef);
-      },
-    });
-  }
-
   if (activeThread !== null) {
     const thread = activeThread;
     actionItems.push({
@@ -1845,34 +1824,6 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:use-in-another-app",
-    searchTerms: [
-      "mcp",
-      "connector",
-      "another app",
-      "poke",
-      "claude",
-      "chatgpt",
-      "grok",
-      "muse",
-      "instinct",
-      "openclaw",
-      "hermes",
-    ],
-    title: `Use ${APP_BASE_NAME} in another app (MCP)`,
-    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openUseInAnotherApp(
-        currentProjectEnvironmentId ??
-          (paletteRouteTarget?.kind === "server"
-            ? paletteRouteTarget.threadRef.environmentId
-            : null),
-      );
-    },
-  });
-
-  actionItems.push({
-    kind: "action",
     value: "action:usage",
     searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
     title: "Open usage",
@@ -1975,7 +1926,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (
     activeThread !== null &&
-    activeThreadServerConfig?.environment.capabilities.reviewArtifacts === true
+    activeThreadServerConfig?.environment.capabilities.workspaceVersion === 2
   ) {
     actionItems.push({
       kind: "action",
@@ -2104,7 +2055,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:waiting-on-you",
       title: "Show what is waiting on me",
-      searchTerms: ["waiting on you", "questions", "qa", "tasks", "notifications", "alerts"],
+      searchTerms: ["waiting on you", "questions", "tasks", "notifications", "alerts"],
       icon: <UserRoundIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "waiting.show",
       run: async () => {
@@ -2112,16 +2063,46 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
-  actionItems.push({
-    kind: "action",
-    value: "action:alerts",
-    title: "Open alerts",
-    searchTerms: ["alerts", "urgent", "unread", "notifications"],
-    icon: <BellIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      useToolSidebarStore.getState().dispatch({ type: "show", view: "alerts" });
-    },
-  });
+  if (
+    environments.find((environment) => environment.environmentId === primaryEnvironmentId)
+      ?.serverConfig?.environment.capabilities.calendarSubscriptions === true
+  ) {
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:calendar",
+        title: "Open calendar",
+        searchTerms: ["calendar", "agenda", "events", "schedule", "today", "meetings"],
+        icon: <CalendarDaysIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          if (window.matchMedia("(min-width: 768px)").matches) {
+            useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" });
+          } else {
+            await navigate({ to: "/view/$viewId", params: { viewId: "calendar" } });
+          }
+        },
+      },
+      {
+        kind: "action",
+        value: "action:calendar-add",
+        title: "Add calendar subscription",
+        searchTerms: [
+          "calendar",
+          "subscribe",
+          "ical",
+          "ics",
+          "webcal",
+          "google",
+          "outlook",
+          "icloud",
+        ],
+        icon: <CalendarPlusIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({ to: "/settings/calendar", search: { add: true } });
+        },
+      },
+    );
+  }
   actionItems.push({
     kind: "action",
     value: "action:inbox",
@@ -2158,28 +2139,26 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:automations",
     title: "Open automations",
-    searchTerms: ["automations", "scheduled tasks", "schedules", "runs", "webhooks", "triggers"],
+    searchTerms: [
+      "automations",
+      "calendar",
+      "agenda",
+      "scheduled tasks",
+      "schedules",
+      "runs",
+      "webhooks",
+      "triggers",
+    ],
     icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       useThreadContextSidebarStore
         .getState()
         .show(
-          "automations",
+          "calendar",
           activeThread
             ? { thread: scopeThreadRef(activeThread.environmentId, activeThread.id) }
             : {},
         );
-    },
-  });
-
-  actionItems.push({
-    kind: "action",
-    value: "action:evidence",
-    title: "Open evidence",
-    searchTerms: ["evidence", "qa", "landings", "landed", "captures", "verify"],
-    icon: <ClipboardCheckIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      useThreadContextSidebarStore.getState().show("evidence");
     },
   });
 
@@ -2236,7 +2215,7 @@ function OpenCommandPaletteDialog(props: {
         "grouping",
         "checkout",
         "remove",
-        "t3.json",
+        "weave.json",
       ],
       title: "Project settings",
       description: contextualProjectGroup.displayName,

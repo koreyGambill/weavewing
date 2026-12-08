@@ -1,17 +1,15 @@
 import * as DateTime from "effect/DateTime";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@weave/shared/remote";
+import { createAdvertisedEndpoint } from "@weave/shared/advertisedEndpoint";
 import { readHostedPairingRequest } from "../../hostedPairing";
-import { presentClientLabel } from "~/connection/clientMetadata";
 import {
   type ServerClientSessionRecord,
   type ServerPairingLinkRecord,
 } from "~/environments/primary";
 import {
   type AdvertisedEndpoint,
-  type AuthClientMetadata,
   type AuthClientSession,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   type AuthGrantScope,
@@ -25,7 +23,7 @@ import {
   type EnvironmentId,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 export function serverPairingEndpoints(
   endpoints: ReadonlyArray<ServerDirectEndpoint>,
@@ -80,8 +78,8 @@ export function recentPeerLinkRevokeWarning(
       !session.current &&
       (session.subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX) ||
         (session.subject === "mcp-client" &&
-          // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
-          /^(Linked environment|T3 Code) · /.test(session.client.label ?? ""))) &&
+          // oxlint-disable-next-line weave/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
+          /^(Linked environment|Weavewing) · /.test(session.client.label ?? ""))) &&
       session.lastConnectedAt !== null &&
       nowMs - Date.parse(session.lastConnectedAt) <= 5 * 60_000,
   );
@@ -90,8 +88,8 @@ export function recentPeerLinkRevokeWarning(
     links
       .map((session) => {
         const name =
-          // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
-          session.client.label?.replace(/^(Linked environment|T3 Code) · /, "") ??
+          // oxlint-disable-next-line weave/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
+          session.client.label?.replace(/^(Linked environment|Weavewing) · /, "") ??
           "This environment";
         return `${name}'s link to this machine stops working.`;
       })
@@ -468,33 +466,4 @@ export function resolveAccessEnvironmentId(input: {
     (input.environments.find((environment) => environment.connected) ?? input.environments[0])
       ?.environmentId ?? null
   );
-}
-
-/** A short name for a T3 Connect device: its label, or what it runs on. */
-export function connectDeviceName({
-  client,
-}: {
-  readonly client?: AuthClientMetadata | undefined;
-}): string {
-  return (
-    (client?.label ? presentClientLabel(client.label) : undefined) ??
-    client?.os ??
-    client?.browser ??
-    "this device"
-  );
-}
-
-/** How a T3 Connect device describes itself. It can say anything, so the code is what to trust. */
-export function describeConnectDeviceClient({
-  client,
-}: {
-  readonly client?: AuthClientMetadata | undefined;
-}): string {
-  const bits = [
-    client?.label ? presentClientLabel(client.label) : undefined,
-    client?.os,
-    client?.browser,
-    client?.ipAddress,
-  ].filter((value): value is string => typeof value === "string" && value.length > 0);
-  return bits.length > 0 ? [...new Set(bits)].join(" · ") : "Unknown device";
 }

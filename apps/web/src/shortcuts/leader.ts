@@ -1,5 +1,5 @@
-import type { KeybindingShortcut, ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { leaderEnabled, matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
+import type { KeybindingShortcut, ResolvedKeybindingsConfig } from "@weave/contracts";
+import { leaderEnabled, matchesKeybindingShortcut } from "@weave/shared/keybindings";
 import type { ShortcutEventLike } from "../keybindings";
 
 const DEFAULT_LEADER_CHORD_MS = 200;

@@ -1,5 +1,5 @@
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import type { WorktreeProvider } from "@t3tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS } from "@weave/contracts/settings";
+import type { WorktreeProvider } from "@weave/contracts";
 
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
@@ -23,7 +23,7 @@ import {
 } from "./useScopedSettings";
 
 const WORKTREE_PROVIDER_LABELS: Record<WorktreeProvider, string> = {
-  t3: "T3 worktrees",
+  weave: "Weave worktrees",
   xwing: "Xwing environments",
   off: "Off",
 };
@@ -52,14 +52,14 @@ function WorktreeProviderRow() {
         <Select
           value={mixed ? null : settings.worktreeProvider}
           onValueChange={(value) => {
-            if (value === "t3" || value === "xwing" || value === "off")
+            if (value === "weave" || value === "xwing" || value === "off")
               updateSettings({ worktreeProvider: value });
           }}
         >
           <SelectTrigger size="sm" aria-label="Isolated checkouts">
             <SelectValue>
               {(value: string | null) =>
-                value === "t3" || value === "xwing" || value === "off"
+                value === "weave" || value === "xwing" || value === "off"
                   ? WORKTREE_PROVIDER_LABELS[value]
                   : "Mixed"
               }

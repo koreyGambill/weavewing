@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { threadKey } from "@weave/client-runtime/state/entities";
+import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect, useMemo } from "react";
 
@@ -42,7 +42,7 @@ export function useThreadLineage(ref: ScopedThreadRef, selectedThread?: ThreadLi
   const { environmentId, threadId } = ref;
   const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
   const denied = useEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationReadScope);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the thread's family rows into the shared thread registry while the lineage is shown
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- mounts the thread's family rows into the shared thread registry while the lineage is shown
   useEffect(() => {
     if (!canRead) return;
     return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);

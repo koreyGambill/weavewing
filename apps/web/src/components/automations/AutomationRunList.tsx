@@ -1,5 +1,5 @@
-import { runOutcomeLabel } from "@t3tools/client-runtime/automations";
-import type { EnvironmentId, ScheduledTaskId, ScheduledTaskRun } from "@t3tools/contracts";
+import { runOutcomeLabel } from "@weave/client-runtime/automations";
+import type { EnvironmentId, ScheduledTaskId, ScheduledTaskRun } from "@weave/contracts";
 import {
   BanIcon,
   CheckIcon,

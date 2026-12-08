@@ -17,8 +17,8 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
-import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
+} from "@weave/contracts";
+import type { ThreadRuntimeSummary } from "@weave/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -1364,7 +1364,7 @@ describe("HTML renders in the timeline", () => {
     ...base("render", 2),
     status,
     type: "dynamic_tool",
-    toolName: "mcp__t3-code__html_render",
+    toolName: "mcp__weave__html_render",
     input: { title: "Chart", height: 420 },
     ...(output === undefined ? {} : { output }),
   });
@@ -1452,7 +1452,7 @@ describe("HTML renders in the timeline", () => {
       ...base("render", 2),
       status,
       type: "dynamic_tool",
-      toolName: "mcp__t3-code__send_to_user",
+      toolName: "mcp__weave__send_to_user",
       input: { message: sentMessage },
       ...(output === undefined ? {} : { output }),
     });
@@ -1470,7 +1470,7 @@ describe("HTML renders in the timeline", () => {
     const ask: OrchestrationV2TurnItem = {
       ...base("render", 2),
       type: "dynamic_tool",
-      toolName: "mcp__t3-code__question_ask",
+      toolName: "mcp__weave__question_ask",
       input: { questions: [{ prompt: "Ship?" }] },
       output: { questionIds: ["Q3", "Q4"] },
     };
@@ -1489,11 +1489,11 @@ describe("HTML renders in the timeline", () => {
     expect(turn(ask, false).some((entry) => entry.kind === "thread-questions")).toBe(false);
   });
 
-  it("renders inline question cards for Antigravity Run mcp_t3-code_question_ask and acp-mcp-call items", () => {
+  it("renders inline question cards for Antigravity Run mcp_weave_question_ask and acp-mcp-call items", () => {
     const nativeAsk: OrchestrationV2TurnItem = {
       ...base("ag-native", 2),
       type: "dynamic_tool",
-      toolName: "Run mcp_t3-code_question_ask",
+      toolName: "Run mcp_weave_question_ask",
       input: { questions: [{ prompt: "Ship?" }] },
       output:
         'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"ids":["Q1"]}',
@@ -1507,7 +1507,7 @@ describe("HTML renders in the timeline", () => {
     const fallbackAsk: OrchestrationV2TurnItem = {
       ...base("ag-fallback", 2),
       type: "dynamic_tool",
-      toolName: "t3-code.question_ask",
+      toolName: "weave.question_ask",
       input: { questions: [{ prompt: "Ship?" }] },
       output: {
         output:
@@ -1527,7 +1527,7 @@ describe("HTML renders in the timeline", () => {
     const answer: OrchestrationV2TurnItem = {
       ...base("render", 2),
       type: "dynamic_tool",
-      toolName: "mcp__t3-code__answer_give",
+      toolName: "mcp__weave__answer_give",
       input: { id: "A3", answer: "The handler resets the counter." },
       output: { trackedAnswer: { id: "A3", n: 2 } },
     };
@@ -1547,20 +1547,6 @@ describe("HTML renders in the timeline", () => {
     ).toBe("work");
   });
 
-  it("shows a landing's QA cards in place of its record call, only while waiting cards are on", () => {
-    const record: OrchestrationV2TurnItem = {
-      ...base("render", 2),
-      type: "dynamic_tool",
-      toolName: "mcp__t3-code__evidence_record",
-      input: {},
-      output: { landingId: "landing-1", changes: [] },
-    };
-    expect(turn(record, true).find((entry) => entry.kind === "thread-evidence")).toMatchObject({
-      landingIds: ["landing-1"],
-    });
-    expect(turn(record, false).some((entry) => entry.kind === "thread-evidence")).toBe(false);
-  });
-
   it("hosts a captured MCP app after its tool row, from any provider's tool", () => {
     const mcpApp = {
       attachmentId: "render-thread-app-html",
@@ -1568,7 +1554,7 @@ describe("HTML renders in the timeline", () => {
       tool: "get_weather",
       resourceUri: "ui://weather/dashboard",
     };
-    const call = renderCall("completed", { t3McpApp: mcpApp, result: { content: [] } });
+    const call = renderCall("completed", { weaveMcpApp: mcpApp, result: { content: [] } });
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: "weather.get_weather" } : call,
     );
@@ -1588,7 +1574,7 @@ describe("HTML renders in the timeline", () => {
       resourceUri: "ui://repro/dataviz",
     };
     const result = { content: [{ type: "text", text: "Notice\nview\tcount\n/home\t42" }] };
-    const call = renderCall("completed", { t3McpApp: mcpApp, result });
+    const call = renderCall("completed", { weaveMcpApp: mcpApp, result });
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: "repro.aggregate_rum_events" } : call,
     );
@@ -1618,7 +1604,7 @@ describe("HTML renders in the timeline", () => {
       optimisticMessages: [],
     });
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-      input({ t3McpApp: mcpApp, result }),
+      input({ weaveMcpApp: mcpApp, result }),
     );
     const nextInput = input({ result });
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
@@ -1633,7 +1619,7 @@ describe("HTML renders in the timeline", () => {
       resourceUri: "ui://github-mcp-server/pr-create",
     };
     const call = renderCall("failed", {
-      t3McpApp: mcpApp,
+      weaveMcpApp: mcpApp,
       result: { content: [], isError: true },
     });
     const entries = turn(

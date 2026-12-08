@@ -1,5 +1,5 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";

@@ -1,13 +1,13 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructure } from "@weave/client-runtime/state/shell";
 import type {
   EnvironmentId,
   RunId,
   ScopedThreadRef,
   ThreadId,
   WorktreeSetupSnapshot,
-} from "@t3tools/contracts";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import { workspacePreparationRetryRunIds } from "@weave/client-runtime/state/turn-item-presentation";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentQuery } from "../../state/query";
@@ -18,7 +18,7 @@ import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
 import { resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress } from "../ChatView.logic";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
 const retryingWorkspacePreparationRunIds = new Set<RunId>();

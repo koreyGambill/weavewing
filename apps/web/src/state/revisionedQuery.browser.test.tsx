@@ -3,7 +3,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisioned-query";
+import { revisionedQuery } from "@weave/client-runtime/state/revisioned-query";
 
 describe("revisionedQuery in React", () => {
   it("refetches for a new revision without updating a component during render", async () => {

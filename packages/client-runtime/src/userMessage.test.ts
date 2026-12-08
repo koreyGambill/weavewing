@@ -3,13 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   ComposerContextId,
   EnvironmentId,
-  GuestMessageId,
   MessageId,
   ScheduledTaskId,
   ThreadId,
   type TurnOrigin,
-} from "@t3tools/contracts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+} from "@weave/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 
 import {
   resolveUserMessageFileCards,
@@ -37,12 +36,6 @@ describe("resolveUserMessageGrouping", () => {
       { ...own, createdBy: "agent" as const },
       { ...own, createdBy: "agent" as const, creationSource: "server" as const },
       { ...own, scheduledTaskId: ScheduledTaskId.make("task") },
-      {
-        ...own,
-        context: {
-          guest: { guestMessageId: GuestMessageId.make("guest"), name: "Sam", text: "hi" },
-        },
-      },
     ]) {
       expect(resolveUserMessageGrouping(own, boundary, boundary)).toEqual({
         groupedWithPrevious: false,
@@ -94,7 +87,7 @@ describe("resolveUserMessageFileCards", () => {
     attachmentId: file.id,
   };
   const context = { version: 1 as const, records: [record] };
-  const reference = "[report.pdf](t3-context://v1/file/report)";
+  const reference = "[report.pdf](weave-context://v1/file/report)";
 
   it("shows file cards for bare attachments and bound file references", () => {
     for (const text of ["", " \n", reference]) {
@@ -112,8 +105,8 @@ describe("resolveUserMessageFileCards", () => {
   it("keeps words and unavailable or non-file references in the bubble", () => {
     for (const text of [
       `read ${reference}`,
-      "[missing.pdf](t3-context://v1/file/missing)",
-      "[report.pdf](t3-context://v1/mention/report)",
+      "[missing.pdf](weave-context://v1/file/missing)",
+      "[report.pdf](weave-context://v1/mention/report)",
     ]) {
       expect(resolveUserMessageFileCards({ text, attachments: [file], context })).toBeNull();
     }
@@ -192,25 +185,8 @@ describe("resolveUserMessagePresentation", () => {
     }
   });
 
-  it("shows a guest's own words and name, not the attributed text the agent reads", () => {
-    expect(
-      resolveUserMessagePresentation({
-        role: "user",
-        createdBy: "user",
-        text: "Message from guest Sam, sent by the owner:\n\nWhy?",
-        context: {
-          guest: {
-            guestMessageId: GuestMessageId.make("guest-message:one"),
-            name: "Sam",
-            text: "Why?",
-          },
-        },
-      }),
-    ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
-  });
-
   it("attributes older server-sent restart continuations to the app, not another agent", () => {
-    const text = "Note: the T3 server restarted.";
+    const text = "Note: the Weave server restarted.";
     expect(
       resolveUserMessagePresentation({
         role: "user",
@@ -218,7 +194,7 @@ describe("resolveUserMessagePresentation", () => {
         creationSource: "server",
         text,
       }),
-    ).toMatchObject({ attribution: "t3code" });
+    ).toMatchObject({ attribution: "weave" });
     for (const creationSource of ["mcp", "provider"] as const) {
       expect(
         resolveUserMessagePresentation({ role: "user", createdBy: "agent", creationSource, text }),

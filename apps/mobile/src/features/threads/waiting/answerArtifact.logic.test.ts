@@ -2,7 +2,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
   ThreadWorkspaceError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import {

@@ -1,8 +1,4 @@
-import {
-  type ScopedThreadRef,
-  type ThreadUpdateAskInput,
-  type TrackedAsk,
-} from "@t3tools/contracts";
+import { type ScopedThreadRef, type ThreadUpdateAskInput, type TrackedAsk } from "@weave/contracts";
 import { EllipsisIcon } from "lucide-react";
 import { useRef, useState } from "react";
 

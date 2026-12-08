@@ -17,7 +17,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: (() => mocks.command) as never,
 }));
 vi.mock(import("../settings/SettingsScopeContext"), async (original) => {
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@weave/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "ctrl+alt+left", command: "workspace.tile.focusLeft" },
     { key: "ctrl+alt+h", command: "workspace.tile.focusLeft" },

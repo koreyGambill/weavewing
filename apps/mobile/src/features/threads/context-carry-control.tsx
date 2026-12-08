@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { contextCarryLabel } from "@t3tools/client-runtime/handoff";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { contextCarryLabel } from "@weave/client-runtime/handoff";
+import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { Pressable, View } from "react-native";
 
 import { Chip } from "../../components/ui/Chip";

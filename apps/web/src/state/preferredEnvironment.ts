@@ -1,5 +1,5 @@
-import { preferredOrFallbackEnvironmentId } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { preferredOrFallbackEnvironmentId } from "@weave/client-runtime/environment";
+import type { EnvironmentId } from "@weave/contracts";
 
 import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { usePrimaryEnvironmentId, useEnvironments } from "./environments";

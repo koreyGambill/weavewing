@@ -3,9 +3,9 @@ import {
   providerAgentTools,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import { mergeProviderInstanceEnvironment } from "@weave/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +38,7 @@ export interface SkillSourcesResult {
 export class SkillSources extends Context.Service<
   SkillSources,
   { readonly list: (input: SkillSourcesInput) => Effect.Effect<SkillSourcesResult> }
->()("t3/agentContext/SkillSources") {}
+>()("weave/agentContext/SkillSources") {}
 
 const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry;

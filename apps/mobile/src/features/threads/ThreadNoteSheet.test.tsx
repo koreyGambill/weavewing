@@ -4,7 +4,7 @@ import {
   ThreadNotesError,
   type ThreadNote,
   type ThreadNotesSaveInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { act, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -73,7 +73,7 @@ vi.mock("../../state/atom-registry", () => ({
     refresh: () => harness.query?.refresh(),
   },
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   createEnvironmentRpcQueryAtomFamily: () => () => harness.queryAtom,
   createEnvironmentRpcCommand: () => ({ permissionAtom: vi.fn() }),
   runAtomCommand: async (

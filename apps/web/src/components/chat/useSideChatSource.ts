@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { OrchestrationV2ThreadShell, ScopedThreadRef } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { OrchestrationV2ThreadShell, ScopedThreadRef } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationNavigation,

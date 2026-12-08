@@ -22,7 +22,7 @@ describe("cliRelease", () => {
     );
     for (const key of ["darwin-arm64", "linux-x64", "win32-x64"] as const) {
       const archive = cliArchiveFileName("1.0.0", key);
-      expect(archive).toBe(`t3-1.0.0-${key}.${key.startsWith("win32") ? "zip" : "tar.gz"}`);
+      expect(archive).toBe(`weave-1.0.0-${key}.${key.startsWith("win32") ? "zip" : "tar.gz"}`);
       expect(cliReleaseAssetUrl("1.0.0", archive)).toBe(
         `https://github.com/koreyGambill/weavewing/releases/download/weavewing-v1.0.0/${archive}`,
       );
@@ -38,14 +38,14 @@ describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [
-        `${"a".repeat(64)}  t3-1.2.3-linux-x64.tar.gz`,
-        `${"B".repeat(64)} *t3-1.2.3-win32-x64.zip`,
+        `${"a".repeat(64)}  weave-1.2.3-linux-x64.tar.gz`,
+        `${"B".repeat(64)} *weave-1.2.3-win32-x64.zip`,
         "not a checksum line",
         "",
       ].join("\n"),
     );
-    expect(checksums.get("t3-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
-    expect(checksums.get("t3-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
+    expect(checksums.get("weave-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
+    expect(checksums.get("weave-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
     expect(checksums.size).toBe(2);
   });
 

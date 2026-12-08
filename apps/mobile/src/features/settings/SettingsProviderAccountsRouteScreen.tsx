@@ -1,5 +1,5 @@
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import { resolveProviderInstanceDisplayName } from "@weave/client-runtime/state/provider-instance-display";
+import { usageAccessReadsLabel } from "@weave/client-runtime/state/usage-access";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { usageProviderKind } from "../usage/usageProviders";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -8,13 +8,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -160,7 +160,7 @@ function ProviderUsageAccessSettings({
   };
   return (
     <View>
-      <Text className="px-4 pt-3 text-sm font-t3-medium text-foreground">Usage access</Text>
+      <Text className="px-4 pt-3 text-sm font-weave-medium text-foreground">Usage access</Text>
       {eligible.map((provider) => (
         <SettingsSwitchRow
           key={provider.instanceId}

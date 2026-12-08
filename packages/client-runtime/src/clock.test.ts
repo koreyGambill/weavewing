@@ -1,6 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@weave/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
+import {
+  deadlineStore,
+  minuteTickMs,
+  recordServerClock,
+  secondTick,
+  toServerClock,
+} from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
@@ -171,5 +177,17 @@ describe("server clock", () => {
       receivedAtMs: 9_000,
     });
     expect(toServerClock(environmentId, 12_345)).toBe(12_345);
+  });
+});
+
+describe("minuteTickMs", () => {
+  it("reads a minute tick as UTC, whatever the local zone", () => {
+    expect(minuteTickMs("2026-12-07T17:15")).toBe(Date.UTC(2026, 11, 7, 17, 15));
+  });
+
+  it("reads the tick's own format, an ISO time cut to the minute", () => {
+    expect(minuteTickMs("2026-12-07T17:15:42.500Z".slice(0, 16))).toBe(
+      Date.UTC(2026, 11, 7, 17, 15),
+    );
   });
 });

@@ -9,7 +9,9 @@ import { localRealPath } from "./localRealPath.ts";
 
 describe("localRealPath", () => {
   it("never steps past a missing component into a network link", async () => {
-    await using root = await NodeFSP.mkdtempDisposable(NodePath.join(NodeOS.tmpdir(), "t3-real-"));
+    await using root = await NodeFSP.mkdtempDisposable(
+      NodePath.join(NodeOS.tmpdir(), "weave-real-"),
+    );
     await NodeFSP.symlink("//fileserver/share", NodePath.join(root.path, "share"));
     // Joined by hand: `path.join` would fold the `..` away before the walk sees it.
     const sep = NodePath.sep;
@@ -25,7 +27,7 @@ describe("localRealPath", () => {
     "keeps a backslash as a filename character on POSIX",
     async () => {
       await using root = await NodeFSP.mkdtempDisposable(
-        NodePath.join(NodeOS.tmpdir(), "t3-real-"),
+        NodePath.join(NodeOS.tmpdir(), "weave-real-"),
       );
       const file = NodePath.join(await NodeFSP.realpath(root.path), "docs\\name.md");
       await NodeFSP.writeFile(file, "doc\n");
@@ -34,7 +36,9 @@ describe("localRealPath", () => {
   );
 
   it("checks a link target's components the same way", async () => {
-    await using root = await NodeFSP.mkdtempDisposable(NodePath.join(NodeOS.tmpdir(), "t3-real-"));
+    await using root = await NodeFSP.mkdtempDisposable(
+      NodePath.join(NodeOS.tmpdir(), "weave-real-"),
+    );
     await NodeFSP.symlink("//fileserver/share", NodePath.join(root.path, "share"));
     await NodeFSP.symlink("nowhere/../share", NodePath.join(root.path, "detour"));
     expect(await localRealPath(NodePath.join(root.path, "detour", "a.ts"))).toBe(null);

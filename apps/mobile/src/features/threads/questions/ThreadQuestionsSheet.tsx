@@ -3,8 +3,8 @@ import {
   sectionThreadQuestions,
   THREAD_QUESTION_SECTIONS,
   type ThreadQuestionSection,
-} from "@t3tools/client-runtime/state/thread-questions";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-questions";
+import { AuthOrchestrationReadScope } from "@weave/contracts";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -105,7 +105,7 @@ export function ThreadQuestionsSheet(props: {
           item.kind === "heading" ? (
             <Text
               accessibilityRole="header"
-              className="px-1 pb-2 pt-1 font-t3-bold text-xs text-foreground-muted"
+              className="px-1 pb-2 pt-1 font-weave-bold text-xs text-foreground-muted"
             >
               {SECTION_LABELS[item.section]}
             </Text>

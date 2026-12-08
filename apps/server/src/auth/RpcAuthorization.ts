@@ -20,8 +20,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
   AuthTerminalOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
   AuthTerminalReadScope,
@@ -30,7 +28,7 @@ import {
   RpcScopeAuthorization,
   WS_METHODS,
   WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
@@ -54,9 +52,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.threadListRead]: AuthOrchestrationReadScope,
   [WS_METHODS.threadArtifactRead]: AuthOrchestrationReadScope,
   [WS_METHODS.threadArtifactList]: AuthOrchestrationReadScope,
-  [WS_METHODS.reviewsList]: AuthOrchestrationReadScope,
-  [WS_METHODS.reviewsGet]: AuthOrchestrationReadScope,
-  [WS_METHODS.reviewsDue]: AuthOrchestrationReadScope,
   [WS_METHODS.xwingEnvironmentsList]: AuthOrchestrationReadScope,
   [WS_METHODS.xwingEnvironmentsInspect]: AuthOrchestrationReadScope,
   [WS_METHODS.developmentEnvironmentsListCheckouts]: AuthOrchestrationReadScope,
@@ -117,7 +112,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverResetKeybindings]: AuthSettingsWriteScope,
   [WS_METHODS.serverGetStorageCleanupReport]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
-  [WS_METHODS.serverGetSettings]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
@@ -148,20 +142,15 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksListRuns]: AuthOrchestrationReadScope,
-  [WS_METHODS.statusSourcesSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.calendarSubscribe]: AuthOrchestrationReadScope,
+  // Reading may fetch a stale feed; the links themselves never leave the server.
+  [WS_METHODS.calendarAgenda]: AuthOrchestrationReadScope,
   [WS_METHODS.notificationsSubscribe]: AuthOrchestrationReadScope,
-  [WS_METHODS.evidenceList]: AuthOrchestrationReadScope,
-  [WS_METHODS.evidenceGet]: AuthOrchestrationReadScope,
-  [WS_METHODS.evidenceThread]: AuthOrchestrationReadScope,
-  [WS_METHODS.evidenceSubscribe]: AuthOrchestrationReadScope,
-  [WS_METHODS.evidenceCoverage]: AuthOrchestrationReadScope,
   [WS_METHODS.messageFollowUpsList]: AuthOrchestrationReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksGetWebhookDelivery]: AuthOrchestrationOperateScope,
-  [WS_METHODS.cloudGetRelayClientStatus]: AuthRelayReadScope,
-  [WS_METHODS.cloudInstallRelayClient]: AuthRelayWriteScope,
   [WS_METHODS.pullRequestsList]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsListStats]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsFilterOptions]: AuthOrchestrationReadScope,

@@ -2,12 +2,12 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
-import { nextTerminalId } from "@t3tools/shared/terminalLabels";
-import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
+} from "@weave/contracts";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
+import { projectScriptCwd, projectScriptRuntimeEnv } from "@weave/shared/projectScripts";
+import { nextTerminalId } from "@weave/shared/terminalLabels";
+import type { KnownTerminalSession } from "@weave/client-runtime/state/terminal";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";

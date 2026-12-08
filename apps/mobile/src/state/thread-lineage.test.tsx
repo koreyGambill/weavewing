@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadKey } from "@weave/client-runtime/state/entities";
 import {
   AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
@@ -7,7 +7,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act } from "react";

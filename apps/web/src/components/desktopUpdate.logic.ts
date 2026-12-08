@@ -1,5 +1,5 @@
-import { RELEASE_REPOSITORY, releaseTag } from "@t3tools/shared/releaseIdentity";
-import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts";
+import { RELEASE_REPOSITORY, releaseTag } from "@weave/shared/releaseIdentity";
+import type { DesktopUpdateActionResult, DesktopUpdateState } from "@weave/contracts";
 import { APP_BASE_NAME } from "~/branding";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
@@ -29,7 +29,7 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
 
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
-  repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+  repository: string | undefined = import.meta.env.WEAVE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
@@ -37,7 +37,7 @@ export function getDesktopUpdateReleaseUrl(
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
-  repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+  repository: string | undefined = import.meta.env.WEAVE_DESKTOP_UPDATE_REPOSITORY,
 ): string {
   return desktopReleaseRepositoryUrl(repository);
 }

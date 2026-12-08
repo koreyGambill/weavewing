@@ -1,4 +1,4 @@
-import { MonitoringAssessment, MonitoringError, type MonitoringFinding } from "@t3tools/contracts";
+import { MonitoringAssessment, MonitoringError, type MonitoringFinding } from "@weave/contracts";
 import type { ReviewProfile } from "./ReviewProfile.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

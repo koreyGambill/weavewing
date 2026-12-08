@@ -2,7 +2,7 @@ import {
   managedRuntimeModeDenial,
   type ManagedPolicySummary,
   type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   type LucideIcon,
   LockIcon,

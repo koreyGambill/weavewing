@@ -8,7 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -66,7 +66,7 @@ function linkFixture(source = "wsl", target = "windows") {
 }
 
 function peerResponse(input: string | URL | Request, init?: RequestInit, target = "windows") {
-  if (String(input).endsWith("/.well-known/t3/environment"))
+  if (String(input).endsWith("/.well-known/weave/environment"))
     return Response.json({
       environmentId: target,
       capabilities: { mcpModeLimitHeader: true, linkFence: true },
@@ -78,7 +78,7 @@ function peerResponse(input: string | URL | Request, init?: RequestInit, target 
   if (message.method === "initialize")
     return Response.json({ result: {} }, { headers: { "mcp-session-id": "fixture-session" } });
   if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
-  if (message.params?.name !== "t3_thread_list")
+  if (message.params?.name !== "weave_thread_list")
     throw new Error("Only the read-only probe is allowed");
   return Response.json({ result: { structuredContent: { total: 0 } } });
 }
@@ -148,7 +148,7 @@ it("waits for peer identity before reading its credential or making an MCP call"
     mcp: false,
   });
   expect(
-    fetch.mock.calls.every(([input]) => String(input).endsWith("/.well-known/t3/environment")),
+    fetch.mock.calls.every(([input]) => String(input).endsWith("/.well-known/weave/environment")),
   ).toBe(true);
 });
 
@@ -837,11 +837,11 @@ it("publishes the update marker SSH launches wait on", () => {
 const sha256 = (content: string) => NodeCrypto.createHash("sha256").update(content).digest("hex");
 
 const commandFor = (home: string, digest: string) =>
-  `#!/bin/sh\napp='${home}/wsl-runtime/sha256-${digest}/t3'\nexec "$app" "$@"\n`;
+  `#!/bin/sh\napp='${home}/wsl-runtime/sha256-${digest}/weave'\nexec "$app" "$@"\n`;
 
 function commandFixture(previous: string | null) {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
-  const home = NodePath.join(root, ".t3");
+  const home = NodePath.join(root, ".weave");
   const shim = NodePath.join(home, "command/weavewing");
   const saved = NodePath.join(root, "output/command-rollback");
   const write = (content: string) => {
@@ -860,7 +860,7 @@ function commandFixture(previous: string | null) {
 
 it.each([
   ["a desktop that wrote none", null],
-  ["the command it had", '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n'],
+  ["the command it had", '#!/bin/sh\nexec /home/me/.weave/wsl-runtime/sha256-old/t3 "$@"\n'],
 ] as const)("rolls the WSL command back to %s", async (_name, previous) => {
   using fixture = commandFixture(previous);
   const published = commandFor(fixture.home, "new");
@@ -890,7 +890,9 @@ it("rolls back a command published before any probe read it back", async () => {
   const { renderWslCommandShim } = await import(
     new URL("../apps/desktop/src/wsl/DesktopWslEnvironment.ts", import.meta.url).href
   );
-  using fixture = commandFixture('#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n');
+  using fixture = commandFixture(
+    '#!/bin/sh\nexec /home/me/.weave/wsl-runtime/sha256-old/t3 "$@"\n',
+  );
   const published = renderWslCommandShim(NodePath.dirname(fixture.home), "sha256-new");
   const expectedSha256 = NodeCrypto.createHash("sha256").update(published).digest("hex");
   snapshotCommandShim(fixture.home, fixture.saved, expectedSha256);
@@ -905,7 +907,7 @@ it("rolls back a command published before any probe read it back", async () => {
 it.each([
   [
     "a custom command written after the activation published its own",
-    '#!/bin/sh\nexec /opt/custom/t3 "$@"\n',
+    '#!/bin/sh\nexec /opt/custom/weave "$@"\n',
   ],
   // It names the candidate runtime, so a check of the `app=` line alone would take it for ours.
   [
@@ -942,7 +944,12 @@ it.each([
   expect(result).toMatchObject({
     matches: publishes,
     retried: true,
-    target: NodePath.join(fixture.home, "wsl-runtime", `sha256-${publishes ? "new" : "old"}`, "t3"),
+    target: NodePath.join(
+      fixture.home,
+      "wsl-runtime",
+      `sha256-${publishes ? "new" : "old"}`,
+      "weave",
+    ),
   });
 });
 
@@ -959,10 +966,10 @@ it("does not count a command SSH would skip for lacking the execute bit", async 
 it("leaves the WSL command alone when no snapshot was taken", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
   try {
-    const shim = NodePath.join(root, ".t3/command/weavewing");
+    const shim = NodePath.join(root, ".weave/command/weavewing");
     NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
     NodeFS.writeFileSync(shim, "current");
-    expect(restoreCommandShim(NodePath.join(root, ".t3"), NodePath.join(root, "none"))).toEqual({
+    expect(restoreCommandShim(NodePath.join(root, ".weave"), NodePath.join(root, "none"))).toEqual({
       restored: false,
     });
     expect(NodeFS.readFileSync(shim, "utf8")).toBe("current");

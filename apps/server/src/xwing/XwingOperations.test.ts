@@ -7,8 +7,8 @@ import {
   XwingOperationFailedError,
   XwingOperationUnsupportedError,
   XwingUnavailableError,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -51,7 +51,7 @@ const withFakeXwing = Effect.fn("test.withFakeXwing")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({
-    prefix: "t3-xwing-ops-",
+    prefix: "weave-xwing-ops-",
   });
   const command = path.join(directory, "xwing");
   yield* fileSystem.writeFileString(command, FAKE_XWING);
@@ -158,8 +158,8 @@ it.layer(NodeServices.layer)("XwingOperations protocol", (it) => {
     () =>
       Effect.gen(function* () {
         for (const key of [
-          "T3CODE_PORT",
-          "T3CODE_HOME",
+          "WEAVE_PORT",
+          "WEAVE_HOME",
           "VITE_DEV_SERVER_URL",
           "PORT",
           "ELECTRON_RUN_AS_NODE",
@@ -169,8 +169,8 @@ it.layer(NodeServices.layer)("XwingOperations protocol", (it) => {
         vi.stubEnv("XWING_APP_TEST_VALUE", "preserved");
         const { service } = yield* withFakeXwing([
           {
-            script: `if env | grep -Eq '^(T3CODE_|VITE_|PORT=|ELECTRON_RUN_AS_NODE=)'; then
-  echo 'error: T3CODE_PORT is managed by the application network; unset the conflicting environment override' >&2
+            script: `if env | grep -Eq '^(WEAVE_|VITE_|PORT=|ELECTRON_RUN_AS_NODE=)'; then
+  echo 'error: WEAVE_PORT is managed by the application network; unset the conflicting environment override' >&2
   exit 1
 fi
 [ "$XWING_APP_TEST_VALUE" = preserved ] || exit 2
@@ -187,7 +187,7 @@ fi
   it.effect.skipIf(windowsHost)("returns a bounded stderr tail when an app fails to start", () =>
     Effect.gen(function* () {
       const message =
-        "error: T3CODE_PORT is managed by the application network; unset the conflicting environment override";
+        "error: WEAVE_PORT is managed by the application network; unset the conflicting environment override";
       const { service } = yield* withFakeXwing([
         { err: "x".repeat(3000) + "\n" + message + "\n", code: 1 },
       ]);
@@ -319,10 +319,10 @@ fi
           service.attachRepository({ ...attach, branch: "feature/a", base: "-x" }),
         ),
         yield* Effect.flip(
-          service.registerHold({ id: ID, owner: "t3 thread", key: "k", label: "Thread" }),
+          service.registerHold({ id: ID, owner: "weave thread", key: "k", label: "Thread" }),
         ),
         yield* Effect.flip(
-          service.registerHold({ id: ID, owner: "t3", key: "k", label: "two\nlines" }),
+          service.registerHold({ id: ID, owner: "weave", key: "k", label: "two\nlines" }),
         ),
         yield* Effect.flip(service.delete({ id: ID, confirmId: "5b560e939570086e" })),
         yield* Effect.flip(service.startApp({ id: ID, repository: "app", command: "Run Now" })),
@@ -365,7 +365,7 @@ fi
     () =>
       Effect.gen(function* () {
         const { service } = yield* withFakeXwing([
-          { out: `{"kind":"hold","session_id":"${ID}","owner":"t3"}\n` },
+          { out: `{"kind":"hold","session_id":"${ID}","owner":"weave"}\n` },
           { err: "error: read holds: permission denied\n", code: 1 },
         ]);
 
@@ -383,7 +383,7 @@ fi
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-xwing-missing-",
+        prefix: "weave-xwing-missing-",
       });
       const service = yield* XwingOperations.make(path.join(directory, "xwing")).pipe(
         Effect.provide(ProcessRunner.layer),
@@ -412,7 +412,7 @@ const realXwing = await Effect.gen(function* () {
   const found = yield* runner.run({ command: "sh", args: ["-c", "command -v xwing"] });
   const binary = found.stdout.trim();
   if (found.code !== 0 || !path.isAbsolute(binary)) return undefined;
-  const scratch = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-probe-" });
+  const scratch = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-probe-" });
   const info = yield* runner.run({
     command: binary,
     args: ["info", "-o", "json"],
@@ -451,7 +451,7 @@ const withRealXwing = Effect.fn("test.withRealXwing")(function* (binary: string)
   const runner = yield* ProcessRunner.ProcessRunner;
   // Xwing refuses paths through a symlink, and macOS's temp directory sits under /var.
   const root = yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-real-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-real-" }),
   );
   const home = path.join(root, "home");
   yield* fileSystem.makeDirectory(home);
@@ -581,31 +581,31 @@ describe.skipIf(realXwing === undefined)("XwingOperations against a real Xwing",
         const release = (owner: string) => service.releaseHold({ id, owner, key: "thread:1" });
 
         const results = [
-          (yield* hold("t3:one")).result,
-          (yield* hold("t3:one")).result,
-          (yield* hold("t3:one", "Renamed thread")).result,
-          (yield* hold("t3:two")).result,
+          (yield* hold("weave:one")).result,
+          (yield* hold("weave:one")).result,
+          (yield* hold("weave:one", "Renamed thread")).result,
+          (yield* hold("weave:two")).result,
         ];
         const listed = yield* service.listHolds({ id });
-        const byOwner = yield* service.listHolds({ owner: "t3:two" });
+        const byOwner = yield* service.listHolds({ owner: "weave:two" });
         const preview = yield* service.previewCleanup({ id });
         const heldByBoth = yield* Effect.flip(service.archive({ id }));
-        yield* release("t3:one");
+        yield* release("weave:one");
         const heldByOne = yield* Effect.flip(service.archive({ id }));
-        const releasedLast = yield* release("t3:two");
+        const releasedLast = yield* release("weave:two");
         const archived = yield* service.archive({ id });
         const archivedAgain = yield* service.archive({ id });
-        const releasedAgain = yield* release("t3:two");
-        const onArchive = yield* hold("t3:one");
+        const releasedAgain = yield* release("weave:two");
+        const onArchive = yield* hold("weave:one");
 
         expect(results).toEqual(["created", "unchanged", "updated", "created"]);
         expect(listed.map((held) => [held.owner, held.label, held.environmentStatus])).toEqual([
-          ["t3:one", "Renamed thread", "active"],
-          ["t3:two", "Thread", "active"],
+          ["weave:one", "Renamed thread", "active"],
+          ["weave:two", "Thread", "active"],
         ]);
-        expect(byOwner.map((held) => held.owner)).toEqual(["t3:two"]);
+        expect(byOwner.map((held) => held.owner)).toEqual(["weave:two"]);
         expect(preview.deletable).toBe(false);
-        expect(preview.holds.map((held) => held.owner)).toEqual(["t3:one", "t3:two"]);
+        expect(preview.holds.map((held) => held.owner)).toEqual(["weave:one", "weave:two"]);
         expect(heldByBoth).toMatchObject({ operation: "archive", category: "blocked" });
         expect(heldByOne).toMatchObject({ operation: "archive", category: "blocked" });
         expect(releasedLast.result).toBe("released");
@@ -613,7 +613,7 @@ describe.skipIf(realXwing === undefined)("XwingOperations against a real Xwing",
         expect(archivedAgain).toEqual({ ...archived, outcome: "alreadyArchived" });
         expect(releasedAgain).toMatchObject({ result: "absent", environmentStatus: "archived" });
         expect(onArchive.hold.environmentStatus).toBe("archived");
-        yield* release("t3:one");
+        yield* release("weave:one");
         expect((yield* service.restore({ id })).outcome).toBe("restored");
         expect((yield* service.restore({ id })).outcome).toBe("alreadyActive");
       }),

@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { threadQuestionHasDraft } from "@t3tools/client-runtime/state/thread-questions";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
 import type {
   EnvironmentId,
   ScopedThreadRef,
   WaitingCounts,
   TrackedAnswerWaitingRow,
   WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { ChevronDownIcon, ChevronUpIcon, UserRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -70,7 +70,7 @@ export function useWaitingOnYouStrip(input: {
     resourceKey:
       threadRef === null ? "" : `${threadRef.environmentId}:${threadRef.threadId}:questions`,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the composer's answer chips and the cards' pasted images live in the persisted draft store, so they follow server-side question changes and each other: a closed, sent or cleared question drops its chip, a newer draft updates it, and a question's notes, held images and chip images are kept in agreement
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the composer's answer chips and the cards' pasted images live in the persisted draft store, so they follow server-side question changes and each other: a closed, sent or cleared question drops its chip, a newer draft updates it, and a question's notes, held images and chip images are kept in agreement
   useEffect(() => {
     if (threadRef === null || workspace == null) return;
     syncQuestionAnswersInComposer(threadRef, workspace);
@@ -87,7 +87,7 @@ export function useWaitingOnYouStrip(input: {
   const cardsEnabled = useAtomValue(
     serverEnvironment.settingsValueAtom(input.environmentId),
   )?.waitingCardsEnabled;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- question chips persist in the draft store across a settings change; turning waiting cards off takes them out so they never send
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- question chips persist in the draft store across a settings change; turning waiting cards off takes them out so they never send
   useEffect(() => {
     if (threadRef === null || cardsEnabled !== false) return;
     removeQuestionRecordsFromComposer(threadRef);

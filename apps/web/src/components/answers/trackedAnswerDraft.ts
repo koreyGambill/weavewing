@@ -1,4 +1,4 @@
-import type { OrchestrationMessageContext, TrackedAsk } from "@t3tools/contracts";
+import type { OrchestrationMessageContext, TrackedAsk } from "@weave/contracts";
 import {
   useComposerDraftStore,
   type ComposerThreadTarget,

@@ -78,8 +78,8 @@ While `thread.pendingContextCarry` (or an earlier undelivered `manual_context` r
 pending, an older client's implicit `{ mode: "whole" }` without `contextCarryExplicit: true` yields
 to that pending choice; only an explicit choice (`contextCarryExplicit: true`, emitted by move-aware
 clients when a handoff is pending, or any non-`whole` mode) overrides it. Otherwise, a send with no
-carry — such as one from an older client without `contextCarry`, `t3_thread_send`,
-`t3_worktree_handoff`'s `continuationPrompt`, a scheduled task or a delegated task — stores
+carry — such as one from an older client without `contextCarry`, `weave_thread_send`,
+`weave_worktree_handoff`'s `continuationPrompt`, a scheduled task or a delegated task — stores
 `messages`, because nobody is there to choose again. `thread.pendingContextCarry` is kept across
 dispatch (including deferred `/compact` and `/goal` turns, pre-acceptance failures, and subsequent
 folder changes) and is cleared only on `/clear` (`freshContext`), on non-deferred provider acceptance
@@ -94,7 +94,7 @@ coverage text could outgrow the stretch. The `contextCarry` capability covers `w
 receive a mode they reject; `contextCarryMoves` advertises unified context carry on folder and
 machine moves.
 
-On a machine move (`thread.transfer` / `t3_thread_transfer`), `contextCarry` `{ mode: "whole" }`
+On a machine move (`thread.transfer` / `weave_thread_transfer`), `contextCarry` `{ mode: "whole" }`
 (or omitted, when `nativeSession !== "skip"`) carries the native Claude or Codex session when
 supported and files travel, and falls back to `pendingContextCarry: { mode: "whole" }` on the
 destination thread when the native session stays behind or fails to restore (clearing
@@ -119,7 +119,7 @@ fork, merge-back, rewind-summary and side-chat records deliver as they did befor
 - `recent` uses `selectRecentHistory` within the smaller of the budget and its `tokens`: the newest
   unbroken stretch of items, so nothing inside it is missing, and every older item is omitted.
 - `summary` writes a Markdown summary at turn start and delivers it with the coverage header so the
-  receiving model can still recover verbatim items with `t3_thread_read`. When the switch is a
+  receiving model can still recover verbatim items with `weave_thread_read`. When the switch is a
   single `full_thread_summary` from one outgoing provider thread that has a strong native session
   and completed turn at `coveredRunOrdinals.to`, turn start tries
   `TextGeneration.generateNativeHandoffSummary` first (a tool-free native fork on the outgoing

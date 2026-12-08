@@ -13,7 +13,7 @@ export function BootstrapReconnect({
   const generation = useAtomValue(generationAtom);
   const lastRetried = useRef(0);
   const retry = useEffectEvent(onReconnect);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries the router's failed HTTP bootstrap when the connection runtime establishes a session
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- retries the router's failed HTTP bootstrap when the connection runtime establishes a session
   useEffect(() => {
     if (generation === 0 || generation === lastRetried.current) return;
     lastRetried.current = generation;

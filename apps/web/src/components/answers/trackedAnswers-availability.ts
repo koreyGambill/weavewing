@@ -1,5 +1,5 @@
-import { threadAnswerToolSession } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, ProviderInstanceId, ScopedThreadRef } from "@t3tools/contracts";
+import { threadAnswerToolSession } from "@weave/client-runtime/state/thread-workflows";
+import type { EnvironmentId, ProviderInstanceId, ScopedThreadRef } from "@weave/contracts";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { canTrackAnswer } from "./trackedAnswers-availability.logic";

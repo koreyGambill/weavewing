@@ -1,4 +1,4 @@
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { useEffect, type ReactNode } from "react";
 import { View } from "react-native";
 import Animated, {
@@ -25,7 +25,7 @@ function ThreadGlyphOrbit(props: {
   const phase = useSharedValue(0);
   const active = useAppActive();
   const reduceMotion = useReducedMotion();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the native orbit running only while its row is mounted and the app is active.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Keep the native orbit running only while its row is mounted and the app is active.
   useEffect(() => {
     if (!active || reduceMotion) return;
     phase.set(0);

@@ -17,9 +17,9 @@ import {
   repositoryGroupingKeyOf,
   repositoryGroupingRemoteOf,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
-import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@weave/contracts";
+import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@weave/shared/git";
+import * as KeyedLock from "@weave/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -51,7 +51,7 @@ import { peerText } from "./peerText.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
 /** The linked-only tool a pulling machine calls on the machine it pulls from. */
-export const CAPTURE_TOOL = "t3_xwing_environment_capture";
+export const CAPTURE_TOOL = "weave_xwing_environment_capture";
 
 /** The most repository identities one capture is asked for. */
 export const MAX_PULL_REPOSITORIES = 500;
@@ -206,7 +206,7 @@ export class XwingEnvironmentPull extends Context.Service<
       ) => Effect.Effect<string, OrchestratorMcpFailure, Scope.Scope>;
     }) => Effect.Effect<XwingEnvironmentPullResult>;
   }
->()("t3/peer/XwingEnvironmentPull") {}
+>()("weave/peer/XwingEnvironmentPull") {}
 
 /** One repository of an environment this machine captured for a handoff. */
 export interface CollectedRepository {
@@ -456,7 +456,7 @@ const make = Effect.gen(function* () {
     }
     if (match.kind === "missing") {
       return yield* refused(
-        `${here} has no active Xwing environment '${input.xwingEnvironment}'. List them with t3_xwing_environment_list and this environmentId.`,
+        `${here} has no active Xwing environment '${input.xwingEnvironment}'. List them with weave_xwing_environment_list and this environmentId.`,
       );
     }
     const found = match.environment;
@@ -604,7 +604,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* failed("an invalid size or hash");
     }
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-pull-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-pull-" });
     const target = path.join(directory, "workspace.bundle.zst");
     const hash = NodeCrypto.createHash("sha256");
     let received = 0;

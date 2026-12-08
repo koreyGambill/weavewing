@@ -1,11 +1,11 @@
-import { isAbsoluteProjectPath } from "@t3tools/client-runtime/state/projects";
-import { AuthOrchestrationOperateScope, type ProjectIconOverride } from "@t3tools/contracts";
+import { isAbsoluteProjectPath } from "@weave/client-runtime/state/projects";
+import { AuthOrchestrationOperateScope, type ProjectIconOverride } from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 

@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
   type XwingEnvironmentSummary,
   type OrchestrationV2DevelopmentEnvironmentUsage,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { Boxes, ChevronRightIcon, PinIcon } from "lucide-react";
 
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";

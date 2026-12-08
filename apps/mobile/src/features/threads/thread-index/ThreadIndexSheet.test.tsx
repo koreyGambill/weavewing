@@ -8,7 +8,7 @@ import {
   type ListItem,
   type ThreadArtifactMetadata,
   type ThreadMark,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { act, type ContextType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";

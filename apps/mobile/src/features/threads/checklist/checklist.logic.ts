@@ -5,7 +5,7 @@ import {
   ThreadWorkspaceError,
   type ListItem,
   type ThreadListUpdateInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 type ListItemChange = ThreadListUpdateInput["changes"][number];

@@ -6,11 +6,11 @@ import {
   type ProjectId,
   type ServerSettings,
   textGeneratorForSelection,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   type TextGenerationPurpose,
   unusableTextGenerationPurposes,
-} from "@t3tools/shared/serverSettings";
+} from "@weave/shared/serverSettings";
 import { AlertTriangleIcon } from "lucide-react";
 
 import { useServerConfigs } from "../../state/entities";

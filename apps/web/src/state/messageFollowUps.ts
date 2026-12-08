@@ -1,11 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
-import { WS_METHODS, type MessageFollowUpUpdateInput } from "@t3tools/contracts";
+import { WS_METHODS, type MessageFollowUpUpdateInput } from "@weave/contracts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";

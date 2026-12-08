@@ -7,8 +7,8 @@ import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type OrchestrationV2RpcSchemas,
@@ -16,7 +16,7 @@ import {
   type ThreadId,
   type RunId,
   type ModelSelection,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { FileOutputIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -87,7 +87,7 @@ export function SummaryHandoffAction({
   const prepare = useAtomCommand(threadEnvironment.prepareSummaryHandoff, { reportFailure: false });
   const navigate = useNavigate();
   const request = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the in-flight summary RPC when the action unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- cancel the in-flight summary RPC when the action unmounts
   useEffect(() => () => request.current?.abort(), []);
   const [handoff, setHandoff] = useState<Handoff | null>(null);
   const [portable, setPortable] = useState(false);

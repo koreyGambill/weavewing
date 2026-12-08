@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Pressable } from "react-native";
 

@@ -16,9 +16,9 @@ const defaultInput = {
   platform: "darwin",
   processArch: "arm64",
   appVersion: "0.0.22",
-  appPath: "/Applications/T3 Code.app/Contents/Resources/app.asar",
+  appPath: "/Applications/Weavewing.app/Contents/Resources/app.asar",
   isPackaged: false,
-  resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
+  resourcesPath: "/Applications/Weavewing.app/Contents/Resources",
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
@@ -51,8 +51,8 @@ describe("DesktopEnvironment", () => {
       });
 
       assert.equal(environment.appUserModelId, "dev.weavewing.desktop");
-      assert.equal(environment.baseDir, "/Users/alice/.t3");
-      assert.equal(environment.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(environment.baseDir, "/Users/alice/.weave");
+      assert.equal(environment.stateDir, "/Users/alice/.weave/userdata");
       assert.equal(environment.appDataDirectory, "/Users/alice/AppData/Roaming");
       assert.equal(environment.appRoot, "/install/resources/app.asar");
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
@@ -79,7 +79,7 @@ describe("DesktopEnvironment", () => {
       const sidecar = path.join(resourcesPath, "server.asar/apps/server/dist/client");
 
       yield* fs.writeFileString(path.join(client, ".shell-version"), "0.0.22\n");
-      // Construction runs before Electron is ready; yielding lets Clerk's scheme registration fail.
+      // Construction runs before Electron is ready; yielding would let Chromium open its GPU caches first.
       const construction = yield* makeEnvironment(input).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
@@ -108,8 +108,8 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.weave/dev");
+      assert.equal(production.stateDir, "/Users/alice/.weave/userdata");
     }),
   );
 });

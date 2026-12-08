@@ -3,9 +3,9 @@ import {
   type ContextTurnHistoryRow,
   formatContextTurnDelta,
   formatContextTurnSummary,
-} from "@t3tools/client-runtime/state/context-window";
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { formatContextWindowTokens, formatCount } from "@t3tools/shared/usageFormat";
+} from "@weave/client-runtime/state/context-window";
+import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
+import { formatContextWindowTokens, formatCount } from "@weave/shared/usageFormat";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -87,7 +87,7 @@ export function ComposerContextSources({
       ) : null}
       {breakdown !== null && !breakdown.reconciles ? (
         <p className={cn(breakdownMargin, "text-muted-foreground text-xs")}>
-          T3's byte-based estimates of what it adds ({approx(breakdown.knownTokens)}) exceed the
+          Weave's byte-based estimates of what it adds ({approx(breakdown.knownTokens)}) exceed the
           provider's count ({formatContextWindowTokens(breakdown.usedTokens)}), so they can't break
           it down. Default context in the Inspect panel lists them.
         </p>
@@ -318,8 +318,8 @@ function SourceDetails({
     source.key === "conversation"
       ? `Estimated: the latest report (${formatContextWindowTokens(usedTokens)}) minus the starting context (${formatContextWindowTokens(startingTokens)}). It covers messages, tool calls and their output, including what the first turn read. After compaction it is only the net growth since the start, so it can understate the conversation.`
       : source.key === "harness"
-        ? `Estimated: the first model request's prompt as the provider reported it (${formatContextWindowTokens(startingTokens)}) minus the parts T3 can itemize (${approx(knownTokens)}). It also holds your first message.`
-        : `Estimated: the latest report (${formatContextWindowTokens(usedTokens)}) minus the parts T3 can itemize (${approx(knownTokens)}). The available counts can't separate the starting context from the conversation, so this includes it.`;
+        ? `Estimated: the first model request's prompt as the provider reported it (${formatContextWindowTokens(startingTokens)}) minus the parts Weave can itemize (${approx(knownTokens)}). It also holds your first message.`
+        : `Estimated: the latest report (${formatContextWindowTokens(usedTokens)}) minus the parts Weave can itemize (${approx(knownTokens)}). The available counts can't separate the starting context from the conversation, so this includes it.`;
   return (
     <div className="text-muted-foreground">
       <p>{explanation}</p>

@@ -1,7 +1,7 @@
 import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
-} from "@t3tools/shared/messageReactions";
+} from "@weave/shared/messageReactions";
 import {
   CommandId,
   EnvironmentId,
@@ -17,8 +17,8 @@ import {
   type OrchestrationV2Run,
   ThreadId,
   isChildThread,
-} from "@t3tools/contracts";
-import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
+} from "@weave/contracts";
+import { subagentResultForRun } from "@weave/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -41,7 +41,7 @@ const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 
 /** How a follower retries a failed read or delivery; tests step it by hand. */
 export const ReplyRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
-  "t3/orchestration-v2/ThreadReplies/ReplyRetrySchedule",
+  "weave/orchestration-v2/ThreadReplies/ReplyRetrySchedule",
   {
     defaultValue: () =>
       Schedule.exponential(Duration.seconds(2)).pipe(
@@ -85,7 +85,7 @@ export class ThreadReplies extends Context.Service<
     /** Follows every undelivered request, including those from before a restart. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
->()("t3/orchestration-v2/ThreadReplies") {}
+>()("weave/orchestration-v2/ThreadReplies") {}
 
 export const replyMessageId = (requestMessageId: MessageId) =>
   MessageId.make(`message:thread-reply:${requestMessageId}`);
@@ -136,7 +136,7 @@ const make = Effect.gen(function* () {
     const text = subagentResultForRun(records, run, { requireReport: false }).text.trim();
     return text.length <= REPLY_TEXT_LIMIT
       ? text
-      : `${text.slice(0, REPLY_TEXT_LIMIT)}\n\n[Cut off. Read the rest with t3_thread_read.]`;
+      : `${text.slice(0, REPLY_TEXT_LIMIT)}\n\n[Cut off. Read the rest with weave_thread_read.]`;
   });
 
   const markDelivered = (request: ThreadReplyRequest) =>
@@ -253,7 +253,7 @@ const make = Effect.gen(function* () {
   const sendThere = (remote: RemoteRequest) =>
     remoteCall(
       remote,
-      "t3_thread_send",
+      "weave_thread_send",
       { ...remote.input, reply: false },
       OrchestratorMcpThreadSendResult,
     );
@@ -314,7 +314,7 @@ const make = Effect.gen(function* () {
     do {
       ended = yield* remoteCall(
         remote,
-        "t3_thread_wait",
+        "weave_thread_wait",
         {
           threadId: request.targetThreadId,
           runId: sent.runId,
@@ -331,7 +331,7 @@ const make = Effect.gen(function* () {
     while (true) {
       const read = yield* remoteCall(
         remote,
-        "t3_thread_read",
+        "weave_thread_read",
         {
           threadId: request.targetThreadId,
           view: "messages",

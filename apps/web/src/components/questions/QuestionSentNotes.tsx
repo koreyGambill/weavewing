@@ -1,4 +1,4 @@
-import type { ScopedThreadRef, ThreadQuestionSentNote } from "@t3tools/contracts";
+import type { ScopedThreadRef, ThreadQuestionSentNote } from "@weave/contracts";
 import { useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";

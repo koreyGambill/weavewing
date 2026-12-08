@@ -6,8 +6,8 @@ import {
   type ProjectIconOverride,
   type ScopedProjectRef,
   type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import type { ClientSettings } from "@weave/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { deriveHomeRelativeProjectPath, normalizeProjectPathForComparison } from "./projects.ts";

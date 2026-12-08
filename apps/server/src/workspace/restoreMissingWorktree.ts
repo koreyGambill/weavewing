@@ -1,4 +1,4 @@
-import { ThreadId, type ProjectId, TerminalCwdNotFoundError } from "@t3tools/contracts";
+import { ThreadId, type ProjectId, TerminalCwdNotFoundError } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,7 +14,7 @@ import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import {
-  refuseUnlessT3Worktrees,
+  refuseUnlessWeaveWorktrees,
   type WorktreeProviderDisabledError,
 } from "../git/worktreeProvider.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -226,7 +226,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
-    yield* refuseUnlessT3Worktrees(serverSettings, "restoreMissingWorktree", branch);
+    yield* refuseUnlessWeaveWorktrees(serverSettings, "restoreMissingWorktree", branch);
     yield* Effect.logWarning("recreating missing worktree", {
       threadId: thread.id,
       worktreePath,
@@ -257,7 +257,7 @@ export class ThreadWorktreeRestore extends Context.Service<
       | DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckoutRecoveryError
     >;
   }
->()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
+>()("weave/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
 // Turn start restores under the same lease, so concurrent restores see each other's worktree.
 export const layerThreadWorktreeRestore = Layer.effect(

@@ -1,4 +1,4 @@
-import { artifactHtmlDocument } from "@t3tools/contracts";
+import { artifactHtmlDocument } from "@weave/contracts";
 import DOMPurify from "dompurify";
 import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
@@ -103,7 +103,7 @@ export default function DocumentPages(props: {
 }) {
   const { theme, resolvedTheme, themeHalves } = useTheme();
   const [colors, setColors] = useState(documentColors);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed document receives the current palette.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed document receives the current palette.
   useEffect(() => {
     // The iframe cannot inherit the host palette across its sandbox boundary.
     // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
@@ -113,7 +113,7 @@ export default function DocumentPages(props: {
   const [zoom, setZoom] = useState(1);
   const [outputHeight, setOutputHeight] = useState(0);
   const stopObserving = useRef<(() => void) | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disconnect the iframe body's resize observer when the document unmounts.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Disconnect the iframe body's resize observer when the document unmounts.
   useEffect(() => () => stopObserving.current?.(), []);
   const { maxHeight } = props;
   const measureOutput = props.output === true && !props.markup;

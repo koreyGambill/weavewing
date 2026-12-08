@@ -10,7 +10,7 @@ import {
   resolveNewCheckoutOptionLabel,
   type EnvMode,
 } from "./BranchToolbar.logic";
-import type { WorktreeProvider } from "@t3tools/contracts";
+import type { WorktreeProvider } from "@weave/contracts";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import {

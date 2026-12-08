@@ -4,9 +4,10 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
   type ServerProviderCompatibilityAdvisory,
-} from "@t3tools/contracts";
-import { satisfiesSemverRange } from "@t3tools/shared/semver";
+} from "@weave/contracts";
+import { satisfiesSemverRange } from "@weave/shared/semver";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import packageJson from "../../package.json" with { type: "json" };
 
 const StableVersion = TrimmedNonEmptyString.pipe(
@@ -22,9 +23,8 @@ const VersionRange = TrimmedNonEmptyString.pipe(
     ),
   ),
 );
-const Policy = Schema.Struct({
+const PolicyFields = {
   driver: TrimmedNonEmptyString,
-  t3CodeRange: VersionRange,
   recommendedRange: Schema.optionalKey(VersionRange),
   recommendedVersion: Schema.optionalKey(StableVersion),
   ranges: Schema.Array(
@@ -33,9 +33,20 @@ const Policy = Schema.Struct({
       status: ServerProviderCompatibilityStatus,
     }),
   ),
-});
+};
+const Policy = Schema.Struct({ ...PolicyFields, weaveRange: VersionRange });
+/** A manifest cached before the Weave rename names the Weavewing range `t3CodeRange`. */
+const PreRenamePolicy = Schema.Struct({ ...PolicyFields, t3CodeRange: VersionRange }).pipe(
+  Schema.decodeTo(
+    Policy,
+    SchemaTransformation.transform({
+      decode: ({ t3CodeRange, ...rest }) => ({ ...rest, weaveRange: t3CodeRange }),
+      encode: ({ weaveRange, ...rest }) => ({ ...rest, t3CodeRange: weaveRange }),
+    }),
+  ),
+);
 
-export const ProviderCompatibilityPolicy = Policy.pipe(
+export const ProviderCompatibilityPolicy = Schema.Union([Policy, PreRenamePolicy]).pipe(
   Schema.check(
     Schema.makeFilter(
       (policy) => {
@@ -58,10 +69,10 @@ export function resolveProviderCompatibility(
   policies: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
   driver: ProviderDriverKind,
   version: string | null,
-  t3CodeVersion = packageJson.version,
+  weaveVersion = packageJson.version,
 ): ServerProviderCompatibilityAdvisory | undefined {
   const policy = policies?.find(
-    (entry) => entry.driver === driver && satisfiesSemverRange(t3CodeVersion, entry.t3CodeRange),
+    (entry) => entry.driver === driver && satisfiesSemverRange(weaveVersion, entry.weaveRange),
   );
   if (!policy) return undefined;
   const unprefixed = version?.replace(/^v/, "");
@@ -81,11 +92,11 @@ export function resolveProviderCompatibility(
       : "unknown";
   const message =
     status === "broken"
-      ? "This provider version is known to be incompatible with this T3 Code release."
+      ? "This provider version is known to be incompatible with this Weavewing release."
       : status === "unsupported"
-        ? "This provider version is outside the supported range for this T3 Code release."
+        ? "This provider version is outside the supported range for this Weavewing release."
         : status === "graceful"
-          ? "This provider version has limited compatibility with this T3 Code release."
+          ? "This provider version has limited compatibility with this Weavewing release."
           : null;
   const recommendedVersion = policy.recommendedVersion ?? null;
   const recommendedRange = policy.recommendedRange ?? null;

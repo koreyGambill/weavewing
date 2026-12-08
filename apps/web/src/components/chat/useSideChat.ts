@@ -6,14 +6,14 @@ import type {
   ScopedThreadRef,
   SideChatAnchor,
   ThreadId,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { deriveThreadTitleSeed } from "@weave/client-runtime/operations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId } from "~/lib/utils";

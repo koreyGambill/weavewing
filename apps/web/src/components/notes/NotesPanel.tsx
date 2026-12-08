@@ -6,8 +6,8 @@ import {
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
   type ThreadId,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useEffect, useRef, useState } from "react";
 import { CircleHelpIcon, EyeIcon, PencilIcon, SendIcon, SettingsIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";
@@ -77,7 +77,7 @@ export function NotesPanel({
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Server refreshes reconcile only clean drafts; unsaved edits survive panel navigation.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Server refreshes reconcile only clean drafts; unsaved edits survive panel navigation.
   useEffect(() => {
     if (query.data) receiveNote(environmentId, query.data);
   }, [environmentId, query.data]);

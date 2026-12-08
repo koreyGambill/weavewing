@@ -1,10 +1,10 @@
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import { renderTurnOriginText } from "@t3tools/provider-core/server/turnOriginText";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
-import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
+import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import {
   MessageId,
   type ModelSelection,
@@ -14,7 +14,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -113,7 +113,7 @@ export interface ProviderTurnControlServiceV2Shape {
 export class ProviderTurnControlServiceV2 extends Context.Service<
   ProviderTurnControlServiceV2,
   ProviderTurnControlServiceV2Shape
->()("t3/orchestration-v2/ProviderTurnControlService/ProviderTurnControlServiceV2") {}
+>()("weave/orchestration-v2/ProviderTurnControlService/ProviderTurnControlServiceV2") {}
 
 export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,

@@ -1,9 +1,9 @@
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
-import { nextThreadGlyphSeed } from "@t3tools/client-runtime/thread-glyphs";
+import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { type EnvironmentId, type ScopedProjectRef } from "@weave/contracts";
+import type { EnvironmentServerConfig } from "@weave/client-runtime/connection";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -13,7 +13,7 @@ import { discardComposerDraft } from "../lib/discardComposerDraft";
 import {
   sectionSidebarThreadLabels,
   sidebarThreadLabels,
-} from "@t3tools/client-runtime/state/sidebar-grouping";
+} from "@weave/client-runtime/state/sidebar-grouping";
 import { ThreadLabelDot } from "./sidebar/threadLabelAccent";
 import { ThreadLabelsDialog } from "./sidebar/ThreadLabelsDialog";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
@@ -38,40 +38,40 @@ import {
   canSnooze,
   effectiveSnoozed,
   threadWokeAt,
-} from "@t3tools/client-runtime/state/thread-settled";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+} from "@weave/client-runtime/state/thread-settled";
+import { asLaunchingThread } from "@weave/client-runtime/state/thread-inbox";
 import {
   sortActiveThreadsByEntry,
   sortSettledThreads,
-} from "@t3tools/client-runtime/state/thread-sort";
+} from "@weave/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
   type ShownOrder,
-} from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+} from "@weave/client-runtime/state/thread-search";
+import { foldSearchQuery, rankMessageMatches } from "@weave/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/models";
+} from "@weave/client-runtime/state/models";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
+} from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   ProjectId,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   resolveListedAncestorThreadRef,
   type OlderSettledScope,
-} from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/threads";
 
 import {
   CheckIcon,
@@ -100,7 +100,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -116,7 +116,7 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@weave/client-runtime/state/project-grouping";
 import {
   applyProjectGroupPresentation,
   buildSidebarProjectPresentationByRef,
@@ -168,8 +168,6 @@ import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
-import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -179,7 +177,7 @@ import type { SidebarThreadSummary } from "../types";
 import {
   deriveEnvironmentHomeDirectory,
   isScratchProject,
-} from "@t3tools/client-runtime/state/projects";
+} from "@weave/client-runtime/state/projects";
 import { cn, randomUUID } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -251,7 +249,7 @@ import {
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
 import {
@@ -429,25 +427,25 @@ const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
-const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
+const SETTLED_SHELF_EXPANDED_KEY = "weave:sidebar:settled-expanded";
 // Per device: groups hold scoped thread keys and need no server support.
-const THREAD_GROUPS_KEY = "t3code:sidebar:thread-groups:v1";
-const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
-const GROUP_BY_KEY = "t3code:sidebar:group-by";
+const THREAD_GROUPS_KEY = "weave:sidebar:thread-groups:v1";
+const SNOOZED_SHELF_EXPANDED_KEY = "weave:sidebar:snoozed-expanded";
+const GROUP_BY_KEY = "weave:sidebar:group-by";
 // Entries are `${groupBy}:${section key}`, so each grouping remembers its own closed sections.
-const GROUP_BY_COLLAPSED_KEY = "t3code:sidebar:group-by-collapsed";
-const DENSE_ROWS_KEY = "t3code:sidebar:dense-rows";
-const THREAD_NUMBERS_KEY = "t3code:sidebar:thread-numbers";
-const DENSE_PROJECT_ICONS_KEY = "t3code:sidebar:dense-project-icons";
-const THREAD_ORDER_KEY = "t3code:sidebar:thread-order";
+const GROUP_BY_COLLAPSED_KEY = "weave:sidebar:group-by-collapsed";
+const DENSE_ROWS_KEY = "weave:sidebar:dense-rows";
+const THREAD_NUMBERS_KEY = "weave:sidebar:thread-numbers";
+const DENSE_PROJECT_ICONS_KEY = "weave:sidebar:dense-project-icons";
+const THREAD_ORDER_KEY = "weave:sidebar:thread-order";
 const isSidebarThreadOrder = Schema.is(SidebarThreadOrder);
 const isSidebarGroupBy = Schema.is(SidebarGroupBy);
 const CollapsedGroupBySections = Schema.Array(Schema.String);
 // Group ids are UUIDs, so this never names a real group.
 const UNGROUPED_RENAME_ID = "ungrouped";
-const LABEL_FILTER_KEY = "t3code:sidebar:label-filter";
+const LABEL_FILTER_KEY = "weave:sidebar:label-filter";
 const SidebarLabelFilter = Schema.NullOr(Schema.String);
-const AUTOMATION_THREAD_FILTER_KEY = "t3code:sidebar:automation-threads";
+const AUTOMATION_THREAD_FILTER_KEY = "weave:sidebar:automation-threads";
 const AUTOMATION_FILTER_SUFFIX: Record<SidebarAutomationThreadFilter, string> = {
   show: "",
   hide: " (automation threads hidden)",
@@ -1356,7 +1354,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     knownIds: catalogEnvironmentIds,
     ready: environmentCatalogReady,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- servers leave the catalog from settings, sign-out and other windows, so the stored filter follows the catalog here
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- servers leave the catalog from settings, sign-out and other windows, so the stored filter follows the catalog here
   useEffect(() => {
     if (prunedEnvironmentScopeIds !== null) {
       setPersistedEnvironmentScopeIds(prunedEnvironmentScopeIds);
@@ -1532,7 +1530,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
   // navigation handler can make the write.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
   useEffect(() => {
     if (!revealWidensScope) return;
     clearSelection();
@@ -2409,7 +2407,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
   useEffect(() => registerSettleAndAdvance(attemptSettle), [attemptSettle]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
@@ -2638,7 +2636,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (y !== null) updateGroupDrop(y);
   });
   const isDraggingThread = dragState !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a wheel scroll moves rows under a still pointer, so a group drag recomputes its drop on scroll too
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a wheel scroll moves rows under a still pointer, so a group drag recomputes its drop on scroll too
   useEffect(() => {
     if (!isGroupDrag || !isDraggingThread) return;
     const viewport = threadListRef.current?.closest('[data-slot="scroll-area-viewport"]');
@@ -2685,7 +2683,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
@@ -2872,7 +2870,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
     sidebarListItems = sidebarListItemsFresh;
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
       dragState !== null &&
@@ -2902,7 +2900,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfExpansionKey = [snoozedShelfExpanded, settledShelfExpanded].join(":");
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
     shiftGuardRef.current?.update();
     groupDropStore.setGeometry(null);
@@ -3594,9 +3592,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
               isRegeneratingTitle,
               isRunning: !threadRuntimeCanArchive(thread.runtime),
-              canShareWithGuest: appAtomRegistry.get(
-                canShareWithGuestAtom(threadRef.environmentId),
-              ),
               canChangeFolder: true,
               groups:
                 groupBy !== "named" || sectionByThreadKeyRef.current.get(threadKey) !== "active"
@@ -3752,9 +3747,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "rename":
             startThreadRename(threadRef, thread.title);
             return;
-          case "share-guest":
-            openGuestShareDialog(threadRef);
-            return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
             const toast = titleRegenerationToast([
@@ -3860,7 +3852,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {

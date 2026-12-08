@@ -3,20 +3,20 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   automationThreadContext,
   type AutomationThreadContext,
-} from "@t3tools/client-runtime/automations";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/client-runtime/automations";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ScheduledTask,
   type ScopedThreadRef,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState } from "react";
 
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";

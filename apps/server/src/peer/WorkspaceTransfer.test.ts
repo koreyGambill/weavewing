@@ -14,7 +14,7 @@ import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
 const layer = WorkspaceTransfer.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-transfer-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-workspace-transfer-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -60,7 +60,7 @@ const makeMachines = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workspace-transfer-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-workspace-transfer-" }),
   );
   const origin = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
@@ -113,7 +113,7 @@ const importInto = (
       bundlePath: captured.bundlePath,
       workspace: { tip: captured.tip, branch, snapshot: captured.snapshot },
       peerLabel: "Work Laptop",
-      unnamedBranch: "t3/handoff-abc",
+      unnamedBranch: "weave/handoff-abc",
     });
   });
 
@@ -172,7 +172,7 @@ const refsOutsideHandoff = (cwd: string) =>
       refs: refs
         .split("\n")
         .map((line) => line.trimEnd())
-        .filter((line) => !line.startsWith("refs/t3/handoff-in/")),
+        .filter((line) => !line.startsWith("refs/weave/handoff-in/")),
       fetchHead: yield* exists(path.join(gitDir, "FETCH_HEAD")),
     };
   });
@@ -195,7 +195,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         assert.strictEqual(yield* git(source, "show", `${first.tip}:untracked.txt`), "untracked");
         assert.strictEqual(yield* git(source, "show", `${first.tip}:README.md`), "hello, edited");
         assert.strictEqual(
-          yield* git(source, "rev-parse", "refs/t3/handoff/thread%3Asource"),
+          yield* git(source, "rev-parse", "refs/weave/handoff/thread%3Asource"),
           first.tip,
         );
         assert.strictEqual(yield* git(source, "rev-parse", "HEAD"), head);
@@ -217,7 +217,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         const header = bundle.slice(0, bundle.indexOf("\n\n")).split("\n");
 
         assert.include(header, `-${base} initial`);
-        assert.include(header, `${captured.tip} refs/t3/handoff/thread%3Asource`);
+        assert.include(header, `${captured.tip} refs/weave/handoff/thread%3Asource`);
         assert.strictEqual(captured.baseRemoteRef, "refs/remotes/origin/main");
         assert.strictEqual(captured.defaultBranch, "main");
         assert.notStrictEqual(captured.tip, head);
@@ -235,7 +235,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           yield* git(source, "bundle", "list-heads", captured.bundlePath),
           `${base} HEAD`,
         );
-        assert.strictEqual(yield* git(source, "for-each-ref", "refs/t3/"), "");
+        assert.strictEqual(yield* git(source, "for-each-ref", "refs/weave/"), "");
       }),
     );
 
@@ -359,7 +359,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
 
         const exit = yield* Effect.exit(importInto(destination, captured, "feature"));
         assert.strictEqual(failureReason(exit), "bundle-invalid");
-        assert.strictEqual(yield* git(destination, "for-each-ref", "refs/t3/"), "");
+        assert.strictEqual(yield* git(destination, "for-each-ref", "refs/weave/"), "");
       }),
     );
 
@@ -385,7 +385,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           "-m",
           "duplicate entries",
         );
-        yield* git(source, "update-ref", "refs/t3/handoff/thread%3Asource", commit);
+        yield* git(source, "update-ref", "refs/weave/handoff/thread%3Asource", commit);
         const bundlePath = path.join(root, "malformed.bundle");
         yield* git(
           source,
@@ -393,7 +393,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           "create",
           "--quiet",
           bundlePath,
-          "refs/t3/handoff/thread%3Asource",
+          "refs/weave/handoff/thread%3Asource",
           "--not",
           base,
         );
@@ -402,7 +402,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           importInto(destination, { bundlePath, tip: commit, snapshot: false }, "feature"),
         );
         assert.strictEqual(failureReason(exit), "bundle-invalid");
-        assert.strictEqual(yield* git(destination, "for-each-ref", "refs/t3/"), "");
+        assert.strictEqual(yield* git(destination, "for-each-ref", "refs/weave/"), "");
       }),
     );
 
@@ -521,7 +521,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         const exit = yield* Effect.exit(importInto(elsewhere.destination, orphaned, "feature"));
         assert.strictEqual(failureReason(exit), "prerequisites-missing");
         assert.strictEqual(
-          yield* git(elsewhere.destination, "for-each-ref", "refs/t3/handoff-prereq/"),
+          yield* git(elsewhere.destination, "for-each-ref", "refs/weave/handoff-prereq/"),
           "",
         );
       }),
@@ -541,7 +541,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           renamedFrom: null,
         });
         assert.strictEqual(
-          yield* git(destination, "rev-parse", "refs/t3/handoff-in/thread%3Ahandoff%3Aabc"),
+          yield* git(destination, "rev-parse", "refs/weave/handoff-in/thread%3Ahandoff%3Aabc"),
           captured.tip,
         );
         assert.strictEqual(yield* git(destination, "branch", "--list", "feature"), "");
@@ -569,16 +569,16 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         const { source, destination, base } = yield* makeMachines;
         yield* editFeature(source);
         const captured = yield* capture(source);
-        yield* git(destination, "branch", "t3/handoff-abc", base);
+        yield* git(destination, "branch", "weave/handoff-abc", base);
 
         const plan = yield* importInto(destination, captured, null);
 
         assert.deepStrictEqual(plan.checkout, {
           kind: "new-branch",
-          branch: `t3/handoff-abc-from-work-laptop-${captured.tip.slice(0, 7)}`,
+          branch: `weave/handoff-abc-from-work-laptop-${captured.tip.slice(0, 7)}`,
         });
         assert.isNull(plan.renamedFrom);
-        assert.strictEqual(yield* git(destination, "rev-parse", "t3/handoff-abc"), base);
+        assert.strictEqual(yield* git(destination, "rev-parse", "weave/handoff-abc"), base);
       }),
     );
 

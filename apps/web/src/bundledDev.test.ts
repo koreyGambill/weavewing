@@ -13,7 +13,7 @@ import { expect, it } from "vite-plus/test";
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
 it("initializes React refresh before a shared UI chunk runs in bundled dev", async () => {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-bootstrap-"));
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-bootstrap-"));
   const output = NodePath.join(root, "output");
   let resolveBundle!: (files: Map<string, string>) => void;
   let rejectBundle!: (error: unknown) => void;
@@ -53,7 +53,7 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
           // The copied boot files import app and shared modules by their workspace paths.
           { find: /^~\//, replacement: `${NodeURL.fileURLToPath(new URL(".", import.meta.url))}` },
           {
-            find: /^@t3tools\/shared\/(.*)$/,
+            find: /^@weave\/shared\/(.*)$/,
             replacement: `${NodeURL.fileURLToPath(new URL("../../../packages/shared/src/", import.meta.url))}$1`,
           },
         ],

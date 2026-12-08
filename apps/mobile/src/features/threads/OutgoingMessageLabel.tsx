@@ -1,7 +1,7 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { outgoingT3MessageLabel } from "@t3tools/client-runtime/t3ToolSummary";
-import { workEntryOutgoingMessage } from "@t3tools/client-runtime/work-log/presentation";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
+import { workEntryOutgoingMessage } from "@weave/client-runtime/work-log/presentation";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { View, type AccessibilityActionEvent } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -21,7 +21,7 @@ export function useOutgoingMessageCard(row: ThreadFeedActivity, environmentId: E
   const target = useThreadCardTarget(thread);
   const openThread = useOpenLinkedThread();
   if (outgoing === null) return null;
-  const label = outgoingT3MessageLabel(
+  const label = outgoingWeaveMessageLabel(
     outgoing,
     scopeThreadRef(environmentId, row.projectedItem.sourceThreadId),
     target.shell,

@@ -1,4 +1,4 @@
-import { threadLabelAccent } from "@t3tools/client-runtime/state/sidebar-grouping";
+import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
 import type { CSSProperties } from "react";
 
 function threadLabelCssColor(label: string) {

@@ -13,14 +13,15 @@ import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  LEGACY_MCP_PEER_LINK_SOFTWARE_ID,
   MCP_PEER_LINK_SOFTWARE_ID,
   EnvironmentId,
   mcpClientScopes,
   parseMcpApprovalCode,
   type RuntimeMode,
-} from "@t3tools/contracts";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+} from "@weave/contracts";
+import { DEFAULT_HOSTED_APP_URL } from "@weave/shared/hostedApp";
+import { encodeOAuthScope } from "@weave/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -88,7 +89,7 @@ export const protectedResourceMetadata = (
   authorization_servers: [urls.issuer],
   scopes_supported: MCP_OAUTH_SCOPES,
   bearer_methods_supported: ["header"],
-  resource_name: "T3 Code",
+  resource_name: "Weavewing",
 });
 
 export const authorizationServerMetadata = (
@@ -149,7 +150,7 @@ const ClientIdPayload = Schema.Struct({
   v: Schema.Literal(1),
   n: Schema.String,
   r: Schema.Array(Schema.String),
-  /** Registered as another T3 Code environment's peer link. */
+  /** Registered as another Weavewing environment's peer link. */
   p: Schema.optionalKey(Schema.Literal(1)),
   e: Schema.optionalKey(EnvironmentId),
 });
@@ -216,7 +217,7 @@ export class McpOAuth extends Context.Service<
       readonly urls: McpOAuthUrls;
       readonly request: AuthMcpAuthorizationRequest;
     }) => Effect.Effect<AuthorizationRequest, McpOAuthPageError | McpOAuthRedirectError>;
-    /** A browser cookie session, or a T3 Connect session from the hosted app, that may approve. */
+    /** A browser cookie session, or a bearer session from another client, that may approve. */
     readonly approvingSession: (
       request: HttpServerRequest.HttpServerRequest,
       authorization: AuthorizationRequest,
@@ -240,7 +241,7 @@ export class McpOAuth extends Context.Service<
       readonly token: AuthMcpTokenRequest;
     }) => Effect.Effect<AuthMcpTokenResult, AuthMcpTokenError>;
   }
->()("t3/auth/McpOAuth") {}
+>()("weave/auth/McpOAuth") {}
 
 const redirectWith = (
   redirectUri: string,
@@ -361,7 +362,9 @@ const make = Effect.gen(function* () {
         });
       }
       // RFC 7591 allows ignoring unsupported registration options; all clients use public PKCE.
-      const peerLink = metadata.software_id === MCP_PEER_LINK_SOFTWARE_ID;
+      const peerLink =
+        metadata.software_id === MCP_PEER_LINK_SOFTWARE_ID ||
+        metadata.software_id === LEGACY_MCP_PEER_LINK_SOFTWARE_ID;
       if (peerLink && !(yield* linksEnabled)) {
         return yield* new AuthMcpRegistrationError({
           error: "invalid_client_metadata",
@@ -373,7 +376,7 @@ const make = Effect.gen(function* () {
         name,
         redirectUris,
         peerLink,
-        metadata.t3_environment_id,
+        metadata.weave_environment_id ?? metadata.t3_environment_id,
       );
       if (
         redirectUris.length > MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS &&

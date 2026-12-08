@@ -1,4 +1,4 @@
-import { type SavedTileLayout, type SavedTileViewNode } from "@t3tools/contracts";
+import { type SavedTileLayout, type SavedTileViewNode } from "@weave/contracts";
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 

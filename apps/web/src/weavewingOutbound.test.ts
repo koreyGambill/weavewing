@@ -2,9 +2,9 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { remoteMediaHost } from "@t3tools/shared/weavewingOutbound";
+import { remoteMediaHost } from "@weave/shared/weavewingOutbound";
 import { describe, expect, it } from "vite-plus/test";
 
 const repoRoot = NodePath.resolve(
@@ -44,13 +44,10 @@ const REVIEWED_MEDIA_SINKS = {
   "apps/web/src/components/composerContextPresentation.tsx": "captured screenshots",
   "apps/web/src/components/contextChipParts.tsx": "attachment previews",
   "apps/web/src/components/device/DeviceStreamView.tsx": "local device stream",
-  "apps/web/src/components/evidence/CaptureTile.tsx": "signed asset route",
   "apps/web/src/components/files/AttachmentFilePreview.tsx": "signed asset route",
   "apps/web/src/components/files/AudioPreview.tsx": "signed asset route",
   "apps/web/src/components/files/extendedDocumentPreview.ts": "markup for sandboxed DocumentPages",
   "apps/web/src/components/files/NotebookPreview.tsx": "notebook data URLs",
-  "apps/web/src/components/guest/GuestPage.tsx": "staged local files",
-  "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx": "bundled logos",
   "apps/web/src/components/media/AttachmentImage.tsx": "attachments",
   "apps/web/src/components/media/mediaContent.ts": "comment only",
   "apps/web/src/components/media/MediaVideoPlayer.tsx": "sources its callers gate",
@@ -61,7 +58,6 @@ const REVIEWED_MEDIA_SINKS = {
   "apps/web/src/components/settings/MicrophoneTest.tsx": "local recording",
   "apps/web/src/components/settings/ProjectFaviconThumbnail.tsx": "project favicons",
   "apps/web/src/components/settings/ThemeSearchSection.tsx": "results of a user's Open VSX search",
-  "apps/web/src/components/statusSources/StatusSourceIcon.tsx": "server-fetched configured source",
   "apps/web/src/components/SourceControlAppIcon.tsx": "bundled icon",
 };
 

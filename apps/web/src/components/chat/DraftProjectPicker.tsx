@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
+import { scopedProjectKey, scopeProjectRef } from "@weave/client-runtime/environment";
 import {
   type PickerAddTarget,
   completePickerFolder,
@@ -9,8 +9,8 @@ import {
   pickerRecentProjects,
   projectPickerPathLabel,
   rankPickerProjects,
-} from "@t3tools/client-runtime/project-picker";
-import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
+} from "@weave/client-runtime/project-picker";
+import { filterFilesystemBrowseEntries } from "@weave/client-runtime/state/filesystem";
 import {
   deriveEnvironmentHomeDirectory,
   findProjectByPath,
@@ -19,13 +19,13 @@ import {
   getBrowseParentPath,
   inferProjectTitleFromPath,
   isScratchProject,
-} from "@t3tools/client-runtime/state/projects";
+} from "@weave/client-runtime/state/projects";
 import {
   selectProjectGroupingSettings,
   type ProjectGroupIcon,
-} from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
@@ -66,7 +66,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironmentsPermittedBy, useEnvironmentsWithScope } from "~/state/session";
 import { sourceControlEnvironment } from "~/state/sourceControl";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { Button, InlineButton } from "../ui/button";
@@ -367,7 +367,7 @@ export function DraftProjectPicker({
     };
   };
   const openPicker = useStableCallback(() => changeOpen(true));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this draft's picker and remembers composer focus across opening the command palette
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this draft's picker and remembers composer focus across opening the command palette
   useEffect(() => {
     if (!draftId) return;
     const unregister = registerDraftProjectPicker(draftId, openPicker);
@@ -389,7 +389,7 @@ export function DraftProjectPicker({
       document.removeEventListener("pointerdown", rememberFocus);
     };
   }, [draftId, openPicker]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers keyboard commands only while this new-thread picker is mounted
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers keyboard commands only while this new-thread picker is mounted
   useEffect(
     () =>
       registerCommands(
@@ -420,7 +420,7 @@ export function DraftProjectPicker({
       ),
     [open, cycleMachine, inline, routeTarget, setAllMachines],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prevents an add-project result from navigating after this composer unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- prevents an add-project result from navigating after this composer unmounts
   useEffect(
     () => () => {
       requestRef.current = null;

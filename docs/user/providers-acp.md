@@ -42,13 +42,13 @@ without expanding shell expressions.
 ## Where agents run
 
 Registry agents always run on the machine that hosts your Weavewing server. That stays true when you
-connect through upstream T3 Code's hosted web app (`app.t3.codes`), T3 Connect, or a relay.
+connect through a hosted web app or from another device.
 
-Agents install under `tools/<agent-id>/<version>/` inside T3 home. Weavewing verifies SHA-256 when the Registry entry
+Agents install under `tools/<agent-id>/<version>/` inside Weave home. Weavewing verifies SHA-256 when the Registry entry
 provides one; entries without a checksum retain the Registry's HTTPS distribution guarantee.
-Registry `npx` and `uvx` packages use T3-owned npm prefixes and Python tool directories at the exact
+Registry `npx` and `uvx` packages use Weave-owned npm prefixes and Python tool directories at the exact
 version published by the Registry. Their commands are available in a new server terminal for
-sign-in and direct use. Removing an agent's last provider instance removes T3-managed binary files
+sign-in and direct use. Removing an agent's last provider instance removes Weave-managed binary files
 but keeps package installs. To use an existing local binary, set **Executable override** explicitly.
 
 ## Signing in
@@ -93,7 +93,7 @@ running. Commands the agent names with a `$` prefix appear in Weavewing's `$` sk
 ## Native sessions
 
 When an agent advertises ACP session listing and import support, expand its provider card,
-choose a project, and select **List sessions**. Importing one creates a deterministic T3 thread
+choose a project, and select **List sessions**. Importing one creates a deterministic Weave thread
 backed by that native session. Importing the same agent session again returns the existing thread,
 including when another client performs the import.
 
@@ -121,7 +121,7 @@ Devin runs its commands through Weavewing's terminals, and those commands follow
 permission mode. For other agents, Weavewing shows the command, output, and exit status the agent
 reports but does not run or stop their terminals.
 
-Registry agents can schedule work and use T3's MCP tools. Child-task presentation depends on what
+Registry agents can schedule work and use Weave's MCP tools. Child-task presentation depends on what
 the agent exposes: ACP has no portable native subagent-lineage contract, so richer delegation views
 remain agent-specific.
 
@@ -131,7 +131,7 @@ Checkpoint rollback restores your files as usual. ACP agents cannot rewind their
 so the next turn after a rollback starts a fresh agent session that no longer remembers the
 conversation from before the checkpoint.
 
-Registry instances are not used for T3's app-owned text generation, such as thread titles, commit
+Registry instances are not used for Weave's app-owned text generation, such as thread titles, commit
 messages, branch names, or pull request descriptions. Configure a text-generation-capable provider
 for those actions.
 

@@ -1,8 +1,8 @@
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, NodeId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { EnvironmentId, NodeId, ProviderDriverKind, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

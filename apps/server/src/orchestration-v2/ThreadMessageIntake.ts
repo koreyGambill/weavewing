@@ -1,4 +1,4 @@
-import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
+import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import type {
   ChatAttachment,
@@ -6,13 +6,12 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ConversationMessage,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { citedDiscussNotes, type DiscussNote } from "../threadWorkspace/questionDelivery.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -70,38 +69,10 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
   );
 });
 
-/**
- * A guest message goes out with the files the guest attached, never ones a client names. They
- * are already the thread's attachments. A message no longer waiting gets none; the orchestrator
- * then refuses or replays the send.
- */
-const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments")(function* (
-  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-) {
-  if (command.guestMessageId === undefined) return command;
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  // Only the thread record is needed; the window keeps the read small.
-  const { projection } = yield* threads
-    .getThreadSnapshotWindow(command.threadId, { rowLimit: 1 })
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new AttachmentClaims.AttachmentClaimError({
-            message: "Failed to read the guest message.",
-            cause,
-          }),
-      ),
-    );
-  const message = projection.thread.guestShare?.messages.find(
-    (candidate) => candidate.id === command.guestMessageId && candidate.status === "pending",
-  );
-  return { ...command, attachments: message?.attachments ?? [] };
-});
-
 /** The keys of one kind of waiting item a user's message discusses, from its Discuss references. */
 function discussedKeys(
   context: OrchestrationMessageContext | undefined,
-  itemKind: "question" | "qa" | "task",
+  itemKind: "question" | "task",
 ) {
   return (context?.records ?? []).flatMap((record) =>
     record.kind === "waiting-item" && "itemKind" in record && record.itemKind === itemKind
@@ -118,16 +89,6 @@ const markDiscussed = Effect.fn("ThreadMessageIntake.markDiscussed")(function* (
 ) {
   if (command.createdBy !== "user" || command.origin.kind !== "user") return;
   const target = { threadId: command.threadId, messageId: command.messageId };
-  const changes = discussedKeys(command.context, "qa").flatMap((key) => {
-    const slash = key.indexOf("/");
-    return slash > 0 ? [{ landingId: key.slice(0, slash), changeId: key.slice(slash + 1) }] : [];
-  });
-  if (changes.length > 0) {
-    const evidence = yield* EvidenceService.EvidenceService;
-    yield* evidence
-      .markDiscussed({ ...target, changes })
-      .pipe(Effect.catch((error) => Effect.logWarning("Could not mark QA as discussed", error)));
-  }
   const questionIds = discussedKeys(command.context, "question");
   const taskIds = discussedKeys(command.context, "task");
   if (questionIds.length > 0 || taskIds.length > 0) {
@@ -189,10 +150,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
 });
 
 const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(function* (
-  incoming: OrchestrationV2Command,
+  command: OrchestrationV2Command,
 ) {
-  const command =
-    incoming.type === "message.dispatch" ? yield* withGuestAttachments(incoming) : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
@@ -200,7 +159,7 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
     yield* AttachmentClaims.validateAttachmentLimits(Object.values(incomingByQuestionId).flat());
     const claimedPaths: string[] = [];
     const prepared = yield* Effect.gen(function* () {
-      const attachmentsByQuestionId: import("@t3tools/contracts").UserInputAttachments = {};
+      const attachmentsByQuestionId: import("@weave/contracts").UserInputAttachments = {};
       for (const [questionId, attachments] of Object.entries(incomingByQuestionId)) {
         const claimed = yield* AttachmentClaims.claimPendingAttachments({
           threadId: command.threadId,

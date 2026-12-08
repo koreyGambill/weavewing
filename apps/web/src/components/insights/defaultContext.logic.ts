@@ -1,10 +1,10 @@
-import type { DefaultContextItem, DefaultContextPreview } from "@t3tools/contracts";
+import type { DefaultContextItem, DefaultContextPreview } from "@weave/contracts";
 
 const CATEGORY_LABELS: Record<DefaultContextItem["category"], string> = {
-  t3: "T3 instructions",
+  weave: "Weave instructions",
   files: "Instruction files",
   skills: "Skill listing",
-  tools: "T3 tools",
+  tools: "Weave tools",
   "app-context": "App context",
   custom: "Custom append",
 };
@@ -152,7 +152,7 @@ export function usedContextSources(
       ]
     : [["files", CATEGORY_LABELS.files, isFile]];
   const groups: Group[] = [
-    ["t3", CATEGORY_LABELS.t3, (item) => item.category === "t3"],
+    ["weave", CATEGORY_LABELS.weave, (item) => item.category === "weave"],
     ["app-context", CATEGORY_LABELS["app-context"], (item) => item.category === "app-context"],
     ["custom", CATEGORY_LABELS.custom, (item) => item.category === "custom"],
     ...fileGroups,

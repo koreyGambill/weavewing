@@ -12,7 +12,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as DateTime from "effect/DateTime";
@@ -801,7 +801,7 @@ it("readThread marks legacy automatic /compact prompts across pages and leaves a
         creationSource: "web",
         idleCompaction,
       });
-      expect(item?.title).toMatch(/^Automatic \/compact sent by T3 Code/);
+      expect(item?.title).toMatch(/^Automatic \/compact sent by Weavewing/);
     }
     expect(typed).toMatchObject({
       text: "/compact",
@@ -1256,7 +1256,7 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     Effect.map((snapshots) => {
       const found = snapshots.find(
         (snapshot) =>
-          snapshot.id === "t3_secret_requests_total" &&
+          snapshot.id === "weave_secret_requests_total" &&
           snapshot.attributes?.status === "saved_pasted",
       );
       return found?.type === "Counter" ? Number(found.state.count) : 0;

@@ -1,4 +1,4 @@
-import type { GitCommandError, VcsError } from "@t3tools/contracts";
+import type { GitCommandError, VcsError } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,17 +18,17 @@ export const WORKSPACE_BUNDLE_MAX_BYTES = 200 * 1024 * 1024;
 /** Git 2.48 is the first release whose bundle fetches run fsck over the incoming objects. */
 const MIN_IMPORT_GIT_VERSION = [2, 48, 0] as const;
 
-const SNAPSHOT_REF_PREFIX = "refs/t3/handoff/";
-const INCOMING_REF_PREFIX = "refs/t3/handoff-in/";
-const PREREQUISITE_REF_PREFIX = "refs/t3/handoff-prereq/";
+const SNAPSHOT_REF_PREFIX = "refs/weave/handoff/";
+const INCOMING_REF_PREFIX = "refs/weave/handoff-in/";
+const PREREQUISITE_REF_PREFIX = "refs/weave/handoff-prereq/";
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // Remote names become a ref pattern, so they stay plain.
 const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SNAPSHOT_IDENTITY = {
-  GIT_AUTHOR_NAME: "T3 Code",
-  GIT_AUTHOR_EMAIL: "t3code@users.noreply.github.com",
-  GIT_COMMITTER_NAME: "T3 Code",
-  GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
+  GIT_AUTHOR_NAME: "Weavewing",
+  GIT_AUTHOR_EMAIL: "weave@users.noreply.github.com",
+  GIT_COMMITTER_NAME: "Weavewing",
+  GIT_COMMITTER_EMAIL: "weave@users.noreply.github.com",
 };
 const LONG_GIT_TIMEOUT_MS = 5 * 60_000;
 /** How long asking the remote which heads it still has may take before the whole history goes. */
@@ -185,7 +185,7 @@ export class WorkspaceTransfer extends Context.Service<
   {
     /**
      * Snapshots uncommitted edits without touching the checkout or running its hooks, stores a
-     * snapshot at `refs/t3/handoff/<sourceThreadId>`, and bundles every commit `remote` lacks.
+     * snapshot at `refs/weave/handoff/<sourceThreadId>`, and bundles every commit `remote` lacks.
      * The bundle is removed when the caller's scope closes, so upload it inside that scope.
      */
     readonly capture: (input: {
@@ -211,7 +211,7 @@ export class WorkspaceTransfer extends Context.Service<
      */
     readonly isCompleteCheckout: (folder: string) => Effect.Effect<boolean>;
     /**
-     * Verifies a received bundle, fetches it with fsck into `refs/t3/handoff-in/<threadId>` only,
+     * Verifies a received bundle, fetches it with fsck into `refs/weave/handoff-in/<threadId>` only,
      * and names a new branch for a new checkout without touching any existing branch: the
      * workspace's branch, or `unnamedBranch` when it has none. A name that already exists gives
      * way to `<branch>-from-<peerLabel>-<short sha>`.
@@ -244,7 +244,7 @@ export class WorkspaceTransfer extends Context.Service<
       readonly snapshot: string | null;
     }) => Effect.Effect<"clean" | "snapshot" | "other", ImportFailure>;
   }
->()("t3/peer/WorkspaceTransfer") {}
+>()("weave/peer/WorkspaceTransfer") {}
 
 /** Encodes an id as one ref segment: anything but letters, digits, `_` and `-` is escaped. */
 const refSegment = (id: string) =>
@@ -358,7 +358,7 @@ const make = Effect.gen(function* () {
       Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
     );
 
-  const scratchDirectory = fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" });
+  const scratchDirectory = fileSystem.makeTempDirectoryScoped({ prefix: "weave-handoff-" });
 
   /**
    * Runs Git in the source checkout without its hooks or fsmonitor, which a handoff must not
@@ -654,7 +654,7 @@ const make = Effect.gen(function* () {
         const date = `${yield* source.run("headDate", ["log", "-1", "--format=%ct", head])} +0000`;
         tip = yield* source.run(
           "snapshot",
-          ["commit-tree", "--no-gpg-sign", tree, "-p", head, "-m", "T3 handoff snapshot"],
+          ["commit-tree", "--no-gpg-sign", tree, "-p", head, "-m", "Weave handoff snapshot"],
           { env: { ...SNAPSHOT_IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } },
         );
         bundleRef = `${SNAPSHOT_REF_PREFIX}${refSegment(input.sourceThreadId)}`;
@@ -803,7 +803,7 @@ const make = Effect.gen(function* () {
         .find(
           ([commit, ref]) =>
             commit === workspace.tip &&
-            (ref === "HEAD" || /^refs\/t3\/handoff\/[A-Za-z0-9%_-]+$/.test(ref ?? "")),
+            (ref === "HEAD" || /^refs\/weave\/handoff\/[A-Za-z0-9%_-]+$/.test(ref ?? "")),
         )?.[1];
       if (heads.exitCode !== 0 || head === undefined) {
         return yield* new WorkspaceImportError({ reason: "bundle-invalid" });

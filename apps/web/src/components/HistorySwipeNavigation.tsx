@@ -140,7 +140,7 @@ export function HistorySwipeNavigation({
   );
   const setSidebarOpen = useEffectEvent((open: boolean) => sidebar?.setOpen(open));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
   useEffect(() => {
     if (!isMacPlatform(navigator.platform)) return;
     let gesture: SwipeGesture | null = null;

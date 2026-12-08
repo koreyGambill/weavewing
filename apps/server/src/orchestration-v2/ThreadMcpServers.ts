@@ -2,11 +2,11 @@ import {
   type OrchestrationV2ListThreadMcpServersInput,
   type OrchestrationV2ListThreadMcpServersResult,
   OrchestrationV2ListThreadMcpServersError,
-  T3_MCP_SERVER_NAME,
+  WEAVE_MCP_SERVER_NAME,
   type ThreadMcpServer,
-} from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/contracts";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,7 +33,7 @@ export class ThreadMcpServers extends Context.Service<
       OrchestrationV2ListThreadMcpServersError
     >;
   }
->()("t3/orchestration-v2/ThreadMcpServers") {}
+>()("weave/orchestration-v2/ThreadMcpServers") {}
 
 const CLAUDE_AI_SOURCE = "claudeai";
 const LIVE_STATUS_READ_TIMEOUT = "3 seconds";
@@ -50,7 +50,11 @@ function mergeThreadMcpServers(
     [probed, false],
   ] as const) {
     for (const server of servers) {
-      if (server.name === T3_MCP_SERVER_NAME || managed.has(server.name) || byName.has(server.name))
+      if (
+        server.name === WEAVE_MCP_SERVER_NAME ||
+        managed.has(server.name) ||
+        byName.has(server.name)
+      )
         continue;
       byName.set(server.name, {
         name: server.name,

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ClaudeSettings, ProviderInstanceId } from "@t3tools/contracts";
-import { buildMessageSummaryPrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
+import { ClaudeSettings, ProviderInstanceId } from "@weave/contracts";
+import { buildMessageSummaryPrompt } from "@weave/provider-core/server/textGenerationPrompts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -54,7 +54,7 @@ await Effect.runPromise(
       throw new Error("Use --out <directory> [--model <claude model>] or --dry-run.");
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-message-summaries-" });
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "weave-message-summaries-" });
     const generation = yield* makeClaudeTextGeneration(yield* decodeClaudeSettings({}));
     const summarize = generation.generateMessageSummary;
     if (!summarize) throw new Error("The Claude text generator cannot summarize messages.");

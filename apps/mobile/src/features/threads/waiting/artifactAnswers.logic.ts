@@ -6,8 +6,8 @@ import {
   type ArtifactQuestion,
   type ThreadArtifactVersion,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
-import { toComposerContextId } from "@t3tools/shared/composerContextReferences";
+} from "@weave/contracts";
+import { toComposerContextId } from "@weave/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 
 export interface ArtifactAnswerDraft {

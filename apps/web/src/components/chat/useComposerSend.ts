@@ -1,4 +1,4 @@
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { isClearComposerCommand, parseSideChatCommand } from "@weave/shared/composerTrigger";
 import {
   awaitPendingRuntimeModeApply,
   readRuntimeModeChange,
@@ -22,7 +22,7 @@ import {
   withMessageContext,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { isUsageLimitsCommand } from "@weave/shared/usageLimits";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -38,26 +38,26 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   XwingEnvironmentId,
-} from "@t3tools/contracts";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
+} from "@weave/contracts";
+import { deriveThreadTitleSeed } from "@weave/client-runtime/operations";
+import { wasBootstrapThreadDeleted } from "@weave/client-runtime/errors";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
   sendWaitsForProviderSwitch,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
+} from "@weave/client-runtime/state/thread-requests";
+import { resolveActiveThreadRun } from "@weave/client-runtime/state/thread-workflows";
 import {
   parseCodexFeedbackCommand,
   submitCodexFeedback,
   type CodexFeedbackSubmission,
-} from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/threads";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
+} from "@weave/client-runtime/environment";
+import { createModelSelection } from "@weave/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -65,7 +65,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
@@ -121,7 +121,7 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import { type ComposerDispatchMode } from "@weave/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -141,11 +141,11 @@ import { questionDraftWriter } from "../questions/questionDraftWriter";
 import {
   saveDiscussedNotes,
   withDiscussNotes,
-} from "@t3tools/client-runtime/state/waiting-item-references";
+} from "@weave/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import {
   draftSendState,
   pendingTurnSubmissionAtom,
@@ -155,10 +155,7 @@ import {
   prepareTurnAttachments,
   restoreComposerDraft,
 } from "./chatViewSend";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -438,7 +435,7 @@ export function useComposerSend(input: ComposerSendInput) {
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
   const pendingApprovalsRef = useRef(pendingApprovals);
   const respondingRequestIdsRef = useRef(respondingRequestIds);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors approvals into refs that an async send reads after awaiting uploads
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- mirrors approvals into refs that an async send reads after awaiting uploads
   useLayoutEffect(() => {
     pendingApprovalsRef.current = pendingApprovals;
     respondingRequestIdsRef.current = respondingRequestIds;

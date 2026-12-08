@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isNetworkPath } from "@weave/shared/path";
 
 const MAX_LINK_HOPS = 40;
 

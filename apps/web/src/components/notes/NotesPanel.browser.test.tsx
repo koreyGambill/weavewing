@@ -4,7 +4,7 @@ import {
   ThreadId,
   type ThreadNote,
   type ThreadNotesSaveInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -34,7 +34,7 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { NotesPanel } from "./NotesPanel";
 
 it("previews private drafts, saves before sharing a selected range, and retains a dirty draft on remount", async () => {

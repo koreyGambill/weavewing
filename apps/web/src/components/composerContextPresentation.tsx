@@ -1,6 +1,6 @@
-import { threadQuestionChipText } from "@t3tools/client-runtime/state/thread-questions";
+import { threadQuestionChipText } from "@weave/client-runtime/state/thread-questions";
 import ChatMarkdown from "./ChatMarkdown";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { isSvgAttachment } from "@weave/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   EnvironmentContextRecord,
@@ -8,9 +8,9 @@ import type {
   WaitingItemContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
-} from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@weave/contracts";
+import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
+import { videoMimeType } from "@weave/shared/video";
 import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { ComposerContextActionsContext } from "./composerContextActions";
@@ -38,7 +38,7 @@ import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
-import { WaitingItemChip } from "./evidence/WaitingItemChip";
+import { WaitingItemChip } from "./waiting/WaitingItemChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {

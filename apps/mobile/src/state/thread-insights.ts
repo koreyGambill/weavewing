@@ -2,15 +2,15 @@ import {
   INITIAL_DEFAULT_CONTEXT_REFRESH_STATE,
   nextDefaultContextRefreshState,
   type DefaultContextRefreshState,
-} from "@t3tools/client-runtime/state/context-window";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/context-window";
+import { threadKey } from "@weave/client-runtime/state/entities";
+import { createEnvironmentRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import {
   WS_METHODS,
   type ScopedThreadRef,
   type ThreadContextGetInput,
   type ThreadInsightsGetInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 

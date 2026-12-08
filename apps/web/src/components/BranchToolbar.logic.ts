@@ -5,14 +5,14 @@ import type {
   ProjectId,
   WorktreeProvider,
   WorktreeSubmodules,
-} from "@t3tools/contracts";
-import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+} from "@weave/contracts";
+import type { ThreadStructureRuntime } from "@weave/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
-import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { sanitizeNewRefName } from "@weave/shared/git";
+import { workspaceRelativeFilePath } from "@weave/shared/path";
+import { toSortableTimestamp } from "@weave/client-runtime/state/thread-sort";
 import { deriveCanInterruptRunningThread } from "../session-logic";
-export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
+export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@weave/shared/git";
 
 export interface EnvironmentOption {
   environmentId: EnvironmentId;
@@ -89,7 +89,7 @@ export function resolveNewCheckoutOptionLabel(
   hasNewEnvironment: boolean,
 ): string | null {
   if (worktreeProvider === "off") return null;
-  if (worktreeProvider === "t3" && hasNewEnvironment) return "Native worktree";
+  if (worktreeProvider === "weave" && hasNewEnvironment) return "Native worktree";
   return resolveEnvModeLabel("worktree", worktreeProvider);
 }
 

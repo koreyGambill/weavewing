@@ -1,4 +1,4 @@
-import type { ThreadQuestion } from "@t3tools/contracts";
+import type { ThreadQuestion } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

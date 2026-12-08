@@ -1,6 +1,6 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@weave/contracts";
+import { createModelSelection } from "@weave/shared/model";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

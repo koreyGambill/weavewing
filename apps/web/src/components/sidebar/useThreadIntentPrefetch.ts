@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { type PointerEvent, useEffect, useRef } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -22,7 +22,7 @@ export function useThreadIntentPrefetch({ environmentId, threadId }: ScopedThrea
     release.current?.();
     release.current = undefined;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The row is keyed by scoped thread and releases its subscription on unmount.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The row is keyed by scoped thread and releases its subscription on unmount.
   useEffect(() => stop, [stop]);
 
   const leave = () => {

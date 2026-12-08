@@ -3,13 +3,13 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   WS_METHODS,
   type ListItem,
   type ScopedThreadRef,
   type ThreadListUpdateInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import type { AtomRegistry } from "effect/reactivity";
 

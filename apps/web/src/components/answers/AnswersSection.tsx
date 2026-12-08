@@ -1,11 +1,12 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { RegistryContext } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   createEnvironmentRpcQueryAtomFamily,
   executeAtomQuery,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type ScopedThreadRef, type TrackedAnswersPage } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import { WS_METHODS, type ScopedThreadRef, type TrackedAnswersPage } from "@weave/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -69,7 +70,7 @@ function useAnswersPage(
   } | null>(null);
   const key = JSON.stringify([environmentId, cursor, revision]);
   const result = settled?.key === key ? settled.result : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The RPC belongs to the committed, visible section and is cancelled when it leaves.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The RPC belongs to the committed, visible section and is cancelled when it leaves.
   useEffect(() => {
     if (!visible || deferred || result !== null) return;
     const controller = new AbortController();
@@ -297,7 +298,7 @@ function AnswerListRow({
           <TooltipTrigger
             render={<time className="shrink-0 text-muted-foreground" dateTime={timestamp} />}
           >
-            {formatElapsedDurationLabel(timestamp, Date.parse(`${nowMinute}:00.000Z`))}
+            {formatElapsedDurationLabel(timestamp, minuteTickMs(nowMinute))}
           </TooltipTrigger>
           <TooltipPopup side="top">{new Date(timestamp).toLocaleString()}</TooltipPopup>
         </Tooltip>

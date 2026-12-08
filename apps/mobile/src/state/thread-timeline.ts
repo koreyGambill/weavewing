@@ -1,6 +1,6 @@
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import { threadKey } from "@weave/client-runtime/state/entities";
+import { createEnvironmentRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
+import { WS_METHODS, type ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";

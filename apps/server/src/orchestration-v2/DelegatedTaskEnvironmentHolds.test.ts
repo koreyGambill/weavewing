@@ -3,8 +3,6 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  GuestMessageId,
-  GuestShareId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -12,8 +10,8 @@ import {
   ThreadId,
   XwingEnvironmentId,
   XwingUnavailableError,
-} from "@t3tools/contracts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/contracts";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -104,7 +102,7 @@ const delegate = (key: string) =>
       workspaceStrategy: {
         type: "existing_worktree",
         worktreePath: checkout.checkoutPath,
-        branch: "t3code/build-it",
+        branch: "weave/build-it",
       },
       developmentEnvironment: checkout,
     });
@@ -141,12 +139,12 @@ it.effect("an isolated child works in the Xwing checkout its delegation names", 
     const { selectedAt, ...bound } = child.thread.developmentEnvironment!;
     assert.deepEqual(bound, checkout);
     assert.equal(child.thread.worktreePath, checkout.checkoutPath);
-    assert.equal(child.thread.branch, "t3code/build-it");
+    assert.equal(child.thread.branch, "weave/build-it");
     assert.isTrue(DateTime.isDateTime(selectedAt));
     assert.deepEqual(child.runs[0]?.workspacePreparation, {
       type: "existing_worktree",
       worktreePath: checkout.checkoutPath,
-      branch: "t3code/build-it",
+      branch: "weave/build-it",
     });
   }).pipe(Effect.provide(layer)),
 );
@@ -183,7 +181,7 @@ const makeXwing = Effect.gen(function* () {
     environmentId: XwingEnvironmentId.make(hold.id),
     owner: hold.owner,
     key: hold.key,
-    label: "T3 Code",
+    label: "Weavewing",
     createdAt: "now",
     updatedAt: "now",
     environmentStatus: state.statuses.get(hold.id) ?? ("missing" as const),
@@ -345,32 +343,6 @@ it.effect(
           commandId: CommandId.make("delete:holds:deleted"),
           threadId: deleted,
         });
-        const guest = yield* boundThread("guest", A);
-        yield* settle(guest, "guest");
-        const shareId = GuestShareId.make("share:holds");
-        yield* orchestrator.dispatch({
-          type: "thread.guest-share.open",
-          commandId: CommandId.make("guest:open"),
-          threadId: guest,
-          shareId,
-          host: "guest.example",
-          expiresAt: "2999-01-01T00:00:00.000Z",
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.guest-share.redeem",
-          commandId: CommandId.make("guest:redeem"),
-          threadId: guest,
-          shareId,
-          guestName: "Guest",
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.guest-message.submit",
-          commandId: CommandId.make("guest:submit"),
-          threadId: guest,
-          shareId,
-          guestMessageId: GuestMessageId.make("guest:message"),
-          text: "Please look again",
-        });
         const archived = yield* boundThread("archived", C);
         // A launch without a client thread id holds under its command until the thread exists.
         const launchCommand = CommandId.make("create:holds:launch");
@@ -384,14 +356,13 @@ it.effect(
           { id: A, owner, key: DevelopmentEnvironmentHolds.holdKey(moved) },
           { id: A, owner, key: DevelopmentEnvironmentHolds.holdKey(deleted) },
           { id: C, owner, key: DevelopmentEnvironmentHolds.holdKey(archived) },
-          { id: A, owner: "t3-server-other", key: DevelopmentEnvironmentHolds.holdKey(settled) },
+          { id: A, owner: "weave-server-other", key: DevelopmentEnvironmentHolds.holdKey(settled) },
         );
-        const threads = { active, settled, reopened, moved, deleted, guest, archived, launched };
+        const threads = { active, settled, reopened, moved, deleted, archived, launched };
 
         yield* holds.reconcile;
         assert.deepEqual(heldBy(xwing.state, owner, threads), [
           `${A} active`,
-          `${A} guest`,
           `${A} launched`,
           `${A} reopened`,
           `${B} moved`,

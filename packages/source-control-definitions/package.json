@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-definitions",
+  "name": "@weave/source-control-definitions",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,13 +12,13 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
-    "@t3tools/source-control-azure-devops": "workspace:*",
-    "@t3tools/source-control-bitbucket": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-cursor-origin": "workspace:*",
-    "@t3tools/source-control-forgejo": "workspace:*",
-    "@t3tools/source-control-gitcafe": "workspace:*",
-    "@t3tools/source-control-github": "workspace:*",
-    "@t3tools/source-control-gitlab": "workspace:*"
+    "@weave/source-control-azure-devops": "workspace:*",
+    "@weave/source-control-bitbucket": "workspace:*",
+    "@weave/source-control-core": "workspace:*",
+    "@weave/source-control-cursor-origin": "workspace:*",
+    "@weave/source-control-forgejo": "workspace:*",
+    "@weave/source-control-gitcafe": "workspace:*",
+    "@weave/source-control-github": "workspace:*",
+    "@weave/source-control-gitlab": "workspace:*"
   }
 }

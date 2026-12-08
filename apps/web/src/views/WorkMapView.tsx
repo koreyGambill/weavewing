@@ -6,9 +6,9 @@ import {
   type WorkMapMergedPiece,
   type WorkMapStage,
   type WorkMapThreadRef,
-} from "@t3tools/client-runtime/work-map";
-import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/work-map";
+import { scopeThreadShell } from "@weave/client-runtime/state/models";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { BoxesIcon, ExternalLinkIcon, GitBranchIcon, PinIcon, RefreshCwIcon } from "lucide-react";
 import { useContext } from "react";
@@ -34,7 +34,6 @@ const STAGE_LABELS: Record<WorkMapStage, string> = {
   ready_to_land: "Ready to land",
   batch_and_verify: "Batch and verify",
   landed: "Landed",
-  your_qa: "Your QA",
 };
 
 const FLOW_ORDER: ReadonlyArray<WorkMapStage> = [

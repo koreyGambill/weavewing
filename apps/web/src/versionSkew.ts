@@ -4,9 +4,9 @@ import type {
   ExecutionEnvironmentPlatformOs,
   ServerInstallation,
   ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+} from "@weave/contracts";
+import type { ServerUpdateState } from "@weave/client-runtime/state/server";
+import { compareSemverVersions, parseSemver } from "@weave/shared/semver";
 import * as Schema from "effect/Schema";
 
 import { APP_VERSION } from "./branding";
@@ -19,7 +19,7 @@ export interface VersionMismatch {
   readonly hint: string;
 }
 
-const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "t3code:version-mismatch-dismissals:v1";
+const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "weave:version-mismatch-dismissals:v1";
 
 const dismissedServerUpdateFailures = new WeakSet<ServerUpdateState>();
 
@@ -108,11 +108,8 @@ export function manualServerUpdateCommand(
 ): string | null {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   if (installation === undefined) return null;
-  if (installation.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
-  }
-  if (installation.kind === "t3-launcher") {
-    // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
+  if (installation.kind === "weave-launcher") {
+    // An inherited WEAVE_HOME would otherwise send the update to a home the launcher is not in.
     if (hostOs === "windows") {
       // PowerShell runs a quoted path only through the call operator.
       const word = (value: string) => `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
@@ -120,9 +117,9 @@ export function manualServerUpdateCommand(
     }
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
-  const runner =
-    installation.kind === "pnpm-dlx" ? "pnpm dlx" : installation.kind === "bunx" ? "bunx" : "npx";
-  return `${runner} t3@${targetVersion}`;
+  // Weavewing publishes no npm package, and the npm name `weave` belongs to an unrelated project,
+  // so an npm-based install gets no command to run.
+  return null;
 }
 
 export function buildVersionMismatchDismissalKey(

@@ -21,7 +21,6 @@ import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useInboxHeader } from "../../inbox/useInboxHeader";
-import { useEvidenceHeader } from "../../evidence/useEvidenceHeader";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { NavigationArrow } from "../../../components/ui/NavigationArrow";
 import { runWhenHomeCovered } from "../../home/home-route-visibility";
@@ -57,7 +56,6 @@ export function WorkspaceToolbar(props: {
   const searchRef = useRef<SearchBarCommands>(null);
   const settingsMenu = useSettingsEnvironmentMenu();
   const inbox = useInboxHeader();
-  const evidence = useEvidenceHeader();
   const { hasConnections } = useWorkspaceConnectionState();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
@@ -132,7 +130,7 @@ export function WorkspaceToolbar(props: {
       return () => cancelAnimationFrame(frame);
     }, [restoreSearch]),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a frame to restore the native search bar's text and focus when its tab becomes active
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- schedules a frame to restore the native search bar's text and focus when its tab becomes active
   useEffect(() => {
     if (!tabActive) return;
     const frame = requestAnimationFrame(restoreSearch);
@@ -258,15 +256,6 @@ export function WorkspaceToolbar(props: {
               onPress={inbox.open}
             />
           ) : null}
-          {/* Inside Inbox, so Inbox keeps its place as Evidence shows and hides. */}
-          {selectedTab === "threads" && hasConnections && evidence.available ? (
-            <Toolbar.Button
-              identifier="workspace-evidence"
-              accessibilityLabel={evidence.accessibilityLabel}
-              icon={evidence.waiting ? "checklist.unchecked" : "checklist"}
-              onPress={evidence.open}
-            />
-          ) : null}
         </Toolbar>
       )}
       <Toolbar placement="bottom">
@@ -274,7 +263,6 @@ export function WorkspaceToolbar(props: {
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}
       </Toolbar>
       {inbox.sheet}
-      {evidence.sheet}
       {forward.sheet}
     </>
   );

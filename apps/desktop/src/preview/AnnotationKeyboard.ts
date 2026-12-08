@@ -1,4 +1,4 @@
-import type { PreviewAnnotationSubmission } from "@t3tools/contracts";
+import type { PreviewAnnotationSubmission } from "@weave/contracts";
 
 interface AnnotationKeyboardEvent {
   readonly key: string;

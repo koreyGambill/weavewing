@@ -1,9 +1,5 @@
-import { discussesStillWaiting } from "@t3tools/client-runtime/state/waiting-item-references";
-import type {
-  ScopedThreadRef,
-  ThreadWorkspace,
-  WaitingItemContextRecord,
-} from "@t3tools/contracts";
+import { discussesStillWaiting } from "@weave/client-runtime/state/waiting-item-references";
+import type { ScopedThreadRef, ThreadWorkspace, WaitingItemContextRecord } from "@weave/contracts";
 
 import { useComposerDraftStore, useComposerWaitingItems } from "../../composerDraftStore";
 

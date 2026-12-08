@@ -6,15 +6,17 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadShell,
-  type StatusSource,
-} from "@t3tools/contracts";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+  type CalendarAgenda,
+  type CalendarAgendaInput,
+} from "@weave/contracts";
+import { applyServerSettingsPatch } from "@weave/shared/serverSettings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -24,7 +26,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import { emptyWorkspace, ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
-import * as StatusSources from "../../../statusSources/StatusSources.ts";
+import * as CalendarService from "../../../calendar/CalendarService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -42,7 +44,6 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
     const current = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
     const checked = yield* Deferred.make<void>();
     const layerDependencies = Layer.mergeAll(
-      Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed([]) }),
       Layer.mock(HostResources.HostResources)({
         read: Effect.succeed({
           sampledAt: 0,
@@ -95,7 +96,7 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
       const read = yield* toolkit
-        .handle("t3_environment_read", {})
+        .handle("weave_environment_read", {})
         .pipe(Stream.unwrap, Stream.runCollect);
       expect(read.at(-1)?.result).toMatchObject({
         machine: {
@@ -116,7 +117,7 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
       yield* Deferred.await(held);
       const writeServer = (authorization: string) =>
         toolkit
-          .handle("t3_environment_preferences_update", {
+          .handle("weave_environment_preferences_update", {
             mcp: {
               name: "tracker",
               server: {
@@ -277,7 +278,7 @@ it.effect.each([
       const toolkit = yield* EnvironmentToolkit;
       const write = (server: McpServerInput, id?: ProjectId) =>
         toolkit
-          .handle("t3_environment_preferences_update", {
+          .handle("weave_environment_preferences_update", {
             mcp: { name: "tracker", server, ...(id === undefined ? {} : { projectId: id }) },
           })
           .pipe(Stream.unwrap, Stream.runCollect);
@@ -368,68 +369,125 @@ it.effect.each([
   }),
 );
 
-it.effect("shows a linked environment only this machine's own shared status sources", () =>
-  Effect.gen(function* () {
-    const source = (id: string, shared: boolean, mirrored = false): StatusSource => ({
-      config: {
-        id,
-        name: id,
-        kind: "webhook",
-        icon: "activity",
-        intervalSeconds: 60,
-        timeoutSeconds: 10,
-        snoozedUntil: null,
-        target: "",
-        hasCredentials: false,
-        shared,
-      },
-      latest: { source: id, state: "ok", summary: "", items: [] },
-      lastTransition: null,
-      ...(mirrored ? { origin: { environmentId, label: "Elsewhere" } } : {}),
-    });
-    const sources = [
-      source("shared", true),
-      source("private", false),
-      source("mirror", true, true),
-    ];
-    const read = (linked: boolean) =>
-      Effect.gen(function* () {
-        const toolkit = yield* EnvironmentToolkit;
-        const result = yield* toolkit
-          .handle("t3_status_sources", {})
-          .pipe(Stream.unwrap, Stream.runCollect);
-        const sources = result.at(-1)!.result as ReadonlyArray<StatusSource>;
-        return sources.map((entry) => entry.config.id);
-      }).pipe(
-        Effect.provide(
-          McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(
-                Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed(sources) }),
-                Layer.mock(HostResources.HostResources)({}),
-                ThreadCommandExecutor.layer,
-                Layer.succeed(McpInvocationContext.McpInvocationContext, {
-                  environmentId,
-                  requestNamespace: "client:status",
-                  thread: undefined,
-                  client: {
-                    sessionId: "session:status",
-                    label: "Peer",
-                    access: "read-only",
-                    linked,
-                  },
-                  capabilities: new Set(["orchestration" as const]),
-                  issuedAt: 0,
-                }),
-                Layer.mock(ThreadManagement.ThreadManagementService)({}),
-                Layer.mock(Environment.ServerEnvironment)({}),
-                Layer.mock(Settings.ServerSettingsService)({}),
+it.effect(
+  "reads today and the next week of calendar events in local time, for local agents only",
+  () =>
+    Effect.gen(function* () {
+      const requests: Array<CalendarAgendaInput> = [];
+      const agenda = (input: CalendarAgendaInput): CalendarAgenda => ({
+        startDate: input.startDate,
+        endDate: input.endDate,
+        timeZone: input.timeZone ?? "UTC",
+        events: [
+          {
+            id: "team/offsite/2026-12-07",
+            subscriptionId: "team",
+            title: "Offsite",
+            allDay: true,
+            start: "2026-12-07",
+            end: "2026-12-09",
+            status: "tentative",
+            recurring: false,
+          },
+          {
+            id: "team/review/1",
+            subscriptionId: "team",
+            title: "Design review",
+            allDay: false,
+            start: "2026-12-07T17:30:00.000Z",
+            end: "2026-12-07T18:00:00.000Z",
+            status: "confirmed",
+            recurring: true,
+            description: "x".repeat(800),
+          },
+        ],
+        truncated: false,
+        subscriptions: [
+          {
+            id: "team",
+            name: "Team",
+            color: "#3366ff",
+            source: { _tag: "Link", masked: "https://calendar.example.com/…/basic.ics" },
+            status: {
+              lastRefreshedAt: "2026-12-07T04:55:00.000Z",
+              refreshing: false,
+              error: null,
+              eventCount: 2,
+            },
+          },
+        ],
+      });
+      const read = (linked: boolean) =>
+        Effect.gen(function* () {
+          const toolkit = yield* EnvironmentToolkit;
+          const result = yield* toolkit
+            .handle("calendar_agenda", { timeZone: "America/Los_Angeles" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          return result.at(-1)!;
+        }).pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  Layer.mock(CalendarService.CalendarService)({
+                    agenda: (input) =>
+                      Effect.sync(() => {
+                        requests.push(input);
+                        return agenda(input);
+                      }),
+                  }),
+                  Layer.mock(HostResources.HostResources)({}),
+                  ThreadCommandExecutor.layer,
+                  Layer.succeed(McpInvocationContext.McpInvocationContext, {
+                    environmentId,
+                    requestNamespace: "client:calendar",
+                    thread: undefined,
+                    client: {
+                      sessionId: "session:calendar",
+                      label: "Peer",
+                      access: "read-only",
+                      linked,
+                    },
+                    capabilities: new Set(["orchestration" as const]),
+                    issuedAt: 0,
+                  }),
+                  Layer.mock(ThreadManagement.ThreadManagementService)({}),
+                  Layer.mock(Environment.ServerEnvironment)({}),
+                  Layer.mock(Settings.ServerSettingsService)({}),
+                ),
               ),
             ),
           ),
-        ),
-      );
-    expect(yield* read(false)).toEqual(["shared", "private", "mirror"]);
-    expect(yield* read(true)).toEqual(["shared"]);
-  }),
+        );
+      // 05:00 UTC on Dec 7 is still Dec 6 in Los Angeles.
+      yield* TestClock.setTime(Date.parse("2026-12-07T05:00:00Z"));
+      const local = yield* read(false);
+      expect(requests).toEqual([
+        { startDate: "2026-12-06", endDate: "2026-12-14", timeZone: "America/Los_Angeles" },
+      ]);
+      expect(local.result).toMatchObject({
+        events: [
+          {
+            calendar: "Team",
+            title: "Offsite",
+            start: "2026-12-07",
+            allDay: true,
+            tentative: true,
+          },
+          {
+            calendar: "Team",
+            title: "Design review",
+            start: "2026-12-07T09:30",
+            end: "2026-12-07T10:00",
+          },
+        ],
+        calendars: [{ name: "Team", lastRefreshedAt: "2026-12-07T04:55:00.000Z" }],
+      });
+      const events = (local.result as { events: ReadonlyArray<{ description?: string }> }).events;
+      expect(events[1]?.description).toHaveLength(500);
+
+      const linked = yield* read(true);
+      expect(linked.isFailure).toBe(true);
+      expect(requests).toHaveLength(1);
+    }),
 );

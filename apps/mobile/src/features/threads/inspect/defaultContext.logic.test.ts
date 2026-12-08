@@ -3,14 +3,14 @@ import {
   ThreadId,
   type DefaultContextItem,
   type DefaultContextPreview,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { defaultContextView } from "./defaultContext.logic";
 
 const item = (overrides: Partial<DefaultContextItem> & Pick<DefaultContextItem, "id">) =>
   ({
-    category: "t3",
+    category: "weave",
     label: overrides.id,
     source: "Sample source",
     delivery: "every-turn",
@@ -41,7 +41,7 @@ it("totals only counted items and summarises the rest apart", () => {
   const view = defaultContextView(
     preview({
       items: [
-        item({ id: "t3:a", bytes: 2048, estimatedTokens: 512 }),
+        item({ id: "weave:a", bytes: 2048, estimatedTokens: 512 }),
         item({ id: "tool:deferred", category: "tools", counted: false, bytes: 4096 }),
         item({ id: "tool:listed", category: "tools", estimatedTokens: 1500 }),
       ],
@@ -51,8 +51,8 @@ it("totals only counted items and summarises the rest apart", () => {
   expect(view.totalDetail).toBe("2.4 KB · Estimate");
   expect(view.notCounted).toBe("Excluded from the total · 1 item · 4.0 KB");
   expect(view.categories.map((category) => category.text)).toEqual([
-    "T3 instructions ~512 · 2.0 KB",
-    "T3 tools ~1,500 · 400 B",
+    "Weave instructions ~512 · 2.0 KB",
+    "Weave tools ~1,500 · 400 B",
   ]);
   const deferred = view.rows.find((row) => row.key === "item:tool:deferred");
   expect(deferred).toMatchObject({ counted: false });
@@ -92,7 +92,7 @@ it("keeps the last turn comparison and reported prompt apart from the estimate",
   const view = defaultContextView(
     preview({
       items: [
-        item({ id: "t3:a", bytes: 1000 }),
+        item({ id: "weave:a", bytes: 1000 }),
         item({ id: "file:/work/sample/AGENTS.md", category: "files", status: "not-loaded" }),
         item({
           id: "file:/work/sample/provider.md",
@@ -136,6 +136,6 @@ it("names unsupported providers and unresolved files as coverage", () => {
     ).coverage,
   ).toEqual([
     "Instruction files are not resolved for Claude.",
-    "Not visible to T3: Built-in tools. The provider adds them.",
+    "Not visible to Weave: Built-in tools. The provider adds them.",
   ]);
 });

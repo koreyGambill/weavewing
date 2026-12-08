@@ -1,3 +1,4 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { AnswersSection } from "../answers/AnswersSection";
 import { ViewSection, ViewSectionGroup } from "../../views/ViewSection";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
@@ -11,7 +12,7 @@ import {
   type ScopedThreadRef,
   type ThreadListEntry,
   type ThreadListUpdateInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
 import {
   BookOpenTextIcon,
@@ -30,7 +31,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -885,7 +886,7 @@ function ItemTimestamp({ item }: { item: ListItem }) {
           />
         }
       >
-        {formatElapsedDurationLabel(timestamp, Date.parse(`${nowMinute}:00.000Z`))}
+        {formatElapsedDurationLabel(timestamp, minuteTickMs(nowMinute))}
       </TooltipTrigger>
       <TooltipPopup>{new Date(timestamp).toLocaleString()}</TooltipPopup>
     </Tooltip>

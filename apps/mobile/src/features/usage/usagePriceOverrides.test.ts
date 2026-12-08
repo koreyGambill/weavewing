@@ -1,4 +1,4 @@
-import { AuthSettingsWriteScope, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, EnvironmentId, type AuthSessionState } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 

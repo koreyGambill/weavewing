@@ -41,11 +41,11 @@ export function AppRouteModal({
     <DialogPrimitive.Root
       open={open}
       modal={!floating}
-      // Portaled layers outside this tree (toasts, Clerk, confirm dialogs) are not backdrop presses.
+      // Portaled layers outside this tree (toasts, confirm dialogs) are not backdrop presses.
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
-        // Esc from a layer outside Base UI (Clerk's modals) is that layer's to handle.
+        // Esc from a layer outside Base UI is that layer's to handle.
         const target = eventDetails.event.target;
         if (
           eventDetails.reason === "escape-key" &&

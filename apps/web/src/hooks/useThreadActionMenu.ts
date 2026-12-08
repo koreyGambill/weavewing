@@ -1,21 +1,20 @@
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "../components/chat/changeThreadFolderDialogState";
-import { nextThreadGlyphSeed } from "@t3tools/client-runtime/thread-glyphs";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
-import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+} from "@weave/client-runtime/state/runtime";
+import { canSnooze, effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useRouter } from "@tanstack/react-router";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
@@ -27,7 +26,7 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -44,9 +43,9 @@ import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@weave/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadRuntimeCanArchive } from "@weave/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -70,17 +69,8 @@ export function useThreadActionMenu(input: {
   readonly onOpenSideChat?: (() => void) | undefined;
   readonly onOpenChanges?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
-  readonly canShareWithGuest: boolean;
 }) {
-  const {
-    threadRef,
-    projectCwd,
-    onStartRename,
-    onFind,
-    onOpenChanges,
-    onOpenSideChat,
-    canShareWithGuest,
-  } = input;
+  const { threadRef, projectCwd, onStartRename, onFind, onOpenChanges, onOpenSideChat } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -161,7 +151,6 @@ export function useThreadActionMenu(input: {
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         supports,
         snoozePresets,
-        canShareWithGuest,
         canHandoffThread:
           thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
         canChangeFolder: true,
@@ -213,7 +202,7 @@ export function useThreadActionMenu(input: {
         case "automations": {
           useThreadContextSidebarStore
             .getState()
-            .show(action === "todos" ? "checklist" : action, { thread: threadRef });
+            .show(action === "todos" ? "checklist" : "calendar", { thread: threadRef });
           return;
         }
         case "changes":
@@ -300,9 +289,6 @@ export function useThreadActionMenu(input: {
         }
         case "mark-unread":
           markThreadUnread(threadRef);
-          return;
-        case "share-guest":
-          openGuestShareDialog(threadRef);
           return;
         case "change-folder":
           openChangeThreadFolder(threadRef);

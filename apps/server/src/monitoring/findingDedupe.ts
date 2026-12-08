@@ -1,4 +1,4 @@
-import type { MonitoringFinding, MonitoringReviewOutput } from "@t3tools/contracts";
+import type { MonitoringFinding, MonitoringReviewOutput } from "@weave/contracts";
 import type { MonitoringSnapshotData } from "./MonitoringSnapshot.ts";
 
 type Candidate = MonitoringReviewOutput["findings"][number];

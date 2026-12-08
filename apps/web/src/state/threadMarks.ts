@@ -1,5 +1,5 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { WS_METHODS } from "@weave/contracts";
+import { createEnvironmentRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import { connectionAtomRuntime } from "../connection/runtime";
 
 export const threadMarksGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {

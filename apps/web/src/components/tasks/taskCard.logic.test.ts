@@ -1,4 +1,4 @@
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { taskCardOutcome, taskCardStatus } from "./taskCard.logic";

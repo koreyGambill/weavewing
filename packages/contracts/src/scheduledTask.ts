@@ -21,7 +21,6 @@ import {
 } from "./orchestrationV2.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
-import { StatusState } from "./statusSources.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -119,15 +118,6 @@ export const ScheduledTaskWebhookSignature = Schema.Struct(
 ).annotate({ description: "HMAC-SHA256 check on the raw body." });
 export type ScheduledTaskWebhookSignature = typeof ScheduledTaskWebhookSignature.Type;
 
-/** Matches how long the relay holds a request for an offline environment. */
-export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
-
-const WebhookMaxDeliveryAgeMinutes = Schema.Int.check(
-  Schema.isBetween({ minimum: 1, maximum: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }),
-).annotate({
-  description: "Skip requests held offline over this many minutes. Omit to run all.",
-});
-
 export function isWebhookDedupeTemplate(template: string): boolean {
   const placeholders = /\{\{\s*(?:(?:body|headers|query)(?:\.[^{}.\s]+)*|request)\s*\}\}/g;
   const matches = [...template.matchAll(placeholders)];
@@ -189,7 +179,6 @@ const ScheduledTaskWebhookFilters = Schema.Array(ScheduledTaskWebhookFilter)
 const ScheduledTaskWebhookSchedule = Schema.Struct({
   type: Schema.Literal("webhook"),
   signature: Schema.NullOr(ScheduledTaskWebhookSignature),
-  maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
   filters: Schema.optional(ScheduledTaskWebhookFilters),
 }).annotate({
@@ -213,7 +202,6 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
   ).annotate({
     description: "Omit for URL token only.",
   }),
-  maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
   filters: Schema.optional(ScheduledTaskWebhookFilters),
 }).annotate({
@@ -225,7 +213,6 @@ export const ScheduledTaskEventKind = Schema.Literals([
   "run_ended",
   "thread_created",
   "thread_settled",
-  "status_transition",
 ]);
 export type ScheduledTaskEventKind = typeof ScheduledTaskEventKind.Type;
 
@@ -247,15 +234,11 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
   includeDescendants: Schema.optional(Schema.Boolean).annotate({
     description: "Also their forks, subagents and delegated threads.",
   }),
-  statusSource: Schema.optional(TrimmedNonEmptyString).annotate({
-    description: "status_transition source id.",
-  }),
-  toState: Schema.optional(StatusState),
   cooldownSeconds: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400 })),
   ).annotate({
     description:
-      "Min seconds between runs per thread or source; later events wait. Default 60 for run_ended, else 0.",
+      "Min seconds between runs per thread; later events wait. Default 60 for run_ended, else 0.",
   }),
   coalesceSeconds: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3600 })),
@@ -323,7 +306,6 @@ export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
 export const ScheduledTaskWebhookEndpoint = Schema.Struct({
   path: TrimmedNonEmptyString,
-  url: Schema.NullOr(TrimmedNonEmptyString),
   hasSecret: Schema.Boolean,
 });
 export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.Type;
@@ -361,7 +343,7 @@ export const MAX_GRANT_SUBAGENTS = 10;
  * Each limit counts per run (one turn) of that thread, with its delegated tasks.
  */
 export const ScheduledTaskGrant = Schema.Struct({
-  /** Default true: agents may call `t3_notify`. */
+  /** Default true: agents may call `weave_notify`. */
   notify: Schema.optional(Schema.Boolean),
   subagents: Schema.optional(
     Schema.Struct({
@@ -685,7 +667,6 @@ const EVENT_LABELS: Record<ScheduledTaskEventKind, string> = {
   run_ended: "When a turn ends",
   thread_created: "When a thread is created",
   thread_settled: "When a thread settles",
-  status_transition: "When a status source changes",
 };
 
 export function eventCooldownSeconds(schedule: ScheduledTaskEventSchedule): number {

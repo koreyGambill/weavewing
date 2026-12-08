@@ -2,7 +2,7 @@ import {
   COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS,
   threadQuestionAnswerable,
   type ThreadQuestion,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import {
   threadQuestionImageMarkerNumbers,

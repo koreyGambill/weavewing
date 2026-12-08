@@ -11,11 +11,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { serverStateDirectoryName } from "@t3tools/shared/serverPaths";
-import { CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
-import { buildRemoteNodeEnvScript } from "@t3tools/ssh/tunnel";
-import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { serverStateDirectoryName } from "@weave/shared/serverPaths";
+import { CLI_COMMAND_NAME } from "@weave/shared/releaseIdentity";
+import { buildRemoteNodeEnvScript } from "@weave/ssh/tunnel";
+import { satisfiesSemverRange } from "@weave/shared/semver";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
@@ -116,7 +116,7 @@ export class DesktopWslEnvironment extends Context.Service<
       options?: EnsureWslNodePtyOptions,
     ) => Effect.Effect<EnsureWslNodePtyResult>;
   }
->()("@t3tools/desktop/wsl/DesktopWslEnvironment") {}
+>()("@weave/desktop/wsl/DesktopWslEnvironment") {}
 
 const buildDistroArgs = (distro: string | null): ReadonlyArray<string> =>
   distro ? ["-d", distro] : [];
@@ -257,13 +257,13 @@ const runWslShell = (
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
-const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
+const WSL_RUNTIME_READY_MARKER = ".weave-wsl-runtime-ready";
+const WSL_RUNTIME_SELECTED_MARKER = ".weave-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
-const COMMAND_SHIM_HOME_LINE = 'export T3CODE_HOME="${T3CODE_HOME:-$home}"';
+const COMMAND_SHIM_HOME_LINE = 'export WEAVE_HOME="${WEAVE_HOME:-$home}"';
 const COMMAND_SHIM_TAIL = [
   'if [ ! -x "$app" ]; then',
   `  echo "${DesktopCliShim.MOVED}" >&2`,
@@ -278,33 +278,33 @@ const commandShimWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`
  * updater can recognize the command an activation published before anything reads it back.
  */
 export const renderWslCommandShim = (userHome: string, runtimeId: string): string => {
-  const t3Home = `${userHome}/.t3`;
+  const weaveHome = `${userHome}/.weave`;
   return [
     "#!/bin/sh",
     `# ${DesktopCliShim.MARKER}`,
-    `export T3CODE_CLI_PATH=${commandShimWord(`${t3Home}/command/${CLI_COMMAND_NAME}`)}`,
-    `home=${commandShimWord(t3Home)}`,
+    `export WEAVE_CLI_PATH=${commandShimWord(`${weaveHome}/command/${CLI_COMMAND_NAME}`)}`,
+    `home=${commandShimWord(weaveHome)}`,
     COMMAND_SHIM_HOME_LINE,
-    `app=${commandShimWord(`${t3Home}/wsl-runtime/${sanitizeWslRuntimeId(runtimeId)}/t3`)}`,
+    `app=${commandShimWord(`${weaveHome}/wsl-runtime/${sanitizeWslRuntimeId(runtimeId)}/weave`)}`,
     ...COMMAND_SHIM_TAIL,
     "",
   ].join("\n");
 };
 
 /**
- * Points $HOME/.t3/command/weavewing, which SSH launches run, at a runtime's t3. Run it only once
+ * Points $HOME/.weave/command/weavewing, which SSH launches run, at a runtime's weave. Run it only once
  * that runtime's server is healthy, so staging never moves it. It writes DesktopCliShim's text,
  * mode and marker, and leaves a file without that marker alone.
  */
 export const buildWslCommandShimScript = (runtimeId: string): string =>
   [
     "set -eu",
-    `runtime_root="$HOME/.t3/wsl-runtime/${sanitizeWslRuntimeId(runtimeId)}"`,
-    'if [ ! -x "$runtime_root/t3" ]; then',
-    "  printf 'WSL runtime %s has no t3 executable\\n' \"$runtime_root\" >&2",
+    `runtime_root="$HOME/.weave/wsl-runtime/${sanitizeWslRuntimeId(runtimeId)}"`,
+    'if [ ! -x "$runtime_root/weave" ]; then',
+    "  printf 'WSL runtime %s has no weave executable\\n' \"$runtime_root\" >&2",
     "  exit 1",
     "fi",
-    `command_shim="$HOME/.t3/command/${CLI_COMMAND_NAME}"`,
+    `command_shim="$HOME/.weave/command/${CLI_COMMAND_NAME}"`,
     String.raw`shell_word() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }`,
     "write_command_shim() {",
     `  if [ -e "$command_shim" ] && ! grep -qF -- ${shellQuote(DesktopCliShim.MARKER)} "$command_shim"; then`,
@@ -314,10 +314,10 @@ export const buildWslCommandShimScript = (runtimeId: string): string =>
     '  shim_tmp=$(mktemp "$command_shim.tmp.XXXXXX") || return 1',
     "  if ! {",
     `    printf '%s\\n' '#!/bin/sh' ${shellQuote(`# ${DesktopCliShim.MARKER}`)}`,
-    `    printf 'export T3CODE_CLI_PATH=%s\\n' "$(shell_word "$command_shim")"`,
-    `    printf 'home=%s\\n' "$(shell_word "$HOME/.t3")"`,
+    `    printf 'export WEAVE_CLI_PATH=%s\\n' "$(shell_word "$command_shim")"`,
+    `    printf 'home=%s\\n' "$(shell_word "$HOME/.weave")"`,
     `    printf '%s\\n' ${shellQuote(COMMAND_SHIM_HOME_LINE)}`,
-    `    printf 'app=%s\\n' "$(shell_word "$runtime_root/t3")"`,
+    `    printf 'app=%s\\n' "$(shell_word "$runtime_root/weave")"`,
     `    printf '%s\\n' ${COMMAND_SHIM_TAIL.map(shellQuote).join(" ")}`,
     '  } > "$shim_tmp" || ! chmod 755 "$shim_tmp"; then',
     '    rm -f "$shim_tmp"',
@@ -344,24 +344,27 @@ export const buildWslRuntimeInstallScript = (
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   const readyCheck = [
     "set -eu",
-    'runtime_parent="$HOME/.t3/wsl-runtime"',
-    `if [ -s "$HOME/.t3/${stateDirectory}/environment-id" ]; then`,
-    `  printf 'environmentId:%s\\n' "$(cat "$HOME/.t3/${stateDirectory}/environment-id")"`,
+    'runtime_parent="$HOME/.weave/wsl-runtime"',
+    'server_home="$HOME/.weave"',
+    // A home from before the rename stays in use until `weavewing migrate-home` copies it.
+    'if [ ! -d "$server_home" ] && [ -d "$HOME/.t3/userdata" ]; then server_home="$HOME/.t3"; fi',
+    `if [ -s "$server_home/${stateDirectory}/environment-id" ]; then`,
+    `  printf 'environmentId:%s\\n' "$(cat "$server_home/${stateDirectory}/environment-id")"`,
     "fi",
     `runtime_root="$runtime_parent/${safeRuntimeId}"`,
     `ready_marker="$runtime_root/${WSL_RUNTIME_READY_MARKER}"`,
     "runtime_entry_runs() {",
-    '  [ -x "$1/t3" ] && "$1/t3" --version >/dev/null',
+    '  [ -x "$1/weave" ] && "$1/weave" --version >/dev/null',
     "}",
     "runtime_server_entry_digest() {",
-    `  sha256sum "$1/t3" 2>/dev/null | cut -d ' ' -f 1`,
+    `  sha256sum "$1/weave" 2>/dev/null | cut -d ' ' -f 1`,
     "}",
     "runtime_entry_stamp() {",
     // No device number: WSL can reassign the distro disk's /dev/sdX across reboots.
-    `  stat -Lc '%i:%s:%y:%z:%a' "$1/t3"`,
+    `  stat -Lc '%i:%s:%y:%z:%a' "$1/weave"`,
     "}",
     "runtime_is_ready() {",
-    '  [ -f "$ready_marker" ] && [ -x "$runtime_root/t3" ] || return 1',
+    '  [ -f "$ready_marker" ] && [ -x "$runtime_root/weave" ] || return 1',
     '  entry_stamp=$(runtime_entry_stamp "$runtime_root") || return 1',
     `  expected_stamp=${shellQuote(archiveSha256)}:"$entry_stamp"`,
     '  recorded_entry_digest=$(head -n 1 "$ready_marker") || return 1',
@@ -429,7 +432,7 @@ export const buildWslRuntimeInstallScript = (
     "trap cleanup_runtime_install EXIT",
     `tar -xzf ${shellQuote(linuxArchivePath)} -C "$runtime_tmp" --strip-components=1`,
     'if ! runtime_entry_runs "$runtime_tmp"; then',
-    "  printf 'WSL runtime archive does not contain a working t3 executable\\n' >&2",
+    "  printf 'WSL runtime archive does not contain a working weave executable\\n' >&2",
     "  exit 1",
     "fi",
     'installed_entry_digest=$(runtime_server_entry_digest "$runtime_tmp")',
@@ -458,7 +461,7 @@ export const buildWslRuntimePruneScript = (runtimeId: string): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   return [
     "set -eu",
-    'runtime_parent="$HOME/.t3/wsl-runtime"',
+    'runtime_parent="$HOME/.weave/wsl-runtime"',
     `current_runtime="$runtime_parent/${safeRuntimeId}"`,
     '[ -d "$runtime_parent" ] || exit 0',
     // Serialize pruning so backends cannot select and delete different previous caches.
@@ -509,7 +512,7 @@ export const buildWslRuntimeInvalidateScript = (runtimeId: string): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   return [
     "set -eu",
-    `rm -f "$HOME/.t3/wsl-runtime/${safeRuntimeId}/${WSL_RUNTIME_READY_MARKER}"`,
+    `rm -f "$HOME/.weave/wsl-runtime/${safeRuntimeId}/${WSL_RUNTIME_READY_MARKER}"`,
   ].join("\n");
 };
 

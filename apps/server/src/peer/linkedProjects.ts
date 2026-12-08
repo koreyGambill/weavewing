@@ -3,7 +3,7 @@ import {
   type Project,
   type RepositoryIdentity,
   repositoryGroupingKeyOf,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
 import type { ResolvedPeerLink } from "./PeerLinks.ts";

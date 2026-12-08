@@ -24,7 +24,7 @@ import {
   type WaitingItemSummary,
   waitingMirror,
   type ThreadWorkspaceError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -41,7 +41,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as Workspaces from "./ThreadWorkspace.ts";
 import fixture from "./testdata/legacy-workspace.json" with { type: "json" };
 
@@ -841,7 +841,7 @@ it.effect(
         recommendedOptionIds: ["safe"],
         multiSelect: false,
       };
-      const content = `# Plan\n\n\`\`\`t3-question\n${JSON.stringify(question)}\n\`\`\``;
+      const content = `# Plan\n\n\`\`\`weave-question\n${JSON.stringify(question)}\n\`\`\``;
       yield* h.service.artifactWrite({
         threadId,
         expectedRevision: 0,

@@ -1,4 +1,4 @@
-import type { KeybindingCommand, SavedTileLayout } from "@t3tools/contracts";
+import type { KeybindingCommand, SavedTileLayout } from "@weave/contracts";
 import { LayoutDashboardIcon, MonitorIcon } from "lucide-react";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { dispatchMenuAction } from "../../shortcuts/dispatcher";

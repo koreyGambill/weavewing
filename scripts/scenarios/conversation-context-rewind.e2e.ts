@@ -1,17 +1,17 @@
 import { expect } from "e2e";
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./weave.ts";
 
 test(
   "rewinds context and can bring the archived conversation back into a draft",
   WEB,
-  async ({ app, screen, t3 }) => {
-    const project = await t3.project("context-rewind");
-    const thread = await t3.thread({
+  async ({ app, screen, weave }) => {
+    const project = await weave.project("context-rewind");
+    const thread = await weave.thread({
       project,
       title: "Context rewind demo",
       messages: ["A prompt to archive"],
     });
-    await t3.open(thread);
+    await weave.open(thread);
     await expect(screen.getByRole("heading", "Context rewind demo")).toBeVisible({
       timeout: 60_000,
     });

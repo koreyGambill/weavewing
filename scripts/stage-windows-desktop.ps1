@@ -6,7 +6,7 @@ function Get-StageFreeBytes($directory) {
 }
 function Get-StageProcessPaths { Get-Process | ForEach-Object { $_.Path } }
 function Assert-StageContent($entries) {
-  if ($entries | Where-Object { $_.Name -in @('.git', '.t3', 'userdata', 'user-data') -or $_.Extension -in @('.sqlite', '.db', '.jsonl', '.ndjson', '.log') }) {
+  if ($entries | Where-Object { $_.Name -in @('.git', '.weave', 'userdata', 'user-data') -or $_.Extension -in @('.sqlite', '.db', '.jsonl', '.ndjson', '.log') }) {
     throw 'Payload contains private state or evidence; inspect it manually.'
   }
 }

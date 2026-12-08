@@ -1,6 +1,6 @@
 import { type CSSProperties, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useViewportSize } from "../hooks/useViewportSize";
 import {
@@ -8,7 +8,7 @@ import {
   subscribeThreadAttention,
   THREAD_ATTENTION_DURATION_MS,
 } from "../threadAttention";
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { ThreadGlyph } from "./ThreadGlyph";
 
 export function ThreadAttentionOverlay() {

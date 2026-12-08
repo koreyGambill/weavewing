@@ -9,12 +9,12 @@ import {
   type OrchestrationV2ListThreadMcpServersResult,
   type ScopedThreadRef,
   threadToolOverridesNotice,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { managedToolsForThread } from "@t3tools/client-runtime/providerSkills";
+} from "@weave/client-runtime/state/runtime";
+import { managedToolsForThread } from "@weave/client-runtime/providerSkills";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { WrenchIcon } from "lucide-react";
 import { type Ref, useImperativeHandle, useRef, useState } from "react";
@@ -56,7 +56,7 @@ import {
   toolsLabel,
   withRowSwitched,
   type ToolsFooterState,
-} from "@t3tools/client-runtime/thread-tools";
+} from "@weave/client-runtime/thread-tools";
 
 /** The thread fields the control reads; all of them are already on the thread shell. */
 export interface ComposerToolsThread {

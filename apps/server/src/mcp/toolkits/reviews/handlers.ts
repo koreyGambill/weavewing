@@ -1,23 +1,12 @@
-import {
-  OrchestratorMcpFailure,
-  type EvidenceError,
-  type ThreadWorkspaceError,
-} from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadWorkspaceError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadWorkspace, type ListWrite } from "../../../threadWorkspace/ThreadWorkspace.ts";
-import * as EvidenceService from "../../../evidence/EvidenceService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, readThread } from "../../threadAccess.ts";
-import { EvidenceToolkit, ReviewToolkit } from "./tools.ts";
+import { ReviewToolkit } from "./tools.ts";
 
 const failure = (error: ThreadWorkspaceError) =>
-  new OrchestratorMcpFailure({
-    code: error.code === "storage" ? "orchestration_error" : "invalid_request",
-    message: error.message,
-  });
-
-const evidenceFailure = (error: EvidenceError) =>
   new OrchestratorMcpFailure({
     code: error.code === "storage" ? "orchestration_error" : "invalid_request",
     message: error.message,
@@ -128,46 +117,6 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       return yield* workspace
         .artifactList({ threadId: projection.thread.id })
         .pipe(Effect.mapError(failure));
-    }),
-  ),
-});
-
-export const evidenceLayer = McpToolAccess.toLayer(EvidenceToolkit, {
-  evidence_record: McpToolAccess.writesThreads(
-    (input) => [input.threadId],
-    (input) =>
-      Effect.gen(function* () {
-        const { projection } = yield* readThread(input.threadId);
-        const thread = projection.thread;
-        const evidence = yield* EvidenceService.EvidenceService;
-        return yield* evidence
-          .record({
-            ...input,
-            threadId: thread.id,
-            projectId: thread.projectId,
-          })
-          .pipe(Effect.mapError(evidenceFailure));
-      }),
-  ),
-  evidence_qa_update: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.requireThreadScope(
-        yield* McpInvocationContext.McpInvocationContext,
-        "Evidence QA",
-      );
-      const evidence = yield* EvidenceService.EvidenceService;
-      return yield* evidence
-        .agentSetQa({ ...input, threadId: scope.thread.threadId })
-        .pipe(Effect.mapError(evidenceFailure));
-    }),
-  ),
-  evidence_read: McpToolAccess.reads(({ landingId, ...input }) =>
-    Effect.gen(function* () {
-      yield* readCaller();
-      const evidence = yield* EvidenceService.EvidenceService;
-      if (landingId !== undefined)
-        return yield* evidence.get({ landingId }).pipe(Effect.mapError(evidenceFailure));
-      return yield* evidence.list(input).pipe(Effect.mapError(evidenceFailure));
     }),
   ),
 });

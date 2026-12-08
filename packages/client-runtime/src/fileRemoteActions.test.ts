@@ -2,7 +2,7 @@ import type {
   RepositoryIdentity,
   SourceControlFileLink,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ClaudeSettings, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { ClaudeSettings, ProjectId, ProviderInstanceId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -67,7 +67,7 @@ await Effect.runPromise(
       throw new Error("Use --out <directory> [--model <claude model>] or --dry-run.");
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-monitoring-review-" });
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "weave-monitoring-review-" });
     const generation = yield* makeClaudeTextGeneration(yield* decodeClaudeSettings({}));
     const review = generation.generateMonitoringReview;
     if (!review) throw new Error("The Claude text generator cannot run reviews.");

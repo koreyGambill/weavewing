@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Migrator from "effect/sql/Migrator";
@@ -99,6 +99,10 @@ describe("V2 preview upgrade", () => {
         [117, "EvidenceQaRefs"],
         [118, "TurnItemSearchMessageIndex"],
         [119, "MessageBookmarkReminders"],
+        [120, "TaskCardInlineWorkOutput"],
+        [121, "DropEvidence"],
+        [122, "DropStatusSources"],
+        [123, "RetireT3Connect"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -241,6 +245,10 @@ describe("V2 preview upgrade", () => {
         [117, "EvidenceQaRefs"],
         [118, "TurnItemSearchMessageIndex"],
         [119, "MessageBookmarkReminders"],
+        [120, "TaskCardInlineWorkOutput"],
+        [121, "DropEvidence"],
+        [122, "DropStatusSources"],
+        [123, "RetireT3Connect"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

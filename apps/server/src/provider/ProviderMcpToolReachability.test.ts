@@ -11,30 +11,30 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-} from "@t3tools/contracts";
-import { AcpRegistryAdapterV2Driver } from "@t3tools/provider-acp-registry/server";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import { makeAcpRegistryAdapterV2 } from "@t3tools/provider-acp-registry/testing";
+} from "@weave/contracts";
+import { AcpRegistryAdapterV2Driver } from "@weave/provider-acp-registry/server";
+import * as AcpRegistrySupport from "@weave/provider-acp-registry/server/AcpRegistrySupport";
+import { makeAcpRegistryAdapterV2 } from "@weave/provider-acp-registry/testing";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2RuntimeInput,
-} from "@t3tools/provider-acp/server/adapter";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpMcpOverAcpBridge } from "@t3tools/provider-acp/server/mcpOverAcpBridge";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeCursorAgentOptions } from "@t3tools/provider-cursor/testing";
-import { FxDriver } from "@t3tools/provider-fx/server";
-import { makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
-import { GrokDriver } from "@t3tools/provider-grok/server";
-import { makeGrokAdapterV2 } from "@t3tools/provider-grok/testing";
-import { KiroDriver } from "@t3tools/provider-kiro/server";
-import { makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+} from "@weave/provider-acp/server/adapter";
+import type * as AcpSessionRuntime from "@weave/provider-acp/server/AcpSessionRuntime";
+import { makeAcpMcpOverAcpBridge } from "@weave/provider-acp/server/mcpOverAcpBridge";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@weave/provider-core/server/mcpSession";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { makeCursorAgentOptions } from "@weave/provider-cursor/testing";
+import { FxDriver } from "@weave/provider-fx/server";
+import { makeFxAdapterV2 } from "@weave/provider-fx/testing";
+import { GrokDriver } from "@weave/provider-grok/server";
+import { makeGrokAdapterV2 } from "@weave/provider-grok/testing";
+import { KiroDriver } from "@weave/provider-kiro/server";
+import { makeKiroAdapterV2 } from "@weave/provider-kiro/testing";
+import * as TestProviderHost from "@weave/provider-testing/TestProviderHost";
+import { resolveSelfInvocation } from "@weave/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -50,7 +50,6 @@ import * as DevelopmentEnvironments from "../developmentEnvironments/Development
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
-import { EvidenceService } from "../evidence/EvidenceService.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { runAcpMcpStdioBridge } from "../mcp/AcpMcpStdioBridge.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -86,12 +85,11 @@ import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts
 import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
-import { ReviewArtifacts } from "../reviewArtifacts/ReviewArtifacts.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
-import { StatusSources } from "../statusSources/StatusSources.ts";
+import { CalendarService } from "../calendar/CalendarService.ts";
 import * as Terminal from "../terminal/Manager.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
@@ -128,11 +126,12 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(MonitoringDialogue)({}),
   Layer.mock(XwingEnvironmentPull)({}),
   Layer.mock(NotificationService)({}),
-  Layer.mock(EvidenceService)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
-  Layer.mock(EnvironmentThemeService)({}),
+  Layer.mock(EnvironmentThemeService)({
+    read: () => Effect.succeed({ current: "", themes: [] }),
+  }),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(VcsProcess)({}),
   Layer.mock(GitWorkflowService)({}),
@@ -154,14 +153,13 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),
   Layer.mock(RemoteDelegation)({}),
-  Layer.mock(ReviewArtifacts)({}),
   Layer.mock(ThreadWorkspace)({}),
   Layer.mock(ThreadMarks)({}),
   Layer.mock(ScheduledTaskService)({}),
-  Layer.mock(StatusSources)({ list: () => Effect.succeed([]) }),
+  Layer.mock(CalendarService)({}),
   Layer.mock(HostResources)({}),
   Layer.mock(SecretRequests)({}),
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-mcp-reachability-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "weave-provider-mcp-reachability-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
   ServerSettings.layerTest(),
@@ -299,14 +297,14 @@ function makeCapturingRuntime(captured: Array<CapturedMcpRuntimeInput>) {
     });
 }
 
-it("every registered provider driver is covered for T3 MCP tool reachability", () => {
+it("every registered provider driver is covered for Weave MCP tool reachability", () => {
   const builtInKinds = BUILT_IN_DRIVERS.map((driver) => String(driver.driverKind)).toSorted();
   const coveredKinds = [...ACP_DRIVERS, ...NON_ACP_DRIVERS].toSorted();
   expect(builtInKinds).toEqual(coveredKinds);
 });
 
 it.effect(
-  "only verified ACP flavors defer T3 tools and every provider can reach every T3 tool",
+  "only verified ACP flavors defer Weave tools and every provider can reach every Weave tool",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -417,10 +415,10 @@ it.effect(
         // Include the five largest tools Antigravity dropped when exposed eagerly.
         for (const largeTool of [
           "schedule_task",
-          "t3_thread_launch",
+          "weave_thread_launch",
           "delegate_task",
-          "t3_thread_transfer",
-          "t3_thread_send",
+          "weave_thread_transfer",
+          "weave_thread_send",
         ]) {
           expect(eagerNames).toContain(largeTool);
         }
@@ -576,10 +574,10 @@ it.effect(
           }).pipe(Effect.provide(acpRegistryCatalogMock)),
         );
 
-        // Only flavors verified to relist on notifications/tools/list_changed defer T3 tools.
+        // Only flavors verified to relist on notifications/tools/list_changed defer Weave tools.
         // Unverified ACP flavors (including arbitrary local registry agents) stay eager so they
         // never lose optional tools when caching tools/list, and user MCP servers stay out of
-        // t3-code's HTTP headers.
+        // weave's HTTP headers.
         for (const [label, input, expectsHttp, expectsDeferred] of [
           ["antigravity", antigravityInput, true, true],
           ["copilot", copilotInput, true, true],
@@ -590,17 +588,17 @@ it.effect(
           ["fx", fxInput, false, false],
           ["local-agent", localInput, false, false],
         ] as const) {
-          const stdioT3 = input.mcpServers?.find((server) => server.name === "t3-code");
-          const stdioArgs = stdioT3 && "args" in stdioT3 ? stdioT3.args : [];
+          const stdioWeave = input.mcpServers?.find((server) => server.name === "weave");
+          const stdioArgs = stdioWeave && "args" in stdioWeave ? stdioWeave.args : [];
           if (expectsDeferred) {
             expect(stdioArgs, `${label} stdio args`).toContain("--defer-tools");
           } else {
             expect(stdioArgs, `${label} stdio args`).not.toContain("--defer-tools");
           }
           if (expectsHttp) {
-            const httpT3 = input.httpMcpServers?.find((server) => server.name === "t3-code");
+            const httpWeave = input.httpMcpServers?.find((server) => server.name === "weave");
             expect(
-              httpT3 && "headers" in httpT3 ? httpT3.headers : [],
+              httpWeave && "headers" in httpWeave ? httpWeave.headers : [],
               `${label} http headers`,
             ).toEqual([
               { name: "Authorization", value: `Bearer token-${label}` },
@@ -610,7 +608,7 @@ it.effect(
         }
 
         // Deferred HTTP session (Antigravity / Copilot / Command Code): small initial payload,
-        // and every T3 tool becomes listed via tool_search + notifications/tools/list_changed.
+        // and every Weave tool becomes listed via tool_search + notifications/tools/list_changed.
         registerScope("deferred-http", "antigravity");
         const deferred = yield* rpcSession("deferred-http", {
           [MCP_TOOL_EXPOSURE_HEADER]: "deferred",
@@ -630,9 +628,9 @@ it.effect(
 
         for (const target of [
           "schedule_task",
-          "t3_thread_launch",
-          "t3_thread_transfer",
-          "t3_thread_send",
+          "weave_thread_launch",
+          "weave_thread_transfer",
+          "weave_thread_send",
         ]) {
           const searchResult = yield* deferred.call("tools/call", {
             name: McpToolExposure.TOOL_SEARCH,
@@ -650,14 +648,14 @@ it.effect(
         for (const target of [
           "delegate_task",
           "schedule_task",
-          "t3_thread_launch",
-          "t3_thread_transfer",
-          "t3_thread_send",
+          "weave_thread_launch",
+          "weave_thread_transfer",
+          "weave_thread_send",
         ]) {
           expect(afterNames).toContain(target);
         }
 
-        // Verify every T3 tool an eager client sees is reachable either directly or via tool_search,
+        // Verify every Weave tool an eager client sees is reachable either directly or via tool_search,
         // and that searching the entire catalog in one session stays within Antigravity's budget.
         const listedSchemaBytes = (
           tools: ReadonlyArray<{ name: string; description?: string; inputSchema?: unknown }>,
@@ -785,7 +783,7 @@ it.effect(
           deferMcpTools: true,
           allocateConnectionId: Effect.succeed("conn-1"),
         });
-        const { connectionId } = yield* tunnel.connect({ serverId: "t3-code" });
+        const { connectionId } = yield* tunnel.connect({ serverId: "weave" });
         yield* tunnel.message({
           connectionId,
           method: "initialize",
@@ -924,7 +922,7 @@ it.effect(
             expect(onNotification).toBeDefined();
             expect(onDisconnect).toBeDefined();
 
-            const wiredConn = yield* onConnect!({ serverId: "t3-code" }, reqCtx);
+            const wiredConn = yield* onConnect!({ serverId: "weave" }, reqCtx);
             yield* onMessage!(
               {
                 connectionId: wiredConn.connectionId,
@@ -956,7 +954,7 @@ it.effect(
               {
                 connectionId: wiredConn.connectionId,
                 method: "tools/call",
-                params: { name: "tool_search", arguments: { query: "t3_status_sources" } },
+                params: { name: "tool_search", arguments: { query: "weave_theme_read" } },
               },
               reqCtx,
             );
@@ -970,25 +968,27 @@ it.effect(
               { connectionId: wiredConn.connectionId, method: "tools/list", params: {} },
               reqCtx,
             )) as { tools: ReadonlyArray<{ name: string }> };
-            expect(relisted.tools.map((tool) => tool.name)).toContain("t3_status_sources");
+            expect(relisted.tools.map((tool) => tool.name)).toContain("weave_theme_read");
 
             const called = (yield* onMessage!(
               {
                 connectionId: wiredConn.connectionId,
                 method: "tools/call",
-                params: { name: "t3_status_sources", arguments: {} },
+                params: { name: "weave_theme_read", arguments: {} },
               },
               reqCtx,
             )) as { isError?: boolean; content?: ReadonlyArray<{ type?: string; text?: string }> };
             expect(called.isError).toBe(false);
-            expect(JSON.parse(called.content?.[0]?.text ?? "null")).toEqual([]);
+            expect(JSON.parse(called.content?.[0]?.text ?? "null")).toMatchObject({
+              published: [],
+            });
 
             yield* onDisconnect!({ connectionId: wiredConn.connectionId }, reqCtx);
           }),
         );
 
         // Non-ACP eager HTTP providers (Claude Code, Codex, Cursor, OpenCode, Muse) receive every
-        // T3 tool directly from McpHttpServer (with Claude/Codex using their native tool search).
+        // Weave tool directly from McpHttpServer (with Claude/Codex using their native tool search).
         const claudeOptions = makeClaudeQueryOptions({
           modelSelection: {
             instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
@@ -998,14 +998,14 @@ it.effect(
           resume: false,
           cwd: null,
           mcpServers: {
-            "t3-code": {
+            weave: {
               type: "http",
               url: "http://127.0.0.1/mcp",
               headers: { Authorization: "Bearer eager-http" },
             },
           },
         });
-        expect(claudeOptions.mcpServers?.["t3-code"]).toBeDefined();
+        expect(claudeOptions.mcpServers?.["weave"]).toBeDefined();
         const cursorOptions = makeCursorAgentOptions({
           modelSelection: {
             instanceId: ProviderInstanceId.make("cursor"),
@@ -1028,7 +1028,7 @@ it.effect(
           },
           platform: "darwin",
         });
-        expect(cursorOptions.mcpServers?.["t3-code"]).toBeDefined();
+        expect(cursorOptions.mcpServers?.["weave"]).toBeDefined();
       }),
     ).pipe(Effect.provide(toolHandlerServices)),
 );

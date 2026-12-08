@@ -1,10 +1,11 @@
 import { DelegateRoleChip } from "./DelegateRoleChip";
-import { workLogIcons } from "@t3tools/client-runtime/work-log/presentation";
+import { workLogIcons } from "@weave/client-runtime/work-log/presentation";
 import { WorkEntryIconTooltip } from "./TimelineToolActivityIcon";
-import { parseAssistantReactions } from "@t3tools/shared/messageReactions";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
+import { projectedSubagentsToRuntime } from "@weave/client-runtime/state/subagentRuntime";
+import { presentThreadWait } from "@weave/client-runtime/state/thread-execution";
 import type { ReactNode } from "react";
 import { useThreadShell, useQuietThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -12,7 +13,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useNavigate } from "@tanstack/react-router";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopeProjectRef } from "@weave/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -24,11 +25,11 @@ import {
   type HandoffEndpoints,
   type HandoffTimelineRun,
   resolveModelSwitchChange,
-} from "@t3tools/client-runtime/handoff";
+} from "@weave/client-runtime/handoff";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
-} from "@t3tools/client-runtime/state/subagent-display";
+} from "@weave/client-runtime/state/subagent-display";
 import {
   ProviderDriverKind,
   PROVIDER_DISPLAY_NAMES,
@@ -44,8 +45,8 @@ import {
   type EnvironmentId,
   type NodeId,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import type { TimestampFormat } from "@weave/contracts/settings";
 import {
   BotIcon,
   ChevronRightIcon,
@@ -79,7 +80,7 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { WeavewingMark } from "../WeavewingMark";
 
-export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+export type { HandoffTimelineRun } from "@weave/client-runtime/handoff";
 
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
@@ -148,7 +149,7 @@ export function V2LifecycleRow(props: {
       <WorkLogRow
         data-v2-item-type={item.type}
         icon={
-          <WorkEntryIconTooltip label={workLogIcons["t3-code"].label}>
+          <WorkEntryIconTooltip label={workLogIcons["weave"].label}>
             <WeavewingMark className="size-4 text-icon-muted" aria-hidden />
           </WorkEntryIconTooltip>
         }
@@ -456,7 +457,12 @@ function SubagentTimelineLink(props: {
         : null;
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const statusLabel = props.event?.label ?? subagentStatusVisual(liveStatus, child).label;
+  const statusLabel =
+    props.event?.label ??
+    subagentStatusVisual(
+      liveStatus,
+      child && { ...child, waitLabel: presentThreadWait(child)?.label },
+    ).label;
   const inputRequested = props.event === undefined && statusLabel === "Input requested";
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();

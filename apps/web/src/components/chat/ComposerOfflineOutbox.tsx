@@ -1,4 +1,4 @@
-import type { OfflineOutboxEntry } from "@t3tools/client-runtime/state/threads";
+import type { OfflineOutboxEntry } from "@weave/client-runtime/state/threads";
 import { ClockIcon } from "lucide-react";
 import { offlineOutbox } from "../../state/offlineOutbox";
 import { Button } from "../ui/button";

@@ -11,7 +11,7 @@ import {
   type ScheduledTaskListRunsResult,
   type ScheduledTaskListResult,
   type ScheduledTaskRun,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";

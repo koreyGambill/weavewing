@@ -1,0 +1,20 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["WeaveNativeControlsModule", "WeaveKeyboardCommandsModule"],
+    "appDelegateSubscribers": [
+      "WeaveWorkspaceOrientationSubscriber",
+      "WeaveMenuDismissTouchGateSubscriber",
+      "WeaveBackgroundGraceSubscriber"
+    ]
+  },
+  "android": {
+    "modules": [
+      "expo.modules.weavenativecontrols.WeaveNativeControlsModule",
+      "expo.modules.weavenativecontrols.WeaveWorkspaceNavigationModule",
+      "expo.modules.weavenativecontrols.WeaveKeyboardCommandsModule",
+      "expo.modules.weavenativecontrols.WeaveFoldPostureModule",
+      "expo.modules.weavenativecontrols.WeaveSecretInputModule"
+    ]
+  }
+}

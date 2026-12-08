@@ -19,7 +19,7 @@ Custom Cursor MCP servers and plugins are not configured in Weavewing. They load
 machine's Cursor config when the agent opens: project `.cursor/mcp.json`, user `~/.cursor/mcp.json`,
 and installed plugins under `~/.cursor/plugins`. Plugin tools
 can appear without a login; OAuth MCP servers still need credentials. Run `agent mcp login <server>`
-with the cwd set to the T3 project root (tokens land in
+with the cwd set to the Weave project root (tokens land in
 `~/.cursor/projects/<folder-slug>/mcp-auth.json`). Cursor desktop Connections auth does not write
 that file, and the local SDK cannot complete interactive MCP OAuth itself—auth attempts fail with
 messages such as "MCP authentication is not supported in local SDK runs" or that the auth server
@@ -93,7 +93,7 @@ orchestrator, event store, projections, and checkpoint logic still run in tests.
 Record a fixture against the real SDK with:
 
 ```bash
-pnpm --filter t3 record:cursor-replay --scenario simple
+pnpm --filter weave record:cursor-replay --scenario simple
 ```
 
 Use `--out <path>` to record a temporary probe without replacing a checked-in fixture. Supported

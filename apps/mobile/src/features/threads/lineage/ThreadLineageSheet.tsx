@@ -4,7 +4,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -138,7 +138,7 @@ export function ThreadLineageSheet(props: {
           item.kind === "header" ? (
             <Text
               accessibilityRole="header"
-              className="px-1 pt-4 pb-1 font-t3-medium text-xs text-foreground-muted"
+              className="px-1 pt-4 pb-1 font-weave-medium text-xs text-foreground-muted"
             >
               {item.title}
             </Text>
@@ -179,7 +179,7 @@ function LineageRow(props: {
         size={32}
       />
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="font-t3-medium text-sm text-foreground" numberOfLines={2}>
+        <Text className="font-weave-medium text-sm text-foreground" numberOfLines={2}>
           {title}
         </Text>
         <Text className="font-sans text-xs text-foreground-muted" numberOfLines={1}>

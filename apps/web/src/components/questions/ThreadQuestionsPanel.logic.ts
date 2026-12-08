@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { threadQuestionAnswerable, type ThreadQuestion } from "@t3tools/contracts";
-import { sectionThreadQuestions } from "@t3tools/client-runtime/state/thread-questions";
+import { threadQuestionAnswerable, type ThreadQuestion } from "@weave/contracts";
+import { sectionThreadQuestions } from "@weave/client-runtime/state/thread-questions";
 
 /** The panel's list order: Waiting, then Deferred, then Closed. */
 export function questionPanelOrder<Q extends Pick<ThreadQuestion, "id" | "state" | "closedAt">>(
@@ -95,7 +95,7 @@ export const QUESTION_FILTERS = ["waiting", "deferred", "answered", "dismissed"]
 export type QuestionFilter = (typeof QUESTION_FILTERS)[number];
 export const DEFAULT_QUESTION_FILTERS: ReadonlyArray<QuestionFilter> = ["waiting", "deferred"];
 /** Remembered per device, so every thread's panel opens on the same filters. */
-export const QUESTION_FILTERS_STORAGE_KEY = "t3code:questions-panel-filters:v1";
+export const QUESTION_FILTERS_STORAGE_KEY = "weave:questions-panel-filters:v1";
 export const QuestionFiltersSchema = Schema.Array(Schema.Literals(QUESTION_FILTERS));
 
 function questionFilterOf(question: Pick<ThreadQuestion, "state">): QuestionFilter {

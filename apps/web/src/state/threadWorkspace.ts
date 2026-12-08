@@ -1,10 +1,10 @@
-import { WS_METHODS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { WS_METHODS, type EnvironmentId, type ThreadId } from "@weave/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { connectionAtomRuntime } from "../connection/runtime";
 
 const queryOptions = { staleTimeMs: 2_000, idleTtlMs: 0 };

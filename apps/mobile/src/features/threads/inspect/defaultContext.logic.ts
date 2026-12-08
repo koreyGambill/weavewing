@@ -3,7 +3,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type DefaultContextItem,
   type DefaultContextPreview,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { formatBytes } from "../../../lib/formatBytes";
 import { formatCount } from "./threadInspect.logic";
@@ -11,10 +11,10 @@ import { formatCount } from "./threadInspect.logic";
 type Category = DefaultContextItem["category"];
 
 const CATEGORY_LABELS: Record<Category, string> = {
-  t3: "T3 instructions",
+  weave: "Weave instructions",
   files: "Instruction files",
   skills: "Skill listing",
-  tools: "T3 tools",
+  tools: "Weave tools",
   "app-context": "App context",
   custom: "Custom append",
 };
@@ -67,7 +67,7 @@ export interface DefaultContextView {
   readonly model: string;
   /** Estimated tokens over counted items only. */
   readonly total: string;
-  /** Counted bytes and whether T3's own text is exact. */
+  /** Counted bytes and whether Weave's own text is exact. */
   readonly totalDetail: string;
   readonly categories: ReadonlyArray<{ readonly key: Category; readonly text: string }>;
   /** Items that stay out of the total, or null when every item counts. */
@@ -79,7 +79,7 @@ export interface DefaultContextView {
     readonly comparison: string;
   } | null;
   readonly startingPrompt: string | null;
-  /** Unsupported providers, unresolved files, server notes and what T3 cannot see. */
+  /** Unsupported providers, unresolved files, server notes and what Weave cannot see. */
   readonly coverage: ReadonlyArray<string>;
   readonly estimateMethod: string;
   readonly rows: ReadonlyArray<DefaultContextRow>;
@@ -177,11 +177,11 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
     ];
   });
 
-  // T3's own categories, compared as one total so relabelled parts never read as a change.
+  // Weave's own categories, compared as one total so relabelled parts never read as a change.
   const injectedBytes = sumBytes(
     preview.items.filter(
       (item) =>
-        item.category === "t3" || item.category === "app-context" || item.category === "custom",
+        item.category === "weave" || item.category === "app-context" || item.category === "custom",
     ),
   );
   const attention = preview.items.filter(
@@ -211,7 +211,7 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
       ? `Instruction files are not resolved for ${provider}.`
       : null,
     ...preview.notes,
-    ...preview.notVisible.map((entry) => `Not visible to T3: ${entry.label}. ${entry.why}`),
+    ...preview.notVisible.map((entry) => `Not visible to Weave: ${entry.label}. ${entry.why}`),
   ].filter((line): line is string => line !== null);
 
   return {
@@ -221,7 +221,7 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
     totalDetail: [
       formatBytes(sumBytes(counted)),
       preview.support === "exact"
-        ? "T3 text exact"
+        ? "Weave text exact"
         : preview.support === "estimate"
           ? "Estimate"
           : "Unsupported",

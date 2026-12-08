@@ -1,13 +1,13 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/shell";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+} from "@weave/client-runtime/thread-pull-requests";
 import type {
   EnvironmentId,
   PreviewSessionSnapshot,
@@ -15,8 +15,8 @@ import type {
   PullRequestState,
   ResolvedKeybindingsConfig,
   ThreadId,
-} from "@t3tools/contracts";
-import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
+} from "@weave/contracts";
+import { getTerminalLabel } from "@weave/shared/terminalLabels";
 import {
   BotIcon,
   FileDiff,

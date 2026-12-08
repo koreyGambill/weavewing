@@ -1,7 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- hashes a fixed script once, at module load, for the CSP.
 import * as NodeCrypto from "node:crypto";
 
-import { QrCode } from "@t3tools/shared/qrCode";
+import { QrCode } from "@weave/shared/qrCode";
 
 import {
   TAILNET_PAGE_PATH,
@@ -19,7 +19,7 @@ const escapeHtml = (value: string) =>
   );
 
 // The mobile app's Add environment form; production builds ignore a prefilled link, so the user pastes.
-const MOBILE_ADD_ENVIRONMENT_LINK = "t3code://connections/new";
+const MOBILE_ADD_ENVIRONMENT_LINK = "weave://connections/new";
 
 const COPY_SCRIPT = `document.querySelectorAll("[data-copy]").forEach(function (button) {
   button.addEventListener("click", function () {

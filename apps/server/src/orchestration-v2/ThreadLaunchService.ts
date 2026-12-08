@@ -1,8 +1,8 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { settingsForThread } from "@t3tools/shared/serverSettings";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { settingsForThread } from "@weave/shared/serverSettings";
 import {
   CommandId,
   type ChatAttachment,
@@ -23,7 +23,7 @@ import {
   type ScheduledTaskId,
   TextGenerationError,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -42,7 +42,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
-} from "@t3tools/shared/git";
+} from "@weave/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -56,10 +56,10 @@ import { readWorktreeProvider, worktreeProviderRefusal } from "../git/worktreePr
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import type * as Orchestrator from "./Orchestrator.ts";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { makeProviderFailure } from "@weave/provider-core/server/failure";
+import { randomUuidV4 } from "@weave/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -81,13 +81,13 @@ export type ThreadLaunchWorkspaceStrategy =
     };
 
 export interface ThreadLaunchInitialMessage {
-  readonly origin: import("@t3tools/contracts").TurnOrigin;
+  readonly origin: import("@weave/contracts").TurnOrigin;
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?: import("@weave/contracts").OrchestrationMessageContext | undefined;
   readonly refreshSideChatContext?: boolean;
 }
 
@@ -214,7 +214,7 @@ export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<ThreadLau
   }
 }
 
-/** The `worktreeProvider` server setting forbids the T3 worktree this launch asked for. */
+/** The `worktreeProvider` server setting forbids the Weave worktree this launch asked for. */
 export class ThreadLaunchWorktreeProviderError extends Schema.TaggedError<ThreadLaunchWorktreeProviderError>()(
   "ThreadLaunchWorktreeProviderError",
   {
@@ -259,7 +259,7 @@ export class ThreadLaunchService extends Context.Service<
     >;
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/ThreadLaunchService") {}
+>()("weave/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 
@@ -936,7 +936,7 @@ const make = Effect.gen(function* () {
         );
       }
 
-      // Xwing sets up its own checkouts; the project's setup script is for worktrees T3 creates.
+      // Xwing sets up its own checkouts; the project's setup script is for worktrees Weave creates.
       const runsSetupScript = worktreePath !== null && input.developmentEnvironment === undefined;
       if (runId !== null && runsSetupScript) {
         yield* threads
@@ -1221,7 +1221,7 @@ const make = Effect.gen(function* () {
           : request;
       if (input.workspaceStrategy.type === "worktree") {
         const worktreeProvider = yield* readWorktreeProvider(serverSettings);
-        if (worktreeProvider !== "t3") {
+        if (worktreeProvider !== "weave") {
           return yield* new ThreadLaunchWorktreeProviderError({
             projectId: input.projectId,
             worktreeProvider,

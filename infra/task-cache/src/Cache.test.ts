@@ -199,7 +199,7 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
     ]) {
       for (const method of ["GET", "POST"]) {
         yield* cache.handle(
-          new Request(`https://cache.example/projects/t3code/${operation}`, { method }),
+          new Request(`https://cache.example/projects/weave/${operation}`, { method }),
           { waitUntil: () => {} },
         );
       }
@@ -209,7 +209,7 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
       authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
     };
     yield* cache.handle(
-      new Request("https://cache.example/projects/t3code/telemetry", {
+      new Request("https://cache.example/projects/weave/telemetry", {
         method: "POST",
         headers,
         body: "{}",
@@ -223,7 +223,7 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
       ),
       { waitUntil: () => {} },
     );
-    expect(limit.mock.calls).toEqual([[{ key: "t3code:telemetry" }], [{ key: "t3code:blob" }]]);
+    expect(limit.mock.calls).toEqual([[{ key: "weave:telemetry" }], [{ key: "weave:blob" }]]);
   }).pipe(
     Effect.provide(
       Cache.layer.pipe(
@@ -255,7 +255,7 @@ it.effect("authenticates setup probes without recording empty savings", () => {
   return Effect.gen(function* () {
     const cache = yield* Cache.Cache;
     const response = yield* cache.handle(
-      new Request("https://cache.example/projects/t3code/telemetry", {
+      new Request("https://cache.example/projects/weave/telemetry", {
         method: "POST",
         headers: {
           authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
@@ -299,7 +299,7 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
     const cache = yield* Cache.Cache;
     const context = { waitUntil: () => {} };
     const blob = "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc";
-    for (const url of [blob, "https://cache.example/projects/t3code/fetch"]) {
+    for (const url of [blob, "https://cache.example/projects/weave/fetch"]) {
       const method = url === blob ? "GET" : "POST";
       expect((yield* cache.handle(new Request(url, { method }), context)).status).toBe(401);
       expect(
@@ -318,7 +318,7 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
     expect((yield* cache.handle(new Request(blob, { headers }), context)).status).toBe(200);
     expect(
       (yield* cache.handle(
-        new Request("https://cache.example/projects/t3code/store", { method: "POST", headers }),
+        new Request("https://cache.example/projects/weave/store", { method: "POST", headers }),
         context,
       )).status,
     ).toBe(403);
@@ -353,7 +353,7 @@ it.effect("rejects anonymous and invalid Basic requests before admission", () =>
     for (const operation of ["store", "telemetry", "fetch"]) {
       for (const authorization of [undefined, `Basic ${btoa("attacker:invalid")}`]) {
         const response = yield* cache.handle(
-          new Request(`https://cache.example/projects/t3code/${operation}`, {
+          new Request(`https://cache.example/projects/weave/${operation}`, {
             method: "POST",
             headers: authorization ? { authorization } : {},
           }),

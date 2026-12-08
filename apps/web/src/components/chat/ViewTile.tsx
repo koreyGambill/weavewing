@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { Maximize2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -59,7 +59,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
     };
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
   useEffect(() => {
     if (!deferred) return;
     const timer = window.setTimeout(() => {
@@ -70,7 +70,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
   }, [deferred, ownerKey]);
 
   const deleted = lockedState?.kind === "deleted";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A view of a deleted thread has nothing to show, so its tab closes once the deletion is known.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A view of a deleted thread has nothing to show, so its tab closes once the deletion is known.
   useEffect(() => {
     if (deleted) useRightPanelStore.getState().closeSurface(owner, surface.id);
   }, [deleted, owner, surface.id]);

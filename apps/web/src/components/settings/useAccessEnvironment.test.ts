@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const hooks = vi.hoisted(() => ({

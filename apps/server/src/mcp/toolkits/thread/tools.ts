@@ -43,7 +43,7 @@ import {
   ProjectId,
   RepositoryIdentity,
   clampedPositiveInt,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -53,7 +53,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const ContextReadTool = Tool.make("t3_context_read", {
+const ContextReadTool = Tool.make("weave_context_read", {
   description:
     "Read recent per-turn context records: instruction sizes, injected tool counts, file and knowledge reads, repeats and reported token usage. Defaults to 3 turns and 24 KB; page with nextBeforeOrdinal. Set includeInjectedTools:true for full tool-name lists. Omit threadId for this thread. Inferred shell reads and missing telemetry are uncertainty, not proof of waste. Use records to propose improvements for human review; never edit instructions or notes without authorization.",
   parameters: Schema.Struct({
@@ -74,7 +74,7 @@ const ContextReadTool = Tool.make("t3_context_read", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true);
 
-const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
+const ThreadOrganizeTool = Tool.make("weave_thread_organize", {
   description:
     "Pin, snooze, settle, archive, or mark unread. Omit threadId for this thread. Snooze needs snoozedUntil (future ISO time or indefinitely). Self-settle applies at turn end if successful and nothing is queued.",
   parameters: Schema.Struct({
@@ -125,7 +125,7 @@ const queueEntry = Schema.Struct({
   truncated: Schema.Boolean,
 });
 const QUEUE_READ_ACTIONS = ["list", "read"] as const;
-const QueueTool = Tool.make("t3_queue", {
+const QueueTool = Tool.make("weave_queue", {
   ...commandTool,
   description:
     "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: send it now as steering to active `targetRunId`. Writes fail once the run is no longer queued.",
@@ -170,7 +170,7 @@ const question = Schema.Struct({
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
-const PendingRequestTool = Tool.make("t3_pending_request", {
+const PendingRequestTool = Tool.make("weave_pending_request", {
   ...commandTool,
   description:
     "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
@@ -196,7 +196,7 @@ const threadConfiguration = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
 });
-const ThreadConfigureTool = Tool.make("t3_thread_configure", {
+const ThreadConfigureTool = Tool.make("weave_thread_configure", {
   ...commandTool,
   description:
     "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
@@ -208,7 +208,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
 }).annotate(Tool.Destructive, true);
 
-const ThreadTransferTool = Tool.make("t3_thread_transfer", {
+const ThreadTransferTool = Tool.make("weave_thread_transfer", {
   ...commandTool,
   description:
     "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment with its branch, uncommitted edits and evidence; pass destination, and optionally projectId there; stopFirst stops another busy thread first. When the files cannot travel it is refused with why; pass workspace: 'skip' to move only the conversation, once the user agrees. A Claude or Codex session goes too, so the next turn resumes it; nativeSession: 'skip' leaves it here when the user asks. contextCarry ('whole', 'messages', 'summary', or 'recent' with tokens) sets how much history the destination carries on its first turn; non-'whole' modes also leave the native session here. The source is archived once the receipt covers what was sent. conversation is for peer servers.",
@@ -245,7 +245,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ]),
 }).annotate(Tool.Destructive, true);
 
-const ThreadSearchTool = Tool.make("t3_thread_search", {
+const ThreadSearchTool = Tool.make("weave_thread_search", {
   ...commandTool,
   description:
     "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
@@ -311,7 +311,7 @@ const MonitoringRespondTool = Tool.make("respond_monitoring_advisory", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false);
 
-const NotifyTool = Tool.make("t3_notify", {
+const NotifyTool = Tool.make("weave_notify", {
   description:
     "Raise an inbox alert only for an urgent problem (for example, production is down) or something important the human must not miss. Before finishing unattended work, call this for any urgent or important issue: a final reply alone does not reach the inbox. Choose urgent for immediate action, important for a serious issue they must see later. Never use for routine progress, nitpicks, completions, or ordinary conversation replies.",
   parameters: Schema.Struct({
@@ -341,11 +341,11 @@ const NotifyTool = Tool.make("t3_notify", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-/** Asked by a linked server before it stops a thread for `t3_thread_transfer` handoff. */
-const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
+/** Asked by a linked server before it stops a thread for `weave_thread_transfer` handoff. */
+const ThreadHandoffCheckTool = Tool.make("weave_thread_handoff_check", {
   ...commandTool,
   description:
-    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. With history, an upload link for its messages; with records, one for its records. With workspace, whether its files would be, and upload links for them. Imports nothing. With repository in place of projectId, first finds this machine's project for it, or registers or clones its checkout, and returns its projectId.",
+    "For linked servers: whether a weave_thread_transfer handoff of this conversation would be accepted now. With history, an upload link for its messages; with records, one for its records. With workspace, whether its files would be, and upload links for them. Imports nothing. With repository in place of projectId, first finds this machine's project for it, or registers or clones its checkout, and returns its projectId.",
   parameters: Schema.Struct({
     projectId: Schema.optionalKey(ProjectId),
     repository: Schema.optionalKey(RepositoryIdentity),
@@ -358,10 +358,10 @@ const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
 }).annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
 
 /** A linked server's handoff with its workspace, which agents never send themselves. */
-const ThreadHandoffReceiveTool = Tool.make("t3_thread_handoff_receive", {
+const ThreadHandoffReceiveTool = Tool.make("weave_thread_handoff_receive", {
   ...commandTool,
   description:
-    "For linked servers: continue a handed-off conversation here, with its messages, records and any workspace staged through t3_thread_handoff_check.",
+    "For linked servers: continue a handed-off conversation here, with its messages, records and any workspace staged through weave_thread_handoff_check.",
   parameters: Schema.Struct({
     projectId: ProjectId,
     conversation: ThreadHandoffLinkedConversation,

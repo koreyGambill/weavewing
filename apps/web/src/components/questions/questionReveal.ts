@@ -90,27 +90,6 @@ export function revealQuestionInChat(
   }
 }
 
-const QA_REVEAL_PREFIX = "qa:";
-
-/** The landing a reveal request asks for, or null for a question's request. */
-export const qaRevealLandingId = (target: string) =>
-  target.startsWith(QA_REVEAL_PREFIX) ? target.slice(QA_REVEAL_PREFIX.length) : null;
-
-/** Scrolls the thread's chat to the landing holding a QA change's card. */
-export function revealQaInChat(
-  threadKey: string,
-  item: { readonly ref: string; readonly key: string },
-) {
-  const landingId = item.key.slice(0, Math.max(0, item.key.indexOf("/")));
-  requestQuestionReveal(threadKey, `${QA_REVEAL_PREFIX}${landingId}`, () =>
-    toastManager.add({
-      type: "info",
-      title: `${item.ref} is not in the loaded part of the chat`,
-      description: "Load earlier turns at the top of the chat, or open Evidence to find it.",
-    }),
-  );
-}
-
 const TASK_REVEAL_PREFIX = "task:";
 
 /** The task ref a reveal request asks for, or null for another kind's request. */

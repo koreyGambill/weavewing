@@ -3,7 +3,7 @@ import {
   OrchestratorMcpFailure,
   type TerminalError,
   TerminalWriteInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Terminal from "../../../terminal/Manager.ts";

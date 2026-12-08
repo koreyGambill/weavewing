@@ -2,15 +2,15 @@ import type {
   SourceControlFileLink,
   SourceControlFileLinkInput,
   SourceControlFileLinkRefChoice,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
+import { isNetworkPath } from "@weave/shared/path";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { localRepositoryIdentity } from "../project/RepositoryIdentityResolver.ts";
@@ -26,7 +26,7 @@ export class SourceControlFileLinks extends Context.Service<
     /** Reads only refs already fetched, so it never waits on the network. */
     readonly fileLink: (input: SourceControlFileLinkInput) => Effect.Effect<SourceControlFileLink>;
   }
->()("t3/sourceControl/SourceControlFileLinks") {}
+>()("weave/sourceControl/SourceControlFileLinks") {}
 
 const GIT_PROBE_TIMEOUT = "2 seconds";
 // No transport on any git version, so a partial clone cannot fetch what a probe reads, and paths

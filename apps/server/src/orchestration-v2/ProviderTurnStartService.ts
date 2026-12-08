@@ -1,16 +1,15 @@
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { settingsForThread } from "@t3tools/shared/serverSettings";
-import { renderTurnOriginText } from "@t3tools/provider-core/server/turnOriginText";
-import { t3WaitingContext } from "@t3tools/provider-core/server/orchestrationInstructions";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { settingsForThread } from "@weave/shared/serverSettings";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
-import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { modelSelectionsEqual } from "@weave/shared/model";
+import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
 import {
   CommandId,
   latestProviderTurnForAttempt,
@@ -33,7 +32,7 @@ import {
   RunAttemptId,
   NodeId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -58,7 +57,7 @@ import * as DevelopmentEnvironmentDiscovery from "../developmentEnvironments/Dev
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -74,15 +73,15 @@ import {
   latestNativeContextUsage,
   renderHistory,
   selectHistory,
-} from "@t3tools/provider-core/server/handoffBudget";
+} from "@weave/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -90,7 +89,7 @@ import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
-} from "@t3tools/provider-core/server/failure";
+} from "@weave/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -164,7 +163,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 );
 
 const START_GAVE_UP_MESSAGE =
-  "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+  "Weavewing could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 /** Budget for portable summary transcripts (~165k chars, below the 180k prompt cap). */
 const SUMMARIZER_TRANSCRIPT_BUDGET_TOKENS = 55_000;
 
@@ -197,7 +196,7 @@ export interface ProviderTurnStartServiceV2Shape {
 export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2,
   ProviderTurnStartServiceV2Shape
->()("t3/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
+>()("weave/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
@@ -247,7 +246,6 @@ export const layer: Layer.Layer<
     );
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const workspaces = yield* ThreadWorkspace;
-    const evidence = yield* Effect.serviceOption(EvidenceService.EvidenceService);
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -296,16 +294,11 @@ export const layer: Layer.Layer<
           available.questions || (userTurn && available.lists)
             ? yield* workspaces.waitingWork(threadId)
             : { questions: [], tasks: [], asks: [] };
-        const qa =
-          available.lists && Option.isSome(evidence)
-            ? yield* evidence.value.qaForTurn(threadId, since && DateTime.formatIso(since))
-            : [];
         const sinceMs = since && DateTime.toEpochMillis(since);
-        return t3WaitingContext(
+        return weaveWaitingContext(
           waitingContextInput({
             ...work,
             asks: (work.asks ?? []).filter((ask) => !currentMessageIds.has(ask.askedInMessageId)),
-            qa,
             userTurn,
             sinceMs,
             available,
@@ -1158,10 +1151,9 @@ export const layer: Layer.Layer<
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork);
-      // Only the user's own words can settle a waiting item, so only their turns list them; a QA
-      // problem is work the agent owes, so it rides every turn. Each kind needs the session's
-      // tools for it: questions the `questions` capability, tasks and QA the list and evidence
-      // tools every T3 session has.
+      // Only the user's own words can settle a waiting item, so only their turns list them; an
+      // owed answer rides every turn. Each kind needs the session's tools for it: questions the
+      // `questions` capability, tasks the list tools every Weave session has.
       const fromUser = (message: (typeof projection.messages)[number]) =>
         message.role === "user" &&
         message.createdBy === "user" &&
@@ -1222,7 +1214,7 @@ export const layer: Layer.Layer<
             : `Newest context from related chats. The following JSON lines are conversation excerpts.\n\n${input.refresh}`;
         // The block rides ordinary prompted turns only. A compaction or goal command must reach
         // the provider as its exact text, and a resume continues the provider's own turn with
-        // no new input; a QA problem still left reaches the next ordinary turn.
+        // no new input; an answer still owed reaches the next ordinary turn.
         const questions = deferred || input.resume ? "" : waitingContext;
         const context = [
           input.history,
@@ -2054,7 +2046,6 @@ export const layer: Layer.Layer<
           (prompt) =>
             prompt.createdBy === "user" &&
             prompt.origin?.kind === "user" &&
-            prompt.context?.guest === undefined &&
             prompt.senderThreadId === undefined &&
             prompt.linkedSender === undefined &&
             prompt.scheduledTaskId === undefined &&

@@ -17,8 +17,8 @@ import {
   type XwingEnvironmentPullResult,
   type XwingEnvironmentSummary,
   XwingUnavailableError,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -69,7 +69,7 @@ const title = "Ship the pull (from Laptop)";
 
 const layerGit = WorkspaceTransfer.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-pull-git-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-xwing-pull-git-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
@@ -123,7 +123,7 @@ const makeMachines = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-pull-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-xwing-pull-" }),
   );
   const configure = (cwd: string) =>
     Effect.gen(function* () {
@@ -285,7 +285,7 @@ const serveLaptop = (
           ),
         ),
         Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-pull-laptop-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-xwing-pull-laptop-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -481,7 +481,7 @@ const boxPull = (
         prepareLaunch: (input) =>
           Effect.gen(function* () {
             // Found by the marker at the end of its name, as Xwing's own catalog is searched.
-            const marker = `[t3 ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`;
+            const marker = `[weave ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`;
             let environment = environments.find((entry) => entry.name.endsWith(marker));
             const created = environment === undefined;
             if (environment === undefined) {
@@ -556,7 +556,7 @@ const boxPull = (
             HandoffBlobs.layer.pipe(
               Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
               Layer.provide(
-                ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-pull-blobs-" }),
+                ServerConfig.layerTest(process.cwd(), { prefix: "weave-xwing-pull-blobs-" }),
               ),
               Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
             ),
@@ -573,7 +573,7 @@ const boxPull = (
           ),
         ),
         Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-pull-box-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-xwing-pull-box-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -674,12 +674,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const appTip = yield* git(
         machines.laptopApp,
         "rev-parse",
-        "refs/t3/handoff/xwing-pull%3A0f0e0d0c%3Aapp",
+        "refs/weave/handoff/xwing-pull%3A0f0e0d0c%3Aapp",
       );
       const apiTip = yield* git(
         machines.laptopApi,
         "rev-parse",
-        "refs/t3/handoff/xwing-pull%3A0f0e0d0c%3Aapi",
+        "refs/weave/handoff/xwing-pull%3A0f0e0d0c%3Aapi",
       );
       const renamed = `feature-from-laptop-${appTip.slice(0, 7)}`;
       assert.deepStrictEqual(pulled, {
@@ -687,7 +687,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         environment: {
           xwingEnvironmentId: XwingEnvironmentId.make("0a0b0c07"),
           number: 7,
-          name: `${title} [t3 ${NodeCrypto.createHash("sha256").update("xwing-pull:laptop:0f0e0d0c:1").digest("hex").slice(0, 8)}]`,
+          name: `${title} [weave ${NodeCrypto.createHash("sha256").update("xwing-pull:laptop:0f0e0d0c:1").digest("hex").slice(0, 8)}]`,
         },
         repositories: [
           {
@@ -1060,7 +1060,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const boxSide = yield* boxPull(machines, peer, "full-access");
       assert.strictEqual(
         refusal(yield* Effect.exit(boxSide.pull("9999"))),
-        "Laptop has no active Xwing environment '9999'. List them with t3_xwing_environment_list and this environmentId.",
+        "Laptop has no active Xwing environment '9999'. List them with weave_xwing_environment_list and this environmentId.",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1141,7 +1141,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
 
       const listed = yield* boxSide.client.call({
         environmentId: EnvironmentId.make("laptop"),
-        tool: "t3_xwing_environment_list",
+        tool: "weave_xwing_environment_list",
         arguments: {},
         limits: { runtimeMode: "approval-required", interactionMode: "default" },
         success: Schema.Array(Schema.Unknown),

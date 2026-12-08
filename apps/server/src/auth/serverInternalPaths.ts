@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -31,7 +31,7 @@ export const makeIsServerInternalPath = Effect.gen(function* () {
 });
 
 /**
- * Builds a check for files under a T3 home: this server's, and the default `~/.t3` that a dev
+ * Builds a check for files under a Weave home: this server's, and the default `~/.weave` that a dev
  * server's worktree home sits beside. Grants never make these writable, since the settings file
  * holds the grants themselves. Compares case-insensitively to err toward blocking.
  */
@@ -49,7 +49,12 @@ export const makeIsServerStatePath = Effect.gen(function* () {
   };
   return Effect.fn("ServerInternalPaths.isServerStatePath")(function* (filePath: string) {
     const home = yield* HostProcess.HomeDirectory;
-    const roots = [config.baseDir, config.stateDir, path.join(home, ".t3")];
+    const roots = [
+      config.baseDir,
+      config.stateDir,
+      path.join(home, ".weave"),
+      path.join(home, ".t3"),
+    ];
     const resolved = yield* Effect.forEach([filePath, ...roots], realPath, {
       concurrency: "unbounded",
     });

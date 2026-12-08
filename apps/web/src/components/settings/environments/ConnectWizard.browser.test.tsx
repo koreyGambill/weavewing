@@ -1,15 +1,15 @@
-import { recordServerClock } from "@t3tools/client-runtime/clock";
+import { recordServerClock } from "@weave/client-runtime/clock";
 import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
   EnvironmentId,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { readTrustedPairingInvite } from "@t3tools/shared/remote";
+import { readTrustedPairingInvite } from "@weave/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";

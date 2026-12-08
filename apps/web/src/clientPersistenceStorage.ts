@@ -1,7 +1,7 @@
-import { migrateSidebarRowItems } from "@t3tools/contracts/settings";
+import { migrateSidebarRowItems } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import { ClientSettingsSchema, type ClientSettings } from "@weave/contracts";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -15,7 +15,7 @@ const StoredClientSettings = Schema.Unknown.pipe(
   }),
 );
 
-const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
+const CLIENT_SETTINGS_STORAGE_KEY = "weave:client-settings:v1";
 
 function hasWindow(): boolean {
   return typeof window !== "undefined";

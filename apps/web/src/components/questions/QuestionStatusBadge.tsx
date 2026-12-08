@@ -1,4 +1,4 @@
-import type { ThreadQuestionStatus } from "@t3tools/client-runtime/state/thread-questions";
+import type { ThreadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
 
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

@@ -1,4 +1,4 @@
-import type { ThreadWorkspace } from "@t3tools/contracts";
+import type { ThreadWorkspace } from "@weave/contracts";
 
 export interface QuestionDraft {
   readonly chosenOptionIds: ReadonlyArray<string>;

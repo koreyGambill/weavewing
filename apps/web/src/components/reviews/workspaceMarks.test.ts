@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { collectWorkspaceMarks } from "@t3tools/shared/workspaceMarks";
+import { collectWorkspaceMarks } from "@weave/shared/workspaceMarks";
 
 it("keeps the first URL occurrence, excludes prose punctuation, and classifies host boundaries", () => {
   const marks = collectWorkspaceMarks([

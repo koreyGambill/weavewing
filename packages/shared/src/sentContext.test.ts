@@ -9,7 +9,7 @@ import {
   TurnItemId,
   type ComposerContextRecord,
   type KnownComposerContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -202,13 +202,12 @@ const RECORDS = {
   waitingItem: {
     version: 1,
     kind: "waiting-item",
-    contextId: id("waiting-item_qa1"),
-    label: "QA1 · discuss · Toast shows the retry count",
-    itemKind: "qa",
-    key: "2026-11-25-toast/toast-retry-count",
-    ref: "QA1",
-    title: "Toast shows the retry count",
-    sha: "3f2a91c",
+    contextId: id("waiting-item_t1"),
+    label: "T1 · discuss · Check the retry toast",
+    itemKind: "task",
+    key: "task-retry-toast",
+    ref: "T1",
+    title: "Check the retry toast",
     note: "It overlaps the close button.\nOnly on narrow windows.",
   },
   image: {
@@ -342,10 +341,7 @@ describe("sentContextBlocks", () => {
       RECORDS.waitingItem,
       "expandable",
       [
-        [
-          null,
-          "About QA1 (landing 3f2a91c, change toast-retry-count): Toast shows the retry count",
-        ],
+        [null, "About T1 (task): Check the retry toast"],
         ["Note", "It overlaps the close button.\nOnly on narrow windows."],
       ],
     ],

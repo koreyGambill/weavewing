@@ -5,36 +5,39 @@
 #   curl -fsSL https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.sh | sh
 #
 # Environment:
-#   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
+#   WEAVE_CHANNEL           release train to follow: stable, nightly, or preview
 #                            (default: stable; preview is a maintainers' test train)
-#   T3CODE_VERSION           exact version to install (overrides T3CODE_CHANNEL)
-#   T3CODE_HOME              T3 home directory (default: ~/.t3)
-#   T3CODE_INSTALL_BIN_DIR   where the `weavewing` command goes (default: ~/.local/bin)
-#   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
+#   WEAVE_VERSION           exact version to install (overrides WEAVE_CHANNEL)
+#   WEAVE_HOME              Weave home directory (default: ~/.weave)
+#   WEAVE_INSTALL_BIN_DIR   where the `weavewing` command goes (default: ~/.local/bin)
+#   WEAVE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
-# The archive is unpacked into $T3CODE_HOME/runtime/weavewing-versions/<version>, the
+# The archive is unpacked into $WEAVE_HOME/runtime/weavewing-versions/<version>, the
 # store `weavewing service install` uses, so the service reuses this download instead of
 # fetching the release again. Upstream T3 Code and installs from before the rename use
 # runtime/versions, which this script never writes. The archive keeps its
-# t3-<version>-<platform> name and its `t3` executable, because installs from before the
+# weave-<version>-<platform> name and its `weave` executable, because installs from before the
 # rename update from it. A `t3` command in the bin folder, ours or upstream's, is never written.
 set -eu
 
 repo="koreyGambill/weavewing"
 tag_prefix="weavewing-v"
-base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
-t3_home="${T3CODE_HOME:-$HOME/.t3}"
-case "$t3_home" in
+base_url="${WEAVE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
+# A home from before the rename (~/.t3) stays in use until `weavewing migrate-home` copies it.
+default_home="$HOME/.weave"
+if [ ! -d "$default_home" ] && [ -d "$HOME/.t3/userdata" ]; then default_home="$HOME/.t3"; fi
+weave_home="${WEAVE_HOME:-${T3CODE_HOME:-$default_home}}"
+case "$weave_home" in
   /*) ;;
   *)
     # Preserve cwd's trailing newlines; trim only pwd's newline and the sentinel.
-    t3_cwd="$(pwd -P && printf .)"
-    t3_home="${t3_cwd%??}/$t3_home"
+    weave_cwd="$(pwd -P && printf .)"
+    weave_home="${weave_cwd%??}/$weave_home"
     ;;
 esac
-bin_dir="${T3CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}"
+bin_dir="${WEAVE_INSTALL_BIN_DIR:-$HOME/.local/bin}"
 # Trailing slashes would put `//` in the paths the command guard compares.
-while [ "${t3_home%/}" != "$t3_home" ] && [ "$t3_home" != / ]; do t3_home="${t3_home%/}"; done
+while [ "${weave_home%/}" != "$weave_home" ] && [ "$weave_home" != / ]; do weave_home="${weave_home%/}"; done
 while [ "${bin_dir%/}" != "$bin_dir" ] && [ "$bin_dir" != / ]; do bin_dir="${bin_dir%/}"; done
 # Absolute, so the PATH hint never adds a folder that changes with the working directory.
 case "$bin_dir" in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
@@ -188,13 +191,13 @@ else
   fail "sha256sum or shasum is required"
 fi
 
-channel="${T3CODE_CHANNEL:-stable}"
-version="${T3CODE_VERSION:-}"
+channel="${WEAVE_CHANNEL:-stable}"
+version="${WEAVE_VERSION:-}"
 if [ -z "$version" ]; then
   case "$channel" in
     stable) tag_pattern="${tag_prefix}\\([0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\)" ;;
     nightly | preview) tag_pattern="${tag_prefix}\\([0-9][^\"]*-${channel}\\.[0-9]*\\.[0-9]*\\)" ;;
-    *) fail "T3CODE_CHANNEL must be stable, nightly, or preview" ;;
+    *) fail "WEAVE_CHANNEL must be stable, nightly, or preview" ;;
   esac
   tmp_index="$(mktemp)"
   if [ "$channel" = stable ]; then
@@ -212,7 +215,7 @@ if [ -z "$version" ]; then
     done
   fi
   rm -f "$tmp_index"
-  [ -n "$version" ] || fail "could not find a ${channel} release; set T3CODE_VERSION"
+  [ -n "$version" ] || fail "could not find a ${channel} release; set WEAVE_VERSION"
 fi
 case "$version" in
   *-preview.*)
@@ -220,24 +223,24 @@ case "$version" in
       "Weavewing ${version} is a preview build." \
       "  Preview builds are cut by maintainers from unreleased branches to exercise the release" \
       "  pipeline. They can be broken, receive no fixes, and are never offered as updates." \
-      "  Set T3CODE_CHANNEL=stable (the default) for a supported build." >&2
-    if [ "$channel" != "preview" ] && [ -z "${T3CODE_VERSION:-}" ]; then
+      "  Set WEAVE_CHANNEL=stable (the default) for a supported build." >&2
+    if [ "$channel" != "preview" ] && [ -z "${WEAVE_VERSION:-}" ]; then
       fail "refusing a preview build that was not explicitly requested"
     fi
     ;;
 esac
 
-stem="t3-${version}-${platform}-${arch}"
+stem="weave-${version}-${platform}-${arch}"
 archive="${stem}.tar.gz"
-versions_dir="${t3_home}/runtime/weavewing-versions"
-legacy_versions_dir="${t3_home}/runtime/versions"
+versions_dir="${weave_home}/runtime/weavewing-versions"
+legacy_versions_dir="${weave_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 # A folder is reused only when it records this repository's release. The service reads
 # .install-complete as the bare version.
 source_record="${repo} ${tag_prefix}${version}"
 
 if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ] &&
-  [ "$(cat "${target_dir}/.install-source" 2>/dev/null)" = "$source_record" ] && [ -f "${target_dir}/t3" ] && [ -x "${target_dir}/t3" ]; then
+  [ "$(cat "${target_dir}/.install-source" 2>/dev/null)" = "$source_record" ] && [ -f "${target_dir}/weave" ] && [ -x "${target_dir}/weave" ]; then
   step "Version ${version} is already downloaded."
 else
   mkdir -p "$versions_dir"
@@ -268,7 +271,7 @@ else
   step "Extracting Weavewing..."
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
-  "${staging}/t3" --version >/dev/null || fail "the downloaded executable does not run"
+  "${staging}/weave" --version >/dev/null || fail "the downloaded executable does not run"
   printf '%s\n' "$source_record" > "${staging}/.install-source"
   printf '%s\n' "$version" > "${staging}/.install-complete"
 
@@ -292,7 +295,7 @@ launcher_script() {
   printf '%s%s%s' "$launcher_head" "${quoted%x}" "$launcher_tail"
 }
 # The executable an unedited launcher script at $1 runs; a user's own wrapper prints nothing.
-script_t3() {
+script_weave() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 4096 ] || return 0
   contents="$(cat "$1"; printf x)"
   contents="${contents%x}"
@@ -306,10 +309,11 @@ script_t3() {
 # Replace only this home's own launchers: into either runtime store, since only Weavewing names a
 # launcher weavewing, or the desktop app's command.
 # Anything else (a user's script, a copied binary) belongs to someone else.
-# Exactly <versions>/<version>/t3 ($1 under $2), never another program inside a version.
-version_t3() {
+# Exactly <versions>/<version>/weave ($1 under $2), never another program inside a version.
+# A version from before the Weave rename runs `t3` instead.
+version_weave() {
   case "$1" in "$2"/*) ;; *) return 1 ;; esac
-  case "${1#"$2"/}" in */*/*) return 1 ;; */t3) return 0 ;; *) return 1 ;; esac
+  case "${1#"$2"/}" in */*/*) return 1 ;; */weave | */t3) return 0 ;; *) return 1 ;; esac
 }
 launcher_path="${bin_dir}/${command_name}"
 slot_empty=true
@@ -322,33 +326,33 @@ if [ -e "$launcher_path" ] || [ -L "$launcher_path" ]; then
     existing="$(readlink "$launcher_path" 2>/dev/null || true)"
     case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac
   else
-    existing="$(script_t3 "$launcher_path")"
+    existing="$(script_weave "$launcher_path")"
   fi
   if [ -n "$existing" ]; then
-    # Through a symlinked T3 home the path names the alias; resolve its folder to compare.
+    # Through a symlinked Weave home the path names the alias; resolve its folder to compare.
     existing_dir="$(CDPATH='' cd -P -- "$(dirname -- "$existing")" 2>/dev/null && pwd || true)"
     # The text alone counts only without . or .. segments (a pruned version leaves a dangling path).
     case "$existing" in
       */./* | */../* | */. | */..) ;;
       *)
-        if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
-          version_t3 "$existing" "$legacy_versions_dir" ||
-          { [ -n "$real_legacy_versions_dir" ] && version_t3 "$existing" "$real_legacy_versions_dir"; } ||
-          [ "$existing" = "${t3_home}/command/${command_name}" ]; then owned=true; fi
+        if version_weave "$existing" "$versions_dir" || version_weave "$existing" "$real_versions_dir" ||
+          version_weave "$existing" "$legacy_versions_dir" ||
+          { [ -n "$real_legacy_versions_dir" ] && version_weave "$existing" "$real_legacy_versions_dir"; } ||
+          [ "$existing" = "${weave_home}/command/${command_name}" ]; then owned=true; fi
         ;;
     esac
-    if [ -n "$existing_dir" ] && { version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir" ||
-      { [ -n "$real_legacy_versions_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_legacy_versions_dir"; }; }; then
+    if [ -n "$existing_dir" ] && { version_weave "${existing_dir}/${existing##*/}" "$real_versions_dir" ||
+      { [ -n "$real_legacy_versions_dir" ] && version_weave "${existing_dir}/${existing##*/}" "$real_legacy_versions_dir"; }; }; then
       owned=true
     fi
   fi
-  "$owned" || fail "another ${command_name} is already at ${launcher_path}. Remove it and run this again, or run ${target_dir}/t3 directly."
+  "$owned" || fail "another ${command_name} is already at ${launcher_path}. Remove it and run this again, or run ${target_dir}/weave directly."
 fi
 launcher_tmp="$(mktemp "${bin_dir}/.${command_name}.XXXXXX")"
 trap 'rm -f "$launcher_tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-launcher_script "${target_dir}/t3" > "$launcher_tmp"
+launcher_script "${target_dir}/weave" > "$launcher_tmp"
 chmod 755 "$launcher_tmp"
 # An empty spot is hard-linked without -f, so a file that appears after the check above is kept.
 if "$slot_empty"; then
@@ -362,7 +366,7 @@ rm -f "$launcher_tmp"
 trap - EXIT
 # Pruning keeps what this launcher points at; a background service cannot see bin_dir otherwise.
 launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/${command_name}"
-launchers="${t3_home}/runtime/launchers"
+launchers="${weave_home}/runtime/launchers"
 grep -qxF "$launcher" "$launchers" 2>/dev/null || printf '%s\n' "$launcher" >> "$launchers"
 if "$interactive"; then printf '\r\033[2K' >&2; fi
 printf '  %sInstalled Weavewing %s%s\n\n' "$green" "$version" "$reset" >&2

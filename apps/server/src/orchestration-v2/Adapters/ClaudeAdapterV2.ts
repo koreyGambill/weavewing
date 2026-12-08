@@ -3,7 +3,7 @@ import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   toolOutputImages,
-} from "@t3tools/shared/toolOutput";
+} from "@weave/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
@@ -24,7 +24,7 @@ import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
+} from "@weave/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
@@ -39,7 +39,7 @@ import {
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
 
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
+import { isWorkspaceImagePreviewPath } from "@weave/shared/filePreview";
 import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
@@ -86,8 +86,8 @@ import type {
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import { parseCliArgs } from "@t3tools/shared/cliArgs";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { parseCliArgs } from "@weave/shared/cliArgs";
+import { fromLenientJson } from "@weave/shared/schemaJson";
 import {
   claudeMcpToolName,
   claudeMcpToolNamePart,
@@ -95,25 +95,25 @@ import {
   claudeMcpToolPrefix,
   MCP_APP_OUTPUT_KEY,
   mcpAppToolResourceUri,
-} from "@t3tools/shared/mcpApp";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@weave/shared/mcpApp";
+import { AgentScope } from "@weave/shared/AgentScope";
+import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { applyClaudePromptEffortPrefix } from "@weave/shared/model";
+import { compareSemverVersions } from "@weave/shared/semver";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   formatClaudeResumeCompactionQuestion,
-} from "@t3tools/shared/claudeCompaction";
+} from "@weave/shared/claudeCompaction";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
   type ThreadToolOverrides,
-  T3_MCP_SERVER_NAME,
+  WEAVE_MCP_SERVER_NAME,
   CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
@@ -157,7 +157,7 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
@@ -207,15 +207,15 @@ import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { withTurnOriginPrefix } from "@t3tools/provider-core/server/turnOriginText";
+import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
+import { withTurnOriginPrefix } from "@weave/provider-core/server/turnOriginText";
 import {
   CONTEXT_REWIND_MIN_REMOVED_CHARS,
   contextRewindModelText,
   isContextRewindContinuation,
 } from "../contextRewind.ts";
-import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { spawnAndCollect } from "@weave/provider-core/server/snapshotProbe";
+import { signalProcessGroup } from "@weave/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
@@ -236,48 +236,48 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
 import {
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
-import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import type { ManagedServerProvider } from "@weave/provider-core/server/snapshot";
 import {
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-  T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
-  T3_CODE_TRACKED_ANSWER_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  WEAVE_ORCHESTRATION_INSTRUCTIONS,
+  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+} from "@weave/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
-} from "@t3tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@weave/provider-core/server/mcpToolPresentation";
+import * as McpProviderSession from "@weave/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
-} from "@t3tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@weave/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@weave/provider-core/server/selectionTransition";
+import { providerMessageTextWithAttachmentPaths } from "@weave/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
+} from "@weave/provider-core/server/adapterDriver";
 import {
   type BackgroundWorkReport,
   backgroundWorkNotification,
-} from "@t3tools/provider-core/server/notification";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+} from "@weave/provider-core/server/notification";
+import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@weave/provider-core/server/subagentProjection";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
@@ -448,7 +448,7 @@ export function spawnClaudeProcessGroup(
     [
       "-c",
       CLAUDE_GROUP_WATCH_SCRIPT,
-      "t3-claude",
+      "weave-claude",
       cwd.startsWith("/") ? cwd : `./${cwd}`,
       options.command,
       ...options.args,
@@ -846,7 +846,7 @@ export interface ClaudeAgentSdkQueryRunnerShape {
 export class ClaudeAgentSdkQueryRunner extends Context.Service<
   ClaudeAgentSdkQueryRunner,
   ClaudeAgentSdkQueryRunnerShape
->()("t3/orchestration-v2/Adapters/ClaudeAdapterV2/ClaudeAgentSdkQueryRunner") {}
+>()("weave/orchestration-v2/Adapters/ClaudeAdapterV2/ClaudeAgentSdkQueryRunner") {}
 
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
@@ -1008,7 +1008,7 @@ function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOu
 }
 
 /**
- * Deliberately broader than Claude's matcher: Claude also matches rules against server aliases T3
+ * Deliberately broader than Claude's matcher: Claude also matches rules against server aliases Weave
  * can't list, and an alias may contain `__`, so any `mcp__` rule or wildcard may cover any MCP tool.
  * A false match only refuses a card's call, or asks first.
  */
@@ -1028,7 +1028,7 @@ function claudeRulesMayCoverMcpTools(
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips T3's prompt, needs readable
+ * Card calls skip Claude's permission check, so `readOnlyHint`, which skips Weave's prompt, needs readable
  * rules (null when not) with no ask or deny rule that may cover the tool.
  */
 function claudeMcpToolForApps(
@@ -1567,7 +1567,7 @@ const forkClaudeSessionInWorker = Effect.fn("forkClaudeSessionInWorker")(functio
 
 const CLAUDE_CAN_USE_TOOL_SHADOWED_WARNING = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
 
-// query() warns when canUseTool meets bypassPermissions or bare allowedTools. T3 installs
+// query() warns when canUseTool meets bypassPermissions or bare allowedTools. Weave installs
 // canUseTool in every mode on purpose (AskUserQuestion, ask rules), so it is per-session noise.
 export function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
   const emitWarning = process.emitWarning;
@@ -2303,7 +2303,7 @@ export function claudeQueryEnvironment(
 }
 
 // Claude Code's auto tool search sends every MCP schema in full while they fit under a share of the
-// context window, which T3's tools do on 1M models. auto:0 already means on and auto:100 off.
+// context window, which Weave's tools do on 1M models. auto:0 already means on and auto:100 off.
 export function claudeToolSearchOverride(value: string | undefined): "true" | undefined {
   if (value === undefined) return undefined;
   if (value === "auto") return "true";
@@ -2332,12 +2332,12 @@ function parseClaudeInteger(text: string): number {
 }
 
 // Claude Code defers MCP tools behind ToolSearch, so the agent only finds
-// t3_background_wait when the system prompt says when to reach for it.
+// weave_background_wait when the system prompt says when to reach for it.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
 ### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
+To wait for a background command or Monitor you started (tests, a build), call \`weave_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. Weave MCP tools are deferred: load one with ToolSearch before you call it.
 `;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
@@ -2353,18 +2353,18 @@ const subagentDeviceInstructions: HookCallback = () =>
   Promise.resolve({
     hookSpecificOutput: {
       hookEventName: "SubagentStart",
-      additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+      additionalContext: WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
     },
   });
 
 const CLAUDE_KNOWN_APPEND_ENTRIES = [
-  { key: "t3_code_runtime", text: buildRuntimeInstructions({ harness: "Claude Code" }) },
-  { key: "t3_code_orchestration", text: T3_CODE_ORCHESTRATION_INSTRUCTIONS },
-  { key: "t3_code_background", text: CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS },
-  { key: "t3_code_send_to_user", text: CLAUDE_SEND_TO_USER_INSTRUCTIONS },
-  { key: "t3_code_devices", text: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH },
-  { key: "t3_code_questions", text: T3_CODE_QUESTION_TOOL_INSTRUCTIONS },
-  { key: "t3_code_tracked_answers", text: T3_CODE_TRACKED_ANSWER_INSTRUCTIONS },
+  { key: "weave_runtime", text: buildRuntimeInstructions({ harness: "Claude Code" }) },
+  { key: "weave_orchestration", text: WEAVE_ORCHESTRATION_INSTRUCTIONS },
+  { key: "weave_background", text: CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS },
+  { key: "weave_send_to_user", text: CLAUDE_SEND_TO_USER_INSTRUCTIONS },
+  { key: "weave_devices", text: WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH },
+  { key: "weave_questions", text: WEAVE_QUESTION_TOOL_INSTRUCTIONS },
+  { key: "weave_tracked_answers", text: WEAVE_TRACKED_ANSWER_INSTRUCTIONS },
 ];
 
 /** Partitions the actual SDK append into generated and custom text without changing its total byte count. */
@@ -2381,50 +2381,50 @@ export function claudePreparedContextEntries(
   }
   if (remainder)
     entries.push({
-      key: remainder.trim() ? "custom_claude_append" : "t3_code_separators",
+      key: remainder.trim() ? "custom_claude_append" : "weave_separators",
       text: remainder,
     });
   return entries;
 }
 
-interface ClaudeT3AppendInput {
-  readonly hasT3Mcp: boolean;
+interface ClaudeWeaveAppendInput {
+  readonly hasWeaveMcp: boolean;
   readonly deviceTools: boolean;
   readonly questionTools?: boolean;
 }
 
-function claudeT3Append(input: ClaudeT3AppendInput): string {
+function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
   return (
     buildRuntimeInstructions({ harness: "Claude Code" }) +
-    (input.hasT3Mcp
-      ? T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+    (input.hasWeaveMcp
+      ? WEAVE_ORCHESTRATION_INSTRUCTIONS +
         CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
         CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-        (input.deviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : "") +
+        (input.deviceTools ? `\n${WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : "") +
         (input.questionTools
-          ? `\n${T3_CODE_QUESTION_TOOL_INSTRUCTIONS}\n\n${T3_CODE_TRACKED_ANSWER_INSTRUCTIONS}\n`
+          ? `\n${WEAVE_QUESTION_TOOL_INSTRUCTIONS}\n\n${WEAVE_TRACKED_ANSWER_INSTRUCTIONS}\n`
           : "")
       : "")
   );
 }
 
-/** The text T3 appends to Claude Code's preset system prompt on every turn. */
+/** The text Weave appends to Claude Code's preset system prompt on every turn. */
 export function claudeSystemPromptAppend(
-  input: ClaudeT3AppendInput & { readonly launchAppend?: ReadonlyArray<string> },
+  input: ClaudeWeaveAppendInput & { readonly launchAppend?: ReadonlyArray<string> },
 ): string {
-  return [claudeT3Append(input), ...(input.launchAppend ?? [])].join("\n\n");
+  return [claudeWeaveAppend(input), ...(input.launchAppend ?? [])].join("\n\n");
 }
 
 /** The append's named sections, which a resumed session compares with its record. */
 export function claudeSystemPromptSections(
-  input: ClaudeT3AppendInput & { readonly append: string },
+  input: ClaudeWeaveAppendInput & { readonly append: string },
 ): ReadonlyArray<ClaudeAppendSection> {
-  return claudeAppendSections(input.append, claudeT3Append(input));
+  return claudeAppendSections(input.append, claudeWeaveAppend(input));
 }
 
 /**
  * What a resumed session actually has: Claude Code replays the append the session started with,
- * and T3's update notice rides on the first turn. Start sections whose text changed since are
+ * and Weave's update notice rides on the first turn. Start sections whose text changed since are
  * known only by size.
  */
 function claudeResumedPreparedContext(input: {
@@ -2464,22 +2464,22 @@ function claudeResumedPreparedContext(input: {
       section.name === CLAUDE_CUSTOM_APPEND_SECTION
         ? "custom_claude_append"
         : (CLAUDE_KNOWN_APPEND_ENTRIES.find((entry) => entry.text.includes(body))?.key ??
-          "t3_code_orchestration");
+          "weave_orchestration");
     return [{ key, text }];
   });
   return {
     source:
       start === null
-        ? "Claude Code replays this session's first systemPrompt.append, which predates T3's record, so its size is unknown; T3's update notice is counted separately; preset harness text unavailable"
-        : "Claude SDK systemPrompt.append as this session started with it, which Claude Code replays on resume; T3's update notice is counted separately; preset harness text unavailable",
+        ? "Claude Code replays this session's first systemPrompt.append, which predates Weave's record, so its size is unknown; Weave's update notice is counted separately; preset harness text unavailable"
+        : "Claude SDK systemPrompt.append as this session started with it, which Claude Code replays on resume; Weave's update notice is counted separately; preset harness text unavailable",
     entries: [
       ...known,
-      ...(input.notice === null ? [] : [{ key: "t3_update_notice", text: input.notice }]),
+      ...(input.notice === null ? [] : [{ key: "weave_update_notice", text: input.notice }]),
     ],
     sizedEntries: (start ?? [])
       .filter((section) => knownText(section) === undefined)
       .map(({ name, bytes }) => ({
-        key: `t3:earlier-copy:${name}`,
+        key: `weave:earlier-copy:${name}`,
         label: `Earlier copy of ${claudeSectionLabel(name)}`,
         bytes,
       })),
@@ -2501,9 +2501,9 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-  /** The thread's T3 MCP session holds the `device` capability. */
+  /** The thread's Weave MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
-  /** The thread's T3 MCP session holds the `questions` capability. */
+  /** The thread's Weave MCP session holds the `questions` capability. */
   readonly questionToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
@@ -2582,7 +2582,7 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
-  // Always explicit, so the user's own Claude settings never decide this for a T3 thread.
+  // Always explicit, so the user's own Claude settings never decide this for a Weave thread.
   const threadConnectors = input.toolOverrides?.claudeAiConnectors ?? "default";
   const claudeAiConnectorsEnv =
     (threadConnectors === "default"
@@ -2610,8 +2610,8 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
-  const hasT3Mcp = input.mcpServers?.[T3_MCP_SERVER_NAME] !== undefined;
-  const questionTools = hasT3Mcp && input.questionToolsAvailable === true;
+  const hasWeaveMcp = input.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined;
+  const questionTools = hasWeaveMcp && input.questionToolsAvailable === true;
   // The SDK removes disallowed tools from the model's context, not only their calls.
   const threadEnabledTools = input.toolOverrides?.enabledBuiltinTools ?? [];
   const disallowedTools = [
@@ -2619,23 +2619,25 @@ export function makeClaudeQueryOptions(input: {
       ...(input.disallowedTools ?? []),
       ...(input.settings?.omittedBuiltinTools ?? [])
         .filter((tool) => !threadEnabledTools.includes(tool))
-        // A tool that duplicates a T3 tool goes only while T3 offers the replacement.
+        // A tool that duplicates a Weave tool goes only while Weave offers the replacement.
         .filter((tool) => {
           const needs = CLAUDE_TOOL_REPLACEMENT.get(tool);
-          return needs === undefined || (needs === "question-tools" ? questionTools : hasT3Mcp);
+          return needs === undefined || (needs === "question-tools" ? questionTools : hasWeaveMcp);
         })
         .flatMap((tool) => (tool === "Task" ? CLAUDE_NATIVE_SUBAGENT_TOOLS : [tool])),
       // A server-level rule, `mcp__<server>`, removes every tool the server offers.
       ...(input.toolOverrides?.omittedMcpServers ?? []).flatMap((server) => {
         const rule = claudeMcpServerRule(server);
         if (input.mcpServers && Object.hasOwn(input.mcpServers, server)) return [];
-        return rule === undefined || rule === claudeMcpServerRule(T3_MCP_SERVER_NAME) ? [] : [rule];
+        return rule === undefined || rule === claudeMcpServerRule(WEAVE_MCP_SERVER_NAME)
+          ? []
+          : [rule];
       }),
     ]),
   ];
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
-    // T3 names threads; a supplied title skips Claude's redundant naming request.
+    // Weave names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
     permissionMode:
@@ -2686,7 +2688,7 @@ export function makeClaudeQueryOptions(input: {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: claudeSystemPromptAppend({
-        hasT3Mcp: input.mcpServers?.["t3-code"] !== undefined,
+        hasWeaveMcp: input.mcpServers?.["weave"] !== undefined,
         deviceTools: deviceInstructions,
         questionTools,
         launchAppend: launchAppendSystemPrompt,
@@ -2765,7 +2767,7 @@ const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
  * Reads the --settings launch argument: a value starting with a brace is inline
  * JSON, anything else is a file path that expands a leading ~ and is otherwise
  * relative to the thread's cwd (the project or its worktree).
- * makeClaudeQueryOptions merges the result beneath T3's own settings.
+ * makeClaudeQueryOptions merges the result beneath Weave's own settings.
  */
 export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunchArgSettings")(
   function* (input: {
@@ -2798,49 +2800,49 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
   },
 );
 
-export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
+export const CLAUDE_WEAVE_MCP_TOOL_WILDCARD = "mcp__weave__*";
 
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
-export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__task_progress",
-  "mcp__t3-code__list_scheduled_tasks",
-  "mcp__t3-code__t3_background_wait",
-  "mcp__t3-code__t3_thread_list",
-  "mcp__t3-code__t3_thread_wait",
-  "mcp__t3-code__t3_worktree_status",
-  "mcp__t3-code__t3_worktree_list",
-  "mcp__t3-code__t3_project_list",
-  "mcp__t3-code__t3_project_read",
-  "mcp__t3-code__t3_thread_search",
-  "mcp__t3-code__t3_context_read",
-  "mcp__t3-code__t3_preview_list",
-  "mcp__t3-code__terminal_list",
-  "mcp__t3-code__terminal_read",
-  "mcp__t3-code__t3_environment_read",
-  "mcp__t3-code__t3_status_sources",
-  "mcp__t3-code__t3_environment_links",
-  "mcp__t3-code__t3_xwing_environment_list",
-  "mcp__t3-code__t3_xwing_environment_threads",
-  "mcp__t3-code__t3_theme_read",
-  "mcp__t3-code__html_preview",
-  "mcp__t3-code__html_render",
-  "mcp__t3-code__list_read",
-  "mcp__t3-code__list_update",
-  "mcp__t3-code__list_rewrite",
-  "mcp__t3-code__artifact_write",
-  "mcp__t3-code__artifact_read",
-  "mcp__t3-code__artifact_list",
-  "mcp__t3-code__send_to_user",
-  "mcp__t3-code__question_ask",
-  "mcp__t3-code__question_list",
-  "mcp__t3-code__question_update",
+export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
+  "mcp__weave__orchestrator_capabilities",
+  "mcp__weave__task_progress",
+  "mcp__weave__list_scheduled_tasks",
+  "mcp__weave__weave_background_wait",
+  "mcp__weave__weave_thread_list",
+  "mcp__weave__weave_thread_wait",
+  "mcp__weave__weave_worktree_status",
+  "mcp__weave__weave_worktree_list",
+  "mcp__weave__weave_project_list",
+  "mcp__weave__weave_project_read",
+  "mcp__weave__weave_thread_search",
+  "mcp__weave__weave_context_read",
+  "mcp__weave__weave_preview_list",
+  "mcp__weave__terminal_list",
+  "mcp__weave__terminal_read",
+  "mcp__weave__weave_environment_read",
+  "mcp__weave__calendar_agenda",
+  "mcp__weave__weave_environment_links",
+  "mcp__weave__weave_xwing_environment_list",
+  "mcp__weave__weave_xwing_environment_threads",
+  "mcp__weave__weave_theme_read",
+  "mcp__weave__html_preview",
+  "mcp__weave__html_render",
+  "mcp__weave__list_read",
+  "mcp__weave__list_update",
+  "mcp__weave__list_rewrite",
+  "mcp__weave__artifact_write",
+  "mcp__weave__artifact_read",
+  "mcp__weave__artifact_list",
+  "mcp__weave__send_to_user",
+  "mcp__weave__question_ask",
+  "mcp__weave__question_list",
+  "mcp__weave__question_update",
 ];
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
-export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
+export const CLAUDE_WEAVE_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
-// allowedTools pre-approves calls; tools controls availability. Pre-approve T3 tools for headless modes,
+// allowedTools pre-approves calls; tools controls availability. Pre-approve Weave tools for headless modes,
 // limited to annotated read-only tools in read-only sandboxes.
 
 export function claudeMcpQueryOverrides(input: {
@@ -2858,8 +2860,8 @@ export function claudeMcpQueryOverrides(input: {
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
-    ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
-    : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+    ? CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS
+    : [CLAUDE_WEAVE_MCP_TOOL_WILDCARD];
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   const userServers = claudeUserMcpServers(tools.servers);
@@ -2867,13 +2869,13 @@ export function claudeMcpQueryOverrides(input: {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
       ...userServers,
-      "t3-code": {
+      weave: {
         type: "http",
         url: session.endpoint,
         headers: {
           Authorization: session.authorizationHeader,
         },
-        timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+        timeout: CLAUDE_WEAVE_MCP_TOOL_TIMEOUT_MS,
       },
     },
     ...(tools.disabledSkills.length === 0
@@ -3267,7 +3269,7 @@ function isSupportedClaudeImageMimeType(
   return supportedClaudeImageMimeTypes.has(mimeType);
 }
 
-/** Puts T3's instruction notice ahead of the prompt as its own block, the way Claude Code adds its own. */
+/** Puts Weave's instruction notice ahead of the prompt as its own block, the way Claude Code adds its own. */
 function withClaudeInstructionNotice(message: SDKUserMessage, notice: string): SDKUserMessage {
   const content = message.message.content;
   return {
@@ -3777,7 +3779,7 @@ export interface ClaudeRuntimeQueryPolicy {
 
 /** Claude Code's own subagent tool; older CLIs call it Task. */
 const CLAUDE_NATIVE_SUBAGENT_TOOLS = ["Agent", "Task"] as const;
-const CLAUDE_TOOL_REPLACEMENT: ReadonlyMap<string, "question-tools" | "t3-tools"> = new Map(
+const CLAUDE_TOOL_REPLACEMENT: ReadonlyMap<string, "question-tools" | "weave-tools"> = new Map(
   CLAUDE_REMOVABLE_BUILTIN_TOOLS.flatMap((tool) =>
     "leftOutOnlyWith" in tool ? [[tool.value, tool.leftOutOnlyWith] as const] : [],
   ),
@@ -4802,7 +4804,7 @@ export function permissionResultFromDecision(input: {
   readonly toolUseID: string;
   readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
   readonly feedback?: string;
-  /** Under an administrator's ceiling, T3 Code's mode is the only one; Claude cannot switch it. */
+  /** Under an administrator's ceiling, Weavewing's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
@@ -5861,7 +5863,7 @@ function claudeTaskString(value: unknown, key: string): string | undefined {
 }
 
 // A Claude Code mod can hold a tool call until the user acts in its terminal
-// pane. T3 cannot provide the requested pane interaction.
+// pane. Weave cannot provide the requested pane interaction.
 // Passive panes never request focus and keep working.
 function claudeFocusRequestedPanePlugin(message: SDKMessage): string | null {
   if (message.type !== "system" || claudeTaskField(message, "subtype") !== "ui_panes") return null;
@@ -6408,7 +6410,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
         const missingNativeThreads = new Set<string>();
         const pdfBudgets = new Map<string, ReturnType<typeof makeClaudeAttachmentBudget>>();
-        // By native session: what each session holds of T3's append, and the notice a resumed
+        // By native session: what each session holds of Weave's append, and the notice a resumed
         // process still owes its first normal turn.
         const instructionRecords = new Map<string, ClaudeInstructionRecord>();
         const pendingInstructionUpdates = new Map<string, ClaudeInstructionUpdate>();
@@ -6455,8 +6457,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, OrchestrationV2ProviderThread>(),
         );
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
-        // The title T3 last applied to each native session, so a turn renames it only when the
-        // thread title changed. A native `/rename` T3 never applied survives later turns.
+        // The title Weave last applied to each native session, so a turn renames it only when the
+        // thread title changed. A native `/rename` Weave never applied survives later turns.
         const appliedSessionTitles = new Map<string, string>();
         const goalCheckedTurns = new Set<string>();
         // Background subagents can finish after root settlement; retain their registry for wake evidence and hydration.
@@ -9150,7 +9152,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const { liveQuery, toolCall } = input;
             if (
               !toolCall.toolName.startsWith("mcp__") ||
-              toolCall.toolName.startsWith("mcp__t3-code__") ||
+              toolCall.toolName.startsWith("mcp__weave__") ||
               !claudeSupportsMcpApps(liveQuery.capabilities)
             ) {
               return undefined;
@@ -11164,7 +11166,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               failure: makeProviderFailure({
                 class: "provider_error",
                 code: "claude_mod_ui_unsupported",
-                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which T3 Code cannot show. Disable the mod for sessions run from T3 Code, or run the task in the Claude Code terminal.`,
+                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which Weavewing cannot show. Disable the mod for sessions run from Weavewing, or run the task in the Claude Code terminal.`,
               }),
             });
             // Closing ends the CLI process and abandons the held tool call
@@ -12986,7 +12988,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* releaseHeldRootFrames(context);
           }
 
-          // The SDK's requestId names this control request; T3 allocates its own
+          // The SDK's requestId names this control request; Weave allocates its own
           // runtime request id from it.
           const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
           const artifacts = yield* buildApprovalRequestArtifacts({
@@ -13244,7 +13246,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           let queryPolicy = requestedQueryPolicy;
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
-          // re-prompts in a loop while T3 work that will wake this thread is still running.
+          // re-prompts in a loop while Weave work that will wake this thread is still running.
           const onStop: HookCallback = () =>
             runPromise(
               Effect.gen(function* () {
@@ -13487,12 +13489,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : typeof systemPrompt === "string"
                 ? systemPrompt
                 : "";
-          const hasT3Mcp = mcpOverrides.mcpServers !== undefined;
+          const hasWeaveMcp = mcpOverrides.mcpServers !== undefined;
           const appendSections = claudeSystemPromptSections({
             append,
-            hasT3Mcp,
-            deviceTools: hasT3Mcp && mcpSession?.capabilities?.has("device") === true,
-            questionTools: hasT3Mcp && mcpSession?.capabilities?.has("questions") === true,
+            hasWeaveMcp,
+            deviceTools: hasWeaveMcp && mcpSession?.capabilities?.has("device") === true,
+            questionTools: hasWeaveMcp && mcpSession?.capabilities?.has("questions") === true,
           });
           // Claude Code replays a resumed session's first system prompt, so changes reach it as a
           // notice on the first normal turn; a new session starts with the current append.
@@ -14022,7 +14024,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
                 const nativeItemId = `bypass-policy-downgrade:${context.providerTurnId}`;
                 const notice =
-                  "T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
+                  "Weave could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
                 yield* emitProviderEvent({
                   type: "turn_item.updated",
                   driver: CLAUDE_PROVIDER,
@@ -14903,7 +14905,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     detail: `Claude Code has no conversation ${nativeThreadId} to resume.`,
                   });
                 }
-                // A session imported from the terminal has history but no T3
+                // A session imported from the terminal has history but no Weave
                 // provider turns; opening it with sessionId fails "already in use".
                 if (transcript === "conversation") {
                   yield* Ref.update(openedNativeThreads, (current) =>

@@ -11,7 +11,7 @@ import {
   shouldRecommendDatabaseCompaction,
   type UsageSummary,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -110,7 +110,7 @@ export class ServerUpdateResumeTimeoutError extends Schema.TaggedError<ServerUpd
   },
 ) {
   override get message(): string {
-    return `Could not confirm that the server resumed on t3@${this.targetVersion}. Reconnect to check the update outcome.`;
+    return `Could not confirm that the server resumed on weave@${this.targetVersion}. Reconnect to check the update outcome.`;
   }
 }
 
@@ -121,7 +121,7 @@ export class ServerUpdateProgressIncompleteError extends Schema.TaggedError<Serv
   },
 ) {
   override get message(): string {
-    return `The t3@${this.targetVersion} update ended before the server accepted the restart.`;
+    return `The weave@${this.targetVersion} update ended before the server accepted the restart.`;
   }
 }
 
@@ -134,7 +134,7 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
   },
 ) {
   override get message(): string {
-    return this.reason ?? `The t3@${this.targetVersion} update ${this.status}.`;
+    return this.reason ?? `The weave@${this.targetVersion} update ${this.status}.`;
   }
 }
 
@@ -1536,11 +1536,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-task:runs",
       tag: WS_METHODS.scheduledTasksListRuns,
     }),
-    evidenceLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:evidence:live",
-      tag: WS_METHODS.evidenceSubscribe,
-      idleTtlMs: 0,
-    }),
     notificationsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:notifications:live",
       tag: WS_METHODS.notificationsSubscribe,
@@ -1893,10 +1888,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:notifications:mark-all-read",
       tag: WS_METHODS.notificationsMarkAllRead,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
-    createGuestShare: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:guest-share:create",
-      tag: WS_METHODS.guestShareCreate,
     }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.

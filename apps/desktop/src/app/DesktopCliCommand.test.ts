@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -33,7 +33,7 @@ const environmentFor = (
 const legacyShim = (input: {
   readonly executable: string;
   readonly shimPath: string;
-  readonly t3Home: string;
+  readonly weaveHome: string;
   readonly windows?: boolean;
 }) =>
   DesktopCliShim.renderCliShim({
@@ -41,7 +41,7 @@ const legacyShim = (input: {
       ? { kind: "windows", executable: input.executable, entry: "x" }
       : { kind: "direct", executable: input.executable, entry: "x" },
     shimPath: input.shimPath,
-    t3Home: input.t3Home,
+    weaveHome: input.weaveHome,
   }).replace(DesktopCliShim.MARKER, DesktopCliShim.LEGACY_MARKER);
 
 const commandIn = (
@@ -82,8 +82,8 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
       const env = { ...(options.extendEnv ? inherited : {}), ...options.env };
       let exitCode = 0;
       let stdout = "";
-      if (env.T3_SET === "1") {
-        registry.path = env.T3_PATH ?? "";
+      if (env.WEAVE_SET === "1") {
+        registry.path = env.WEAVE_PATH ?? "";
         registry.writes += 1;
       } else if (registry.failReads) {
         exitCode = 1;
@@ -409,7 +409,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const ours = legacyShim({
           executable: process.execPath,
           shimPath: legacyLauncher,
-          t3Home: path.join(home, ".t3"),
+          weaveHome: path.join(home, ".t3"),
         });
         yield* fs.writeFileString(legacyLauncher, ours, { mode: 0o755 });
         const legacyLink = path.join(home, ".local", "bin", "t3");
@@ -441,7 +441,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const upstreamShim = legacyShim({
           executable: "/opt/T3 Code/t3code",
           shimPath: sharedLauncher,
-          t3Home: path.join(sharedHome, ".t3"),
+          weaveHome: path.join(sharedHome, ".t3"),
         });
         yield* fs.makeDirectory(path.dirname(sharedLauncher), { recursive: true });
         yield* fs.writeFileString(sharedLauncher, upstreamShim, { mode: 0o755 });
@@ -491,7 +491,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           legacyShim({
             executable,
             shimPath: legacyCmd,
-            t3Home: environment.baseDir,
+            weaveHome: environment.baseDir,
             windows: true,
           });
         // Upstream's app wrote that t3.cmd in this shared home: its PATH entry stays.
@@ -536,7 +536,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const shim = legacyShim({
           executable,
           shimPath: legacyIn(home),
-          t3Home: path.join(home, ".t3"),
+          weaveHome: path.join(home, ".t3"),
         });
         yield* fs.makeDirectory(path.dirname(legacyIn(home)), { recursive: true });
         yield* fs.writeFileString(legacyIn(home), shim, { mode: 0o755 });
@@ -579,8 +579,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* Effect.flip(semicolon.install)).message).toContain('has a ";"');
       expect(split.registry).toMatchObject({ path: userPath, writes: 0 });
 
-      // An inherited T3_SET=1 never turns a read into a write of the whole PATH.
-      const inherited = fakePowerShell(userPath, { T3_SET: "1", T3_PATH: "C:\\other" });
+      // An inherited WEAVE_SET=1 never turns a read into a write of the whole PATH.
+      const inherited = fakePowerShell(userPath, { WEAVE_SET: "1", WEAVE_PATH: "C:\\other" });
       const reader = yield* commandIn({ home, platform: "win32" }, inherited.spawner);
       yield* reader.install;
       expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });

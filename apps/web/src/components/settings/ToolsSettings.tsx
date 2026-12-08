@@ -8,7 +8,7 @@ import {
   type ProjectId,
   type ServerProvider,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
@@ -307,7 +307,7 @@ function SkillsPanel({ persist }: { readonly persist: ReturnType<typeof usePersi
   // would rescan each time the scan's own result arrives.
   const scanKey = `${environmentId}:${cwd}:${enabledProviders.map((provider) => provider.instanceId).join(",")}`;
   const scannedKeyRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the provider scan for the selected checkout
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests the provider scan for the selected checkout
   useEffect(() => {
     if (cwd === null || scannedKeyRef.current === scanKey) return;
     scannedKeyRef.current = scanKey;

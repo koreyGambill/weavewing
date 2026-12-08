@@ -2,7 +2,7 @@ import {
   CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   ProviderInstanceId,
   type ThreadToolOverrides,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

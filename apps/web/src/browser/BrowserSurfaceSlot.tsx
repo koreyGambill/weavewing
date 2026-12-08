@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 
-import { acquireBrowserSurface } from "./browserSurfaceStore";
+import { acquireBrowserSurface, BROWSER_SURFACE_Z_INDEX } from "./browserSurfaceStore";
 import { observeResize } from "../lib/observeResize";
 
 export function BrowserSurfaceSlot(props: {
@@ -16,7 +16,7 @@ export function BrowserSurfaceSlot(props: {
     tabId,
     visible,
     cornerRadius = 0,
-    zIndex = 30,
+    zIndex = BROWSER_SURFACE_Z_INDEX,
     layoutVersion,
     className,
     fitSourceContent = false,
@@ -74,7 +74,7 @@ export function BrowserSurfaceSlot(props: {
     };
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility, radius and stacking to the desktop browser surface after layout
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- pushes visibility, radius and stacking to the desktop browser surface after layout
   useLayoutEffect(() => {
     presentationRef.current = { visible, cornerRadius, zIndex };
     updateRef.current?.();

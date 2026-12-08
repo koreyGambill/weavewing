@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { AgentContextError, type AgentContextGeneratedRange } from "@t3tools/contracts";
+import { AgentContextError, type AgentContextGeneratedRange } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

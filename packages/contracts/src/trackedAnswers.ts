@@ -30,7 +30,7 @@ export function trackedAnswerArtifactId(more: string | undefined): string | null
 }
 
 export const TrackedAskAbout = Schema.Struct({
-  kind: Schema.Literals(["question", "qa", "task"]),
+  kind: Schema.Literals(["question", "task"]),
   key: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   ref: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
 });

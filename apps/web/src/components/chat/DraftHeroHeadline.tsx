@@ -1,9 +1,9 @@
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import type { ScopedProjectRef } from "@t3tools/contracts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import type { ScopedProjectRef } from "@weave/contracts";
+import { isScratchProject } from "@weave/client-runtime/state/projects";
 
-import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
+import { isTriagePrompt } from "@weave/shared/triagePrompt";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { TriageDraftHero } from "./TriageDraftHero";

@@ -7,7 +7,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -219,7 +219,7 @@ describe("ThreadReplies", () => {
           priorAnswers,
           peerCall: ((call) =>
             Effect.succeed(
-              call.tool === "t3_thread_send"
+              call.tool === "weave_thread_send"
                 ? {
                     threadId: target,
                     messageId: request.messageId,
@@ -227,7 +227,7 @@ describe("ThreadReplies", () => {
                     status: "running",
                     delivery: "started",
                   }
-                : call.tool === "t3_thread_wait"
+                : call.tool === "weave_thread_wait"
                   ? {
                       threadId: target,
                       runId: world.messageRunId,
@@ -300,7 +300,7 @@ describe("ThreadReplies", () => {
           Effect.gen(function* () {
             expect(call.environmentId).toBe(remoteEnvironment);
             expect(call.limits).toEqual(limits);
-            if (call.tool === "t3_thread_send") {
+            if (call.tool === "weave_thread_send") {
               expect(call.arguments.reply).toBe(false);
               expect(
                 yield* sql`SELECT message_id FROM thread_reply_requests WHERE delivered_at IS NULL`.pipe(
@@ -325,7 +325,7 @@ describe("ThreadReplies", () => {
       world.peerCall = ((call) =>
         Effect.sync(() => {
           expect(call.limits).toEqual(limits);
-          if (call.tool === "t3_thread_send") {
+          if (call.tool === "weave_thread_send") {
             accepted.add(String(call.arguments.clientRequestId));
             return {
               threadId: target,
@@ -335,7 +335,7 @@ describe("ThreadReplies", () => {
               delivery: "started",
             };
           }
-          if (call.tool === "t3_thread_wait")
+          if (call.tool === "weave_thread_wait")
             return {
               threadId: target,
               runId: RunId.make("run:remote"),

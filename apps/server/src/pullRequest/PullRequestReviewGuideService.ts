@@ -23,10 +23,10 @@ import {
   ProjectId,
   type RepositoryIdentity,
   type ThreadPullRequestKey,
-} from "@t3tools/contracts";
-import type { ReviewGuideStackLayer } from "@t3tools/provider-core/server/textGeneration";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { settingsForThread } from "@t3tools/shared/serverSettings";
+} from "@weave/contracts";
+import type { ReviewGuideStackLayer } from "@weave/provider-core/server/textGeneration";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { settingsForThread } from "@weave/shared/serverSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ServerConfig from "../config.ts";
@@ -59,7 +59,7 @@ export class PullRequestReviewGuideService extends Context.Service<
       PullRequestService.PullRequestError
     >;
   }
->()("t3/pullRequest/PullRequestReviewGuideService") {}
+>()("weave/pullRequest/PullRequestReviewGuideService") {}
 
 const keyString = (key: ThreadPullRequestKey) => `${key.host}/${key.repository}#${key.number}`;
 
@@ -218,7 +218,7 @@ const make = Effect.gen(function* () {
         ),
       );
     // FETCH_HEAD is workspace-global; isolate this run's base from concurrent fetches.
-    const baseRef = `refs/t3/review-guide/${runId}/base`;
+    const baseRef = `refs/weave/review-guide/${runId}/base`;
     yield* fetch([`+refs/heads/${detail.baseBranch}:${baseRef}`]);
     yield* Effect.addFinalizer(() =>
       git
@@ -303,11 +303,11 @@ const make = Effect.gen(function* () {
       },
       { concurrency: 4 },
     );
-    // Under Xwing the T3 worktrees folder stays empty; the system temp folder holds the checkout.
-    const t3Worktrees = (yield* readWorktreeProvider(serverSettings)) === "t3";
+    // Under Xwing the Weave worktrees folder stays empty; the system temp folder holds the checkout.
+    const weaveWorktrees = (yield* readWorktreeProvider(serverSettings)) === "weave";
     const directory = yield* fileSystem.makeTempDirectoryScoped({
-      ...(t3Worktrees ? { directory: config.worktreesDir } : {}),
-      prefix: t3Worktrees ? "review-guide-" : "t3-review-guide-",
+      ...(weaveWorktrees ? { directory: config.worktreesDir } : {}),
+      prefix: weaveWorktrees ? "review-guide-" : "weave-review-guide-",
     });
     const path = `${directory}/checkout`;
     yield* git.execute({
@@ -471,7 +471,7 @@ const make = Effect.gen(function* () {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
         detail:
-          "Review guides read the pull request in a temporary checkout, which the `worktreeProvider` server setting (off) does not allow. To write a guide, choose T3 worktrees or Xwing environments in Settings → Worktrees.",
+          "Review guides read the pull request in a temporary checkout, which the `worktreeProvider` server setting (off) does not allow. To write a guide, choose Weave worktrees or Xwing environments in Settings → Worktrees.",
       });
     }
     // A supplied thread that cannot be read fails the request: guessing a model could send the

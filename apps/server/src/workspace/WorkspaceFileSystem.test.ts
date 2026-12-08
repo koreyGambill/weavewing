@@ -7,7 +7,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
-import type { OutsideWorkspaceEditGrant } from "@t3tools/contracts";
+import type { OutsideWorkspaceEditGrant } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -23,8 +23,8 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { symlinksSupported } from "@weave/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -53,7 +53,7 @@ const whitespaceFilePaths =
     ? [" report.txt"]
     : [" report.txt", "report.txt ", "\treport.txt\t", " "];
 
-const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";
+const UNKNOWN_WORKSPACE_PREFIX = "weave-unknown-workspace-";
 const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
   assertContains: (cwd) =>
     cwd.includes(UNKNOWN_WORKSPACE_PREFIX)
@@ -74,7 +74,7 @@ const layerTest = Layer.empty.pipe(
   Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provideMerge(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-workspace-files-test-",
+      prefix: "weave-workspace-files-test-",
     }),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -83,7 +83,7 @@ const layerTest = Layer.empty.pipe(
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.makeTempDirectoryScoped({
-    prefix: "t3code-workspace-files-",
+    prefix: "weave-workspace-files-",
   });
 });
 
@@ -517,7 +517,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const missingChildError = yield* workspaceFileSystem
             .readFile(
               Object.assign(
-                { cwd, relativePath: "linked-dir/missing/t3.json" },
+                { cwd, relativePath: "linked-dir/missing/weave.json" },
                 { allowMissing: true },
               ),
             )
@@ -968,7 +968,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         "BOOT.md",
         [
           "[linked](LINKED.md) [pipe](pipe.md) [hard](hard.md) [alias](alias.md)",
-          "[keys](~/.ssh/keys.md) [state](~/.t3/userdata/notes.md)",
+          "[keys](~/.ssh/keys.md) [state](~/.weave/userdata/notes.md)",
           "[memory](MEMORY.md) [clone](../clone/notes.md)",
         ].join("\n"),
       );
@@ -1004,7 +1004,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       yield* writeTextFile(home, ".ssh/keys.md", "secret");
       yield* writeTextFile(home, ".ssh/authorized_keys", "ssh-ed25519 KEY");
       yield* writeTextFile(home, ".env.md", "TOKEN=1");
-      yield* writeTextFile(home, ".t3/userdata/notes.md", "state");
+      yield* writeTextFile(home, ".weave/userdata/notes.md", "state");
       yield* writeTextFile(home, "notes.md", "private");
       yield* fileSystem.symlink(path.join(home, ".ssh", "keys.md"), path.join(wing, "alias.md"));
       yield* Effect.promise(() =>
@@ -1038,7 +1038,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             "~/.ssh/keys.md",
             "~/.ssh/authorized_keys",
             "~/.env.md",
-            "~/.t3/userdata/notes.md",
+            "~/.weave/userdata/notes.md",
             "~/.config/wing/pipe.md",
             "~/.config/wing/hard.md",
             "~/.config/wing/alias.md",
@@ -1284,7 +1284,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           for (const relativePath of [
             config.settingsPath,
             path.join(config.baseDir, "caches", "notes.md"),
-            "~/.t3/userdata/notes.md",
+            "~/.weave/userdata/notes.md",
           ]) {
             yield* refuses(relativePath);
             yield* inHome(
@@ -1412,7 +1412,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             let swapped = false;
             // Swap while the new text is written, after the first check passed.
             vi.mocked(NodeFSP.open).mockImplementation(async (file, flags, mode) => {
-              if (!swapped && String(file).endsWith(".t3-save")) {
+              if (!swapped && String(file).endsWith(".weave-save")) {
                 swapped = true;
                 await swap();
               }
@@ -1432,7 +1432,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               const names = yield* fileSystem
                 .readDirectory(dir)
                 .pipe(Effect.orElseSucceed(() => []));
-              expect(names.filter((name) => name.endsWith(".t3-save"))).toEqual([]);
+              expect(names.filter((name) => name.endsWith(".weave-save"))).toEqual([]);
             }
           }
           expect(yield* fileSystem.readFileString(path.join(`${claudeDir}.old`, "CLAUDE.md"))).toBe(
@@ -1485,7 +1485,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           vi.mocked(NodeFSP.open).mockImplementation(async (file, flags, mode) => {
             const handle = await native.open(file, flags, mode);
             const name = String(file);
-            if (!swapped && name.endsWith(".t3-save")) {
+            if (!swapped && name.endsWith(".weave-save")) {
               swapped = true;
               const folder = path.dirname(name);
               const old = `${folder}.old`;
@@ -1531,7 +1531,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           );
           vi.mocked(NodeFSP.open).mockImplementation(async (file, flags, mode) => {
             const handle = await native.open(file, flags, mode);
-            if (String(file).endsWith(".t3-save")) {
+            if (String(file).endsWith(".weave-save")) {
               Object.defineProperty(handle, "writeFile", {
                 value: () => Promise.reject(new Error("ENOSPC: no space left on device")),
               });
@@ -1542,7 +1542,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(yield* fileSystem.readFileString(target)).toBe(before);
           expect(
             (yield* fileSystem.readDirectory(claudeDir)).filter((name) =>
-              name.endsWith(".t3-save"),
+              name.endsWith(".weave-save"),
             ),
           ).toEqual([]);
           vi.mocked(NodeFSP.open).mockImplementation(native.open);

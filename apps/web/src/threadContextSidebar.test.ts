@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type ThreadWorkspace } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ThreadWorkspace } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   selectContextThread,
@@ -268,13 +268,12 @@ describe("thread views store", () => {
     ["palette: open inbox", "inbox", {}, lockedElsewhere, { view: "inbox", locked: child }, {}],
     [
       "palette: open automations",
-      "automations",
+      "calendar",
       { thread: owner },
       lockedElsewhere,
-      { view: "automations", locked: child },
+      { view: "calendar", locked: child },
       { automationThread: owner },
     ],
-    ["palette: open evidence", "evidence", {}, {}, { view: "evidence" }, {}],
     [
       "title menu: checklist, the followed thread",
       "checklist",
@@ -293,20 +292,13 @@ describe("thread views store", () => {
     ],
     [
       "title menu: automations, another thread",
-      "automations",
+      "calendar",
       { thread: child },
       {},
-      { view: "automations", locked: null },
+      { view: "calendar", locked: null },
       { automationThread: child },
     ],
-    [
-      "automation marker",
-      "automations",
-      {},
-      {},
-      { view: "automations" },
-      { automationThread: null },
-    ],
+    ["automation marker", "calendar", {}, {}, { view: "calendar" }, { automationThread: null }],
     [
       "notification open",
       "inbox",
@@ -355,7 +347,6 @@ describe("thread views store", () => {
       { view: "checklist", locked: null },
       {},
     ],
-    ["evidence chat row", "evidence", {}, {}, { view: "evidence" }, {}],
     [
       "links: open in details",
       "details",
@@ -385,14 +376,14 @@ describe("thread views store", () => {
     vi.stubGlobal("HTMLElement", Object);
     const store = useThreadContextSidebarStore.getState();
     store.toggleSection("details:environments");
-    store.toggleSection("activity:landings");
+    store.toggleSection("activity:runs");
     expect(useThreadContextSidebarStore.getState().collapsedSections).toEqual([
       "details:environments",
-      "activity:landings",
+      "activity:runs",
     ]);
     store.show("details", { section: "details:environments" });
     expect(useThreadContextSidebarStore.getState()).toMatchObject({
-      collapsedSections: ["activity:landings"],
+      collapsedSections: ["activity:runs"],
     });
     const panel = useToolSidebarStore.getState();
     panel.consumeRevealSection("details:inspect");
@@ -450,12 +441,6 @@ describe("thread views store", () => {
     expect(useToolSidebarStore.getState().open).toBe(false);
     expect(
       Object.keys(partialize!(useThreadContextSidebarStore.getState()) as object).toSorted(),
-    ).toEqual([
-      "collapsedSections",
-      "evidenceCoverageDismissed",
-      "todoFilter",
-      "todoScope",
-      "todoShowClosed",
-    ]);
+    ).toEqual(["collapsedSections", "todoFilter", "todoScope", "todoShowClosed"]);
   });
 });

@@ -3,11 +3,11 @@ import { TrackSentMessage } from "../answers/TrackSentMessage";
 import { MessageReactionChip } from "./MessageReactionChip";
 import { SenderCard } from "./SenderCard";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { filePreviewKind } from "@weave/shared/filePreview";
 import {
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
   remarkEnableOrderedListNumbers,
-} from "@t3tools/shared/markdownPipeline";
+} from "@weave/shared/markdownPipeline";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
@@ -15,17 +15,17 @@ import {
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   nonUserMessageOrigin,
   resolveUserMessagePresentation,
-} from "@t3tools/client-runtime/user-message";
+} from "@weave/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@weave/shared/composerContextReferences";
 import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
@@ -62,7 +62,6 @@ import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
-import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import {
@@ -82,12 +81,12 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
+} from "@weave/shared/composerContextClipboard";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
@@ -100,7 +99,7 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { useMessageReferenceMark } from "./questionReferenceReveal";
-import { sentContextBlocks } from "@t3tools/shared/sentContext";
+import { sentContextBlocks } from "@weave/shared/sentContext";
 import {
   SentContextBlocks,
   SentContextExpandToggle,
@@ -347,7 +346,7 @@ export function FoldedMessageHeader(props: {
   label: string;
   summary: string;
   reaction?:
-    | import("@t3tools/client-runtime/state/message-reactions").InputMessageReaction
+    | import("@weave/client-runtime/state/message-reactions").InputMessageReaction
     | undefined;
   expanded: boolean;
   onToggle: () => void;
@@ -464,18 +463,13 @@ function UserTimelineRow({
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
     !folded &&
-    userMessage.attribution !== "guest" &&
     resolvedContext.text.trim() === "" &&
     userAudio.length === 0 &&
     unchippedFiles.length === 0 &&
     unknownAttachments.length === 0 &&
     regularImages.length + userVideos.length > 0;
   // Media sent with words sits above the bubble as its own shape, like a chat app.
-  const mediaAboveText =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    !mediaOnly &&
-    regularImages.length + userVideos.length > 0;
+  const mediaAboveText = !folded && !mediaOnly && regularImages.length + userVideos.length > 0;
   const standaloneMedia = mediaOnly || mediaAboveText;
   // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
   const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
@@ -493,7 +487,6 @@ function UserTimelineRow({
   // Files sent without words show as cards, not as a bubble around a name chip.
   const fileCardsOnly =
     !folded &&
-    userMessage.attribution !== "guest" &&
     otherUserFiles.length > 0 &&
     regularImages.length + userVideos.length + userAudio.length + unknownAttachments.length === 0 &&
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
@@ -507,7 +500,6 @@ function UserTimelineRow({
     ).trim() === "";
   const audioOnly =
     !folded &&
-    userMessage.attribution !== "guest" &&
     userAudio.length > 0 &&
     regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
       0 &&
@@ -853,19 +845,13 @@ function UserTimelineRow({
             {senderLabel}
           </InlineButton>
         ) : null}
-        {!cardBody && userMessage.attribution === "t3code" ? (
+        {!cardBody && userMessage.attribution === "weave" ? (
           <p
             className="me-1 text-2xs text-muted-foreground/70"
-            data-user-message-attribution="t3code"
+            data-user-message-attribution="weave"
           >
             Sent by {APP_BASE_NAME}
           </p>
-        ) : null}
-        {/* The row's heading already names the guest for screen readers. */}
-        {userMessage.guestName !== undefined ? (
-          <div aria-hidden>
-            <GuestMessageName name={userMessage.guestName} />
-          </div>
         ) : null}
         {(row.message.inputIntent === "steer" ||
           row.message.inputIntent === "promoted_queued_to_steer") &&
@@ -890,10 +876,7 @@ function UserTimelineRow({
             (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
             row.groupedWithNext && "rounded-br-md",
             BUBBLE_CHIP_CLASS_NAME,
-            !cardBody &&
-              (userMessage.attribution === "guest"
-                ? guestBubbleClassName(false)
-                : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message"),
+            !cardBody && !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
             !cardBody && !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
             folded && "border border-primary/20 bg-primary/5",
             folded && expanded && "w-full",
@@ -908,13 +891,7 @@ function UserTimelineRow({
           ) : null}
           {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
           {mediaAboveText || cardBody ? null : (
-            <MessageAuthorHeading>
-              {folded
-                ? senderLabel
-                : userMessage.guestName === undefined
-                  ? "You"
-                  : `${userMessage.guestName} (guest)`}
-            </MessageAuthorHeading>
+            <MessageAuthorHeading>{folded ? senderLabel : "You"}</MessageAuthorHeading>
           )}
           {folded ? (
             <FoldedMessageHeader

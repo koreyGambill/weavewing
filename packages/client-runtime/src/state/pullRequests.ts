@@ -28,7 +28,7 @@ import {
   PullRequestOperationError,
   PullRequestSummary,
   type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";

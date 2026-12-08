@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -46,6 +46,6 @@ export const useWorkspaceNavigation = create(
         return target;
       },
     }),
-    { name: "t3-workspace-navigation", partialize: (state) => ({ ...state, pendingKey: null }) },
+    { name: "weave-workspace-navigation", partialize: (state) => ({ ...state, pendingKey: null }) },
   ),
 );

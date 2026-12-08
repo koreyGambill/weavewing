@@ -1,15 +1,15 @@
 included:
   - ios/Weavewing
-  - modules/t3-composer-editor/ios
-  - modules/t3-native-controls/ios
-  - modules/t3-terminal/ios
-  - modules/t3-review-diff/ios
-  - modules/t3-voice-transcription/ios
+  - modules/weave-composer-editor/ios
+  - modules/weave-native-controls/ios
+  - modules/weave-terminal/ios
+  - modules/weave-review-diff/ios
+  - modules/weave-voice-transcription/ios
 
 excluded:
   - ios/Pods
   - ios/build
-  - modules/t3-terminal/Vendor
+  - modules/weave-terminal/Vendor
 
 reporter: xcode
 

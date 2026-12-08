@@ -8,7 +8,7 @@ import {
   RunId,
   MessageId,
   type MonitoringReviewOutput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { TestClock } from "effect/testing";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";

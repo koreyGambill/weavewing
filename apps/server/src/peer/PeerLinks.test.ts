@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttps from "node:https";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -129,6 +129,51 @@ const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
   Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
     Effect.flatMap((server) => serveB(descriptor).pipe(Effect.provideContext(server))),
   );
+
+it.effect("links to a peer from before the Weave rename, which serves only the T3 descriptor", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const descriptorRequests = yield* Ref.make<ReadonlyArray<string>>([]);
+      // A pre-rename peer has no Weave descriptor path, only the T3 one.
+      const preRename = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            if (request.url.startsWith("/.well-known/")) {
+              yield* Ref.update(descriptorRequests, (seen) => [...seen, request.url]);
+            }
+            if (request.url.startsWith("/.well-known/weave/environment")) {
+              return HttpServerResponse.empty({ status: 404 });
+            }
+            return yield* httpEffect;
+          }),
+        { global: true },
+      );
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+        preRename,
+      );
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+
+      const linked = yield* a.links.link({
+        url: b.url,
+        pairingCode: pairing.credential,
+        access: "auto",
+      });
+
+      expect(linked).toMatchObject({ environmentId: box.environmentId, label: "Box" });
+      expect(yield* Ref.get(descriptorRequests)).toContain("/.well-known/t3/environment");
+      // The peer knows which environment the link speaks for.
+      expect(yield* probe(a)).toEqual({
+        caller: "Linked environment · Laptop",
+        environment: laptop.environmentId,
+        modes: "auto/default",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("relinking replaces only the same peer's sessions, including after a rename", () =>
   Effect.scoped(
@@ -407,7 +452,7 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
       );
       // Answers as B, then sends every linking request on to another address.
       const front = yield* serveRaw((request) =>
-        request.url.startsWith("/.well-known/t3/environment")
+        request.url.startsWith("/.well-known/weave/environment")
           ? HttpClient.get(`${b.url}${request.url}`).pipe(
               Effect.flatMap((response) => response.text),
               Effect.map((body) =>
@@ -550,7 +595,7 @@ it.effect("lists a peer as reachable at another address while its first one slee
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
+      const described = yield* HttpClient.get(`${b.url}/.well-known/weave/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );
@@ -577,7 +622,7 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
+      const described = yield* HttpClient.get(`${b.url}/.well-known/weave/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );
@@ -614,7 +659,7 @@ it.effect("cancelling a descriptor probe aborts its request and leaves later res
         (httpEffect) =>
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
-            if (request.url.startsWith("/.well-known/t3/environment")) {
+            if (request.url.startsWith("/.well-known/weave/environment")) {
               yield* Ref.update(requests, (count) => count + 1);
               if (yield* Ref.get(hold)) {
                 return yield* Deferred.succeed(entered, undefined).pipe(
@@ -663,7 +708,7 @@ it.live("one dropped descriptor request does not list a live peer as unreachable
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
             if (
-              request.url.startsWith("/.well-known/t3/environment") &&
+              request.url.startsWith("/.well-known/weave/environment") &&
               (yield* Ref.getAndSet(dropNext, false))
             ) {
               return HttpServerResponse.empty({ status: 503 });
@@ -977,7 +1022,7 @@ it.effect(
 
         // Every start of this environment shares one state folder, as a restarted server does.
         const state = yield* ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3-peer-link-tailnet-",
+          prefix: "weave-peer-link-tailnet-",
         }).pipe(Layer.build, Effect.provide(NodeServices.layer));
         const sharedState = Layer.succeed(
           ServerConfig.ServerConfig,
@@ -1151,13 +1196,13 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.live("linking an address with nothing listening says so, unlike one that is not T3 Code", () =>
+it.live("linking an address with nothing listening says so, unlike one that is not Weavewing", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const closed = yield* Effect.scoped(
         serveRaw(() => Effect.succeed(HttpServerResponse.empty({ status: 404 }))),
       );
-      const notT3 = yield* serveRaw(() =>
+      const notWeave = yield* serveRaw(() =>
         Effect.succeed(
           HttpServerResponse.text("<h1>Not Found</h1>", { status: 404, contentType: "text/html" }),
         ),
@@ -1166,8 +1211,8 @@ it.live("linking an address with nothing listening says so, unlike one that is n
       const linking = (url: string) =>
         a.links.link({ url, pairingCode: "unused", access: "auto" }).pipe(Effect.flip);
       expect((yield* linking(closed)).message).toBe(`${closed} did not answer (ECONNREFUSED).`);
-      expect((yield* linking(notT3)).message).toBe(
-        `${notT3} answered, but not as a T3 Code environment this version understands.`,
+      expect((yield* linking(notWeave)).message).toBe(
+        `${notWeave} answered, but not as a Weavewing environment this version understands.`,
       );
       expect(yield* a.links.list).toEqual([]);
     }),

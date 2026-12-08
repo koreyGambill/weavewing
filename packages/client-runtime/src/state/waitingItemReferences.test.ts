@@ -7,15 +7,14 @@ import {
   type ListItem,
   type ThreadQuestion,
   type WaitingItemContextRecord,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+} from "@weave/contracts";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   discussesStillWaiting,
   itemReferences,
   nextReferencePosition,
-  qaPointers,
   questionPointers,
   trackedAnswerPointers,
   waitingItemDiscussRecord,
@@ -39,7 +38,7 @@ const answer = (questionId: string, artifactId = THREAD_QUESTIONS_ARTIFACT_ID) =
     choice: "Yes",
     note: "",
   }) satisfies ComposerContextRecord;
-const discuss = (itemKind: "question" | "qa" | "task", key: string) =>
+const discuss = (itemKind: "question" | "task", key: string) =>
   ({
     version: 1,
     kind: "waiting-item",
@@ -96,7 +95,7 @@ describe("waitingItemReferenceIndex", () => {
   it("collects answers, comments and Discuss references per item, oldest first", () => {
     const index = waitingItemReferenceIndex([
       message("m1", [answer("Q1", THREAD_QUESTION_COMMENTS_ARTIFACT_ID)]),
-      message("m2", [discuss("question", "Q1"), discuss("qa", "landing/toast")]),
+      message("m2", [discuss("question", "Q1"), discuss("task", "task-2")]),
       message("m3", [answer("Q1"), discuss("task", "task-1")]),
     ]);
     expect(index.get("question:Q1")).toEqual([
@@ -104,7 +103,7 @@ describe("waitingItemReferenceIndex", () => {
       { messageId: "m2", target: "message" },
       { messageId: "m3", target: "block" },
     ]);
-    expect(ids(index.get("qa:landing/toast"))).toEqual(["m2"]);
+    expect(ids(index.get("task:task-2"))).toEqual(["m2"]);
     expect(ids(index.get("task:task-1"))).toEqual(["m3"]);
   });
 
@@ -152,28 +151,12 @@ describe("itemReferences", () => {
     ).toEqual(["m3"]);
   });
 
-  it("leaves out the message an agent recorded a QA outcome from, even when it is loaded", () => {
-    // The reviewer's sequence: the agent confirmed the user's earlier approval during an unrelated
-    // message, and a re-recorded landing time let the service name that message.
-    expect(
-      ids(
-        itemReferences({
-          index,
-          item: { kind: "qa", landingId: "landing", changeId: "toast" },
-          messageOrder,
-          pointers: qaPointers({ messageId: MessageId.make("m3") } as const),
-        }),
-      ),
-    ).toEqual([]);
-    expect(qaPointers({ discussedMessageId: MessageId.make("m1") })).toEqual(["m1"]);
-  });
-
   it("leaves out pointers to messages that are not loaded", () => {
     expect(
       ids(
         itemReferences({
           index,
-          item: { kind: "qa", landingId: "landing", changeId: "toast" },
+          item: { kind: "task", taskId: "task-2" },
           messageOrder,
           pointers: [MessageId.make("older"), undefined],
         }),
@@ -203,14 +186,13 @@ describe("discussesStillWaiting", () => {
   const task = (id: string, patch: Partial<ListItem> = {}) =>
     ({ id, owner: "you", state: "open", ...patch }) as ListItem;
 
-  it("drops references to questions and tasks that no longer wait, and keeps QA", () => {
+  it("drops references to questions and tasks that no longer wait", () => {
     const records = [
       reference("question", "Q1"),
       reference("question", "Q2"),
       reference("question", "Q3"),
       reference("task", "t1"),
       reference("task", "t2"),
-      reference("qa", "landing/change"),
     ];
     expect(
       discussesStillWaiting(records, {
@@ -221,7 +203,7 @@ describe("discussesStillWaiting", () => {
         ],
         items: [task("t1"), task("t2", { state: "done" })],
       })?.map((record) => record.key),
-    ).toEqual(["Q1", "t1", "landing/change"]);
+    ).toEqual(["Q1", "t1"]);
     expect(
       discussesStillWaiting([reference("task", "t1")], { questions: [], items: [task("t1")] }),
     ).toBeNull();

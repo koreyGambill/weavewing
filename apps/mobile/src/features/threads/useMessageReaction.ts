@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { InputMessageReaction } from "@t3tools/client-runtime/state/message-reactions";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { InputMessageReaction } from "@weave/client-runtime/state/message-reactions";
 import {
   EnvironmentId,
   ThreadId,
   type MessageId,
   type OrchestrationV2Run,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 

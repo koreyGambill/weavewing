@@ -11,7 +11,7 @@ if (!values.assets || !values.version || !values.evidence || !process.env.TMPDIR
 const root = FS.mkdtempSync(Path.join(process.env.TMPDIR, "appimage-proof-"));
 const home = Path.join(root, "home");
 FS.mkdirSync(home);
-const env = { ...process.env, HOME: home, T3CODE_HOME: Path.join(home, "t3"), XDG_CONFIG_HOME: Path.join(home, "config"), ELECTRON_RUN_AS_NODE: "1" };
+const env = { ...process.env, HOME: home, WEAVE_HOME: Path.join(home, "weave"), XDG_CONFIG_HOME: Path.join(home, "config"), ELECTRON_RUN_AS_NODE: "1" };
 const image = Path.join(values.assets, `Weavewing-${values.version}-x86_64.AppImage`);
 FS.chmodSync(image, 0o755);
 CP.execFileSync(image, ["--appimage-extract"], { cwd: root, env, stdio: "ignore" });

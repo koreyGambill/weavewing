@@ -4,7 +4,7 @@ import {
   ThreadId,
   type InstructionFootprint,
   type TurnContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

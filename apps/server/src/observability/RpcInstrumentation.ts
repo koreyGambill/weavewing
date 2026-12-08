@@ -1,4 +1,4 @@
-import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -74,7 +74,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.peerLinksLink]: "peerLinks",
   [WS_METHODS.peerLinksUnlink]: "peerLinks",
   [WS_METHODS.peerLinksAnswerRequest]: "peerLinks",
-  [WS_METHODS.serverGetSettings]: "server",
   [WS_METHODS.serverUpdateSettings]: "server",
   [WS_METHODS.serverSearchAcpRegistry]: "server",
   [WS_METHODS.serverPrepareAcpRegistryAgent]: "server",
@@ -115,9 +114,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.scheduledTasksGetWebhookDelivery]: "scheduledTasks",
   [WS_METHODS.scheduledTasksListRuns]: "scheduledTasks",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
-  [WS_METHODS.guestShareCreate]: "guest-share",
-  [WS_METHODS.cloudGetRelayClientStatus]: "cloud",
-  [WS_METHODS.cloudInstallRelayClient]: "cloud",
   [WS_METHODS.pullRequestsList]: "pull-requests",
   [WS_METHODS.pullRequestsListStats]: "pull-requests",
   [WS_METHODS.pullRequestsFilterOptions]: "pull-requests",
@@ -154,7 +150,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pullRequestsLabelCandidates]: "pull-requests",
   [WS_METHODS.pullRequestsSetLabels]: "pull-requests",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
-  [WS_METHODS.sourceControlCloneRepository]: "source-control",
   [WS_METHODS.sourceControlPublishRepository]: "source-control",
   [WS_METHODS.sourceControlSignInStart]: "source-control",
   [WS_METHODS.sourceControlSignInWait]: "source-control",
@@ -177,7 +172,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsRevokeOutsideEdits]: "workspace",
   [WS_METHODS.projectsEnsureScratch]: "orchestration",
   [WS_METHODS.projectsCreateNew]: "orchestration",
-  [WS_METHODS.projectsCreateFromThread]: "orchestration",
   [WS_METHODS.threadsChangeFolder]: "orchestration",
   [WS_METHODS.threadsHandoffToWorktree]: "orchestration",
   [WS_METHODS.shellOpenInEditor]: "workspace",
@@ -197,7 +191,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadNotesSave]: "workspace",
   [WS_METHODS.threadNotesSettings]: "workspace",
   [WS_METHODS.threadNotesUpdateSettings]: "workspace",
-  [WS_METHODS.threadNotesSendSelection]: "workspace",
   [WS_METHODS.threadNotesSaveImage]: "workspace",
   [WS_METHODS.threadWorkspaceGet]: "workspace",
   [WS_METHODS.threadTrackMessage]: "workspace",
@@ -207,19 +200,11 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadArtifactRead]: "workspace",
   [WS_METHODS.threadArtifactList]: "workspace",
   [WS_METHODS.threadListUpdate]: "workspace",
-  [WS_METHODS.threadListRewrite]: "workspace",
   [WS_METHODS.threadArtifactWrite]: "workspace",
   [WS_METHODS.threadArtifactAnswer]: "workspace",
   [WS_METHODS.threadArtifactSubmit]: "workspace",
   [WS_METHODS.threadQuestionUpdate]: "workspace",
   [WS_METHODS.threadQuestionDraft]: "workspace",
-  [WS_METHODS.threadMarksAnnotate]: "workspace",
-  [WS_METHODS.reviewsCreate]: "workspace",
-  [WS_METHODS.reviewsList]: "workspace",
-  [WS_METHODS.reviewsGet]: "workspace",
-  [WS_METHODS.reviewsSave]: "workspace",
-  [WS_METHODS.reviewsSubmit]: "workspace",
-  [WS_METHODS.reviewsDue]: "workspace",
   [WS_METHODS.xwingEnvironmentsList]: "workspace",
   [WS_METHODS.xwingEnvironmentsInspect]: "workspace",
   [WS_METHODS.developmentEnvironmentsListCheckouts]: "workspace",
@@ -302,24 +287,16 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
-  [WS_METHODS.statusSourcesSubscribe]: "statusSources",
-  [WS_METHODS.statusSourcesUpsert]: "statusSources",
-  [WS_METHODS.statusSourcesDelete]: "statusSources",
-  [WS_METHODS.statusSourcesReorder]: "statusSources",
-  [WS_METHODS.statusSourcesSnooze]: "statusSources",
-  [WS_METHODS.statusSourcesRotateWebhookSecret]: "statusSources",
+  [WS_METHODS.calendarSubscribe]: "calendar",
+  [WS_METHODS.calendarUpsert]: "calendar",
+  [WS_METHODS.calendarDelete]: "calendar",
+  [WS_METHODS.calendarRefresh]: "calendar",
+  [WS_METHODS.calendarAgenda]: "calendar",
   [WS_METHODS.notificationsSubscribe]: "notifications",
   [WS_METHODS.notificationsUpdate]: "notifications",
   [WS_METHODS.notificationsMarkAllRead]: "notifications",
   [WS_METHODS.throughputSummary]: "throughput",
   [WS_METHODS.workMapSnapshot]: "workMap",
-  [WS_METHODS.evidenceList]: "evidence",
-  [WS_METHODS.evidenceGet]: "evidence",
-  [WS_METHODS.evidenceThread]: "evidence",
-  [WS_METHODS.evidenceSetQa]: "evidence",
-  [WS_METHODS.evidenceBulkSetQa]: "evidence",
-  [WS_METHODS.evidenceSubscribe]: "evidence",
-  [WS_METHODS.evidenceCoverage]: "evidence",
   [WS_METHODS.messageFollowUpsList]: "workspace",
   [WS_METHODS.messageFollowUpsUpdate]: "workspace",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
@@ -338,7 +315,7 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
 
 /** Add after RpcScopeAuthorization to wrap authorization and record rejected calls. */
 export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation>()(
-  "t3/server/RpcInstrumentation",
+  "weave/server/RpcInstrumentation",
 ) {}
 
 export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {

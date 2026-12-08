@@ -3,26 +3,26 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentDetailPreview,
-} from "@t3tools/client-runtime/state/subagent-display";
+} from "@weave/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
-} from "@t3tools/client-runtime/state/subagentRuntime";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/subagentRuntime";
+import { REASONING_EFFORT_OPTION_IDS } from "@weave/client-runtime/state/thread-execution";
+import { threadRuntimeIsActive } from "@weave/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   resolveSubagentPillSegment,
   type ThreadTurnSubagents,
-} from "@t3tools/client-runtime/state/thread-subagents";
+} from "@weave/client-runtime/state/thread-subagents";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
   ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+} from "@weave/contracts";
+import { resolveSelectableModel } from "@weave/shared/model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 
 const PROMPT_TITLE_LIMIT = 80;

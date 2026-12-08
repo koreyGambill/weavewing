@@ -11,7 +11,7 @@ import {
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   TERMINAL_WORKSPACE_CHANGED_ERROR_CAPABILITY,
   type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { ConnectionBlockedError } from "./model.ts";
 import { PRODUCT_NAME } from "../productName.ts";
@@ -51,7 +51,10 @@ export function appendOrchestrationProtocol(socketUrl: string): string {
   return url.toString();
 }
 
-/** Every wire shape this client understands, as the `clientCapabilities` value. */
+/**
+ * Every wire shape this client understands, as the `clientCapabilities` value. Current servers ignore
+ * it; servers built before upstream compatibility was retired map shapes for clients that omit one.
+ */
 export const CLIENT_WIRE_CAPABILITIES = [
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   SCHEDULED_TASK_SKIPPED_STATUS_CAPABILITY,

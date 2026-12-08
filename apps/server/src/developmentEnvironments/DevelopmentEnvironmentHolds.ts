@@ -4,8 +4,8 @@ import {
   type OrchestrationV2DomainEvent,
   XwingEnvironmentId,
   type XwingListedHold,
-} from "@t3tools/contracts";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@weave/contracts";
+import * as KeyedLock from "@weave/shared/KeyedLock";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- hold keys are pure digests cleanup recomputes.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
@@ -26,9 +26,9 @@ import * as XwingOperations from "../xwing/XwingOperations.ts";
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
-/** The Xwing hold owner for every binding this T3 server makes. Other servers are foreign. */
+/** The Xwing hold owner for every binding this Weave server makes. Other servers are foreign. */
 export const holdOwner = (environmentId: string) =>
-  `t3-server-${digest(environmentId).slice(0, 32)}`;
+  `weave-server-${digest(environmentId).slice(0, 32)}`;
 
 const threadKeyPrefix = (threadId: string) => `thread-${digest(threadId).slice(0, 32)}-binding-`;
 
@@ -46,7 +46,7 @@ export const holdThread = <Id extends string>(
 ): Id | null => threadIds.find((threadId) => key.startsWith(threadKeyPrefix(threadId))) ?? null;
 
 const holdLabel = (title: string) =>
-  `T3 Code: ${title.replace(/\p{Cc}+/gu, " ").trim()}`.slice(0, 200);
+  `Weavewing: ${title.replace(/\p{Cc}+/gu, " ").trim()}`.slice(0, 200);
 
 /** How long reconcile waits after a change, so a burst of changes runs one pass. */
 export const RECONCILE_DEBOUNCE = Duration.seconds(2);
@@ -125,7 +125,7 @@ export class DevelopmentEnvironmentHolds extends Context.Service<
       events: Stream.Stream<OrchestrationV2DomainEvent, E>,
     ) => Effect.Effect<never>;
   }
->()("t3/developmentEnvironments/DevelopmentEnvironmentHolds") {}
+>()("weave/developmentEnvironments/DevelopmentEnvironmentHolds") {}
 
 const decodeXwingEnvironmentId = Schema.decodeUnknownOption(XwingEnvironmentId);
 
@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
       .registerHold({
         ...hold,
         label: holdLabel(binding.title),
-        detail: `T3 server ${environmentId}; thread ${binding.threadId}`,
+        detail: `Weave server ${environmentId}; thread ${binding.threadId}`,
       })
       .pipe(
         Effect.tapError((cause) =>

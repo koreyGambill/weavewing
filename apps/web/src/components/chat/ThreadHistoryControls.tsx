@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { OrchestrationV2ContextTransfer, ScopedThreadRef } from "@t3tools/contracts";
+import type { OrchestrationV2ContextTransfer, ScopedThreadRef } from "@weave/contracts";
 import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { useQuietThreadProjection, useServerConfigs } from "../../state/entities";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

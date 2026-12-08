@@ -12,8 +12,7 @@ import {
   ProjectId,
   type ScheduledTaskId,
   ThreadId,
-  type StatusSource,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -77,26 +76,20 @@ export class NotificationService extends Context.Service<
       RaiseResult,
       NotificationError | NotificationRateLimitedError | NotificationInvalidError
     >;
-    readonly observeStatus: (source: StatusSource) => Effect.Effect<void>;
     readonly taskRunFinished: (taskId: ScheduledTaskId) => Effect.Effect<void>;
     readonly update: (
       input: NotificationUpdateInput,
-      includeBookmarkReminders?: boolean,
     ) => Effect.Effect<NotificationUpdateResult, NotificationError>;
-    readonly markAllRead: (
-      includeBookmarkReminders?: boolean,
-    ) => Effect.Effect<NotificationMarkAllReadResult, NotificationError>;
+    readonly markAllRead: () => Effect.Effect<NotificationMarkAllReadResult, NotificationError>;
     /** Keeps historical dismissed review reports up to date. */
     readonly reviseFinding: (input: {
       readonly scheduledTaskId: ScheduledTaskId;
       readonly findingId: string;
       readonly body: string;
     }) => Effect.Effect<void, NotificationError>;
-    readonly subscribe: (
-      includeBookmarkReminders?: boolean,
-    ) => Stream.Stream<NotificationStreamEvent, NotificationError>;
+    readonly subscribe: () => Stream.Stream<NotificationStreamEvent, NotificationError>;
   }
->()("t3/notifications/NotificationService") {}
+>()("weave/notifications/NotificationService") {}
 
 interface Row {
   readonly id: string;
@@ -127,8 +120,6 @@ const SEVERITY_RANK: Record<NotificationSeverity, number> = { info: 0, warning: 
 
 const sourceKey = (source: NotificationSource) => {
   switch (source.kind) {
-    case "status-source":
-      return `status:${source.sourceId}`;
     case "agent":
       return `agent:${source.threadId}`;
     case "automation":
@@ -149,7 +140,6 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
-  const legacyChanges = yield* PubSub.unbounded<NotificationStreamEvent>();
   const mutations = yield* Semaphore.make(1);
   // Raise times per thread or task. A restart forgets them, which only loosens the limit once.
   const raises = new Map<string, Array<number>>();
@@ -198,23 +188,16 @@ const make = Effect.gen(function* () {
   const severityRank = sql`(CASE severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END)`;
   const unread = (now: string) =>
     sql`${delivered} AND read_at IS NULL AND dismissed_at IS NULL AND (snoozed_until IS NULL OR julianday(snoozed_until) <= julianday(${now}))`;
-  const includedSources = (includeBookmarkReminders: boolean) =>
-    includeBookmarkReminders
-      ? sql`1 = 1`
-      : sql`CASE WHEN json_valid(source_json) THEN json_extract(source_json, '$.kind') IS NOT 'bookmark' ELSE 1 END`;
-  const recentWindow = (includeBookmarkReminders: boolean) =>
-    sql`SELECT * FROM notifications WHERE ${delivered} AND ${includedSources(includeBookmarkReminders)}
+  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered}
       ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
 
-  const counts = Effect.fn("NotificationService.counts")(function* (
-    includeBookmarkReminders: boolean,
-  ) {
+  const counts = Effect.fn("NotificationService.counts")(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
     const rows = yield* sql<{
       severity: NotificationSeverity;
       count: number;
     }>`SELECT severity, count(*) AS count FROM notifications
-      WHERE ${unread(now)} AND ${includedSources(includeBookmarkReminders)} GROUP BY severity`;
+      WHERE ${unread(now)} GROUP BY severity`;
     let maxUnreadSeverity: NotificationSeverity | null = null;
     for (const row of rows) {
       if (
@@ -232,20 +215,10 @@ const make = Effect.gen(function* () {
   const publish = Effect.fn("NotificationService.publish")(function* (
     items: ReadonlyArray<Notification>,
     countsChanged = false,
-    legacyItems: ReadonlyArray<Notification> = items.filter(
-      (item) => item.source.kind !== "bookmark",
-    ),
   ) {
     const visible = items.filter((item) => isDelivered(item.verification));
-    const legacyVisible = legacyItems.filter((item) => isDelivered(item.verification));
     if (visible.length > 0 || countsChanged)
-      yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts(true)), items: visible });
-    if (legacyVisible.length > 0 || countsChanged)
-      yield* PubSub.publish(legacyChanges, {
-        type: "upsert",
-        ...(yield* counts(false)),
-        items: legacyVisible,
-      });
+      yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts()), items: visible });
   });
 
   const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
@@ -398,48 +371,6 @@ const make = Effect.gen(function* () {
     Effect.catchTags({ SqlError: raiseFailed }),
   );
 
-  const statusWarnings = new Map<string, number>();
-  const observeStatus = Effect.fn("NotificationService.observeStatus")(
-    function* (source: StatusSource) {
-      const id = source.config.id;
-      const state = source.latest.state;
-      const warnings = state === "warn" ? (statusWarnings.get(id) ?? 0) + 1 : 0;
-      statusWarnings.set(id, warnings);
-      const key = `status:${id}\n${state}`;
-      const episodeKeys = sql.in([`status:${id}\nfail`, `status:${id}\nwarn`]);
-      const now = DateTime.formatIso(yield* DateTime.now);
-      // An episode keeps its key after dismissal; a transition retires it so a later failure can alert.
-      const resolved = yield* sql<Row>`UPDATE notifications SET dedupe_key = id,
-        dismissed_at = coalesce(dismissed_at, ${now}), updated_at = ${now}
-        WHERE dedupe_key IN ${episodeKeys} AND dedupe_key != ${key} RETURNING *`;
-      yield* publish(yield* toNotifications(resolved));
-      const severity = state === "fail" ? "critical" : warnings >= 3 ? "warning" : null;
-      const snoozed =
-        source.config.snoozedUntil !== null &&
-        Date.parse(source.config.snoozedUntil) > (yield* Clock.currentTimeMillis);
-      if (severity === null || snoozed) return;
-      const existing = yield* sql`SELECT id FROM notifications WHERE dedupe_key = ${key} LIMIT 1`;
-      if (existing.length > 0) return;
-      yield* raise({
-        severity,
-        title:
-          `${source.config.name}: ${state === "fail" ? "failing" : "persistent warning"}`.slice(
-            0,
-            120,
-          ),
-        body: source.latest.summary.slice(0, 4000) || undefined,
-        source: { kind: "status-source", sourceId: id },
-        threadId: null,
-        projectId: null,
-        dedupeKey: state,
-      });
-    },
-    (effect) =>
-      serialized(effect).pipe(
-        Effect.catch((cause) => Effect.logWarning("Could not update status alert", { cause })),
-      ),
-  );
-
   const taskRunFinished = Effect.fn("NotificationService.taskRunFinished")(
     function* (taskId: ScheduledTaskId) {
       const runs = yield* sql<{
@@ -483,10 +414,10 @@ const make = Effect.gen(function* () {
   );
 
   const update = Effect.fn("NotificationService.update")(
-    function* (input: NotificationUpdateInput, includeBookmarkReminders = true) {
+    function* (input: NotificationUpdateInput) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const ids = sql.in(input.ids);
-      const targets = sql`id IN ${ids} AND ${delivered} AND ${includedSources(includeBookmarkReminders)}`;
+      const targets = sql`id IN ${ids} AND ${delivered}`;
       const action = input.action;
       switch (action.type) {
         case "read":
@@ -520,19 +451,18 @@ const make = Effect.gen(function* () {
   );
 
   const markAllRead = Effect.fn("NotificationService.markAllRead")(
-    function* (includeBookmarkReminders = true) {
+    function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const touched = yield* sql<{
         id: string;
       }>`UPDATE notifications SET read_at = ${now}
-        WHERE ${unread(now)} AND ${includedSources(includeBookmarkReminders)} RETURNING id`;
+        WHERE ${unread(now)} RETURNING id`;
       if (touched.length > 0) {
-        // Each client's window is selected before applying the read timestamp.
-        const readItems = (include: boolean) =>
-          sql<Row>`SELECT * FROM (${recentWindow(include)}) WHERE read_at = ${now}`.pipe(
+        const readItems =
+          yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE read_at = ${now}`.pipe(
             Effect.flatMap(toNotifications),
           );
-        yield* publish(yield* readItems(true), true, yield* readItems(false));
+        yield* publish(readItems, true);
       }
       return { count: touched.length };
     },
@@ -555,15 +485,11 @@ const make = Effect.gen(function* () {
     (effect) => serialized(effect).pipe(Effect.mapError(failed("revise"))),
   );
 
-  const snapshot = Effect.fn("NotificationService.snapshot")(function* (
-    includeBookmarkReminders: boolean,
-  ) {
-    const items = yield* sql<Row>`${recentWindow(includeBookmarkReminders)}`.pipe(
-      Effect.flatMap(toNotifications),
-    );
+  const snapshot = Effect.fn("NotificationService.snapshot")(function* () {
+    const items = yield* sql<Row>`${recentWindow}`.pipe(Effect.flatMap(toNotifications));
     return {
       type: "snapshot",
-      ...(yield* counts(includeBookmarkReminders)),
+      ...(yield* counts()),
       items,
     } satisfies NotificationStreamEvent;
   });
@@ -573,20 +499,15 @@ const make = Effect.gen(function* () {
     raise: Effect.fnUntraced(function* (input: RaiseInput) {
       return yield* serialized(raise(input));
     }),
-    observeStatus,
     taskRunFinished,
     update,
     markAllRead,
     reviseFinding,
-    subscribe: (includeBookmarkReminders = true) =>
+    subscribe: () =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(
-            includeBookmarkReminders ? changes : legacyChanges,
-          );
-          const first = yield* snapshot(includeBookmarkReminders).pipe(
-            Effect.mapError(failed("read")),
-          );
+          const subscription = yield* PubSub.subscribe(changes);
+          const first = yield* snapshot().pipe(Effect.mapError(failed("read")));
           return Stream.succeed<NotificationStreamEvent>(first).pipe(
             Stream.concat(Stream.fromSubscription(subscription)),
           );

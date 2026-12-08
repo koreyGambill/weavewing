@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { type EnvironmentId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";

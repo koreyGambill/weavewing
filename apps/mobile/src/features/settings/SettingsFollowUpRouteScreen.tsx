@@ -1,7 +1,7 @@
 import {
   collectFollowUpProviders,
   resolveFollowUpBehavior,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@weave/client-runtime/state/composer-dispatch";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Platform, Pressable, View } from "react-native";

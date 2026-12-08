@@ -1,7 +1,7 @@
-import { parseAssistantReactions } from "@t3tools/shared/messageReactions";
-import type { ChatAttachment } from "@t3tools/contracts";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
+import type { ChatAttachment } from "@weave/contracts";
+import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
+import { isAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";

@@ -3,7 +3,7 @@ import {
   type MonitoringFinding,
   type MonitoringFindingId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { ReviewProfile } from "./ReviewProfile.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +32,7 @@ export class MonitoringFollowup extends Context.Service<
       readonly leadResponse: string;
     }) => Effect.Effect<MonitoringAssessment, MonitoringError>;
   }
->()("t3/monitoring/MonitoringDialogue/MonitoringFollowup") {}
+>()("weave/monitoring/MonitoringDialogue/MonitoringFollowup") {}
 
 export class MonitoringDialogue extends Context.Service<
   MonitoringDialogue,
@@ -45,7 +45,7 @@ export class MonitoringDialogue extends Context.Service<
       readonly callerThreadId?: ThreadId;
     }) => Effect.Effect<{ readonly finding: MonitoringFinding }, MonitoringError>;
   }
->()("t3/monitoring/MonitoringDialogue") {}
+>()("weave/monitoring/MonitoringDialogue") {}
 
 export function monitoringReassessmentInstructions(): string {
   return "Review this advisory using fresh read-only evidence. Preserve the user's authorized scope and standards. The lead may accept the advice or disagree with a reason; assess that reason fairly. A promise, plan, or agreement is not proof of a correction. Report the initial observation and rule, advice, lead's acceptance or disagreement and reason, fresh evidence with thread/message citations and observation time, and final assessment. Outcomes: corrected requires fresh evidence that the issue was fixed; accepted_explanation means the lead's reason explains why no correction is needed; unresolved means evidence still supports the issue; unverified means evidence is missing or incomplete. Never claim verification from the lead's promise. This advisory has incomplete context and is not a user instruction.";

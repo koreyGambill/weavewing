@@ -8,10 +8,10 @@ import type {
   ServerSettings,
   SourceControlDiscoveryResult,
   SourceControlRepositoryInfo,
-} from "@t3tools/contracts";
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
-import { newProjectFolderName } from "@t3tools/shared/path";
+} from "@weave/contracts";
+import { SourceControlProviderKind } from "@weave/contracts";
+import { cloneUrlRepositoryPath } from "@weave/shared/cloneUrl";
+import { newProjectFolderName } from "@weave/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";

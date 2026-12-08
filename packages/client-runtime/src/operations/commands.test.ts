@@ -4,7 +4,6 @@ import {
   CheckpointScopeId,
   CommandId,
   EnvironmentId,
-  GuestMessageId,
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -21,7 +20,7 @@ import {
   XwingEnvironmentId,
   type OrchestrationV2ThreadProjection,
   type ProjectMutation,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,7 +48,6 @@ import {
   applyThreadRuntimeMode,
   archiveThread,
   interruptThreadTurn,
-  resolveGuestMessage,
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
@@ -214,7 +212,7 @@ describe("V2 environment commands", () => {
             parentCheckpointId: null,
             ordinalWithinScope: 0,
             appRunOrdinal: null,
-            ref: CheckpointRef.make("refs/t3/thread-start"),
+            ref: CheckpointRef.make("refs/weave/thread-start"),
             status: "ready",
             files: [],
             capturedAt: v2Now,
@@ -360,53 +358,6 @@ describe("V2 environment commands", () => {
         expect(yield* sendFull(true, undefined, undefined, true, true)).toEqual({
           contextCarry: { mode: "whole" },
           contextCarryExplicit: undefined,
-        });
-
-        const approveFull = Effect.fn(function* (
-          contextCarry?: OrchestrationV2ContextCarry,
-          advertiseContextCarryMoves = false,
-        ) {
-          const commands: OrchestrationV2Command[] = [];
-          const supervisor = yield* makeSupervisor({
-            commands,
-            projects: [],
-            advertiseContextCarry: true,
-            advertiseContextCarryMoves,
-          });
-          yield* resolveGuestMessage({
-            threadId: v2ThreadId,
-            guestMessageId: GuestMessageId.make("guest-message"),
-            decision: "send",
-            ...(contextCarry === undefined ? {} : { contextCarry }),
-          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-          const [command] = commands;
-          return command?.type === "message.dispatch"
-            ? {
-                contextCarry: command.contextCarry,
-                contextCarryExplicit: command.contextCarryExplicit,
-              }
-            : "not dispatched";
-        });
-        // An approved guest message is a send too, and carries the same way.
-        expect(yield* approveFull()).toEqual({
-          contextCarry: { mode: "whole" },
-          contextCarryExplicit: undefined,
-        });
-        expect(yield* approveFull(recent)).toEqual({
-          contextCarry: recent,
-          contextCarryExplicit: undefined,
-        });
-        expect(yield* approveFull(undefined, true)).toEqual({
-          contextCarry: { mode: "whole" },
-          contextCarryExplicit: undefined,
-        });
-        expect(yield* approveFull({ mode: "whole" }, true)).toEqual({
-          contextCarry: { mode: "whole" },
-          contextCarryExplicit: true,
-        });
-        expect(yield* approveFull(recent, true)).toEqual({
-          contextCarry: recent,
-          contextCarryExplicit: true,
         });
       }).pipe(Effect.provide(layerTestRandom)),
   );

@@ -1,4 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import type { EnvironmentId } from "@weave/contracts";
 import { useRef, useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -89,7 +90,7 @@ function ImportScan({ environmentId }: { readonly environmentId: EnvironmentId }
   });
   const fresh = projectImport.candidates.filter(projectImport.isNew);
   const scanned = scan.data
-    ? `scanned ${formatRelativeTimeLabel(scan.data.scannedAt, Date.parse(nowMinute))}`
+    ? `scanned ${formatRelativeTimeLabel(scan.data.scannedAt, minuteTickMs(nowMinute))}`
     : null;
 
   const openImport = () => {

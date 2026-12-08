@@ -2,7 +2,7 @@ import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
   ServerProviderCompatibilityAdvisory,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { APP_BASE_NAME } from "~/branding";
 
 export const PROVIDER_STATUS_STYLES = {

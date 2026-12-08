@@ -1,7 +1,7 @@
-import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { isWindowsDrivePathHref } from "@t3tools/shared/markdownLinks";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseAssistantCitationHref } from "@weave/shared/assistantCitations";
+import { parseComposerContextHref } from "@weave/shared/composerContextReferences";
+import { isWindowsDrivePathHref } from "@weave/shared/markdownLinks";
+import { parseThreadLinkHref } from "@weave/shared/threadLinks";
 import type { Element, Nodes, Root } from "hast";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";

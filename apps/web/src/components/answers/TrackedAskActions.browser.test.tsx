@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, MessageId, ThreadId, type TrackedAsk } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { EnvironmentId, MessageId, ThreadId, type TrackedAsk } from "@weave/contracts";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 

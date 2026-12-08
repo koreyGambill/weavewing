@@ -1,13 +1,9 @@
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId, type ThreadId } from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useRef, useState } from "react";
 
@@ -17,7 +13,7 @@ import {
   usePullRequestResolutionState,
 } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
-import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { parsePullRequestReference } from "@weave/client-runtime/pull-request-link-input";
 import { getSourceControlPresentation } from "~/sourceControlPresentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -77,9 +73,9 @@ export function PullRequestThreadDialog({
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);
   const [preparingMode, setPreparingMode] = useState<"local" | "worktree" | null>(null);
-  const t3Worktrees = useEnvironmentSettings(
+  const weaveWorktrees = useEnvironmentSettings(
     environmentId,
-    (settings) => settings.worktreeProvider === "t3",
+    (settings) => settings.worktreeProvider === "weave",
   );
   const [prepareErrorMessage, setPrepareErrorMessage] = useState<string | null>(null);
   const [debouncedReference, referenceDebouncer] = useDebouncedValue(
@@ -244,7 +240,7 @@ export function PullRequestThreadDialog({
                 }
                 event.preventDefault();
                 if (!isResolving && !preparePullRequestThreadAction.isPending) {
-                  void handleConfirm(t3Worktrees ? "worktree" : "local");
+                  void handleConfirm(weaveWorktrees ? "worktree" : "local");
                 }
               }}
             />
@@ -301,7 +297,7 @@ export function PullRequestThreadDialog({
           >
             {preparingMode === "local" ? "Preparing local..." : "Local"}
           </Button>
-          {t3Worktrees ? (
+          {weaveWorktrees ? (
             <Button
               type="button"
               size="sm"

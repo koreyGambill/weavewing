@@ -6,7 +6,7 @@ import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OpencodeClient, ToolPart } from "@opencode-ai/sdk/v2";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { toolOutputImages } from "@weave/shared/toolOutput";
 import {
   CheckpointId,
   EnvironmentId,
@@ -23,7 +23,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderOptionSelection,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -39,13 +39,13 @@ import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@weave/provider-core/server/ProviderHost";
+import * as TestProviderHost from "@weave/provider-testing/TestProviderHost";
+import type * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 
 import {
   advanceOpenCodePromptAdmission,
@@ -58,7 +58,7 @@ import {
   OPENCODE_PROVIDER,
   reconcileOpenCodePromptAdmissionStatus,
 } from "./adapter.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeOpenCodeSettings = Schema.decodeEffect(OpenCodeSettings);
@@ -1021,7 +1021,7 @@ describe("OpenCodeAdapterV2", () => {
           threadId,
           providerInstanceId: ProviderInstanceId.make("opencode-external-tools"),
           providerSessionId: "external-tools",
-          endpoint: "https://t3.example/mcp",
+          endpoint: "https://weave.example/mcp",
           authorizationHeader: "Bearer test",
           browserToolsAvailable: false,
           tools: { servers, disabledSkills: [], fingerprint: String(servers.length) },
@@ -4325,7 +4325,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         });
         assert.isTrue(Exit.isFailure(yield* Effect.exit(steer)));
-        // T3 retries a failed steer; this retry's request is refused outright.
+        // Weave retries a failed steer; this retry's request is refused outright.
         assert.isTrue(Exit.isFailure(yield* Effect.exit(steer)));
         // A real status read answers before OpenCode saves the steer's message.
         yield* Effect.yieldNow;

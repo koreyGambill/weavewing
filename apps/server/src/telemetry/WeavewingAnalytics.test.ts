@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -17,15 +17,15 @@ import * as AnalyticsService from "./AnalyticsService.ts";
 import * as WeavewingAnalytics from "./WeavewingAnalytics.ts";
 
 const telemetryOn = {
-  T3CODE_TELEMETRY_ENABLED: "true",
-  T3CODE_POSTHOG_KEY: "phc_test_key",
+  WEAVE_TELEMETRY_ENABLED: "true",
+  WEAVE_POSTHOG_KEY: "phc_test_key",
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Weavewing analytics", (it) => {
   it.effect("the server's analytics layer sends nothing, even with telemetry forced on", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-weavewing-home-" });
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-weavewing-home-" });
       const requests: Array<string> = [];
       const client = HttpClient.make((request) => {
         requests.push(request.url);
@@ -34,14 +34,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Weavewing analyt
         );
       });
       const serverConfigLayer = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-        prefix: "t3-weavewing-analytics-",
+        prefix: "weave-weavewing-analytics-",
       });
 
       const anonymousIdPath = yield* Effect.scoped(
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
           yield* analytics.record("server.boot.heartbeat", { threadCount: 1 });
-          yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
+          yield* analytics.recordOwners([{ source: "device", ownerId: "a".repeat(64) }], "server");
           yield* analytics.recordOwners([{ source: "device", ownerId: "b".repeat(64) }], "client");
           yield* analytics.flush;
           yield* TestClock.adjust("1 minute");

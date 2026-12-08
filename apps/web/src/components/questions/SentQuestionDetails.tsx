@@ -1,5 +1,5 @@
-import { threadQuestionStatus } from "@t3tools/client-runtime/state/thread-questions";
-import type { ScopedThreadRef, ThreadQuestion } from "@t3tools/contracts";
+import { threadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
+import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
 
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import ChatMarkdown from "../ChatMarkdown";

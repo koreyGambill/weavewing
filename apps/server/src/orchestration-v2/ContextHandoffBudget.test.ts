@@ -1,5 +1,5 @@
-import { renderTurnOriginText } from "@t3tools/provider-core/server/turnOriginText";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
@@ -18,7 +18,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,8 +33,8 @@ import {
   historyResponseItems,
   selectHistory,
   historicalMessage,
-} from "@t3tools/provider-core/server/handoffBudget";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@weave/provider-core/server/handoffBudget";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import {
   deliverContextHandoffs,
@@ -102,7 +102,7 @@ const handoff: OrchestrationV2ContextHandoff = {
   summaryText: "",
   history: {
     messages,
-    coverage: "Historical context; retrieve thread:handoff with t3_thread_read.",
+    coverage: "Historical context; retrieve thread:handoff with weave_thread_read.",
     omittedItems: 0,
   },
   createdByProviderInstanceId: null,
@@ -918,7 +918,7 @@ describe("handoff delivery", () => {
       assert.equal(result.context, "");
       assert.isDefined(captured);
       assert.include(captured.context, "detailed coverage references omitted");
-      assert.include(captured.context, "t3_thread_read");
+      assert.include(captured.context, "weave_thread_read");
       assert.include(captured.context, threadId);
       assert.isAtMost(historyCost(captured.messages, captured.context), 2_500);
       assert.isAbove(captured.messages.length, 0);
@@ -1202,10 +1202,10 @@ describe("handoff delivery", () => {
         assert.lengthOf(injected, 1);
         assert.deepEqual(injected[0]!.messages, []);
         assert.include(injected[0]!.context, summaryMarkdown);
-        assert.include(injected[0]!.context, "t3_thread_read");
+        assert.include(injected[0]!.context, "weave_thread_read");
       } else {
         assert.include(delivery.context, summaryMarkdown);
-        assert.include(delivery.context, "t3_thread_read");
+        assert.include(delivery.context, "weave_thread_read");
         assert.notInclude(delivery.context, "ASK-0 ");
       }
       assert.lengthOf(reported, 1);
@@ -1827,7 +1827,7 @@ it("keeps historical agent provenance first and labels synthetic handoff context
   const items = historyResponseItems([{ ...messages[0]!, role: "user", origin, text }], "Coverage");
   assert.isTrue(
     items[0]!.content[0]!.text.startsWith(
-      '<t3_origin n="1" from="system" title="context handoff">',
+      '<weave_origin n="1" from="system" title="context handoff">',
     ),
   );
   assert.isTrue(

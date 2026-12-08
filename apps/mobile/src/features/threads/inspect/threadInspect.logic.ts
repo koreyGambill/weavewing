@@ -4,7 +4,7 @@ import type {
   ThreadInsightsGetInput,
   ThreadLoadEvent,
   ThreadUsagePoint,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 export type InspectSection = "loads" | "tokens" | "context" | "default";
 

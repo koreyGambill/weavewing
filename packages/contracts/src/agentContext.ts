@@ -133,7 +133,7 @@ export const AgentContextOverview = Schema.Struct({
   cwd: Schema.NullOr(Schema.String),
   instructionsSupported: Schema.Boolean,
   instructions: Schema.Array(AgentContextInstruction),
-  /** `unsupported` when the provider reports no skills to T3. */
+  /** `unsupported` when the provider reports no skills to Weave. */
   skillsSupport: Schema.Literals(["exact", "estimate", "unsupported"]),
   skills: Schema.Array(AgentContextSkill),
   repos: Schema.Array(AgentContextRepo),

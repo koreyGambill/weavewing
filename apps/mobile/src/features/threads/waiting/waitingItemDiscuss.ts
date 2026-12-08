@@ -1,14 +1,14 @@
-import { discussesStillWaiting } from "@t3tools/client-runtime/state/waiting-item-references";
+import { discussesStillWaiting } from "@weave/client-runtime/state/waiting-item-references";
 import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
   ThreadWorkspace,
   WaitingItemContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 
 import {
   getComposerDraftSnapshot,

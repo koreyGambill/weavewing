@@ -5,13 +5,13 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
-  MCP_PEER_LINK_SOFTWARE_ID,
+  LEGACY_MCP_PEER_LINK_SOFTWARE_ID,
   type PeerLink,
   type PeerLinkCreateInput,
   PeerLinkError,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -42,7 +42,7 @@ import {
   isLocalLoopbackHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
-} from "@t3tools/shared/hostClassification";
+} from "@weave/shared/hostClassification";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -56,7 +56,7 @@ const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .annotateMerge(EnvironmentHttpApi.annotations);
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
-const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
+const LINK_REDIRECT_URI = "http://127.0.0.1/weave-peer-link";
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
  * as unreachable. A tailnet or relayed route to a machine that is waking up takes longer.
@@ -176,7 +176,7 @@ export class PeerLinks extends Context.Service<
       outcome: { readonly error: string | null },
     ) => Effect.Effect<void>;
   }
->()("t3/peer/PeerLinks") {}
+>()("weave/peer/PeerLinks") {}
 
 interface PeerLinkRow {
   readonly environment_id: string;
@@ -252,7 +252,7 @@ const connectionCode = (cause: unknown) =>
     .map((error) => (Predicate.hasProperty(error, "code") ? error.code : undefined))
     .find(Predicate.isString);
 
-/** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
+/** Why `origin` did not answer as Weavewing, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
   error: HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
@@ -273,8 +273,8 @@ const probeFailure = (
     );
   }
   return new PeerLinkError({
-    reason: "not_a_t3_environment",
-    message: `${origin} answered, but not as a T3 Code environment this version understands.`,
+    reason: "not_a_weave_environment",
+    message: `${origin} answered, but not as a Weavewing environment this version understands.`,
   });
 };
 
@@ -362,11 +362,22 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
-  /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
+  /** The environment answering at `origin`, or why nothing there answers as Weavewing. */
   const probe = (origin: string, retries = 1) => {
     const timeout = probeTimeout(origin);
     return clientFor(origin).pipe(
-      Effect.flatMap((client) => client.metadata.descriptor()),
+      Effect.flatMap((client) =>
+        client.metadata.descriptor().pipe(
+          // A peer from before the Weave rename serves its descriptor only at the old path.
+          Effect.catchIf(
+            (error) =>
+              !Cause.isTimeoutError(error) &&
+              certificateErrorCode(error) === undefined &&
+              !(HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError"),
+            (error) => client.metadata.legacyDescriptor().pipe(Effect.mapError(() => error)),
+          ),
+        ),
+      ),
       // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
       Effect.retry({
         times: retries,
@@ -450,7 +461,11 @@ const make = Effect.gen(function* () {
           payload: {
             client_name: clientName,
             redirect_uris: [LINK_REDIRECT_URI],
-            software_id: MCP_PEER_LINK_SOFTWARE_ID,
+            // TEMPORARY: a peer from before the Weave rename recognizes a peer link only by the
+            // legacy id and field; current peers accept both. Send the current ones once no
+            // pre-rename peer remains.
+            software_id: LEGACY_MCP_PEER_LINK_SOFTWARE_ID,
+            weave_environment_id: environmentId,
             t3_environment_id: environmentId,
           },
         })
@@ -652,7 +667,7 @@ const make = Effect.gen(function* () {
     if (!linkLimitsHold(peer)) {
       return yield* new PeerLinkError({
         reason: "incompatible",
-        message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
+        message: `${peer.label} runs a Weavewing version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
     const issued = yield* signIn(
@@ -808,7 +823,7 @@ const make = Effect.gen(function* () {
     function* (environmentId) {
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
-        message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,
+        message: `This environment is not linked to ${environmentId}. weave_environment_links lists the linked ones.`,
       });
       const row = yield* readRow(environmentId);
       if (Option.isNone(row)) return yield* notLinked;
@@ -856,7 +871,7 @@ const make = Effect.gen(function* () {
       if (!linkLimitsHold(peer)) {
         return yield* new PeerLinkError({
           reason: "incompatible",
-          message: `${link.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
+          message: `${link.label} runs a Weavewing version that cannot keep a linked agent's limits. Update it, then link again.`,
         });
       }
       return {

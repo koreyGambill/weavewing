@@ -422,7 +422,7 @@ export class XwingOperationUnsupportedError extends Schema.TaggedError<XwingOper
   },
 ) {
   override get message(): string {
-    return `Xwing '${this.command}' is too old for ${this.operation}: T3 Code needs environment holds (Xwing capability epoch 17). Update Xwing on this machine.`;
+    return `Xwing '${this.command}' is too old for ${this.operation}: Weavewing needs environment holds (Xwing capability epoch 17). Update Xwing on this machine.`;
   }
 }
 

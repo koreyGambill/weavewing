@@ -4,8 +4,8 @@ import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchema
 import { threadQuestionTitle, type ListItem, type ThreadQuestion } from "./threadWorkspace.ts";
 import type { TrackedAnswerWaitingRow } from "./trackedAnswers.ts";
 
-/** What waits on the user: an agent's question, a landed change's QA, or a task only the user can do. */
-export const WaitingItemKind = Schema.Literals(["question", "qa", "task"]);
+/** What waits on the user: an agent's question or a task only the user can do. */
+export const WaitingItemKind = Schema.Literals(["question", "task"]);
 export type WaitingItemKind = typeof WaitingItemKind.Type;
 
 /** What the user sees; each kind maps its own storage onto these. */
@@ -18,8 +18,6 @@ export const WaitingItemState = Schema.Literals([
   "discussing",
   /** Answered, confirmed or done. */
   "settled",
-  /** QA only: the user reported a problem; the agent owes a fix. */
-  "problem",
   /** Closed without an answer; for a task, cancelled. */
   "dismissed",
   /** Question only. */
@@ -29,9 +27,9 @@ export type WaitingItemState = typeof WaitingItemState.Type;
 
 export const WaitingItemSummary = Schema.Struct({
   kind: WaitingItemKind,
-  /** Per-thread display ref such as Q3, QA1 or T2, assigned by the owning store and never reused. */
+  /** Per-thread display ref such as Q3 or T2, assigned by the owning store and never reused. */
   ref: TrimmedNonEmptyString,
-  /** The owning store's identity: question id, `${landingId}/${changeId}`, or list item id. */
+  /** The owning store's identity: question id or list item id. */
   key: TrimmedNonEmptyString,
   title: Schema.String,
   state: WaitingItemState,
@@ -47,11 +45,10 @@ export type WaitingItemSummary = typeof WaitingItemSummary.Type;
 
 /**
  * Exact numbers for a thread's waiting items, which stay right when the listed rows are capped.
- * `question`, `qa` and `task` count items waiting on the user: `open` and not `sent`.
+ * `question` and `task` count items waiting on the user: `open` and not `sent`.
  */
 export const WaitingCounts = Schema.Struct({
   question: NonNegativeInt,
-  qa: NonNegativeInt,
   task: NonNegativeInt,
   // Absent on a thread stored before they were kept, until its startup rebuild; a client then
   // derives them from the rows it has, so a missing number never reads as zero.
@@ -69,18 +66,18 @@ export type WaitingCounts = typeof WaitingCounts.Type;
 /** The most waiting rows a thread lists for display; counts stay exact past it. */
 export const WAITING_ITEMS_LIMIT = 30;
 
-const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "qa", "task"];
+const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
 
-/** Open, deferred, discussing and problem items are still waiting on someone. */
+/** Open, deferred and discussing items are still waiting on someone. */
 export const isWaitingItemState = (state: WaitingItemState): boolean =>
-  state === "open" || state === "deferred" || state === "discussing" || state === "problem";
+  state === "open" || state === "deferred" || state === "discussing";
 
 /** Whether the item counts as waiting on the user. */
 const waitingOnUser = (item: WaitingItemSummary): boolean =>
   item.state === "open" && item.sent !== true;
 
 const waitingItemCounts = (items: ReadonlyArray<WaitingItemSummary>): WaitingCounts => {
-  const counts = { question: 0, qa: 0, task: 0, discussing: 0, liveQuestions: 0, live: 0 };
+  const counts = { question: 0, task: 0, discussing: 0, liveQuestions: 0, live: 0 };
   for (const item of items) {
     if (!isWaitingItemState(item.state)) continue;
     counts.live += 1;
@@ -92,7 +89,7 @@ const waitingItemCounts = (items: ReadonlyArray<WaitingItemSummary>): WaitingCou
 };
 
 export const waitingTotal = (counts: WaitingCounts | undefined): number =>
-  counts === undefined ? 0 : counts.question + counts.qa + counts.task;
+  counts === undefined ? 0 : counts.question + counts.task;
 
 /** Counts items waiting on the user, including unread tracked answers. */
 export const waitingTotalWithAnswers = (counts: WaitingCounts | undefined): number =>
@@ -103,7 +100,6 @@ export const sameWaitingCounts = (a: WaitingCounts | undefined, b: WaitingCounts
   (a !== undefined &&
     b !== undefined &&
     a.question === b.question &&
-    a.qa === b.qa &&
     a.task === b.task &&
     a.discussing === b.discussing &&
     a.liveQuestions === b.liveQuestions &&
@@ -113,7 +109,7 @@ export const sameWaitingCounts = (a: WaitingCounts | undefined, b: WaitingCounts
 
 // What a capped list keeps first: what waits on the user, then on the agent, then set aside.
 const capRank = (item: WaitingItemSummary) =>
-  waitingOnUser(item) ? 0 : item.state === "discussing" || item.state === "problem" ? 1 : 2;
+  waitingOnUser(item) ? 0 : item.state === "discussing" ? 1 : 2;
 
 const byKindThenOrder = <T extends { readonly item: WaitingItemSummary; readonly index: number }>(
   a: T,
@@ -135,8 +131,8 @@ function capWaiting(
 }
 
 /**
- * The thread's mirror from every item its three stores report. Server logic reads its questions,
- * so every question is kept, closed ones the user changed included; QA changes and tasks still
+ * The thread's mirror from every item its stores report. Server logic reads its questions,
+ * so every question is kept, closed ones the user changed included; tasks still
  * waiting are capped at `WAITING_ITEMS_LIMIT`, because only the display reads them.
  */
 export function waitingMirror(

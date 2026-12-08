@@ -2,11 +2,7 @@ import type { ExpoConfig } from "expo/config";
 import { withDangerousMod } from "expo/config-plugins";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
-import {
-  clerkFrontendApiHostnameFromPublishableKey,
-  loadRepoEnv,
-  MOBILE_APP_VARIANTS,
-} from "../../scripts/lib/public-config.ts";
+import { loadRepoEnv, MOBILE_APP_VARIANTS } from "../../scripts/lib/public-config.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -16,24 +12,14 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
-const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
-const isLocalIosArchive = APP_VARIANT === "production" && repoEnv.T3CODE_IOS_LOCAL_ARCHIVE === "1";
+const isIosPersonalTeamBuild = repoEnv.WEAVE_IOS_PERSONAL_TEAM === "1";
+const isLocalIosArchive = APP_VARIANT === "production" && repoEnv.WEAVE_IOS_LOCAL_ARCHIVE === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
 
-const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
+const personalTeamBundleIdentifier = repoEnv.WEAVE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
-
-// Push notifications reach the app only through the relay, so a build without one requests no APNs
-// entitlement. A Personal Team cannot sign it either.
-const relayConfigured = Boolean(repoEnv.T3CODE_RELAY_URL?.trim());
-
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -44,26 +30,26 @@ if (
     !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier))
 ) {
   throw new Error(
-    "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.weavewing when T3CODE_IOS_PERSONAL_TEAM=1.",
+    "WEAVE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.weavewing when WEAVE_IOS_PERSONAL_TEAM=1.",
   );
 }
 
-const appleTeamId = repoEnv.T3CODE_APPLE_TEAM_ID?.trim() || undefined;
-const expoOwner = repoEnv.T3CODE_EXPO_OWNER?.trim() || undefined;
-const expoProjectId = repoEnv.T3CODE_EXPO_PROJECT_ID?.trim() || undefined;
+const appleTeamId = repoEnv.WEAVE_APPLE_TEAM_ID?.trim() || undefined;
+const expoOwner = repoEnv.WEAVE_EXPO_OWNER?.trim() || undefined;
+const expoProjectId = repoEnv.WEAVE_EXPO_PROJECT_ID?.trim() || undefined;
 
 // A local archive signs with the Apple team and ships its bundled JavaScript, while EAS
 // distribution needs the Expo project. Personal Team builds sign without either.
 const isDistributionVariant = APP_VARIANT !== "development";
 const missingExpoSettings = missingSettings({
-  T3CODE_EXPO_OWNER: expoOwner,
-  T3CODE_EXPO_PROJECT_ID: expoProjectId,
+  WEAVE_EXPO_OWNER: expoOwner,
+  WEAVE_EXPO_PROJECT_ID: expoProjectId,
 });
 const missingIosSettings = missingSettings({
-  T3CODE_APPLE_TEAM_ID: appleTeamId,
+  WEAVE_APPLE_TEAM_ID: appleTeamId,
   ...(!isLocalIosArchive && {
-    T3CODE_EXPO_OWNER: expoOwner,
-    T3CODE_EXPO_PROJECT_ID: expoProjectId,
+    WEAVE_EXPO_OWNER: expoOwner,
+    WEAVE_EXPO_PROJECT_ID: expoProjectId,
   }),
 });
 
@@ -105,8 +91,6 @@ const DEVELOPMENT_ASSETS = {
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
   androidSplashIcon: "./assets/android-splash-icon-dev.png",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
-  androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#00639B",
 } as const;
 
 const PREVIEW_ASSETS = {
@@ -118,8 +102,6 @@ const PREVIEW_ASSETS = {
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
   androidSplashIcon: "./assets/android-splash-icon-nightly.png",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
-  androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#7565C7",
 } as const;
 
 const RELEASE_ASSETS = {
@@ -131,28 +113,26 @@ const RELEASE_ASSETS = {
   androidAdaptiveBackgroundImage: undefined,
   androidSplashIcon: "./assets/android-splash-icon-prod.png",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
-  androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#FFFFFF",
 } as const;
 
 const VARIANT_CONFIG = {
   development: {
     appName: MOBILE_APP_VARIANTS.development.name,
-    scheme: "t3code-dev",
+    scheme: "weave-dev",
     iosBundleIdentifier: MOBILE_APP_VARIANTS.development.identifier,
     androidPackage: MOBILE_APP_VARIANTS.development.identifier,
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: MOBILE_APP_VARIANTS.preview.name,
-    scheme: "t3code-preview",
+    scheme: "weave-preview",
     iosBundleIdentifier: MOBILE_APP_VARIANTS.preview.identifier,
     androidPackage: MOBILE_APP_VARIANTS.preview.identifier,
     assets: PREVIEW_ASSETS,
   },
   production: {
     appName: MOBILE_APP_VARIANTS.production.name,
-    scheme: "t3code",
+    scheme: "weave",
     iosBundleIdentifier: MOBILE_APP_VARIANTS.production.identifier,
     androidPackage: MOBILE_APP_VARIANTS.production.identifier,
     assets: RELEASE_ASSETS,
@@ -177,26 +157,16 @@ const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
 
-// Passkeys and Clerk's OAuth return links are bound to the Clerk instance's Frontend API host.
-const clerkPublishableKey = repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || undefined;
-const clerkFrontendApiHost = clerkPublishableKey
-  ? clerkFrontendApiHostnameFromPublishableKey(clerkPublishableKey)
-  : undefined;
 // Copied thread links open the app only while this host's .well-known files list its identifiers.
-const hostedAppUrl = resolveHostedAppUrl(repoEnv.T3CODE_HOSTED_APP_URL?.trim());
+const hostedAppUrl = resolveHostedAppUrl(repoEnv.WEAVE_HOSTED_APP_URL?.trim());
 const hostedAppHost = hostedAppUrl?.host;
-const associatedDomains = [
-  ...(clerkFrontendApiHost
-    ? [`applinks:${clerkFrontendApiHost}`, `webcredentials:${clerkFrontendApiHost}`]
-    : []),
-  ...(hostedAppHost ? [`applinks:${hostedAppHost}`] : []),
-];
+const associatedDomains = hostedAppHost ? [`applinks:${hostedAppHost}`] : [];
 
 function resolveHostedAppUrl(value: string | undefined): URL | undefined {
   if (!value) return undefined;
   const url = URL.canParse(value) ? new URL(value) : undefined;
   if (url?.protocol !== "https:") {
-    throw new Error("T3CODE_HOSTED_APP_URL must be an https URL such as https://app.example.com.");
+    throw new Error("WEAVE_HOSTED_APP_URL must be an https URL such as https://app.example.com.");
   }
   return url;
 }
@@ -212,7 +182,6 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   {
     bundleIdentifier: `${iosBundleIdentifier}.widgets`,
     groupIdentifier: `group.${iosBundleIdentifier}`,
-    enablePushNotifications: relayConfigured,
     // Frequent updates need the iOS entitlement to avoid early throttling.
     frequentUpdates: true,
     enableAndroid: true,
@@ -267,18 +236,6 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
           initialLayout: "./src/widgets/SubscriptionUsage.android.tsx",
         },
       },
-      {
-        name: "AgentActivity",
-        displayName: "Agent Activity",
-        description: "Shows the current state of active Weavewing agents.",
-        android: null,
-        ios: {
-          supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
-          // Embeds the layout so the gallery preview and a new widget render
-          // before the app has run once; the app replaces it on publish.
-          initialLayout: "./src/widgets/AgentActivityWidget.tsx",
-        },
-      },
     ],
   },
 ];
@@ -313,8 +270,9 @@ const config: ExpoConfig = {
   name: variant.appName,
   slug: "weavewing",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "0.1.0",
+  // The pre-rename scheme stays registered so older links and QR codes still open the app.
+  scheme: [variant.scheme, variant.scheme.replace(/^weave/, "t3code")],
+  version: repoEnv.WEAVE_MOBILE_VERSION ?? "0.1.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -324,7 +282,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   // Off unless asked for: an update check tells Expo about every launch, which the privacy policy must then disclose.
   updates:
-    !isLocalIosArchive && expoProjectId && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED === "1"
+    !isLocalIosArchive && expoProjectId && repoEnv.WEAVE_MOBILE_UPDATES_ENABLED === "1"
       ? {
           enabled: true,
           url: `https://u.expo.dev/${expoProjectId}`,
@@ -335,7 +293,7 @@ const config: ExpoConfig = {
   ios: {
     icon: variant.assets.iosIcon,
     supportsTablet: true,
-    requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
+    requireFullScreen: process.env.WEAVE_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
     ...(appleTeamId ? { appleTeamId } : {}),
@@ -360,7 +318,7 @@ const config: ExpoConfig = {
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
       // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
-      ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
+      ...(process.env.WEAVE_SHOWCASE_CAPTURE_BUILD === "1"
         ? {
             "UISupportedInterfaceOrientations~ipad": [
               "UIInterfaceOrientationPortrait",
@@ -375,9 +333,6 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
-      : {}),
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
       ...(variant.assets.androidAdaptiveBackgroundImage
@@ -437,25 +392,6 @@ const config: ExpoConfig = {
     ...(isIosPersonalTeamBuild
       ? [sharingPlugin]
       : ["./plugins/withShareExtensionDisplayName.cjs", sharingPlugin]),
-    [
-      "expo-notifications",
-      {
-        icon: variant.assets.androidNotificationIcon,
-        color: variant.assets.androidNotificationColor,
-        mode: APP_VARIANT === "development" ? "development" : "production",
-        // Gated here: withoutIosPersonalTeamCapabilities runs too early to strip aps-environment.
-        enableRemoteNotifications: relayConfigured && !isIosPersonalTeamBuild,
-      },
-    ],
-    // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
-    [
-      "@clerk/expo",
-      {
-        theme: "./clerk-theme.json",
-        appleSignIn: clerkPublishableKey !== undefined && !isIosPersonalTeamBuild,
-      },
-    ],
-    "expo-web-browser",
     [
       "expo-quick-actions",
       {
@@ -555,33 +491,13 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     secretsFeatureEnabled: ["1", "true"].includes(
-      process.env.T3CODE_FEATURE_SECRETS?.trim().toLowerCase() ?? "",
+      process.env.WEAVE_FEATURE_SECRETS?.trim().toLowerCase() ?? "",
     ),
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
-    relay: {
-      url: repoEnv.T3CODE_RELAY_URL ?? null,
-    },
     hostedApp: {
       url: hostedAppUrl?.origin ?? null,
     },
-    clerk: {
-      publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-      jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
-    },
-    // Clerk reads these exact names at prebuild. Omit unset values: manifest null becomes truthy {}.
-    EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
-    observability: {
-      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
-      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
-      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
-    },
-    eas: {
-      ...(expoProjectId ? { projectId: expoProjectId } : {}),
-      observe: { endpointUrl: observeEndpointUrl },
-    },
+    eas: expoProjectId ? { projectId: expoProjectId } : {},
   },
   ...(expoOwner ? { owner: expoOwner } : {}),
   experiments: {

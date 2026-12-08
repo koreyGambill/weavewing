@@ -1,4 +1,4 @@
-const prefix = "t3code.startup.";
+const prefix = "weave.startup.";
 if (performance.getEntriesByName(`${prefix}process.entry`).length === 0) {
   performance.mark(`${prefix}process.entry`);
 }

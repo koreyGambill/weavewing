@@ -15,6 +15,8 @@ build/
 .logs/
 release/
 release-mock/
+.weave
+# Worktree dev state from before the rename.
 .t3
 .idea/
 apps/web/.playwright
@@ -51,3 +53,6 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+# Upstream reference sources, fetched on demand by `vpr sync:repos`.
+/.repos/

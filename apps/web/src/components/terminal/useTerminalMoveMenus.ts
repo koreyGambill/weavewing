@@ -1,6 +1,6 @@
-import { AuthTerminalOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { AuthTerminalOperateScope, type ScopedThreadRef } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { availableScratchWorkspaceRoot } from "@weave/client-runtime/operations/projects";
 import { useRouter } from "@tanstack/react-router";
 
 import { dropdownTerminalMoveTargets, dropdownTerminalTarget } from "../../dropdownTerminal.logic";

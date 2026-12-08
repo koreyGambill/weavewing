@@ -6,11 +6,11 @@ import {
   type ScopedThreadRef,
   type ThreadQuestionSentNote,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   createEnvironmentRpcCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 

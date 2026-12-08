@@ -1,5 +1,5 @@
 import { LegendList } from "@legendapp/list/react-native";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -84,7 +84,7 @@ export function ThreadDefaultContextList(props: {
         <View className="gap-2 pb-2">
           {props.sections}
           <View className="min-h-11 flex-row items-center gap-3 px-1">
-            <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+            <Text className="min-w-0 flex-1 font-weave-medium text-sm text-foreground">
               {shown ? `${shown.provider} · ${shown.model}` : "Default context"}
             </Text>
             <Button
@@ -133,10 +133,10 @@ function DefaultContextSummary(props: {
   return (
     <View className="gap-2 px-1">
       <Text className="font-sans text-xs text-foreground-muted">
-        What T3 expects to load before a message. Totals count only items that load by default.
+        What Weave expects to load before a message. Totals count only items that load by default.
       </Text>
       <View accessible accessibilityLabel={estimateLabel} className="gap-1">
-        <Text className="font-t3-medium text-base text-foreground">{view.total}</Text>
+        <Text className="font-weave-medium text-base text-foreground">{view.total}</Text>
         <Text className="font-sans text-xs text-foreground-secondary">{view.totalDetail}</Text>
         {view.categories.length > 0 ? (
           <View className="gap-0.5">
@@ -152,7 +152,7 @@ function DefaultContextSummary(props: {
         ) : null}
       </View>
       <View className="gap-0.5 rounded-md border border-border-subtle px-3 py-2">
-        <Text accessibilityRole="header" className="font-t3-medium text-xs text-foreground">
+        <Text accessibilityRole="header" className="font-weave-medium text-xs text-foreground">
           Measured
         </Text>
         <Text className="font-sans text-xs text-foreground-secondary">
@@ -162,7 +162,7 @@ function DefaultContextSummary(props: {
         </Text>
         {view.lastTurn ? (
           <>
-            <Text className="font-t3-medium text-xs text-foreground">
+            <Text className="font-weave-medium text-xs text-foreground">
               Injected context · {view.lastTurn.injectedSize}
             </Text>
             <Text className="font-sans text-xs text-foreground-secondary">
@@ -188,7 +188,7 @@ function DefaultContextRowView(props: { readonly row: DefaultContextRow }) {
         accessibilityLabel={`${row.label}, ${row.meta}`}
         className="min-h-11 justify-end gap-0.5 border-b border-border-subtle px-1 pb-1.5 pt-4"
       >
-        <Text className="font-t3-bold text-xs text-foreground">{row.label}</Text>
+        <Text className="font-weave-bold text-xs text-foreground">{row.label}</Text>
         <Text className="font-sans text-xs text-foreground-muted">{row.meta}</Text>
       </View>
     );

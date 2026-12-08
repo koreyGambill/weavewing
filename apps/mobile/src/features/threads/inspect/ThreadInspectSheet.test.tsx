@@ -12,7 +12,7 @@ import {
   type ThreadInsights,
   type ThreadInsightsGetInput,
   type TurnContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -279,8 +279,8 @@ const DEFAULTS: DefaultContextPreview = {
   notes: ["Sample note."],
   items: [
     {
-      id: "t3:thread",
-      category: "t3",
+      id: "weave:thread",
+      category: "weave",
       label: "<b>Thread context</b>",
       source: "Sample append",
       delivery: "every-turn",
@@ -645,13 +645,13 @@ it("totals counted items only and lists every item as inert text by category", a
   expect(estimate?.getAttribute("aria-label")).toContain(
     "Excluded from the total · 1 item · 8.8 KB",
   );
-  expect(text.indexOf("T3 instructions")).toBeLessThan(text.indexOf("Instruction files"));
+  expect(text.indexOf("Weave instructions")).toBeLessThan(text.indexOf("Instruction files"));
   expect(text).toContain("/work/sample/AGENTS.md");
   expect(text).toContain("Project · Session start · 3.9 KB · Loaded last turn");
   expect(text).toContain("Not counted · Loads on demand through tool search · On demand · 8.8 KB");
   expect(text).toContain("<b>Thread context</b>");
   expect(sheet.container.querySelector("b")).toBeNull();
-  expect(text).toContain("Not visible to T3: Built-in tools. The provider adds them.");
+  expect(text).toContain("Not visible to Weave: Built-in tools. The provider adds them.");
   expect(text).toContain("Sample estimate method.");
   // Four section tabs and Refresh: no row expands, opens, copies or links to Settings.
   expect(sheet.container.querySelectorAll("button")).toHaveLength(5);

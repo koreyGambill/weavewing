@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
+import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -20,6 +20,8 @@ const quote = serializeAssistantCitation({
   prefix: "beacon01",
   suffix: "harbor",
 });
+// Databases this migration upgrades hold quotes saved before the Weave rename.
+const legacyQuote = quote.replace("](weave-citation://", "](t3-citation://");
 const readable =
   "A lighthouse guides ships safely through the darkness.\nComment: what are you talking about";
 const indexed = (sql: SqlClient.SqlClient, phrase: string) =>
@@ -66,7 +68,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         );
         yield* Effect.forEach(
           Array.from({ length: 501 }, (_, index) => `page-${String(index).padStart(3, "0")}`),
-          (messageId) => insertMessage(messageId, quote),
+          (messageId) => insertMessage(messageId, legacyQuote),
           { discard: true },
         );
 

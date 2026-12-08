@@ -14,7 +14,7 @@ import {
   type ScheduledTaskEventSchedule,
   type ScheduledTaskGrant,
   type ScheduledTaskReviewAgent,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   changeDraftAgent,
   changeDraftEventKind,
@@ -52,8 +52,8 @@ import {
 } from "./scheduledTaskDraft";
 
 describe("draftWorkspace", () => {
-  it("runs a new-worktree draft in the project checkout unless the machine allows T3 worktrees", () => {
-    expect(draftWorkspace({ workspace: "worktree" }, "t3")).toBe("worktree");
+  it("runs a new-worktree draft in the project checkout unless the machine allows Weave worktrees", () => {
+    expect(draftWorkspace({ workspace: "worktree" }, "weave")).toBe("worktree");
     expect(draftWorkspace({ workspace: "worktree" }, "xwing")).toBe("root");
     expect(draftWorkspace({ workspace: "worktree" }, "off")).toBe("root");
     expect(draftWorkspace({ workspace: "existing_worktree" }, "off")).toBe("existing_worktree");
@@ -113,7 +113,7 @@ describe("scheduleDraftForTask", () => {
     const saved = scheduleFromDraft(
       scheduleDraftForTask({ schedule: { type: "webhook", signature } }),
     );
-    expect(saved).toEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null, dedupe: {} });
+    expect(saved).toEqual({ type: "webhook", signature, dedupe: {} });
     expect(saved?.type === "webhook" && saved.signature && "secret" in saved.signature).toBe(false);
   });
 
@@ -283,8 +283,6 @@ describe("event trigger drafts", () => {
     { type: "event", event: "run_ended", threadIds: [], includeDescendants: false },
     { type: "event", event: "run_ended", threadIds: [thread], includeDescendants: true },
     { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
-    { type: "event", event: "status_transition", statusSource: "removed-source", toState: "fail" },
-    { type: "event", event: "status_transition", threadIds: [], includeDescendants: false },
   ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
     expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);
   });
@@ -354,19 +352,6 @@ describe("event trigger drafts", () => {
     ).toEqual({ ...schedule, coalesceSeconds: 3600 });
   });
 
-  it("edits status filters and clears them back to any", () => {
-    const schedule: ScheduledTaskEventSchedule = {
-      type: "event",
-      event: "status_transition",
-      statusSource: "source-a",
-    };
-    expect(
-      scheduleFromDraft(
-        withEvent(schedule, (event) => ({ ...event, statusSource: "", toState: "warn" })),
-      ),
-    ).toEqual({ type: "event", event: "status_transition", toState: "warn" });
-  });
-
   it("stops adding watched threads at the limit", () => {
     let event = withEvent({ type: "event", event: "run_ended" }).event;
     if (!event) throw new Error("Missing event draft");
@@ -409,8 +394,6 @@ describe("event trigger drafts", () => {
     expect(edit((event) => ({ ...event, includeDescendants: true }))).toBe(true);
     expect(edit((event) => ({ ...event, cooldownSeconds: "5" }))).toBe(true);
     expect(edit((event) => ({ ...event, coalesceSeconds: "5" }))).toBe(true);
-    expect(edit((event) => ({ ...event, statusSource: "source-a" }))).toBe(true);
-    expect(edit((event) => ({ ...event, toState: "ok" }))).toBe(true);
   });
 });
 
@@ -460,7 +443,7 @@ describe("new event triggers", () => {
     });
   });
 
-  it("keeps thread filters across thread kinds and drops filters the new kind ignores", () => {
+  it("keeps thread filters across thread kinds", () => {
     const filtered = editTrigger(newEventDraft(), (event) => ({
       ...toggleEventTriggerThread(event, thread),
       includeDescendants: true,
@@ -472,26 +455,6 @@ describe("new event triggers", () => {
       projectId: run,
       threadIds: [thread],
       includeDescendants: true,
-      cooldownSeconds: 30,
-    });
-    const status = editTrigger(changeDraftEventKind(filtered, "status_transition"), (event) => ({
-      ...event,
-      statusSource: "source-a",
-      toState: "fail",
-    }));
-    expect(save(status)).toEqual({
-      type: "event",
-      event: "status_transition",
-      statusSource: "source-a",
-      toState: "fail",
-      cooldownSeconds: 30,
-    });
-    const back = changeDraftEventKind(status, "thread_created");
-    expect(back.schedule.event).toMatchObject({ statusSource: "", toState: "", threadIds: [] });
-    expect(save(back)).toEqual({
-      type: "event",
-      event: "thread_created",
-      projectId: run,
       cooldownSeconds: 30,
     });
   });
@@ -514,27 +477,21 @@ describe("new event triggers", () => {
     expect(changeDraftEventKind(draft, "thread_settled")).toBe(draft);
   });
 
-  it("clears environment references and keeps kind, state and timing", () => {
-    const status = editTrigger(
-      changeDraftEventKind(newEventDraft(), "status_transition"),
-      (event) => ({ ...event, statusSource: "source-a", toState: "warn", coalesceSeconds: "10" }),
-    );
-    const event = status.schedule.event;
-    if (!event) throw new Error("Missing event draft");
-    expect(eventTriggerForNewEnvironment(event)).toMatchObject({
-      saved: { event: "status_transition" },
-      statusSource: "",
-      toState: "warn",
-      coalesceSeconds: "10",
-    });
-    const threads = editTrigger(newEventDraft(), (trigger) =>
-      toggleEventTriggerThread(
-        toggleEventTriggerProject(eventTriggerForRunProject(trigger, run), other, true),
-        thread,
-      ),
+  it("clears environment references and keeps kind and timing", () => {
+    const threads = editTrigger(
+      changeDraftEventKind(newEventDraft(), "thread_settled"),
+      (trigger) => ({
+        ...toggleEventTriggerThread(
+          toggleEventTriggerProject(eventTriggerForRunProject(trigger, run), other, true),
+          thread,
+        ),
+        coalesceSeconds: "10",
+      }),
     ).schedule.event;
     if (!threads) throw new Error("Missing event draft");
     expect(eventTriggerForNewEnvironment(threads)).toMatchObject({
+      saved: { event: "thread_settled" },
+      coalesceSeconds: "10",
       followsRunProject: true,
       threadIds: [],
       includeDescendants: false,

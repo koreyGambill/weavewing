@@ -1,5 +1,5 @@
 import { LegendList } from "@legendapp/list/react-native";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -104,7 +104,7 @@ export function ThreadContextList(props: {
         <View className="gap-2 pb-2">
           {props.sections}
           <View className="min-h-11 flex-row items-center gap-3 px-1">
-            <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+            <Text className="min-w-0 flex-1 font-weave-medium text-sm text-foreground">
               {beforeOrdinal === null ? "Latest runs" : `Runs before Run ${beforeOrdinal}`}
             </Text>
             <Button
@@ -187,7 +187,7 @@ function ContextRecordView(props: {
           />
         </View>
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="font-t3-medium text-sm text-foreground">{heading}</Text>
+          <Text className="font-weave-medium text-sm text-foreground">{heading}</Text>
           <Text className="font-sans text-xs text-foreground-secondary">{row.summary}</Text>
           <Text className="font-sans text-xs text-foreground-muted">{requested}</Text>
         </View>
@@ -203,7 +203,7 @@ function ContextRecordDetails(props: { readonly row: ContextRecordRow }) {
     <View className="gap-3 pb-3 pl-5 pr-1">
       <Text className="font-sans text-xs text-foreground-secondary">{row.usage}</Text>
       <View className="gap-1">
-        <Text className="font-t3-medium text-xs text-foreground">Instructions</Text>
+        <Text className="font-weave-medium text-xs text-foreground">Instructions</Text>
         {row.instructions.length === 0 ? (
           <Text className="font-sans text-xs text-foreground-muted">
             Instruction capture unavailable for this run.
@@ -238,7 +238,7 @@ function ContextRecordDetails(props: { readonly row: ContextRecordRow }) {
         )}
       </View>
       <View className="gap-1">
-        <Text className="font-t3-medium text-xs text-foreground">Reads</Text>
+        <Text className="font-weave-medium text-xs text-foreground">Reads</Text>
         {row.reads.length === 0 ? (
           <Text className="font-sans text-xs text-foreground-muted">No reads recorded.</Text>
         ) : (

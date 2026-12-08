@@ -2,9 +2,9 @@ import { pipe } from "effect/Function";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
+} from "@weave/client-runtime/state/runtime";
+import type { EnvironmentId } from "@weave/contracts";
+import { CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { Linking } from "react-native";
@@ -21,10 +21,10 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { usePrepareTriage } from "./usePrepareTriage";
 
 // The npm package `t3` is upstream's, so point at the installed CLI and the fork's install guide.
-const CLI_COMMAND = "t3 triage";
+const CLI_COMMAND = "weavewing triage";
 
 /**
- * In-app `t3 triage`, as on web: the server writes the session files and
+ * In-app `weavewing triage`, as on web: the server writes the session files and
  * clones the matching source, then a No project draft opens with the prompt.
  */
 export function useStartTriage() {
@@ -36,7 +36,7 @@ export function useStartTriage() {
   const fail = (message: string) =>
     Dialog.alert(
       "Could not start triage",
-      `${message} Run ${CLI_COMMAND} in a terminal on that machine instead. If t3 is missing there, install it first.`,
+      `${message} Run ${CLI_COMMAND} in a terminal on that machine instead. If weave is missing there, install it first.`,
       [
         {
           text: "Copy command",

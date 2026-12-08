@@ -5,7 +5,7 @@ import {
   TurnItemId,
   type ThreadLoadEvent,
   type ThreadUsagePoint,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { filterLoadEvents, reportedUsageTotals, usageSegments } from "./insightDisplay";
 const point = (overrides: Partial<ThreadUsagePoint> = {}): ThreadUsagePoint => ({
   runId: RunId.make("run"),

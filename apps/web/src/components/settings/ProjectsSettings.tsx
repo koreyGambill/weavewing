@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@weave/contracts";
 import { LayersIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 

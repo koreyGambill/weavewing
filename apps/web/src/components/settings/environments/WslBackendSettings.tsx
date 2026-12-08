@@ -1,5 +1,5 @@
-import { AuthEnvironmentMaintainScope, type DesktopWslState } from "@t3tools/contracts";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { AuthEnvironmentMaintainScope, type DesktopWslState } from "@weave/contracts";
+import { settlePromise } from "@weave/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 

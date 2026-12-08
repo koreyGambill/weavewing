@@ -5,11 +5,11 @@ import {
   ProjectId,
   type ThreadId,
   VcsProcessSpawnError,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { newProjectFolderName } from "@t3tools/shared/path";
-import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
+import { newProjectFolderName } from "@weave/shared/path";
+import { RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -46,7 +46,7 @@ export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailab
     if (this.scratchRoot !== undefined) {
       return `Threads without a project are off because the configured start folder ${this.scratchRoot} is inside the Git repository ${this.repositoryRoot}. Choose a start folder outside a repository in Settings.`;
     }
-    return `Threads without a project are off because the T3 home ${this.baseDir} is inside the Git repository ${this.repositoryRoot}. If that repository was created by mistake, move ${this.repositoryRoot}/.git out of the way; otherwise point T3CODE_HOME (or --base-dir) at a folder outside it. Then restart T3 Code.`;
+    return `Threads without a project are off because the Weave home ${this.baseDir} is inside the Git repository ${this.repositoryRoot}. If that repository was created by mistake, move ${this.repositoryRoot}/.git out of the way; otherwise point WEAVE_HOME (or --base-dir) at a folder outside it. Then restart Weavewing.`;
   }
 }
 
@@ -74,7 +74,7 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   }
 }
 
-/** Where No project threads keep their folders, whether or not this T3 home allows them. */
+/** Where No project threads keep their folders, whether or not this Weave home allows them. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
@@ -145,7 +145,7 @@ export class ManagedProjectFolders extends Context.Service<
       NamedProjectError
     >;
   }
->()("t3/project/ManagedProjectFolders") {}
+>()("weave/project/ManagedProjectFolders") {}
 
 const ICON_BACKGROUNDS = [
   "#dc2626",

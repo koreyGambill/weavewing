@@ -2,12 +2,12 @@ import {
   notificationTab,
   type NotificationInbox,
   type NotificationTab,
-} from "@t3tools/client-runtime/state/notifications";
+} from "@weave/client-runtime/state/notifications";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   MessageId,
@@ -15,8 +15,8 @@ import type {
   NotificationAction,
   NotificationUpdateInput,
   ThreadId,
-} from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import type { SnoozePresetSetting } from "@weave/contracts/settings";
 
 /** One connected environment that keeps an inbox, with its live stream's latest fold. */
 export interface InboxEnvironment {
@@ -269,7 +269,7 @@ export function inboxActionError(action: NotificationAction["type"], message: st
   return `Could not ${inboxActionLabel(action).toLowerCase()}: ${message}`;
 }
 
-/** What raised the item: an agent's thread, a saved message, an automation or a status source. */
+/** What raised the item: an agent's thread, a saved message or an automation. */
 export function inboxSourceLabel(
   notification: Notification,
   names: { readonly threadTitle: string | null; readonly taskTitle: string | null },
@@ -277,7 +277,6 @@ export function inboxSourceLabel(
   const { source } = notification;
   if (source.kind === "agent") return `Agent · ${names.threadTitle ?? "thread"}`;
   if (source.kind === "bookmark") return `Saved message · ${names.threadTitle ?? "thread"}`;
-  if (source.kind === "status-source") return "Status source";
   return names.taskTitle ?? (source.kind === "review" ? "Review" : "Automation");
 }
 

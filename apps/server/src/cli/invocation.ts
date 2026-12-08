@@ -4,10 +4,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { ServerInstallation } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import type { ServerInstallation } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME } from "@weave/shared/releaseIdentity";
+import { resolveCommandPath } from "@weave/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
@@ -17,7 +17,8 @@ import {
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
 
-const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/((?:weavewing-)?versions)\/[^/]+\/t3$/;
+// A runtime unpacked from a pre-rename `t3-*` archive runs `t3`.
+const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/((?:weavewing-)?versions)\/[^/]+\/(?:weave|t3)$/;
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
@@ -52,11 +53,11 @@ const InstallManifest = Schema.Struct({
 const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(InstallManifest));
 
 /**
- * `T3CODE_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
+ * `WEAVE_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
  * version to avoid claiming another invocation is the npm install.
  */
 export const resolveEntryPath = Effect.gen(function* () {
-  const npmLauncher = (yield* HostProcess.Environment).T3CODE_NPM_LAUNCHER_PATH?.trim();
+  const npmLauncher = (yield* HostProcess.Environment).WEAVE_NPM_LAUNCHER_PATH?.trim();
   if (npmLauncher) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -85,7 +86,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
   if (platform === "win32") {
     const versionsDir = path.dirname(path.dirname(entry));
     if (
-      !/^t3\.exe$/i.test(path.basename(entry)) ||
+      !/^(?:weave|t3)\.exe$/i.test(path.basename(entry)) ||
       !/^(?:weavewing-)?versions$/.test(path.basename(versionsDir))
     ) {
       return null;
@@ -93,7 +94,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
     const launcher = (yield* findWindowsShims(entry))[0];
     if (launcher === undefined) return null;
     return {
-      kind: "t3-launcher",
+      kind: "weave-launcher",
       launcher,
       baseDir: path.dirname(path.dirname(versionsDir)),
     } satisfies ServerInstallation;
@@ -115,11 +116,11 @@ export const resolveServerInstallation = Effect.gen(function* () {
     const target = Option.isSome(link)
       ? path.resolve(path.dirname(launcher), link.value)
       : yield* readPosixLauncherTarget(launcher);
-    // Keep the home as the launcher spells it; `t3 update` only repoints launchers into that spelling.
+    // Keep the home as the launcher spells it; `weavewing update` only repoints launchers into that spelling.
     const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
     return {
-      kind: "t3-launcher",
+      kind: "weave-launcher",
       launcher,
       baseDir: linked[1] || "/",
     } satisfies ServerInstallation;
@@ -216,7 +217,7 @@ export const resolveCliCommand = Effect.fn("invocation.resolveCliCommand")(funct
 /** Script installs have no single launcher; desktop shims and standalone binaries do. */
 const resolveInstallLauncher = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
+  const shim = (yield* HostProcess.Environment).WEAVE_CLI_PATH?.trim();
   if (shim && (yield* fs.exists(shim).pipe(Effect.orElseSucceed(() => false)))) {
     return Option.some(shim);
   }
@@ -249,7 +250,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
   if (command !== `${commandName} ${subcommand}`) {
     return { command: withArgs(command), launcher: false };
   }
-  const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
+  const shim = (yield* HostProcess.Environment).WEAVE_CLI_PATH?.trim();
   const fs = yield* FileSystem.FileSystem;
   const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
   // Windows `.cmd` shims are text files that never realpath to the executable they run.

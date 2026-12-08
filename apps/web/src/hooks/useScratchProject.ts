@@ -4,18 +4,18 @@ import {
   chosenEnvironmentId,
   scopeProjectRef,
   type WorkEnvironmentChoice,
-} from "@t3tools/client-runtime/environment";
+} from "@weave/client-runtime/environment";
 import {
   availableScratchWorkspaceRoot,
   scratchWorkspaceLabel,
-} from "@t3tools/client-runtime/operations/projects";
+} from "@weave/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
+import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { useContext } from "react";
 

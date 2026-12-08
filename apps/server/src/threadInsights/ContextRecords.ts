@@ -12,8 +12,8 @@ import {
   type ThreadContextResult,
   type ThreadContextRead,
   type OrchestrationV2RunStatus,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,7 +35,7 @@ export class ContextRecords extends Context.Service<
       input: ThreadContextGetInput,
     ) => Effect.Effect<ThreadContextResult, ThreadInsightsError>;
   }
->()("t3/threadInsights/ContextRecords") {}
+>()("weave/threadInsights/ContextRecords") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

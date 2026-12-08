@@ -12,13 +12,31 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
+        // Keys saved before the Weave rename (t3code:*, t3code.*, t3.*) move to their weave names
+        // before anything reads storage. Each old key is removed so a cleared value stays cleared.
+        try {
+          const storage = window.localStorage;
+          const keys = [];
+          for (let index = 0; index < storage.length; index += 1) keys.push(storage.key(index));
+          for (const key of keys) {
+            const match = /^(t3code|t3)[:.]/.exec(key ?? "");
+            if (!match) continue;
+            const next = `weave${key.slice(match[1].length)}`;
+            if (storage.getItem(next) === null) storage.setItem(next, storage.getItem(key));
+            storage.removeItem(key);
+          }
+        } catch {
+          // Storage can be unavailable; the app then starts with defaults.
+        }
+      })();
+      (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
-        const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-        const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-        const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-        const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+        const CUSTOM_THEMES_STORAGE_KEY = "weave:themes:v1";
+        const ENVIRONMENT_THEMES_STORAGE_KEY = "weave:environment-themes:v1";
+        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "weave:theme-follow-system";
+        const THEME_APPEARANCE_MODE_STORAGE_KEY = "weave:theme-appearance-mode";
+        const THEME_HALVES_STORAGE_KEY = "weave:theme-halves:v1";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -234,7 +252,7 @@
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("t3code:theme");
+          const storedTheme = window.localStorage.getItem("weave:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
             "t3-chat-dark": "t3-chat",
@@ -243,10 +261,10 @@
             "t3-ember": "ember",
             "t3-iris": "iris",
           };
-          const isLegacyT3ChatDark = storedTheme === "t3-chat-dark";
+          const isLegacyWeaveChatDark = storedTheme === "t3-chat-dark";
           const themeId =
             storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);
-          const legacyMode = isLegacyT3ChatDark ? "dark" : null;
+          const legacyMode = isLegacyWeaveChatDark ? "dark" : null;
           const builtInModes = BUILT_IN_THEME_MODES[themeId] ?? null;
           const customTheme = builtInModes ? null : findCustomTheme(themeId);
           const themeModes =

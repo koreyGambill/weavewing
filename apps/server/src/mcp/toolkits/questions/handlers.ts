@@ -2,7 +2,7 @@ import {
   OrchestratorMcpFailure,
   type ThreadQuestion,
   type ThreadWorkspaceError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

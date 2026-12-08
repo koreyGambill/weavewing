@@ -1,11 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { ListFilterIcon, PlusIcon, SettingsIcon, XIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { useThreadShell } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { CalendarTool } from "../CalendarTool";
 import { ToolFilterInput } from "../ThreadToolViews";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -36,10 +37,11 @@ function backToList(list: RefObject<HTMLDivElement | null>, rowKey: string | nul
   });
 }
 
+/** The Calendar view: a day's events and scheduled automation runs, the automations, their runs. */
 export function AutomationsView({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const thread = useThreadContext(threadRef);
   const selection = useThreadContextSidebarStore((state) => state.automationSelection);
-  const [view, setView] = useState<"manage" | "history">("manage");
+  const [view, setView] = useState<"agenda" | "manage" | "history">("agenda");
   const [filter, setFilter] = useState("");
   const [status, setStatus] = useState<AutomationStatusFilter>("all");
   const filterRef = useThreadContextSidebarStore((state) => state.automationThread);
@@ -55,7 +57,7 @@ export function AutomationsView({ threadRef }: { threadRef: ScopedThreadRef | nu
   const selectedKey =
     selection === null ? null : automationRowKey(selection.environmentId, selection.taskId);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the side panel, including after focus fell back to the page.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the side panel, including after focus fell back to the page.
   useEffect(() => {
     if (selectedKey === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -87,20 +89,25 @@ export function AutomationsView({ threadRef }: { threadRef: ScopedThreadRef | nu
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-2.5 pt-2.5">
         <ToggleGroup
-          aria-label="Automation view"
+          aria-label="Calendar view"
           size="segmented-compact"
           className="w-full *:flex-1"
           value={[view]}
           onValueChange={(value) => {
             const next = value[0];
-            if (next === "manage" || next === "history") setView(next);
+            if (next === "agenda" || next === "manage" || next === "history") setView(next);
           }}
         >
-          <Toggle value="manage">Manage</Toggle>
-          <Toggle value="history">Run history</Toggle>
+          <Toggle value="agenda">Agenda</Toggle>
+          <Toggle value="manage">Automations</Toggle>
+          <Toggle value="history">History</Toggle>
         </ToggleGroup>
       </div>
-      {view === "history" ? (
+      {view === "agenda" ? (
+        <CalendarTool
+          automations={{ environmentIds: connected, onShowHistory: () => setView("history") }}
+        />
+      ) : view === "history" ? (
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 py-2.5 text-xs">
           {connected.length === 0 ? (
             <p className="text-muted-foreground">No connected servers.</p>

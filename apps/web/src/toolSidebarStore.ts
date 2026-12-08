@@ -168,6 +168,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
       partialize: ({
         open,
         stripVisible,
+        stripExpanded,
         view,
         width,
         pinned,
@@ -180,6 +181,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
       }) => ({
         open,
         stripVisible,
+        stripExpanded,
         ...storedSideAreaView(view, revealSection),
         width,
         pinned,

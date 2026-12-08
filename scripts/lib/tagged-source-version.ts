@@ -1,7 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Build configs resolve the tag before an Effect runtime exists.
 import * as NodeChildProcess from "node:child_process";
 
-import { releaseVersionFromTag } from "@t3tools/shared/releaseIdentity";
+import { releaseVersionFromTag } from "@weave/shared/releaseIdentity";
 
 export const releasePackageFiles = [
   "apps/server/package.json",

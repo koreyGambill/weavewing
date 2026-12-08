@@ -12,12 +12,12 @@ export function useQuestionReveal(
   reveal: (target: string, notFound: () => void) => boolean,
 ) {
   const onReveal = useEffectEvent(reveal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the open timeline to reveal requests from the questions panel
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes the open timeline to reveal requests from the questions panel
   useEffect(
     () => subscribeQuestionReveal(threadKey, (target, notFound) => onReveal(target, notFound)),
     [threadKey],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
     if (rowCount > 0)
       servePendingQuestionReveal(threadKey, (target, notFound) => onReveal(target, notFound));

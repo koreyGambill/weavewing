@@ -1,12 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { toServerClock } from "@weave/client-runtime/clock";
+import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
 import {
   type AuthSessionState,
   type EnvironmentId,
   managedCapabilityDenial,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Clipboard from "expo-clipboard";
@@ -94,7 +94,7 @@ export function PairingCodeIssuer(props: {
   const issuing = useAtomValue(pending);
   // Each request gets a number; a reply counts only while its number is still the latest.
   const attempt = useRef(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request can outlive this view; unmounting retires it so its reply is dropped
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a request can outlive this view; unmounting retires it so its reply is dropped
   useEffect(
     () => () => {
       attempt.current += 1;

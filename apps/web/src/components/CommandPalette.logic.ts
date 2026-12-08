@@ -8,9 +8,9 @@ import {
   type SearchMatchHint,
   type SearchRange,
   type ThreadSearchSubject,
-} from "@t3tools/shared/paletteSearch";
-import { chooseWorkEnvironment, chosenEnvironmentId } from "@t3tools/client-runtime/environment";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+} from "@weave/shared/paletteSearch";
+import { chooseWorkEnvironment, chosenEnvironmentId } from "@weave/client-runtime/environment";
+import { threadSearchSubject } from "@weave/client-runtime/state/thread-search";
 import type {
   AddProjectStart,
   CommandPaletteLinkedThreads,
@@ -23,7 +23,7 @@ import {
   buildAddProjectRemoteSourceReadiness,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
-} from "@t3tools/client-runtime/operations/projects";
+} from "@weave/client-runtime/operations/projects";
 import {
   type ScopedThreadRef,
   type EnvironmentId,
@@ -33,9 +33,9 @@ import {
   type KeybindingCommand,
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
-} from "@t3tools/contracts";
-import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+} from "@weave/contracts";
+import { filterFilesystemBrowseEntries } from "@weave/client-runtime/state/filesystem";
+import { isShownUnderParent } from "@weave/client-runtime/state/threads";
 import { type ReactNode } from "react";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
@@ -649,7 +649,7 @@ export function filterCommandPaletteGroups(input: {
     : [...groups, { value: "threads-messages", label: "In messages", items: messageItems }];
 }
 
-/** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
+/** Every option inside a submenu as one row, e.g. "New thread in weave" or "Change theme: Dracula". */
 export function buildNestedSearchItems(
   items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
   query: string,

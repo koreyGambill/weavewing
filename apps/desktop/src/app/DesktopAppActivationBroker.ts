@@ -4,7 +4,7 @@ import {
   type DesktopAppActivationFailure,
   type DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { APP_BASE_NAME } from "./DesktopBranding.ts";
 
 interface PendingActivation {

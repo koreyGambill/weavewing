@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { trackedAnswerArtifactId, type ScopedThreadRef, type TrackedAsk } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import { trackedAnswerArtifactId, type ScopedThreadRef, type TrackedAsk } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 

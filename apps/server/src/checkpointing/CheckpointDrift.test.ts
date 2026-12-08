@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CheckpointRef } from "@t3tools/contracts";
+import { CheckpointRef } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -14,7 +14,7 @@ import { describeCheckpointDrift, formatCheckpointDrift } from "./CheckpointDrif
 const gitLayer = GitVcsDriver.layer.pipe(
   Layer.provide(
     ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-checkpoint-drift-config-",
+      prefix: "weave-checkpoint-drift-config-",
     }),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -28,7 +28,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
     const path = yield* Path.Path;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const cwd = yield* fs.makeTempDirectoryScoped({
-      prefix: "t3-checkpoint-drift-",
+      prefix: "weave-checkpoint-drift-",
     });
     const run = (args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
       git
@@ -57,7 +57,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
     yield* run(["add", "-A"], env);
     const tree = yield* run(["write-tree"], env);
     const snapshot = yield* run(["commit-tree", tree, "-p", "HEAD", "-m", "snapshot"]);
-    yield* run(["update-ref", "refs/t3/drift", snapshot]);
+    yield* run(["update-ref", "refs/weave/drift", snapshot]);
 
     yield* write("a.txt", "a2");
     yield* write("edited-untracked.txt", "after");
@@ -69,7 +69,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
 
     const drift = yield* describeCheckpointDrift(git, {
       cwd,
-      checkpointRef: CheckpointRef.make("refs/t3/drift"),
+      checkpointRef: CheckpointRef.make("refs/weave/drift"),
       maxPaths: 50,
     });
     assert.deepStrictEqual(drift, {
@@ -84,7 +84,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
 
     const capped = yield* describeCheckpointDrift(git, {
       cwd,
-      checkpointRef: CheckpointRef.make("refs/t3/drift"),
+      checkpointRef: CheckpointRef.make("refs/weave/drift"),
       maxPaths: 1,
     });
     assert.isTrue(capped.truncated);
@@ -92,7 +92,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
 
     const isolated = yield* describeCheckpointDrift(git, {
       cwd,
-      checkpointRef: CheckpointRef.make("refs/t3/drift"),
+      checkpointRef: CheckpointRef.make("refs/weave/drift"),
       maxPaths: 50,
       commit: currentHead,
     });
@@ -106,7 +106,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
     assert.match(formatCheckpointDrift(isolated), /Commits since then: .* b/);
     const invalidCommit = yield* describeCheckpointDrift(git, {
       cwd,
-      checkpointRef: CheckpointRef.make("refs/t3/drift"),
+      checkpointRef: CheckpointRef.make("refs/weave/drift"),
       maxPaths: 50,
       commit: "missing-commit",
     }).pipe(Effect.flip);
@@ -114,7 +114,7 @@ it.effect("reports moved HEAD, changed and new untracked paths, ignoring unchang
 
     const missing = yield* describeCheckpointDrift(git, {
       cwd,
-      checkpointRef: CheckpointRef.make("refs/t3/gone"),
+      checkpointRef: CheckpointRef.make("refs/weave/gone"),
       maxPaths: 50,
     });
     assert.isFalse(missing.snapshotFound);

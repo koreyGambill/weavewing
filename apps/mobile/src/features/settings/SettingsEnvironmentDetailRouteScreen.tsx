@@ -7,9 +7,9 @@ import {
   managedUpdatesDenial,
   type EnvironmentId,
   type ServerProvider,
-} from "@t3tools/contracts";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
+} from "@weave/contracts";
+import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import { sessionPermissionsUnavailableMessage } from "@weave/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";
@@ -210,7 +210,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               environmentId={environmentId}
               environmentLabel={environment.environmentLabel}
               connected={connected}
-              requireConnectDeviceApproval={config?.settings.requireConnectDeviceApproval}
             />
             {outdated ? (
               <OutdatedServerUpdateSection
@@ -347,7 +346,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               iconUrl={provider.iconUrl}
                               size={18}
                             />
-                            <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
+                            <Text className="min-w-0 flex-1 text-base font-weave-medium text-foreground">
                               {provider.displayName ?? provider.driver}
                             </Text>
                           </View>

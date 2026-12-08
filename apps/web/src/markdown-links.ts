@@ -1,8 +1,8 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts";
-import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { decodeMarkdownLinkEscapes } from "@t3tools/shared/markdownPipeline";
-import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { isLocalEditorFileUrl } from "@weave/contracts";
+import { renderCodexInlineDirectivesAsMarkdown } from "@weave/shared/codexMarkdownDirectives";
+import { parseComposerContextHref } from "@weave/shared/composerContextReferences";
+import { decodeMarkdownLinkEscapes } from "@weave/shared/markdownPipeline";
+import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@weave/shared/path";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -11,12 +11,12 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
-} from "@t3tools/shared/markdownLinks";
+} from "@weave/shared/markdownLinks";
 import {
   formatFilePathPosition,
   parseFileUrlHref,
   splitFilePathPosition,
-} from "@t3tools/shared/fileLinks";
+} from "@weave/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";

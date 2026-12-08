@@ -46,13 +46,13 @@ import {
   ThreadId,
   TurnItemId,
   type XwingEnvironmentPullResult,
-} from "@t3tools/contracts";
-import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+} from "@weave/contracts";
+import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@weave/shared/git";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as KeyedLock from "@weave/shared/KeyedLock";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -191,7 +191,7 @@ function repositoryNameOf(url: string) {
 }
 const ADD_PROJECT = "Add this repository as a project on the other machine, then try again.";
 const SEVERAL_PROJECTS =
-  "Several projects on the other machine match this repository. Specify a destination project with t3_thread_transfer.";
+  "Several projects on the other machine match this repository. Specify a destination project with weave_thread_transfer.";
 
 /**
  * A handoff refused because the thread's files cannot travel to the destination. Sending it again
@@ -221,7 +221,7 @@ type HandoffMessages = ReadonlyArray<ThreadHandoffMessage>;
 type AdmittedConversation = ThreadHandoffLinkedConversation & { readonly projectId: ProjectId };
 /**
  * A conversation arriving for a project here: from a linked server with its messages in a staged
- * blob, or through `t3_thread_transfer` with them inline.
+ * blob, or through `weave_thread_transfer` with them inline.
  */
 type IncomingConversation =
   | (AdmittedConversation & {
@@ -285,7 +285,7 @@ export class ThreadHandoff extends Context.Service<
       linkRuntimeMode?: RuntimeMode,
     ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>;
   }
->()("t3/peer/ThreadHandoff") {}
+>()("weave/peer/ThreadHandoff") {}
 
 /**
  * The conversation as messages another machine can import. A rewind's summary stands in for the
@@ -649,7 +649,7 @@ function pullCalls(sourceEnvironmentId: string | null, environments: ReadonlyArr
     .filter((id) => PULLABLE_ID.test(id))
     .map(
       (id) =>
-        `\n- \`t3_xwing_environment_pull ${JSON.stringify({ source: sourceEnvironmentId, xwingEnvironment: id })}\``,
+        `\n- \`weave_xwing_environment_pull ${JSON.stringify({ source: sourceEnvironmentId, xwingEnvironment: id })}\``,
     );
   return calls.join("");
 }
@@ -778,7 +778,7 @@ function workspaceNotice(input: {
       : `Some work from other Xwing environments did not land here, and stays on ${source}: ${siblingFailures.join("; ")}`,
     input.otherEnvironments.length === 0
       ? null
-      : `On ${source}, this thread also worked in Xwing environments ${listed(input.otherEnvironments)}, which stay there: they hold no unpushed or uncommitted work, or it could not travel. An agent here can copy one with t3_xwing_environment_pull, which needs this machine's own link to ${source} with full access.${pullCalls(input.sourceEnvironmentId, input.otherEnvironments)}`,
+      : `On ${source}, this thread also worked in Xwing environments ${listed(input.otherEnvironments)}, which stay there: they hold no unpushed or uncommitted work, or it could not travel. An agent here can copy one with weave_xwing_environment_pull, which needs this machine's own link to ${source} with full access.${pullCalls(input.sourceEnvironmentId, input.otherEnvironments)}`,
     input.nativeProblem,
     input.runtimeMode === null || input.runtimeMode.here === input.runtimeMode.source
       ? null
@@ -1008,7 +1008,7 @@ const make = Effect.gen(function* () {
     if (repository === null) {
       return yield* refused("This project has no repository to match on the other machine.");
     }
-    const { t3_project_list: list } = ProjectToolkit.tools;
+    const { weave_project_list: list } = ProjectToolkit.tools;
     const matches = yield* listMatchingLinkedProjects(repository, (cursor) =>
       peer.call({
         environmentId: input.destination,
@@ -1033,7 +1033,7 @@ const make = Effect.gen(function* () {
     });
     const prepared = yield* peer.call({
       ...receiver,
-      tool: "t3_thread_handoff_check",
+      tool: "weave_thread_handoff_check",
       arguments: { repository, conversation: conversation.conversation },
       success: ThreadHandoffAcceptance,
     });
@@ -1938,7 +1938,7 @@ const make = Effect.gen(function* () {
             const acceptance = yield* peer
               .call({
                 ...receiver,
-                tool: "t3_thread_handoff_check",
+                tool: "weave_thread_handoff_check",
                 arguments: {
                   ...conversation,
                   ...(workspacePlan !== null && { workspace: { blobs: [] } }),
@@ -2053,7 +2053,7 @@ const make = Effect.gen(function* () {
           const ask = (workspace?: typeof ThreadHandoffWorkspaceRequest.Type) =>
             peer.call({
               ...receiver,
-              tool: "t3_thread_handoff_check",
+              tool: "weave_thread_handoff_check",
               arguments: {
                 ...conversation,
                 ...(packedConversation !== null && {
@@ -2117,7 +2117,7 @@ const make = Effect.gen(function* () {
               ...receiver,
               ...(sentConversation !== null
                 ? {
-                    tool: "t3_thread_handoff_receive",
+                    tool: "weave_thread_handoff_receive",
                     arguments: {
                       ...conversation,
                       history: sentConversation.historyBlob,
@@ -2126,7 +2126,7 @@ const make = Effect.gen(function* () {
                     },
                   }
                 : {
-                    tool: "t3_thread_transfer",
+                    tool: "weave_thread_transfer",
                     arguments: {
                       action: "handoff",
                       projectId: conversation.projectId,
@@ -2576,7 +2576,7 @@ const make = Effect.gen(function* () {
     const { checkout, label } = input;
     const temporary = path.join(
       path.dirname(checkout),
-      `.${path.basename(checkout)}.t3-handoff-${yield* random.uuidV4()}`,
+      `.${path.basename(checkout)}.weave-handoff-${yield* random.uuidV4()}`,
     );
     yield* Effect.gen(function* () {
       yield* repositories
@@ -3283,7 +3283,7 @@ const make = Effect.gen(function* () {
       .digest(Digest.sha256, new TextEncoder().encode(launchKey))
       .pipe(Effect.mapError(unavailable));
     // The name Xwing gives the environment this launch creates ends with this marker.
-    const launchMarker = `[t3 ${Hex.encode(launchHash).slice(0, 8)}]`;
+    const launchMarker = `[weave ${Hex.encode(launchHash).slice(0, 8)}]`;
     const changedFiles = () =>
       refused(
         "The destination already has this conversation with earlier files bound or copied there. The files changed here since, so this thread stays here. Fork it to continue with the newer files.",

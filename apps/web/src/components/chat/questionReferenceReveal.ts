@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { ScopedThreadRef } from "@weave/contracts";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
@@ -210,7 +210,7 @@ export function useQuestionReferenceReveal(
   reveal: RevealListener,
 ) {
   const onReveal = useEffectEvent(reveal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the open timeline to question reference reveal requests
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes the open timeline to question reference reveal requests
   useEffect(() => {
     const current = listeners.get(threadKey) ?? new Set();
     const listener: RevealListener = (target, notFound) => onReveal(target, notFound);
@@ -221,7 +221,7 @@ export function useQuestionReferenceReveal(
       if (current.size === 0) listeners.delete(threadKey);
     };
   }, [threadKey]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
     const request = pending.get(threadKey);
     if (rowCount > 0 && request !== undefined && onReveal(request.target, request.notFound))

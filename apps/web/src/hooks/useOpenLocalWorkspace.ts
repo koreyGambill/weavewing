@@ -1,9 +1,6 @@
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  findProjectByPath,
-  inferProjectTitleFromPath,
-} from "@t3tools/client-runtime/state/projects";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import { findProjectByPath, inferProjectTitleFromPath } from "@weave/client-runtime/state/projects";
+import type { DesktopAppActivationRequest } from "@weave/contracts";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
 import { newProjectId } from "../lib/utils";
@@ -19,7 +16,7 @@ import { APP_BASE_NAME } from "~/branding";
 
 /**
  * Opens a folder on this computer as a project in the primary environment: an
- * existing project opens (and unarchives), a new one is added. Used by `t3 <dir>`
+ * existing project opens (and unarchives), a new one is added. Used by `weave <dir>`
  * activations and folders dropped on the sidebar. `ready` is false until the
  * primary environment's projects have loaded, so a known folder is not added twice.
  */

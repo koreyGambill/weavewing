@@ -9,9 +9,9 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
-import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import { McpProviderSessions } from "@weave/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -40,7 +40,7 @@ import {
   providerTurnContext,
   startingPrompt,
 } from "./DefaultContext.ts";
-import { t3ContextParts } from "./defaultContextParts.ts";
+import { weaveContextParts } from "./defaultContextParts.ts";
 import { InstructionFootprints } from "./InstructionFootprints.ts";
 import {
   FILE_CONVENTIONS,
@@ -53,32 +53,32 @@ import {
   resolveInstructionFiles,
 } from "./instructionFiles.ts";
 
-const parts = (driver: string, deviceTools: boolean, hasT3Mcp = true) =>
-  t3ContextParts({
+const parts = (driver: string, deviceTools: boolean, hasWeaveMcp = true) =>
+  weaveContextParts({
     driver,
     model: "gpt-5.4",
     interactionMode: "default",
-    hasT3Mcp,
+    hasWeaveMcp,
     browserTools: true,
     deviceTools,
   });
 
 it("renders Claude's append with the adapter's own query options", () => {
   for (const deviceTools of [false, true]) {
-    for (const hasT3Mcp of [false, true]) {
+    for (const hasWeaveMcp of [false, true]) {
       const { systemPrompt } = makeClaudeQueryOptions({
         modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" },
         nativeThreadId: "preview",
         resume: false,
         cwd: null,
         deviceToolsAvailable: deviceTools,
-        ...(hasT3Mcp
-          ? { mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } } }
+        ...(hasWeaveMcp
+          ? { mcpServers: { weave: { type: "http", url: "http://127.0.0.1/mcp" } } }
           : {}),
       });
       const append =
         typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
-      expect(parts("claudeAgent", deviceTools, hasT3Mcp).groups[0]?.entries).toEqual(
+      expect(parts("claudeAgent", deviceTools, hasWeaveMcp).groups[0]?.entries).toEqual(
         claudePreparedContextEntries(append ?? ""),
       );
     }
@@ -93,7 +93,7 @@ it.effect("renders Codex additionalContext with the adapter's own turn parameter
         codexInput: [{ type: "text", text: "hi" }],
         runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        hasT3Mcp: true,
+        hasWeaveMcp: true,
         browserToolsAvailable: true,
         deviceToolsAvailable: deviceTools,
       });
@@ -113,7 +113,7 @@ it("marks drivers without a known injection path unsupported", () => {
 });
 
 it.effect(
-  "reads a checkout T3 keeps under its home, while secret folders inside it stay blocked",
+  "reads a checkout Weave keeps under its home, while secret folders inside it stay blocked",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -122,7 +122,7 @@ it.effect(
         yield* fs.makeTempDirectoryScoped({ prefix: "default-ctx-" }),
       );
       const home = path.join(base, "home");
-      const checkout = path.join(home, ".t3", "worktrees", "project", "feature");
+      const checkout = path.join(home, ".weave", "worktrees", "project", "feature");
       yield* write(fs, path.join(checkout, ".git"), "gitdir: elsewhere");
       yield* write(fs, path.join(checkout, "CLAUDE.md"), "@.ssh/keys.md");
       yield* write(fs, path.join(checkout, ".ssh", "keys.md"), "secret");
@@ -130,7 +130,7 @@ it.effect(
         home,
         platform: "linux" as const,
         configDir: path.join(home, ".claude"),
-        worktreesDir: path.join(home, ".t3", "worktrees"),
+        worktreesDir: path.join(home, ".weave", "worktrees"),
       };
       const { files } = yield* resolveInstructionFiles(
         FILE_CONVENTIONS.claudeAgent!,
@@ -339,7 +339,7 @@ it.effect("never reads credential or state files a repository imports", () =>
       ".ssh/config",
       ".envrc",
       ".zsh_history",
-      ".t3/userdata/secrets/server-signing-key",
+      ".weave/userdata/secrets/server-signing-key",
       ".aws/credentials",
       ".ssh/id_ed25519",
       ".env.local",
@@ -601,7 +601,7 @@ it.effect("serves file text only for readable ids, and honours the instance's Co
       model: "gpt-5.4",
       capturedAt: DateTime.formatIso(DateTime.makeUnsafe(0)),
       source: "test",
-      parts: [{ key: "t3:x", label: "x", category: "t3", bytes: 40, estimatedTokens: 10 }],
+      parts: [{ key: "weave:x", label: "x", category: "weave", bytes: 40, estimatedTokens: 10 }],
       instructionSources: [{ path: path.join(home, "AGENTS.md"), bytes: 40 * 1024 }],
     };
     const resolutions = { count: 0 };
@@ -734,7 +734,7 @@ it("projects settled per-turn context usage only for the active provider thread 
           tokenUsage: {
             usedTokens: 54_000,
             inputTokens: 54_000,
-            updatedAt: "t3",
+            updatedAt: "weave",
           },
         },
         {

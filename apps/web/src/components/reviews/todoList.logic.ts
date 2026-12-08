@@ -1,4 +1,4 @@
-import { LIST_MAX_DEPTH, type ListItem } from "@t3tools/contracts";
+import { LIST_MAX_DEPTH, type ListItem } from "@weave/contracts";
 
 export type TodoFilter = "all" | "mine" | "agents";
 

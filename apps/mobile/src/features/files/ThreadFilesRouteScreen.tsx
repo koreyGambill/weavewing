@@ -1,7 +1,7 @@
 import { useFileChipShare } from "../threads/useFileChipShare";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import { formatFilePathForClipboard } from "@weave/client-runtime/media-actions";
+import { resolvePathLinkTarget } from "@weave/shared/fileLinks";
+import { resolveFilesystemReadAccess } from "@weave/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
 import {
   StackActions,
@@ -17,17 +17,17 @@ import {
   type ProjectReadFileResult,
   type RepositoryIdentity,
   ThreadId,
-} from "@t3tools/contracts";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@weave/contracts";
+import { videoMimeType } from "@weave/shared/video";
 import {
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
-} from "@t3tools/shared/filePreview";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
+} from "@weave/shared/filePreview";
+import { mediaFileReference } from "@weave/client-runtime/media-reference";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@weave/shared/delimitedPreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -52,7 +52,7 @@ import {
   fileLinkPreflight,
   pressTimeFileActions,
   resolvePressedFileAction,
-} from "@t3tools/client-runtime/file-remote-actions";
+} from "@weave/client-runtime/file-remote-actions";
 import type { AssetUrlFailureReason } from "../../state/asset-url-state";
 import {
   Inspector,

@@ -97,8 +97,8 @@ it("drops theme defaults from a client's settings patch", () => {
 });
 
 describe("worktree provider setting", () => {
-  it("keeps T3 worktrees for existing installations and rejects unknown providers", () => {
-    expect(decodeServerSettings({}).worktreeProvider).toBe("t3");
+  it("keeps Weave worktrees for existing installations and rejects unknown providers", () => {
+    expect(decodeServerSettings({}).worktreeProvider).toBe("weave");
     expect(decodeServerSettings({ worktreeProvider: "xwing" }).worktreeProvider).toBe("xwing");
     expect(decodeServerSettingsPatch({ worktreeProvider: "off" })).toEqual({
       worktreeProvider: "off",
@@ -797,7 +797,7 @@ describe("Claude omitted built-in tools", () => {
 });
 
 describe("Tools settings wire format", () => {
-  it("round-trips sparse tools settings and rejects overwriting T3's own server", () => {
+  it("round-trips sparse tools settings and rejects overwriting Weave's own server", () => {
     const server = {
       enabled: true,
       transport: { type: "http", url: "https://example.com/mcp", headers: [] },
@@ -812,8 +812,8 @@ describe("Tools settings wire format", () => {
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
     expect(decodeServerSettings({})).toMatchObject({ mcpServers: {}, disabledSkills: [] });
-    expect(() => decodeServerSettingsPatch({ mcpServers: { "t3-code": server } })).toThrow();
-    expect(() => decodeServerSettings({ mcpServers: { "t3-code": server } })).toThrow();
+    expect(() => decodeServerSettingsPatch({ mcpServers: { weave: server } })).toThrow();
+    expect(() => decodeServerSettings({ mcpServers: { weave: server } })).toThrow();
   });
 });
 

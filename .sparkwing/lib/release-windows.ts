@@ -8,12 +8,12 @@ import { runWindowsSmoke } from "./windows-interop.ts";
 
 const { values } = parseArgs({ options: { assets: { type: "string" }, version: { type: "string" }, "wsl-runtime": { type: "string" } } });
 if (!values.assets || !values.version || !values["wsl-runtime"] || !process.env.TMPDIR) throw new Error("Expected --assets, --version, --wsl-runtime and TMPDIR");
-const release = releaseInputs(values.version, "win", process.env.T3CODE_DESKTOP_CHANNEL === "nightly" ? "test" : "stable");
+const release = releaseInputs(values.version, "win", process.env.WEAVE_DESKTOP_CHANNEL === "nightly" ? "test" : "stable");
 const run = (command: string, args: string[]) => CP.execFileSync(command, args, { stdio: "inherit" });
-process.env.T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = "true";
+process.env.WEAVE_DESKTOP_REUSE_RESOURCE_MONITOR = "true";
 run("vp", ["run", "dist:desktop:artifact", "--platform", "win", "--target", "nsis", "--arch", "x64", "--build-version", values.version, "--skip-build", "--keep-stage", "--wsl-runtime", values["wsl-runtime"], "--output-dir", values.assets, "--verbose"]);
 const windowsPath = (path: string) => CP.execFileSync("wslpath", ["-w", path], { encoding: "utf8" }).trim();
-const stages = FS.readdirSync(process.env.TMPDIR).filter((name) => name.startsWith("t3code-desktop-win-stage-"));
+const stages = FS.readdirSync(process.env.TMPDIR).filter((name) => name.startsWith("weave-desktop-win-stage-"));
 if (stages.length !== 1) throw new Error("Expected exactly one kept NSIS stage");
 const dist = Path.join(process.env.TMPDIR, stages[0]!, "app/dist");
 const unpacked = FS.readdirSync(dist).find((name) => name.endsWith("-unpacked"));
@@ -37,10 +37,10 @@ try {
   $env:USERPROFILE = $env:HOME
   $env:APPDATA = Join-Path $root 'appdata'
   $env:LOCALAPPDATA = Join-Path $root 'localappdata'
-  $env:T3CODE_HOME = Join-Path $root 't3-home'
+  $env:WEAVE_HOME = Join-Path $root 'weave-home'
   $env:TEMP = Join-Path $root 'tmp'
   $env:TMP = $env:TEMP
-  foreach ($dir in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:T3CODE_HOME, $env:TEMP)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+  foreach ($dir in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:WEAVE_HOME, $env:TEMP)) { New-Item -ItemType Directory -Path $dir | Out-Null }
   & tar.exe -xf ${psQuote(windowsPath(Path.join(verify, "payload.tar")))} -C $root
   if ($LASTEXITCODE -ne 0) { throw 'Payload extraction failed' }
   $app = Join-Path $root ${psQuote(unpacked)}
@@ -53,8 +53,10 @@ try {
   $ErrorActionPreference = 'Continue'
   & $exe ${psQuote(windowsPath(Path.join(verify, "verify-windows-desktop-artifact.mjs")))} --app-dir $app --arch x64 --build-version ${psQuote(values.version)} --verbose 2>&1 | ForEach-Object { "$_" }
   if ($LASTEXITCODE -ne 0) { throw "Native payload check failed with exit $LASTEXITCODE" }
-  & $exe ${psQuote(windowsPath(Path.join(verify, "smoke-cli-archive.mjs")))} --archive ${psQuote(windowsPath(Path.join(values.assets, `t3-${values.version}-win32-x64.zip`)))} --expect-version ${psQuote(values.version)} 2>&1 | ForEach-Object { "$_" }
+  & $exe ${psQuote(windowsPath(Path.join(verify, "smoke-cli-archive.mjs")))} --archive ${psQuote(windowsPath(Path.join(values.assets, `weave-${values.version}-win32-x64.zip`)))} --expect-version ${psQuote(values.version)} 2>&1 | ForEach-Object { "$_" }
   if ($LASTEXITCODE -ne 0) { throw "Windows CLI smoke failed with exit $LASTEXITCODE" }
+  & $exe ${psQuote(windowsPath(Path.join(verify, "smoke-cli-archive.mjs")))} --archive ${psQuote(windowsPath(Path.join(values.assets, `t3-${values.version}-win32-x64.zip`)))} --expect-version ${psQuote(values.version)} 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { throw "Windows legacy t3 CLI smoke failed with exit $LASTEXITCODE" }
   $ErrorActionPreference = 'Stop'
   Write-Output 'Windows NSIS payload and CLI passed in a throwaway directory. Installer registration was not run.'
 } finally {

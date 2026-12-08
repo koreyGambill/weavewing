@@ -6,8 +6,8 @@ import type {
   WaitingCounts,
   WaitingItemKind,
   WaitingItemSummary,
-} from "@t3tools/contracts";
-import { notificationTab } from "@t3tools/client-runtime/state/notifications";
+} from "@weave/contracts";
+import { notificationTab } from "@weave/client-runtime/state/notifications";
 
 import { waitingStripSummary } from "../waitingStrip.logic";
 
@@ -28,11 +28,31 @@ export interface WaitingThread {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly counts: ReadonlyArray<{ readonly kind: WaitingItemKind; readonly count: number }>;
+  /** The first items waiting on the user, so a row can say what it waits for. */
+  readonly items: ReadonlyArray<WaitingThreadItem>;
   readonly discussing: number;
   readonly answersToRead?: number;
   readonly owedAnswers?: number;
   readonly updatedAtMs: number;
 }
+
+export interface WaitingThreadItem {
+  readonly kind: WaitingItemKind;
+  readonly ref: string;
+  readonly key: string;
+  readonly title: string;
+}
+
+/** The most waiting items a thread entry names; its counts still cover every one. */
+const WAITING_THREAD_ITEMS_SHOWN = 3;
+
+const itemsWaitingOnUser = (
+  waiting: ReadonlyArray<WaitingItemSummary> | undefined,
+): ReadonlyArray<WaitingThreadItem> =>
+  (waiting ?? [])
+    .filter((item) => item.state === "open" && item.sent !== true)
+    .slice(0, WAITING_THREAD_ITEMS_SHOWN)
+    .map(({ kind, ref, key, title }) => ({ kind, ref, key, title }));
 
 export interface WaitingThreads {
   /** Threads with something waiting on the user, most recently changed first. */
@@ -65,6 +85,7 @@ export function selectWaitingThreads(
       ref: { environmentId: thread.environmentId, threadId: thread.id },
       title: thread.title,
       counts: summary.counts,
+      items: itemsWaitingOnUser(thread.waiting),
       discussing: summary.discussing,
       ...(summary.answersToRead ? { answersToRead: summary.answersToRead } : {}),
       ...(summary.owedAnswers ? { owedAnswers: summary.owedAnswers } : {}),
@@ -83,6 +104,13 @@ const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.answersToRead === b.answersToRead &&
   a.owedAnswers === b.owedAnswers &&
   a.updatedAtMs === b.updatedAtMs &&
+  a.items.length === b.items.length &&
+  a.items.every(
+    (item, index) =>
+      item.key === b.items[index]!.key &&
+      item.ref === b.items[index]!.ref &&
+      item.title === b.items[index]!.title,
+  ) &&
   a.counts.length === b.counts.length &&
   a.counts.every(
     (entry, index) =>
@@ -104,8 +132,8 @@ export interface WaitingAlert {
 export const WAITING_ALERTS_LIMIT = 5;
 
 /**
- * Unread notifications in the Inbox tab that no thread owns, such as status sources and
- * automation failures, by severity and then newest first. The narrow sheet shows a short list.
+ * Unread notifications in the Inbox tab that no thread owns, such as automation failures, by
+ * severity and then newest first. The narrow sheet shows a short list.
  */
 export function selectWaitingAlerts(
   groups: ReadonlyArray<Pick<WaitingInbox, "environmentId" | "items">>,
@@ -132,7 +160,7 @@ const ALERT_SEVERITY: Record<NotificationSeverity, number> = {
   info: 2,
 };
 
-export function isUnreadAlert(notification: Notification, nowMs: number): boolean {
+function isUnreadAlert(notification: Notification, nowMs: number): boolean {
   return (
     notification.threadId === null &&
     notification.readAt === null &&

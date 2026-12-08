@@ -14,7 +14,7 @@ import {
   ProviderDriverKind,
   type AgentSessionImportSource,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
@@ -39,7 +39,7 @@ const line = (text: string, extra = {}) =>
 const fixture = (contents: string) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
-      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-progress-"));
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-progress-"));
       const filePath = NodePath.join(root, `${sessionId}.jsonl`);
       await NodeFSP.writeFile(filePath, contents);
       const stats = await NodeFSP.stat(filePath, { bigint: true });
@@ -114,7 +114,7 @@ it.effect("rejects missing, replaced, truncated and out-of-home source files", (
 );
 
 it.effect(
-  "follows an imported terminal source while its provider is disabled and stops after T3 continues",
+  "follows an imported terminal source while its provider is disabled and stops after Weave continues",
   () =>
     Effect.gen(function* () {
       const { root, source: originalSource } = yield* fixture(line("first"));

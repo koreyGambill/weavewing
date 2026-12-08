@@ -13,9 +13,9 @@ import {
   type ThreadQuestion,
   type ThreadQuestionSentNote,
   type WaitingItemContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { collectComposerContextReferences } from "@weave/shared/composerContextReferences";
 
 type Message = Pick<
   OrchestrationV2ConversationMessage,

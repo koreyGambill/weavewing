@@ -1,5 +1,5 @@
 import { LegendList } from "@legendapp/list/react-native";
-import type { ScopedThreadRef, ThreadInsights } from "@t3tools/contracts";
+import type { ScopedThreadRef, ThreadInsights } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -230,7 +230,7 @@ function InspectActivity(props: {
               }}
             >
               <View className="min-w-0 flex-1">
-                <Text className="font-t3-medium text-sm text-foreground">{item.title}</Text>
+                <Text className="font-weave-medium text-sm text-foreground">{item.title}</Text>
                 {started ? (
                   <Text className="font-sans text-xs text-foreground-muted">{started}</Text>
                 ) : null}
@@ -275,7 +275,9 @@ function InspectSections(props: {
             <Text
               className={cn(
                 "text-center",
-                selected ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted",
+                selected
+                  ? "font-weave-bold text-foreground"
+                  : "font-weave-medium text-foreground-muted",
               )}
             >
               {label}
@@ -323,7 +325,7 @@ function InspectControls(props: {
         onPress={props.onToggleRuns}
         className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
       >
-        <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">{label}</Text>
+        <Text className="min-w-0 flex-1 font-weave-medium text-sm text-foreground">{label}</Text>
         {props.canChooseRun ? (
           <SymbolView
             name={props.showRunChoices ? "chevron.up" : "chevron.down"}
@@ -378,7 +380,7 @@ function TokensSummary(props: {
               className="min-w-0 flex-1 gap-0.5 rounded-md border border-border-subtle px-3 py-2"
             >
               <Text className="font-sans text-xs text-foreground-muted">{label}</Text>
-              <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
+              <Text className="font-weave-medium text-base text-foreground" numberOfLines={1}>
                 {text}
               </Text>
             </View>
@@ -419,7 +421,9 @@ function LoadRowView(props: { readonly row: LoadRow; readonly time: (iso: string
       className="min-h-12 gap-0.5 border-b border-border-subtle px-1 py-2"
     >
       <View className="flex-row items-start gap-2">
-        <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">{row.title}</Text>
+        <Text className="min-w-0 flex-1 font-weave-medium text-sm text-foreground">
+          {row.title}
+        </Text>
         <Text
           className={cn(
             "font-sans text-xs",

@@ -1,10 +1,10 @@
-import { parseAssistantReactions } from "@t3tools/shared/messageReactions";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import {
   buildMessageRows,
   reactionInputsUnchanged,
-} from "@t3tools/client-runtime/state/message-reactions";
-import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+} from "@weave/client-runtime/state/message-reactions";
+import type { ThreadStructureRuntime } from "@weave/client-runtime/state/shell";
+import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
@@ -19,41 +19,40 @@ import {
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
-import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+} from "@weave/contracts";
+import { extractToolActivityPresentation } from "@weave/client-runtime/work-log/tool-presentation";
 import {
   classifyToolActivity,
   collectToolFilePaths,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
-import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import type { McpAppReference } from "@t3tools/shared/mcpApp";
+} from "@weave/shared/toolActivity";
+import type { HtmlRenderReference } from "@weave/shared/htmlRender";
+import { turnItemDetailRevision } from "@weave/client-runtime/work-log/item-detail";
+import type { McpAppReference } from "@weave/shared/mcpApp";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   questionIdsFromToolItem,
-  evidenceLandingIdFromToolItem,
   filedTasksFromToolItem,
   trackedAnswerFromToolItem,
   sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
+} from "@weave/shared/toolOutput";
 import {
   contextCompactionLabel,
   workEntryIndicatesToolFailure,
-} from "@t3tools/client-runtime/work-log/presentation";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+} from "@weave/client-runtime/work-log/presentation";
+import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
+} from "@weave/client-runtime/state/thread-requests";
+import type { ThreadRunSummary, ThreadRuntimeSummary } from "@weave/client-runtime/state/shell";
+import { threadRuntimeHasInterruptibleRun } from "@weave/client-runtime/state/thread-execution";
 import {
   turnItemIsReactionOnlyAssistantMessage,
   turnItemIsWorkspacePreparation,
-} from "@t3tools/client-runtime/state/turn-item-presentation";
+} from "@weave/client-runtime/state/turn-item-presentation";
 
 import {
   isImageAttachment,
@@ -67,11 +66,11 @@ import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 
-export { formatDuration } from "@t3tools/shared/orchestrationTiming";
+export { formatDuration } from "@weave/shared/orchestrationTiming";
 export {
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolFailure,
-} from "@t3tools/client-runtime/work-log/presentation";
+} from "@weave/client-runtime/work-log/presentation";
 
 export type WorkLogToolLifecycleStatus =
   | "idle"
@@ -82,7 +81,7 @@ export type WorkLogToolLifecycleStatus =
   | "stopped";
 
 export interface WorkLogEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@weave/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;
@@ -176,14 +175,6 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly answerRef: { readonly id: string; readonly n: number };
-    }
-  | {
-      readonly id: string;
-      readonly kind: "thread-evidence";
-      readonly createdAt: string;
-      readonly runId: RunId | null;
-      /** At an `evidence_record` call, its one landing; at a child's completion, the child's. */
-      readonly landingIds: ReadonlyArray<string>;
     }
   | {
       readonly id: string;
@@ -564,11 +555,8 @@ export interface TimelineEntriesInput {
   readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
   readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
   readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
-  readonly runs?: ReadonlyArray<import("@t3tools/contracts").OrchestrationV2Run>;
-  /**
-   * Waiting-on-you cards are on: a `question_ask` call becomes its questions' cards and an
-   * `evidence_record` call its QA cards.
-   */
+  readonly runs?: ReadonlyArray<import("@weave/contracts").OrchestrationV2Run>;
+  /** Waiting-on-you cards are on: a `question_ask` call becomes its questions' cards. */
   readonly waitingCards?: boolean;
   readonly trackedAnswerRefs?: ReadonlySet<string>;
 }
@@ -780,22 +768,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         runId: item.runId,
         answerRef,
-        ...attemptMetadata,
-      });
-      continue;
-    }
-
-    const landingId =
-      input.waitingCards === true && item.type === "dynamic_tool" && item.status === "completed"
-        ? evidenceLandingIdFromToolItem(item)
-        : undefined;
-    if (landingId !== undefined) {
-      entries.push({
-        id: item.id,
-        kind: "thread-evidence",
-        createdAt,
-        runId: item.runId,
-        landingIds: [landingId],
         ...attemptMetadata,
       });
       continue;

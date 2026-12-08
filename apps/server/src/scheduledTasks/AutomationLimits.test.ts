@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskId, ThreadId } from "@t3tools/contracts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ScheduledTaskId, ThreadId } from "@weave/contracts";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

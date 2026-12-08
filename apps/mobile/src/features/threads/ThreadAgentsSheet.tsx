@@ -2,18 +2,18 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
-} from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ThreadTurnSubagents } from "@t3tools/client-runtime/state/thread-subagents";
-import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/subagentRuntime";
+import type { ThreadTurnSubagents } from "@weave/client-runtime/state/thread-subagents";
+import { arrayElementsEqual } from "@weave/client-runtime/state/entities";
+import { threadRuntimeIsActive } from "@weave/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type OrchestrationV2Subagent,
   type ThreadId,
-} from "@t3tools/contracts";
-import { deriveSubagentElapsedMs, formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@weave/contracts";
+import { deriveSubagentElapsedMs, formatDuration } from "@weave/shared/orchestrationTiming";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";

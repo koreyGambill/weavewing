@@ -5,7 +5,7 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { monitoringAdvisory, monitoringFollowup } from "./MonitoringDelivery.ts";
 import { clip } from "./reviewNotification.ts";
 

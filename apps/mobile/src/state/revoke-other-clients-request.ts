@@ -1,6 +1,6 @@
-import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { executeAuthenticatedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
+import { EnvironmentSupervisor } from "@weave/client-runtime/connection";
+import type { RpcSession } from "@weave/client-runtime/rpc";
+import { executeAuthenticatedEnvironmentHttpRequest } from "@weave/client-runtime/state/environmentHttpAuth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -19,13 +19,11 @@ export const revokeOtherClientsOnTransport = Effect.fn("mobile.revokeOtherClient
       return Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
     });
     const prepared = yield* preparedOnTransport;
-    // The server preserves only the HTTP caller's session. A T3 Connect socket can depend on
-    // renewed sessions, so signing out from that route could also disconnect this device.
-    if (prepared?.httpAuthorization?._tag !== "Bearer") return yield* Effect.interrupt;
+    // The server preserves only the HTTP caller's session, so sign out only with a bearer token.
+    if (!prepared?.httpAuthorization) return yield* Effect.interrupt;
 
     const result = yield* executeAuthenticatedEnvironmentHttpRequest({
       prepared,
-      signer: Option.none(),
       group: "auth",
       method: "POST",
       url: (urls) => urls.revokeOtherClients(),

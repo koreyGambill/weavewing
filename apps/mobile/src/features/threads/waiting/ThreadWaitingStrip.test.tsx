@@ -4,7 +4,7 @@ import {
   ThreadId,
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -66,14 +66,9 @@ vi.mock("../../../components/ui/Sheet", async () => {
 vi.mock("../../../state/entities", () => ({
   useThreadShell: () => ({ waitingAnswers: harness.rows }),
 }));
-vi.mock("../../../state/evidence", () => ({ evidenceThread: () => null }));
-vi.mock("../../../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: null, error: null }),
-}));
 vi.mock("../../../state/tracked-answers", () => ({
   useTrackedAnswers: () => ({ data: harness.asks, ...harness.read, refresh: harness.refresh }),
 }));
-vi.mock("./waitingItemDiscuss", () => ({ useWaitingItemKeysInComposer: () => new Set() }));
 vi.mock("./TrackedAnswerCard", () => ({
   TrackedAnswerCard: (props: { onOpenArtifact: (id: string) => void }) => (
     <button type="button" onClick={() => props.onOpenArtifact("artifact-1")}>
@@ -84,7 +79,6 @@ vi.mock("./TrackedAnswerCard", () => ({
 vi.mock("./AnswerArtifact", () => ({
   AnswerArtifact: (props: { artifactId: string }) => <p>Artifact {props.artifactId}</p>,
 }));
-vi.mock("./WaitingQaCard", () => ({ WaitingQaCard: () => null }));
 
 import { ThreadWaitingStrip } from "./ThreadWaitingStrip";
 
@@ -95,8 +89,6 @@ async function renderOpenSheet() {
     root.render(
       <ThreadWaitingStrip
         threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") }}
-        draftKey={null}
-        evidenceSupported={false}
         open
         workspaceRoot={null}
         onOpenChange={() => {}}

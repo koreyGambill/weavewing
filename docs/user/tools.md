@@ -1,7 +1,7 @@
 # Skills and MCP servers
 
 **Settings → Tools** controls what agents can use on an environment: the skills they load and the
-MCP servers T3 Code gives them. Pick a project in the settings crumb to change them for that
+MCP servers Weavewing gives them. Pick a project in the settings crumb to change them for that
 project only. Changes apply when an agent session next starts; use **Restart agent session** in the
 command palette to pick them up in an open thread.
 
@@ -20,9 +20,9 @@ skill off for one project, or back on where the environment has it off.
 
 ## MCP servers
 
-The **MCP servers** tab lists servers T3 Code adds to supported agent sessions, next to its own
-`t3-code` server and the servers each agent already loads from its own config, which keep working
-unchanged. T3 Code never edits those config files.
+The **MCP servers** tab lists servers Weavewing adds to supported agent sessions, next to its own
+`weave` server and the servers each agent already loads from its own config, which keep working
+unchanged. Weavewing never edits those config files.
 
 **Add server** takes a command (such as `npx -y @playwright/mcp`) or a URL. Pasting the JSON
 snippet from a server's documentation fills in the form. Literal environment and header values
@@ -37,13 +37,13 @@ account. Inherited servers can be switched off for the project without removing 
 Claude, Codex, Cursor, OpenCode, Grok and other ACP agents get these servers. ACP agents that don't
 support URL servers only get command servers. Pi and Muse aren't supported yet. OpenCode 1
 connections using an external server URL don't receive these servers: that server retains dynamic
-configuration after the T3 session ends. Configure MCP in that external server directly.
+configuration after the Weave session ends. Configure MCP in that external server directly.
 
 ## For one thread
 
 Open **Tools** in the composer on web or desktop, or the thread's settings on mobile. Switch a
 server or skill and choose **Restart agent session**. The thread follows environment and project defaults for
-entries you leave alone. T3's own MCP server stays available. A delegated child in the same
+entries you leave alone. Weave's own MCP server stays available. A delegated child in the same
 environment inherits its parent's switches. A scheduled task that starts a new thread uses its
 project's current defaults.
 

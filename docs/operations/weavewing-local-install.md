@@ -134,7 +134,7 @@ To install it on the Mac:
    (`osascript -e 'tell application id "dev.wingstack.weavewing.desktop" to quit'`;
    a build older than that bundle id runs as `dev.weavewing.desktop`) and wait
    for its processes to exit.
-3. Back up `~/.t3/userdata` and the old app.
+3. Back up `~/.weave/userdata` and the old app.
 4. `hdiutil attach -nobrowse -readonly`, `ditto` the app into `/Applications`,
    detach.
 5. `xattr -dr com.apple.quarantine`, `codesign --verify --deep --strict`, then
@@ -143,4 +143,4 @@ To install it on the Mac:
 The first launch after a signature or identity change waits on a Keychain
 prompt the maintainer must approve at the Mac; over ssh it looks like a hang.
 To smoke-test without touching real data, launch with temporary `HOME` and
-`T3CODE_HOME` plus `--use-mock-keychain`.
+`WEAVE_HOME` plus `--use-mock-keychain`.

@@ -1,7 +1,7 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { MessageId, RunId, ThreadId } from "@t3tools/contracts";
-import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
+import type { MessageId, RunId, ThreadId } from "@weave/contracts";
+import { renderAssistantCitationsAsText } from "@weave/shared/assistantCitations";
 
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import type { ThreadFeedRow } from "./pending-thread-feed";

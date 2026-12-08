@@ -4,7 +4,7 @@ import {
   type TrackedAnswerWaitingRow,
   type WaitingCounts,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 
@@ -25,7 +25,6 @@ const stateNote = (item: WaitingItemSummary) =>
 const STATE_NOTE: Partial<Record<WaitingItemSummary["state"], string>> = {
   deferred: "deferred",
   discussing: "discussing",
-  problem: "agent fixing",
 };
 
 /**

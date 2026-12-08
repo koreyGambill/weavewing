@@ -3,7 +3,7 @@ import {
   connectionRoutes,
   routeHttpBaseUrl,
   type ConnectionCatalogEntry,
-} from "@t3tools/client-runtime/connection";
+} from "@weave/client-runtime/connection";
 
 export function tailnetPairingPage(entry: ConnectionCatalogEntry): string | null {
   for (const route of connectionRoutes(entry)) {

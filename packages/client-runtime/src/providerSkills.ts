@@ -1,5 +1,5 @@
-import { providerAgentTools, type ServerConfig, type ProjectId } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { providerAgentTools, type ServerConfig, type ProjectId } from "@weave/contracts";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
   type EnvironmentId,
   isProviderWorkspaceSnapshotCurrent,
@@ -9,7 +9,7 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";

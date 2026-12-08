@@ -3,11 +3,11 @@ import {
   AVAILABLE_CONNECTION_STATE,
   EnvironmentSupervisor,
   type PreparedConnection,
-  RelayConnectionTarget,
+  BearerConnectionTarget,
   type SupervisorConnectionState,
-} from "@t3tools/client-runtime/connection";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/connection";
+import type { RpcSession } from "@weave/client-runtime/rpc";
+import { EnvironmentId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -17,23 +17,22 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { revokeOtherClientsOnTransport } from "./revoke-other-clients-request";
 
 it.effect.each([
-  { name: "direct bearer connection", replaced: false, dpop: false },
-  { name: "replaced transport", replaced: true, dpop: false },
-  { name: "T3 Connect session that can rotate", replaced: false, dpop: true },
-])("sends only on a confirmed direct session: $name", ({ replaced, dpop }) =>
+  { name: "direct bearer connection", replaced: false, unauthorized: false },
+  { name: "replaced transport", replaced: true, unauthorized: false },
+  { name: "connection without a bearer token", replaced: false, unauthorized: true },
+])("sends only on a confirmed bearer session: $name", ({ replaced, unauthorized }) =>
   Effect.gen(function* () {
-    const target = new RelayConnectionTarget({
+    const target = new BearerConnectionTarget({
       environmentId: EnvironmentId.make("fixture-environment"),
       label: "Fixture",
+      connectionId: "bearer:fixture-environment",
     });
     const connection: PreparedConnection = {
       environmentId: target.environmentId,
       label: target.label,
       httpBaseUrl: "https://confirmed.example.test",
       socketUrl: "wss://confirmed.example.test/ws",
-      httpAuthorization: dpop
-        ? { _tag: "Dpop", accessToken: "fixture-token", expiresAtEpochMs: 60_000 }
-        : { _tag: "Bearer", token: "fixture-token" },
+      httpAuthorization: unauthorized ? null : { _tag: "Bearer", token: "fixture-token" },
       target,
     };
     const confirmed = {} as RpcSession;
@@ -60,7 +59,7 @@ it.effect.each([
       disconnect: Effect.void,
       retryNow: Effect.void,
     } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"];
-    const shouldInterrupt = replaced || dpop;
+    const shouldInterrupt = replaced || unauthorized;
     const result = yield* revokeOtherClientsOnTransport({ transport: confirmed }).pipe(
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(HttpClient.HttpClient, client),

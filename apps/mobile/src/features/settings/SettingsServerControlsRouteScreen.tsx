@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@weave/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -15,7 +15,7 @@ import {
   type WorktreeSubmodules,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -46,9 +46,9 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
-import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { supportsSharedSettingsSync } from "@weave/client-runtime/state/shared-settings";
+import { isSourceControlProviderOffered } from "@weave/client-runtime/operations/projects";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
@@ -89,7 +89,7 @@ const WORKTREE_PROVIDER_CHOICES: ReadonlyArray<{
   readonly description: string;
 }> = [
   {
-    provider: "t3",
+    provider: "weave",
     label: `${APP_BASE_NAME} worktrees`,
     description: `${APP_BASE_NAME} creates a worktree for each one.`,
   },
@@ -109,7 +109,7 @@ const SUBMODULE_CHOICES: ReadonlyArray<{
   {
     mode: null,
     label: "Inherit",
-    description: "Use the repository's t3.json, or initialize recursively.",
+    description: "Use the repository's weave.json, or initialize recursively.",
   },
   { mode: "recursive", label: "Recursive", description: "Initialize nested submodules too." },
   {
@@ -128,7 +128,7 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
   {
     mode: null,
     label: "Inherit",
-    description: "Use the repository's t3.json, or the current checkout.",
+    description: "Use the repository's weave.json, or the current checkout.",
   },
   {
     mode: "local",

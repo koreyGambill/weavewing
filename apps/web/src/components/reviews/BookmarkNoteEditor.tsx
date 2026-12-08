@@ -2,7 +2,7 @@ import {
   MESSAGE_BOOKMARK_NOTE_MAX_LENGTH,
   type EnvironmentId,
   type MessageFollowUp,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState } from "react";
 
 import { useMessageFollowUpUpdate } from "../../state/messageFollowUps";

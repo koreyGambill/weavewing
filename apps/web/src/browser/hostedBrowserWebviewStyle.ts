@@ -1,4 +1,4 @@
-import type { BrowserSurfaceRect } from "./browserSurfaceStore";
+import { BROWSER_SURFACE_Z_INDEX, type BrowserSurfaceRect } from "./browserSurfaceStore";
 
 export interface HostedBrowserWebviewSize {
   readonly width: number;
@@ -34,7 +34,7 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
     keepPaintableWhenInactive = false,
     rect,
     renderingActive,
-    zIndex = 30,
+    zIndex = BROWSER_SURFACE_Z_INDEX,
   } = input;
   if (active && rect) {
     return {

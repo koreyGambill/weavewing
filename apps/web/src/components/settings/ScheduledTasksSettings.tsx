@@ -1,5 +1,6 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { connectionStatusTitle } from "@weave/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
   ChevronDownIcon,
@@ -26,7 +27,7 @@ import type {
   ScheduledTaskUpsertInput,
   ScheduledTaskWebhookDeliverySummary,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -34,28 +35,26 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+} from "@weave/client-runtime/scheduled-task-webhook";
+import { scheduleTimeZoneLabel } from "@weave/client-runtime/scheduled-task-time-zone";
 import {
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ProviderInstanceId,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 
 import { formatRelativeTime } from "../../timestampFormat";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { webhookAddress } from "@weave/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -71,12 +70,11 @@ import {
   useVisibleThreadShells,
 } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
-import { statusSources } from "../../state/statusSources";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
@@ -91,8 +89,8 @@ import {
   MAX_GRANT_SUBAGENTS,
   isEventDrivenWake,
   managedCapabilityDenial,
-} from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@weave/contracts";
+import { resolvePastedPath } from "@weave/shared/path";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
@@ -218,7 +216,6 @@ const EMPTY_DRAFT: DraftState = {
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
-  maxDeliveryAgeMinutes: "",
   replayKey: "",
   coalesceKey: "",
   coalesceWindowSeconds: "",
@@ -233,14 +230,6 @@ const EVENT_KIND_LABELS: Record<DraftState["eventKind"], string> = {
   run_ended: "A turn ends",
   thread_created: "A thread is created",
   thread_settled: "A thread settles",
-  status_transition: "A status source changes",
-};
-
-const STATUS_STATE_LABELS: Record<Exclude<DraftState["eventToState"], "">, string> = {
-  ok: "OK",
-  warn: "Warning",
-  fail: "Failing",
-  unknown: "Unknown",
 };
 
 function EventThreadChip({
@@ -417,18 +406,6 @@ function EventTriggerFields({
         : triggerProjects.length === 1 && triggerProjects[0] !== undefined
           ? projectItems.get(triggerProjects[0])
           : `${triggerProjects.length} projects selected`;
-  const statusEvent = draft.eventKind === "status_transition";
-  const sources = useEnvironmentQuery(
-    statusEvent ? statusSources({ environmentId, input: {} }) : null,
-  );
-  const sourceItems: Record<string, string> = { any: "Any source" };
-  // Automations follow only this environment's own checks.
-  for (const source of sources.data ?? [])
-    if (!source.origin) sourceItems[source.config.id] = source.config.name;
-  // A source removed since the task was saved still shows, so the form does not silently change it.
-  if (draft.eventStatusSource && sourceItems[draft.eventStatusSource] === undefined) {
-    sourceItems[draft.eventStatusSource] = `${draft.eventStatusSource} (removed)`;
-  }
   return (
     <div className="space-y-4">
       <Field label="Run when" htmlFor="scheduled-task-event-kind">
@@ -451,119 +428,68 @@ function EventTriggerFields({
           </SelectPopup>
         </Select>
       </Field>
-      {statusEvent ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Status source" hint="optional" htmlFor="scheduled-task-event-source">
-            <Select
-              value={draft.eventStatusSource || "any"}
-              onValueChange={(value) =>
-                update({ eventStatusSource: value === null || value === "any" ? "" : value })
-              }
-              items={sourceItems}
+      <Field label="Trigger projects" htmlFor="scheduled-task-event-project">
+        <Menu>
+          <MenuTrigger
+            id="scheduled-task-event-project"
+            aria-label={`Trigger projects, ${projectSelectionLabel}`}
+            render={<Button variant="outline" size="sm" />}
+          >
+            {projectSelectionLabel}
+            <ChevronDownIcon />
+          </MenuTrigger>
+          <MenuPopup align="start">
+            <MenuCheckboxItem
+              checked={triggerProjects === null}
+              closeOnClick={false}
+              onCheckedChange={(checked) => update({ eventProjectIds: checked ? null : [] })}
             >
-              <SelectTrigger id="scheduled-task-event-source">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {Object.entries(sourceItems).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </Field>
-          <Field label="Changes to" hint="optional" htmlFor="scheduled-task-event-state">
-            <Select
-              value={draft.eventToState || "any"}
-              onValueChange={(value) =>
-                update({
-                  eventToState:
-                    value === null || value === "any" ? "" : (value as DraftState["eventToState"]),
-                })
-              }
-              items={{ any: "Any state", ...STATUS_STATE_LABELS }}
-            >
-              <SelectTrigger id="scheduled-task-event-state">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="any">Any state</SelectItem>
-                {Object.entries(STATUS_STATE_LABELS).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </Field>
-        </div>
-      ) : (
-        <>
-          <Field label="Trigger projects" htmlFor="scheduled-task-event-project">
-            <Menu>
-              <MenuTrigger
-                id="scheduled-task-event-project"
-                aria-label={`Trigger projects, ${projectSelectionLabel}`}
-                render={<Button variant="outline" size="sm" />}
+              All projects
+            </MenuCheckboxItem>
+            <MenuSeparator />
+            {[...projectItems].map(([id, title]) => (
+              <MenuCheckboxItem
+                key={id}
+                checked={triggerProjects?.includes(id) ?? false}
+                closeOnClick={!supportsMultipleProjects}
+                onCheckedChange={(checked) => {
+                  const selected = triggerProjects ?? [];
+                  update({
+                    eventProjectIds: checked
+                      ? supportsMultipleProjects
+                        ? [...selected, id]
+                        : [id]
+                      : selected.filter((projectId) => projectId !== id),
+                  });
+                }}
               >
-                {projectSelectionLabel}
-                <ChevronDownIcon />
-              </MenuTrigger>
-              <MenuPopup align="start">
-                <MenuCheckboxItem
-                  checked={triggerProjects === null}
-                  closeOnClick={false}
-                  onCheckedChange={(checked) => update({ eventProjectIds: checked ? null : [] })}
-                >
-                  All projects
-                </MenuCheckboxItem>
-                <MenuSeparator />
-                {[...projectItems].map(([id, title]) => (
-                  <MenuCheckboxItem
-                    key={id}
-                    checked={triggerProjects?.includes(id) ?? false}
-                    closeOnClick={!supportsMultipleProjects}
-                    onCheckedChange={(checked) => {
-                      const selected = triggerProjects ?? [];
-                      update({
-                        eventProjectIds: checked
-                          ? supportsMultipleProjects
-                            ? [...selected, id]
-                            : [id]
-                          : selected.filter((projectId) => projectId !== id),
-                      });
-                    }}
-                  >
-                    {title}
-                  </MenuCheckboxItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          </Field>
-          <Field label="Only these threads" hint="optional" htmlFor="scheduled-task-event-threads">
-            <EventThreadPicker
-              environmentId={environmentId}
-              projectIds={triggerProjects}
-              selected={draft.eventThreadIds}
-              disabled={triggerProjects?.length === 0}
-              onChange={(eventThreadIds) => update({ eventThreadIds })}
-            />
-          </Field>
-          {draft.eventThreadIds.length > 0 ? (
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="scheduled-task-event-descendants">
-                Include forks, subagents and delegated threads
-              </Label>
-              <Switch
-                id="scheduled-task-event-descendants"
-                checked={draft.eventIncludeDescendants}
-                onCheckedChange={(eventIncludeDescendants) => update({ eventIncludeDescendants })}
-              />
-            </div>
-          ) : null}
-        </>
-      )}
+                {title}
+              </MenuCheckboxItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      </Field>
+      <Field label="Only these threads" hint="optional" htmlFor="scheduled-task-event-threads">
+        <EventThreadPicker
+          environmentId={environmentId}
+          projectIds={triggerProjects}
+          selected={draft.eventThreadIds}
+          disabled={triggerProjects?.length === 0}
+          onChange={(eventThreadIds) => update({ eventThreadIds })}
+        />
+      </Field>
+      {draft.eventThreadIds.length > 0 ? (
+        <div className="flex items-center justify-between gap-4">
+          <Label htmlFor="scheduled-task-event-descendants">
+            Include forks, subagents and delegated threads
+          </Label>
+          <Switch
+            id="scheduled-task-event-descendants"
+            checked={draft.eventIncludeDescendants}
+            onCheckedChange={(eventIncludeDescendants) => update({ eventIncludeDescendants })}
+          />
+        </div>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Cooldown" hint="seconds" htmlFor="scheduled-task-event-cooldown">
           <Input
@@ -593,10 +519,8 @@ function EventTriggerFields({
         </Field>
       </div>
       <p className="text-xs text-muted-foreground">
-        {statusEvent
-          ? "Cooldown and coalescing apply per status source."
-          : "Cooldown and coalescing apply per thread. Threads this task starts never trigger it."}{" "}
-        Events over the hourly run limit wait. The run&apos;s prompt ends with what happened.
+        Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events
+        over the hourly run limit wait. The run&apos;s prompt ends with what happened.
       </p>
     </div>
   );
@@ -835,7 +759,7 @@ function relativeLabel(value: string | null, nowMs: number): string {
 // Use the label's minute tick because the compiler caches render-time Date.now() on the timestamp.
 export function ScheduledRelativeLabel(props: { value: string | null }) {
   const nowMinute = useNowMinute();
-  return relativeLabel(props.value, Date.parse(`${nowMinute}:00.000Z`));
+  return relativeLabel(props.value, minuteTickMs(nowMinute));
 }
 
 function deliveryOutcomeVariant(outcome: string) {
@@ -1643,28 +1567,7 @@ function WebhookEndpointField({
         </Button>
       </div>
       {note !== null ? <p className="text-xs text-muted-foreground">{note}</p> : null}
-      {endpoint.url !== null ? <WebhookDeliveryMode environmentId={environmentId} /> : null}
     </div>
-  );
-}
-
-function WebhookDeliveryMode({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const cloudLink = usePrimaryCloudLinkState();
-  if (cloudLink.target?.environmentId !== environmentId || cloudLink.data === null) return null;
-  return (
-    <p className="text-xs text-muted-foreground">
-      {cloudLink.data.holdWebhooksWhileOffline
-        ? "Held for up to 24 hours while this environment is offline. "
-        : "Forwarded live. Requests fail while this environment is offline. "}
-      <Link
-        to="/settings/privacy"
-        search={{ machine: environmentId }}
-        hash="hold-webhooks-while-offline"
-        className="underline underline-offset-2"
-      >
-        Change in Privacy
-      </Link>
-    </p>
   );
 }
 
@@ -1962,7 +1865,7 @@ function ScheduledTaskEditorForm({
     : task;
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
-  const allowsNewWorktree = settings.worktreeProvider === "t3";
+  const allowsNewWorktree = settings.worktreeProvider === "weave";
   const savedWorkspace = liveTask?.workspaceStrategy;
   const retainsWorktree = savedWorkspace?.type === "worktree";
   const worktreeLabel = allowsNewWorktree
@@ -2565,27 +2468,6 @@ function ScheduledTaskEditorForm({
                     "Each request runs the prompt. Use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}} or {{request}} in the prompt; only what it names reaches the agent."
                   }
                 </p>
-                <Field
-                  label="Skip requests older than"
-                  hint="minutes, optional"
-                  htmlFor="scheduled-task-max-age"
-                >
-                  <Input
-                    id="scheduled-task-max-age"
-                    type="number"
-                    nativeInput
-                    min={1}
-                    max={MAX_WEBHOOK_DELIVERY_AGE_MINUTES}
-                    placeholder="Run every request"
-                    value={draft.maxDeliveryAgeMinutes}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        maxDeliveryAgeMinutes: event.target.value,
-                      }))
-                    }
-                  />
-                </Field>
                 <WebhookFiltersField
                   filters={draft.filters}
                   onChange={(filters) => setDraft((current) => ({ ...current, filters }))}

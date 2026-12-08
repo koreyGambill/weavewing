@@ -9,7 +9,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -367,7 +367,7 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
     <ThreadFilterPicker
       title="Trigger threads"
       environmentId={editor?.environmentId ?? null}
-      available={event !== undefined && savedEvent !== "status_transition"}
+      available={event !== undefined}
       projectIds={event?.projectIds ?? null}
       selected={event?.threadIds ?? []}
       max={MAX_EVENT_FILTER_THREADS}

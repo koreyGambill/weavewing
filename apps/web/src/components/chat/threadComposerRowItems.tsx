@@ -5,7 +5,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
   VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { BookmarkIcon, BotIcon, MessagesSquareIcon } from "lucide-react";
 import { useState } from "react";
 

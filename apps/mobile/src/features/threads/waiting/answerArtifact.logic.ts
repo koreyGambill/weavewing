@@ -1,4 +1,4 @@
-import { EnvironmentAuthorizationError, ThreadWorkspaceError } from "@t3tools/contracts";
+import { EnvironmentAuthorizationError, ThreadWorkspaceError } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 export type AnswerArtifactView<A> =

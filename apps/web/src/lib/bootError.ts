@@ -1,12 +1,12 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { CLI_INSTALL_GUIDE_URL, RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+import type { DesktopBridge, DesktopUpdateState } from "@weave/contracts";
+import { CLI_INSTALL_GUIDE_URL, RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 import { APP_BASE_NAME } from "~/branding";
 
 // The npm package `t3` is upstream's, so the fallback is the installed CLI, with install help beside it.
 const FALLBACK_TRIAGE_COMMAND = "weavewing triage";
 const RELEASES_URL = `https://github.com/${RELEASE_REPOSITORY}/releases`;
 const ISSUE_URL = `https://github.com/${RELEASE_REPOSITORY}/issues/new`;
-const LAST_FAILURE_KEY = "t3code:boot-failed-at";
+const LAST_FAILURE_KEY = "weave:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
 const MAX_ERROR_CHARS = 6_000;

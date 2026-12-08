@@ -6,15 +6,15 @@ import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppText } from "../../components/ui/AppText";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
+import { createThreadVisitTracker } from "@weave/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
   useSideChats,
@@ -28,27 +28,27 @@ import {
   threadWokeAt,
   isThreadWokeUnseen,
   snoozeWakeLabel,
-} from "@t3tools/client-runtime/state/thread-settled";
+} from "@weave/client-runtime/state/thread-settled";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
-import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { ComposerTextPaste } from "../../native/WeaveComposerEditor.types";
+import { type EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/shell";
 import {
   shouldRevealPendingHandoff,
   type HandoffEndpoints,
   type PendingHandoffRevealState,
-} from "@t3tools/client-runtime/handoff";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+} from "@weave/client-runtime/handoff";
+import { queuedRunEditBlockedReason } from "@weave/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
   threadHasCaughtUpTo,
   type CodexFeedbackSubmission,
-} from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
-import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderSkillsForCwd } from "@weave/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
@@ -64,22 +64,22 @@ import {
   type OrchestrationV2Run,
   type RuntimeRequestId,
   type ScopedThreadRef,
-  type ServerConfig as T3ServerConfig,
+  type ServerConfig as WeaveServerConfig,
   type UsageLimitsReport,
   type RunId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   appendCodexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
-} from "@t3tools/shared/codexArtifactTemplates";
+} from "@weave/shared/codexArtifactTemplates";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
   sendWaitsForProviderSwitch,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
+} from "@weave/client-runtime/state/thread-requests";
+import { resolveActiveThreadRun } from "@weave/client-runtime/state/thread-workflows";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -89,16 +89,16 @@ import {
   type PendingDelegatedTaskGroup,
   presentPendingBackgroundWork,
   presentProviderGoal,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@weave/client-runtime/state/thread-execution";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-execution";
+import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
+import { isProviderNativeSubagentThread } from "@weave/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
-import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@weave/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -150,7 +150,7 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { collectProviderUsageLimits } from "@weave/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import { getComposerDraftSnapshot, setFreshSessionPending } from "../../state/use-composer-drafts";
@@ -189,8 +189,8 @@ import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
-import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
+import type { PendingUserInputDraftAnswer } from "@weave/client-runtime/state/pending-user-input";
+import type { RunStopPresentation } from "@weave/client-runtime/state/thread-execution";
 import {
   isLegacyArchivedFeedEntry,
   type PendingApproval,
@@ -239,7 +239,6 @@ import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAgents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
-import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
@@ -255,7 +254,7 @@ import { environmentConnectedAtom } from "../../state/use-remote-environment-reg
 import { readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { uuidv4 } from "../../lib/uuid";
-import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderSession } from "@weave/contracts";
 
 export interface ThreadDetailScreenProps {
   readonly header?: React.ReactNode;
@@ -320,7 +319,6 @@ export interface ThreadDetailScreenProps {
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
   readonly connectionStateLabel: EnvironmentConnectionPhase;
-  readonly connectionAwaitingApproval?: boolean;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
@@ -339,7 +337,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadQueueCount: number;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
-  readonly serverConfig: T3ServerConfig | null;
+  readonly serverConfig: WeaveServerConfig | null;
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
@@ -532,7 +530,7 @@ function ThreadDetailBody(
   // Android can lose IME hide callbacks on backgrounding. Quarantine translation on resume unless focused input retained its keyboard.
   const [keyboardStateSuspect, setKeyboardStateSuspect] = useState(false);
   const ownedInputFocusedRef = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState on Android to mark keyboard state suspect when the app resumes
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to AppState on Android to mark keyboard state suspect when the app resumes
   useEffect(() => {
     if (Platform.OS !== "android") {
       return;
@@ -546,7 +544,7 @@ function ThreadDetailBody(
       subscription.remove();
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the suspect flag whenever the native keyboard reports a visibility or height change
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the suspect flag whenever the native keyboard reports a visibility or height change
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Any native keyboard report clears the suspect flag set when the app resumed.
     setKeyboardStateSuspect(false);
@@ -592,7 +590,7 @@ function ThreadDetailBody(
     });
   };
   const editingRunId = props.queuedRunEdit?.runId ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
     if (editingRunId === null) return;
     const frame = requestAnimationFrame(() => composerEditorRef.current?.focus());
@@ -732,7 +730,7 @@ function ThreadDetailBody(
   const configLoaded = props.serverConfig !== null;
   const snoozed = configLoaded && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
   const snoozedUntil = props.selectedThread.snoozedUntil;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
   useEffect(() => {
     if (!snoozed || snoozedUntil === null || isIndefiniteThreadSnooze(snoozedUntil)) return;
     const timer = setTimeout(
@@ -840,7 +838,6 @@ function ThreadDetailBody(
     const connectionStatus = connectionFloatingStatus({
       connectionError: connectionRetrying ? retryConnectionError : props.connectionError,
       connectionState: props.connectionStateLabel,
-      connectionAwaitingApproval: props.connectionAwaitingApproval === true,
       environmentLabel: props.environmentLabel,
       onReconnect: props.onReconnectEnvironment,
     });
@@ -1048,7 +1045,7 @@ function ThreadDetailBody(
   const loadEarlierForJump = useEffectEvent(() => {
     if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
   useEffect(() => {
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
     if (historyForJump?.loading) return;
@@ -1109,7 +1106,7 @@ function ThreadDetailBody(
     reportFailure: false,
   });
   const compactProviderEligibility = (
-    config: T3ServerConfig | null,
+    config: WeaveServerConfig | null,
     selection: EnvironmentThreadShell["modelSelection"],
     projectCwd: string | null,
   ) => ({
@@ -1451,7 +1448,7 @@ function ThreadDetailBody(
     [userInputCoverageApplies],
   );
   // A jump this thread never reached lets go when it closes.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
     if (threadScope.current.signal.aborted) threadScope.current = new AbortController();
     const scope = threadScope.current;
@@ -1708,7 +1705,7 @@ function ThreadDetailBody(
     ready: pendingHandoffReady,
     pending: hasPendingHandoff,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
   useEffect(() => {
     const current: PendingHandoffRevealState = {
       threadKey: selectedThreadKey,
@@ -1988,17 +1985,9 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
                     />
-                    <ThreadGuestShareBar
-                      threadRef={props.selectedThreadDetailRef}
-                      canOperateThread={props.canOperateThread}
-                    />
                     {props.draftMode || props.selectedThreadDetailRef === null ? null : (
                       <ThreadWaitingStrip
                         threadRef={props.selectedThreadDetailRef}
-                        draftKey={props.composerDraftKey}
-                        evidenceSupported={
-                          props.serverConfig?.environment.capabilities.evidence === true
-                        }
                         open={props.waitingSheetOpen === true}
                         onOpenChange={(open) => props.onWaitingSheetOpenChange?.(open)}
                         questionRows={questionRows}

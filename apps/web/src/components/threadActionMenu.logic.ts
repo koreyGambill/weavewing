@@ -1,5 +1,5 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
-import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { ContextMenuItem } from "@weave/contracts";
+import type { SnoozePreset } from "@weave/client-runtime/state/thread-settled";
 
 export type ThreadActionMenuId =
   | "find"
@@ -32,7 +32,6 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
-  | "share-guest"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -108,8 +107,6 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
-  /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
-  readonly canShareWithGuest?: boolean;
   /** Whether this connection can change a thread's working folder. */
   readonly canChangeFolder?: boolean;
   /** The sidebar's own groups, offered for an active thread; they live on this device. */
@@ -140,7 +137,6 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
-    "share-guest",
     "copy",
     "copy-path",
     "copy-branch",
@@ -266,9 +262,6 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     { id: "mark-unread", label: "Mark unread", icon: "mail-open" },
-    ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: "Share with guest", icon: "user-plus" }]
-      : []),
     ...(state.projectFilter
       ? [
           {

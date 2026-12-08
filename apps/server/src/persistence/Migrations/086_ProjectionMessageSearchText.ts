@@ -16,7 +16,8 @@ export default Effect.gen(function* () {
   yield* recreateMessageSearchTriggers(sql);
 
   // Only messages holding a citation link read differently. The raw check
-  // first skips parsing the JSON of every other message.
+  // first skips parsing the JSON of every other message. Messages saved before
+  // the Weave rename cite with `t3-citation:`; newer ones with `weave-citation:`.
   const pageSize = 500;
   let afterMessageId = "";
   while (true) {
@@ -24,7 +25,10 @@ export default Effect.gen(function* () {
       SELECT message_id, json_extract(payload_json, '$.text') AS text
       FROM orchestration_v2_projection_messages
       WHERE message_id > ${afterMessageId}
-        AND payload_json LIKE '%t3-citation://%'
+        AND (
+          payload_json LIKE '%t3-citation://%'
+          OR payload_json LIKE '%weave-citation://%'
+        )
         AND json_type(payload_json, '$.text') = 'text'
       ORDER BY message_id
       LIMIT ${pageSize}

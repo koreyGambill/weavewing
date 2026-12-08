@@ -1,4 +1,4 @@
-import { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -45,7 +45,7 @@ const basePanel = {
   pinned: true,
   locked: threadA,
   threadView: "details",
-  hidden: ["artifacts", "status"],
+  hidden: ["artifacts", "usage"],
 };
 
 describe("side area", () => {
@@ -59,14 +59,34 @@ describe("side area", () => {
   });
 
   it("restores a custom order and retains unlisted tools", () => {
-    const reordered = run(INITIAL_SIDE_AREA, { type: "moveTool", view: "usage", anchor: "alerts" });
-    expect(reordered.toolOrder.slice(0, 2)).toEqual(["usage", "alerts"]);
+    const reordered = run(INITIAL_SIDE_AREA, {
+      type: "moveTool",
+      view: "usage",
+      anchor: "checklist",
+    });
+    expect(reordered.toolOrder.slice(0, 3)).toEqual(["inbox", "usage", "checklist"]);
     expect(
       restoreSideArea({
         ...basePanel,
-        toolOrder: ["usage", "settings", "unknown", "usage", "alerts"],
+        toolOrder: ["usage", "settings", "unknown", "usage", "checklist"],
       }).toolOrder,
     ).toEqual(reordered.toolOrder);
+  });
+
+  it("keeps the Inbox first, whatever order was stored or dragged", () => {
+    expect(
+      restoreSideArea({ ...basePanel, toolOrder: ["checklist", "details", "inbox"] }).toolOrder[0],
+    ).toBe("inbox");
+    const dragged = run(INITIAL_SIDE_AREA, { type: "moveTool", view: "usage", anchor: "inbox" });
+    expect(dragged.toolOrder.slice(0, 2)).toEqual(["inbox", "usage"]);
+  });
+
+  it("gives a merged view's place in a stored order to the view that holds it now", () => {
+    const order = restoreSideArea({
+      ...basePanel,
+      toolOrder: ["alerts", "waiting", "checklist", "automations", "inbox", "calendar"],
+    }).toolOrder;
+    expect(order.slice(0, 3)).toEqual(["inbox", "checklist", "calendar"]);
   });
 
   it("returns a floated tool to the still-open side panel", () => {
@@ -77,7 +97,7 @@ describe("side area", () => {
     expect(run(floated, { type: "show", view: "checklist" }).floating).toBe(false);
   });
 
-  it.each(["waiting", "alerts", "throughput", "work-map"] as const)(
+  it.each(["throughput", "work-map"] as const)(
     "downgrades %s to Inbox while preserving the base panel settings",
     (selected) => {
       const stored = { ...basePanel, ...storedSideAreaView(selected, null), stripVisible: false };
@@ -90,6 +110,10 @@ describe("side area", () => {
       });
     },
   );
+
+  it.each(["alerts", "waiting"])("opens a stored %s view, now merged, as the Inbox", (retired) => {
+    expect(restoreSideArea({ ...basePanel, view: retired })).toMatchObject({ view: "inbox" });
+  });
 
   it("stores Questions behind a recognized view id so a downgrade keeps panel settings", () => {
     const stored = { ...basePanel, ...storedSideAreaView("questions", null) };
@@ -124,6 +148,15 @@ describe("side area", () => {
     expect(restoreSideArea(hidden).stripVisible).toBe(false);
   });
 
+  it("names the strip's views on request without touching the open view, and remembers it", () => {
+    const open = run(INITIAL_SIDE_AREA, { type: "pressStripView", view: "links" });
+    expect(open.stripExpanded).toBe(false);
+    const named = run(open, { type: "toggleStripLabels" });
+    expect(named).toMatchObject({ open: true, view: "links", stripExpanded: true });
+    expect(restoreSideArea(named).stripExpanded).toBe(true);
+    expect(run(named, { type: "toggleStripLabels" }).stripExpanded).toBe(false);
+  });
+
   it("hides an icon while keeping its view open and accessible", () => {
     const shown = run(INITIAL_SIDE_AREA, { type: "pressStripView", view: "links" });
     const hidden = run(shown, { type: "setHidden", view: "links", hidden: true, strip: true });
@@ -138,14 +171,9 @@ describe("side area", () => {
       "links",
       "activity",
       "details",
-      "alerts",
-      "waiting",
       "inbox",
       "pull-requests",
-      "evidence",
-      "automations",
       "calendar",
-      "status",
       "throughput",
       "work-map",
       "usage",
@@ -272,19 +300,15 @@ describe("side area", () => {
     expect(run(INITIAL_SIDE_AREA, toggle)).toMatchObject({ open: true, view: "details" });
     const links = run(INITIAL_SIDE_AREA, { type: "show", view: "links" });
     expect(run(links, toggle).open).toBe(false);
-    const status = run(links, { type: "show", view: "status" });
-    expect(status.threadView).toBe("links");
-    expect(run(status, toggle)).toMatchObject({ open: true, view: "links" });
+    const usage = run(links, { type: "show", view: "usage" });
+    expect(usage.threadView).toBe("links");
+    expect(run(usage, toggle)).toMatchObject({ open: true, view: "links" });
     expect(run(links, { type: "close" }, toggle)).toMatchObject({ open: true, view: "links" });
   });
 
   it("maximizes only while open and leaves maximize when closing", () => {
     expect(run(INITIAL_SIDE_AREA, { type: "maximize" })).toEqual(INITIAL_SIDE_AREA);
-    const maximized = run(
-      INITIAL_SIDE_AREA,
-      { type: "show", view: "status" },
-      { type: "maximize" },
-    );
+    const maximized = run(INITIAL_SIDE_AREA, { type: "show", view: "usage" }, { type: "maximize" });
     expect(maximized.maximized).toBe(true);
     expect(run(maximized, { type: "restore" }).maximized).toBe(false);
     expect(run(maximized, { type: "toggle" })).toMatchObject({ open: false, maximized: false });
@@ -296,6 +320,7 @@ describe("side area", () => {
     expect(restoreSideArea({ ...stored, maximized: true })).toEqual({
       ...stored,
       stripVisible: true,
+      stripExpanded: false,
       width: 640,
       maximized: false,
       floating: false,
@@ -306,9 +331,15 @@ describe("side area", () => {
       revealSection: null,
       arrival: null,
     });
-    expect(restoreSideArea({ ...stored, view: "status", threadView: "timeline" })).toMatchObject({
-      view: "status",
+    expect(restoreSideArea({ ...stored, view: "usage", threadView: "timeline" })).toMatchObject({
+      view: "usage",
       threadView: "activity",
+    });
+    // The removed Status view reopens on the inbox instead of resetting the panel.
+    expect(restoreSideArea({ ...stored, view: "status" })).toMatchObject({
+      view: "inbox",
+      width: 640,
+      pinned: true,
     });
     expect(restoreSideArea({ ...stored, view: "context" }).view).toBe("details");
     expect(restoreSideArea({ ...stored, width: 10 }).width).toBe(280);
@@ -320,11 +351,11 @@ describe("side area", () => {
   it.each([
     [
       { visible: true, activeTool: null, width: 470 },
-      { open: true, view: "status", width: 470 },
+      { open: true, view: "details", width: 470 },
     ],
     [
       { visible: true, activeTool: "status", width: 590 },
-      { open: true, view: "status", width: 590 },
+      { open: true, view: "details", width: 590 },
     ],
     [
       { visible: true, activeTool: "calendar", width: 300 },
@@ -336,7 +367,7 @@ describe("side area", () => {
     ],
     [
       { visible: false, activeTool: "status", width: 10 },
-      { open: false, view: "status", width: 280 },
+      { open: false, view: "details", width: 280 },
     ],
     [
       { visible: false, activeTool: null, width: 300 },
@@ -371,7 +402,7 @@ describe("side area", () => {
 
   it.each([
     ["todos", { view: "checklist" }],
-    ["evidence", { view: "evidence" }],
+    ["evidence", null],
     ["artifacts", { view: "artifacts" }],
     ["links", { view: "links" }],
     ["related", { view: "links", section: "links:threads" }],
@@ -379,10 +410,11 @@ describe("side area", () => {
     ["details", { view: "details" }],
     ["environments", { view: "details", section: "details:environments" }],
     ["inspect", { view: "details", section: "details:inspect" }],
-    ["automations", { view: "automations" }],
+    ["automations", { view: "calendar" }],
+    ["waiting", { view: "inbox" }],
     ["inbox", { view: "inbox" }],
     ["calendar", { view: "calendar" }],
-    ["status", { view: "status" }],
+    ["status", { view: "inbox" }],
     ["checklist", { view: "checklist" }],
     ["activity", { view: "activity" }],
     ["marks", { view: "links", section: "links:links" }],
@@ -399,10 +431,6 @@ describe("side area", () => {
   });
 
   it.each([
-    [
-      { view: "evidence", lastTool: "evidence" },
-      { open: true, view: "evidence" },
-    ],
     [
       { view: "todos", lastTool: "todos" },
       { open: true, view: "checklist", threadView: "checklist" },
@@ -442,9 +470,9 @@ describe("side area", () => {
   });
 
   it("keeps an open side panel's view when the rail showed another", () => {
-    const status = { ...INITIAL_SIDE_AREA, open: true, view: "status" } as const;
-    expect(adoptRetiredRail(status, { view: "links", lastTool: "links" })).toEqual({
-      ...status,
+    const usage = { ...INITIAL_SIDE_AREA, open: true, view: "usage" } as const;
+    expect(adoptRetiredRail(usage, { view: "links", lastTool: "links" })).toEqual({
+      ...usage,
       threadView: "links",
     });
   });

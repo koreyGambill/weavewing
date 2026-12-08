@@ -9,8 +9,8 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnTokenUsage,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -355,7 +355,7 @@ export class AutomationLimits extends Context.Service<
     ) => Effect.Effect<void, OrchestratorMcpFailure>;
     readonly allowsNotify: (threadId: ThreadId) => Effect.Effect<boolean>;
   }
->()("t3/scheduledTasks/AutomationLimits") {}
+>()("weave/scheduledTasks/AutomationLimits") {}
 
 export const layer = Layer.effect(
   AutomationLimits,
@@ -669,7 +669,7 @@ export const layer = Layer.effect(
       if (scope === null || !disablesNativeSubagents(scope.grant)) return;
       const key = yield* runKey(scope);
       if (key === null) return;
-      yield* stopRun(scope, key, "Stopped: this automation's subagents must go through T3 Code.");
+      yield* stopRun(scope, key, "Stopped: this automation's subagents must go through Weavewing.");
     });
 
     yield* forkParked(

@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId, type TrackedAsk } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, type TrackedAsk } from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,7 +7,7 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => true }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   isAtomCommandInterrupted: () => false,
   squashAtomCommandFailure: () => null,
 }));

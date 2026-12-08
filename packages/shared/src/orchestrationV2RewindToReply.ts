@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type RunId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 type AssistantMessage = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
 

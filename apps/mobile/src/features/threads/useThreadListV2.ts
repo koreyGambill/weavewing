@@ -1,5 +1,5 @@
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { OlderSettledScope } from "@weave/client-runtime/state/threads";
+import type { EnvironmentId } from "@weave/contracts";
 import { useMemo } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";

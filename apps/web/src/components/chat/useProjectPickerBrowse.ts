@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { EnvironmentId, FilesystemBrowseResult } from "@t3tools/contracts";
+import type { EnvironmentId, FilesystemBrowseResult } from "@weave/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import { useContext, useEffect, useState } from "react";
@@ -33,7 +33,7 @@ export function useProjectPickerBrowse(
   } | null>(null);
   const requestKey = JSON.stringify({ targets, partialPath, open });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to debounced filesystem queries and aborts their Effect fibers when the query or destination changes
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to debounced filesystem queries and aborts their Effect fibers when the query or destination changes
   useEffect(() => {
     const { targets, partialPath, open } = JSON.parse(requestKey) as {
       targets: ReadonlyArray<BrowseTarget>;

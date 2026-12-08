@@ -1,5 +1,5 @@
-import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
-import { createEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
+import { createAuthEnvironmentAtoms } from "@weave/client-runtime/state/auth";
+import { createEnvironmentCommand } from "@weave/client-runtime/state/runtime";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { issuePairingCode } from "./pairing-code-request";

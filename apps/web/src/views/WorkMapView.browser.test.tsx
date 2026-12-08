@@ -5,8 +5,8 @@ import {
   WS_METHODS,
   XwingEnvironmentId,
   type WorkMapEnvironmentSnapshot,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -59,7 +59,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     ],
     pieces: [
       {
-        key: "xwing:aaaa111122223333:/code/weavewing:t3/ready-work",
+        key: "xwing:aaaa111122223333:/code/weavewing:weave/ready-work",
         laneLead: { threadId: lead.id, title: lead.title },
         kind: "xwing",
         xwingEnvironmentId: XwingEnvironmentId.make("aaaa111122223333"),
@@ -69,7 +69,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
         projectId: ProjectId.make("project-1"),
         repositoryName: "weavewing",
         repositorySource: "/code/weavewing",
-        branch: "t3/ready-work",
+        branch: "weave/ready-work",
         title: "Deterministic piece card",
         stage: "ready_to_land",
         state: "waiting",
@@ -91,7 +91,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
           },
         ],
         git: {
-          branch: "t3/ready-work",
+          branch: "weave/ready-work",
           ahead: 2,
           behind: 0,
           dirty: false,

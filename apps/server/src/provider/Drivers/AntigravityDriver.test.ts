@@ -8,8 +8,8 @@ import {
   ProviderSessionId,
   ThreadId,
   type AntigravitySettings,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -39,11 +39,11 @@ const legacyDirectories = (stateDir: string, instanceId: ProviderInstanceId) =>
       runtimeTemp: profiles.runtimeTemp,
     })),
   );
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as ModelManifest from "../ModelManifest.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -87,7 +87,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-antigravity-driver-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
@@ -119,17 +119,17 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         // `agy acp --login` prints its link, reads one pasted line, stores the sign-in and exits.
         `case " $* " in *" --login "*)`,
         `  printf 'Open this link in a browser to log in with Google:\\n\\n  %s\\n\\nThen paste the authorization code:\\n' ${shellQuote(loginUrl)}`,
-        `  IFS= read -r code && printf '%s' "$code" > "$T3_TEST_LOGIN_CODE_PATH"; exit $?;;`,
+        `  IFS= read -r code && printf '%s' "$code" > "$WEAVE_TEST_LOGIN_CODE_PATH"; exit $?;;`,
         "esac",
-        ...(options.loginRequired ? ["export T3_ACP_REQUIRE_AUTH=1"] : []),
+        ...(options.loginRequired ? ["export WEAVE_ACP_REQUIRE_AUTH=1"] : []),
         ...(options.newSessionErrorData === undefined
           ? []
           : [
-              `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
+              `export WEAVE_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
             ]),
         ...(options.initialMode === undefined
           ? []
-          : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
+          : [`export WEAVE_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
         `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
         "",
       ].join("\n"),
@@ -229,10 +229,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         geminiApiKey: env("GEMINI_API_KEY"),
         tempDirectory:
           environment.ANTIGRAVITY_HARNESS_PATH === undefined ? undefined : env("TMPDIR"),
-        threadId: env("T3CODE_THREAD_ID"),
-        mcpEndpoint: env("T3_ACP_MCP_ENDPOINT"),
-        mcpAuthorization: env("T3_ACP_MCP_AUTHORIZATION"),
-        mcpNode: env("T3_ACP_MCP_NODE"),
+        threadId: env("WEAVE_THREAD_ID"),
+        mcpEndpoint: env("WEAVE_ACP_MCP_ENDPOINT"),
+        mcpAuthorization: env("WEAVE_ACP_MCP_AUTHORIZATION"),
+        mcpNode: env("WEAVE_ACP_MCP_NODE"),
         handle,
       });
       return handle;
@@ -250,9 +250,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     environment: [
       { name: "PATH", value: instancePath },
       { name: "HOME", value: userHome },
-      { name: "T3_TEST_LOGIN_CODE_PATH", value: loginCodePath },
-      { name: "T3_ACP_ANTIGRAVITY", value: "1" },
-      { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
+      { name: "WEAVE_TEST_LOGIN_CODE_PATH", value: loginCodePath },
+      { name: "WEAVE_ACP_ANTIGRAVITY", value: "1" },
+      { name: "WEAVE_ACP_REQUEST_LOG_PATH", value: requestLog },
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
       { name: "google_api_key", value: "must-not-be-used" },
       { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
@@ -307,7 +307,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 });
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-antigravity-driver-config-",
+  prefix: "weave-antigravity-driver-config-",
 }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(
@@ -400,7 +400,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
           })
           .pipe(Effect.ignore);
-        const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-chat-" });
+        const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "weave-ag-chat-" });
         const threadId = ThreadId.make("thread-antigravity-capabilities");
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
@@ -438,7 +438,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           },
         ]);
 
-        // The agy CLI rejects `yolo` and `auto_edit`; it stays in `default` and T3 answers its requests.
+        // The agy CLI rejects `yolo` and `auto_edit`; it stays in `default` and Weave answers its requests.
         h.controls.selected = {
           ...(yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" })),
           harnessPath: null,
@@ -745,7 +745,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({
-          extraEnvironment: [{ name: "T3_ACP_MCP_HTTP", value: "1" }],
+          extraEnvironment: [{ name: "WEAVE_ACP_MCP_HTTP", value: "1" }],
         });
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const threadId = ThreadId.make("antigravity-thread-env");
@@ -791,11 +791,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             expect(sessionNew?.params?.mcpServers).toEqual([
               {
                 type: "http",
-                name: "t3-code",
+                name: "weave",
                 url: "http://127.0.0.1:43123/mcp",
                 headers: [
                   { name: "Authorization", value: "Bearer antigravity-thread-token" },
-                  { name: "t3-tool-exposure", value: "deferred" },
+                  { name: "weave-tool-exposure", value: "deferred" },
                 ],
               },
             ]);

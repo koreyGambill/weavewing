@@ -55,7 +55,7 @@ const signed = Boolean(secrets.APPLE_CSC_LINK);
 const teamId = secrets.APPLE_TEAM_ID ?? "";
 if (signed && !/^[A-Z0-9]{10}$/.test(teamId)) throw new Error("APPLE_TEAM_ID must be the 10-character Apple Developer Team ID");
 const assets = Path.join(root, "assets");
-const cliArchive = Path.join(assets, `t3-${version}-darwin-arm64.tar.gz`);
+const cliArchive = Path.join(assets, `weave-${version}-darwin-arm64.tar.gz`);
 
 // Registered before either credential file exists; it also runs when an uncaught error ends the process.
 process.on("exit", () => {
@@ -91,11 +91,12 @@ try {
   assertCleanBundle(process.cwd());
   await run("cargo", ["build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml", "--target", "aarch64-apple-darwin"]);
   FS.mkdirSync("release-monitors/darwin-arm64", { recursive: true });
-  FS.copyFileSync("native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor", "release-monitors/darwin-arm64/t3-resource-monitor");
+  FS.copyFileSync("native/resource-monitor/target/aarch64-apple-darwin/release/weave-resource-monitor", "release-monitors/darwin-arm64/weave-resource-monitor");
   await run("node", ["apps/server/scripts/cli.ts", "build-exe"]);
   const packageArtifacts = async () => {
-    await run("node", ["scripts/build-cli-archive.ts", "--platform", "mac", "--arch", "arm64", "--version", version, "--resource-monitor-dir", "release-monitors", "--output-dir", assets]);
+    await run("node", ["scripts/build-cli-archive.ts", "--platform", "mac", "--arch", "arm64", "--version", version, "--resource-monitor-dir", "release-monitors", "--output-dir", assets, "--legacy-t3-copy"]);
     await run("node", ["scripts/smoke-cli-archive.ts", "--archive", cliArchive, "--expect-version", version]);
+    await run("node", ["scripts/smoke-cli-archive.ts", "--archive", Path.join(assets, `t3-${version}-darwin-arm64.tar.gz`), "--expect-version", version]);
     await run("vp", ["run", "dist:desktop:artifact", "--platform", "mac", "--target", "dmg", "--arch", "arm64", "--build-version", version, "--skip-build", "--output-dir", assets, "--verbose", ...(signed ? ["--signed"] : [])]);
   };
   if (signed) {
@@ -106,7 +107,7 @@ try {
       FS.writeFileSync(apiKey, secrets.APPLE_API_KEY!, { mode: 0o600 });
       await withSigningKeychain(securityCommand(env), { keychain, password: randomBytes(24).toString("hex"), certificate, certificatePassword: secrets.APPLE_CSC_KEY_PASSWORD!, teamId }, async (identity) => {
         // electron-builder matches CSC_NAME against `security find-identity` lines, which include the hash.
-        Object.assign(env, { CSC_KEYCHAIN: keychain, CSC_NAME: identity.hash, CSC_IDENTITY_AUTO_DISCOVERY: "true", T3CODE_CLI_MAC_SIGN_IDENTITY: identity.hash, APPLE_API_KEY: apiKey, APPLE_API_KEY_ID: secrets.APPLE_API_KEY_ID, APPLE_API_ISSUER: secrets.APPLE_API_ISSUER, APPLE_TEAM_ID: teamId });
+        Object.assign(env, { CSC_KEYCHAIN: keychain, CSC_NAME: identity.hash, CSC_IDENTITY_AUTO_DISCOVERY: "true", WEAVE_CLI_MAC_SIGN_IDENTITY: identity.hash, APPLE_API_KEY: apiKey, APPLE_API_KEY_ID: secrets.APPLE_API_KEY_ID, APPLE_API_ISSUER: secrets.APPLE_API_ISSUER, APPLE_TEAM_ID: teamId });
         await packageArtifacts();
       });
     } finally {
@@ -143,7 +144,7 @@ try {
       const cliDir = Path.join(root, "cli-proof");
       FS.mkdirSync(cliDir);
       await run("tar", ["-xzf", cliArchive, "-C", cliDir]);
-      const cli = Path.join(cliDir, `t3-${version}-darwin-arm64`, "t3");
+      const cli = Path.join(cliDir, `weave-${version}-darwin-arm64`, "weave");
       await run("codesign", ["--verify", "--strict", cli]);
       const developerId = developerIdProof(teamId, { gatekeeper: assessment, stapler: check("xcrun", ["stapler", "validate", app]), app: check("codesign", ["-dv", "--verbose=4", app]), cli: check("codesign", ["-dv", "--verbose=4", cli]) });
       proof.developerId = developerId;

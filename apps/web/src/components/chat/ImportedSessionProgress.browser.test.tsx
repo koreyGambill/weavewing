@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId, type AgentSessionProgressResult } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type AgentSessionProgressResult } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -64,7 +64,7 @@ function update(value: Progress) {
   appAtomRegistry.set(state.progress as Atom.Writable<Progress>, value);
 }
 
-it("updates terminal messages and preserves them through a failed refresh until T3 continues", async () => {
+it("updates terminal messages and preserves them through a failed refresh until Weave continues", async () => {
   setup();
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>

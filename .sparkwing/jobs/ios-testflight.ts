@@ -59,9 +59,9 @@ definePipeline({
         APP_VARIANT: "production",
         CI: "1",
         EXPO_NO_GIT_STATUS: "1",
-        T3CODE_APPLE_TEAM_ID: team,
-        T3CODE_IOS_LOCAL_ARCHIVE: "1",
-        T3CODE_IOS_PERSONAL_TEAM: "0",
+        WEAVE_APPLE_TEAM_ID: team,
+        WEAVE_IOS_LOCAL_ARCHIVE: "1",
+        WEAVE_IOS_PERSONAL_TEAM: "0",
       };
       await logged(ctx, mobile, "prebuild-ios", [
         "pnpm", "exec", "expo", "prebuild", "--platform", "ios", "--clean", "--no-install",

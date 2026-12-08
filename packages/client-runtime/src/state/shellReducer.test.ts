@@ -1,4 +1,4 @@
-import { ProjectId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type ThreadPullRequestLink } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -443,7 +443,7 @@ describe("waiting rows a server left out as unchanged", () => {
       state: "open" as const,
     },
   ];
-  const counts = { question: 0, qa: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 };
+  const counts = { question: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 };
   const other = ThreadId.make("thread-other");
   const snapshot = {
     ...v2ShellSnapshot,

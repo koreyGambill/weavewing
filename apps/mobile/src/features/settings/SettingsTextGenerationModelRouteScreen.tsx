@@ -2,7 +2,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@weave/contracts";
 import { useRef, useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -231,7 +231,7 @@ export function SettingsTextGenerationModelRouteScreen({
             }
             renderItem={({ item }) =>
               item.kind === "header" ? (
-                <Text className="px-4 pb-2 pt-5 text-sm font-t3-medium text-foreground-muted">
+                <Text className="px-4 pb-2 pt-5 text-sm font-weave-medium text-foreground-muted">
                   {item.label}
                 </Text>
               ) : (

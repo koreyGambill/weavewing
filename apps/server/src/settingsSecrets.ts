@@ -14,14 +14,14 @@ import {
   UsageLimitSourceConfig,
   isSecretReference,
   secretSettingsFields,
-} from "@t3tools/contracts";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { cursorClient } from "@t3tools/provider-cursor/client";
-import { grokClient } from "@t3tools/provider-grok/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { museClient } from "@t3tools/provider-muse/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
+} from "@weave/contracts";
+import { acpRegistryClient } from "@weave/provider-acp-registry/client";
+import { cursorClient } from "@weave/provider-cursor/client";
+import { grokClient } from "@weave/provider-grok/client";
+import { kiroClient } from "@weave/provider-kiro/client";
+import { museClient } from "@weave/provider-muse/client";
+import { openCodeClient } from "@weave/provider-opencode/client";
+import { piClient } from "@weave/provider-pi/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -189,7 +189,7 @@ export function mapSettingsSecrets(
  * Maps each value a secret field holds, literal or reference, with the secret name of its slot.
  * Provider environment variables are left as they are.
  */
-export function mapSettingsSecretValues(
+function mapSettingsSecretValues(
   settings: ServerSettings,
   map: (value: SettingsSecretValue, secretName: string) => SettingsSecretValue,
 ): ServerSettings {

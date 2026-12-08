@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { create } from "zustand";
 
 import type { ViewId } from "../components/ToolSidebar.logic";

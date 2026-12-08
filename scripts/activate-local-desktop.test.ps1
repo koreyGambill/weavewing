@@ -48,9 +48,9 @@ else {
     }
   }
   $launcherPath = Join-Path $root 'launcher.cmd'
-  Set-Content $launcherPath @('@echo off', 'setlocal', 'set "T3CODE_DISABLE_AUTO_UPDATE=true"', 'set "T3CODE_DESKTOP_APP_USER_MODEL_ID=com.example.fixture"', 'start "" "%~dp0Weavewing.exe" %*')
+  Set-Content $launcherPath @('@echo off', 'setlocal', 'set "WEAVE_DISABLE_AUTO_UPDATE=true"', 'set "WEAVE_DESKTOP_APP_USER_MODEL_ID=com.example.fixture"', 'start "" "%~dp0Weavewing.exe" %*')
   $variables = Read-LocalUpdateLauncher $launcherPath
-  Assert ($variables.Count -eq 2 -and $variables.T3CODE_DESKTOP_APP_USER_MODEL_ID -eq 'com.example.fixture') 'Launcher variables were not read'
+  Assert ($variables.Count -eq 2 -and $variables.WEAVE_DESKTOP_APP_USER_MODEL_ID -eq 'com.example.fixture') 'Launcher variables were not read'
   foreach ($line in @('set "PATH=%PATH%;C:\tools"', 'call other.cmd', 'start "" "%~dp0Other.exe" %*', 'set NAME=value')) {
     Set-Content $launcherPath @('@echo off', $line, 'start "" "%~dp0Weavewing.exe" %*')
     Must-Fail { Read-LocalUpdateLauncher $launcherPath }
@@ -310,7 +310,7 @@ else {
     Set-Content (Join-Path $resources 'wsl-runtime.tar.gz') 'old-archive'
     Set-Content (Join-Path $resources 'wsl-runtime.tar.gz.sha256') 'old-digest'
     Set-Content (Join-Path $install 'Weavewing.exe') 'fixture-shell'
-    $launcher = @('@echo off', 'set "T3CODE_FIXTURE_LAUNCHER=from launcher"', 'start "" "%~dp0Weavewing.exe" %*')
+    $launcher = @('@echo off', 'set "WEAVE_FIXTURE_LAUNCHER=from launcher"', 'start "" "%~dp0Weavewing.exe" %*')
     Set-Content (Join-Path $install 'Start Weavewing.cmd') $launcher
     Set-Content (Join-Path $payload 'Weavewing.exe') 'new-shell'
     Set-Content (Join-Path $payload 'resources/wsl-runtime.tar.gz') 'new-archive'
@@ -392,7 +392,7 @@ else {
       if ($FilePath.EndsWith('Weavewing.exe') -and -not $ArgumentList) {
         $calls.starts++
         if ($case -eq 'no-db-rollback') { Assert ((Get-FileHash (Join-Path $fixtureHome 'userdata/statev2.sqlite') -Algorithm SHA256).Hash -eq $databaseHash) 'Relaunch lost the original database' }
-        $calls.launcherVariables += $env:T3CODE_FIXTURE_LAUNCHER
+        $calls.launcherVariables += $env:WEAVE_FIXTURE_LAUNCHER
         Assert ($RedirectStandardOutput.StartsWith($fixture) -and $RedirectStandardError -and $RedirectStandardInput) 'Desktop output was not captured locally'
         $exited = $case -in @('desktop-exits', 'desktop-handoff') -and $calls.starts -eq 1
         if ($exited -and $case -eq 'desktop-exits') { [IO.File]::WriteAllText($RedirectStandardOutput, "protocol.registerSchemesAsPrivileged should be called before app is ready $([char]0x2026)", [Text.UTF8Encoding]::new($false)) }
@@ -477,7 +477,7 @@ else {
       if ($stdinHolder) { $stdinHolder.Dispose() }
     }
     Assert ((Get-Content -LiteralPath $configPath -Raw) -ceq $sealedConfig) 'Activation modified the sealed configuration'
-    Assert (@($calls.launcherVariables | Where-Object { $_ -ne 'from launcher' }).Count -eq 0 -and -not $env:T3CODE_FIXTURE_LAUNCHER) 'Desktop launch did not scope the launcher variables to the desktop'
+    Assert (@($calls.launcherVariables | Where-Object { $_ -ne 'from launcher' }).Count -eq 0 -and -not $env:WEAVE_FIXTURE_LAUNCHER) 'Desktop launch did not scope the launcher variables to the desktop'
     $receipt = Get-Content (Join-Path $fixture 'receipt.json') -Raw | ConvertFrom-Json
     if ($case -eq 'no-db-rollback') {
       Assert ($null -ne $receipt.timeToCloseDesktopMilliseconds -and $null -ne $receipt.desktopDowntimeMilliseconds -and $null -ne $receipt.desktopCloseMilliseconds) 'Receipt lost separate desktop closure and downtime measurements'

@@ -8,7 +8,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type TurnOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { buildMessageRows } from "./messageReactions.ts";
@@ -136,7 +136,7 @@ describe("inputMessageReactions", () => {
     const send: OrchestrationV2TurnItem = {
       ...base("send", 2),
       type: "dynamic_tool",
-      toolName: "mcp__t3-code__t3_thread_send",
+      toolName: "mcp__weave__weave_thread_send",
       input: { threadId: "sender", message: "Answered", replyTo: 1 },
       output: { replyToMessageId: message.messageId },
     };
@@ -291,7 +291,7 @@ describe("buildMessageRows", () => {
     const send: OrchestrationV2TurnItem = {
       ...base("send", 2),
       type: "dynamic_tool",
-      toolName: "t3_thread_send",
+      toolName: "weave_thread_send",
       input: { threadId: "sender", message: "Answered", replyTo: 1 },
       output: { replyToMessageId: first.messageId },
     };

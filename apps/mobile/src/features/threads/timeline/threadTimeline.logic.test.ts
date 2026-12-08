@@ -1,4 +1,4 @@
-import { ThreadId, type ThreadTimeline } from "@t3tools/contracts";
+import { ThreadId, type ThreadTimeline } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { layoutTimeline, summarizeTimeline } from "./threadTimeline.logic";

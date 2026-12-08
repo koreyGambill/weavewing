@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { threadTaskElementId } from "../questions/questionReveal";

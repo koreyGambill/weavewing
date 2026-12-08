@@ -6,11 +6,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { ComposerContextId, type ReviewCommentContextRecord } from "@t3tools/contracts";
+import { ComposerContextId, type ReviewCommentContextRecord } from "@weave/contracts";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import { cases, type Case } from "./cases.ts";
 import { grade } from "./grade.ts";
 
@@ -125,7 +125,7 @@ const passCount = (rows: ReadonlyArray<Row>, id: string) => {
 };
 
 async function sampleModel(): Promise<ReadonlyArray<Row>> {
-  const cwd = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-context-line-refs-"));
+  const cwd = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "weave-context-line-refs-"));
   const jobs = selected.flatMap((entry) =>
     Array.from({ length: Number(values.samples) }, (_, sample) => ({ entry, sample })),
   );

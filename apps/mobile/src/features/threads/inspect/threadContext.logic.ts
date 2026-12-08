@@ -5,7 +5,7 @@ import type {
   ThreadContextResult,
   ThreadId,
   TurnContextRecord,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { RUN_STATUS_LABELS } from "../timeline/threadTimeline.logic";
 import { formatCount, LOAD_KIND_LABELS } from "./threadInspect.logic";

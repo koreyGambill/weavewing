@@ -2,13 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentServerConfig } from "./entities";
 import { useEnvironmentQuery } from "./query";

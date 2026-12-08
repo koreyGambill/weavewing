@@ -12,8 +12,8 @@ import type {
   ProviderRequestKind,
   RuntimeRequestId,
   ServerProvider,
-} from "@t3tools/contracts";
-import { approvalDiscussionMessageId } from "@t3tools/contracts";
+} from "@weave/contracts";
+import { approvalDiscussionMessageId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";

@@ -6,7 +6,8 @@ import {
   type McpServerVariable,
   type ProjectId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,8 +18,14 @@ import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
-import * as StatusSources from "../../../statusSources/StatusSources.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
+import * as CalendarService from "../../../calendar/CalendarService.ts";
+import {
+  addDays,
+  defaultTimeZone,
+  formatWallTime,
+  isKnownTimeZone,
+} from "../../../calendar/icsCalendar.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -321,28 +328,63 @@ export const layer = McpToolAccess.toLayer(
   Effect.sync(() => {
     const approveMcpServer = makeApprovals();
     return {
-      t3_status_sources: McpToolAccess.reads(() =>
+      calendar_agenda: McpToolAccess.reads(({ startDate, days, timeZone }) =>
         Effect.gen(function* () {
           const caller = yield* readCaller();
-          const linked = callerLinkOrigin(caller) !== undefined;
-          const sources = yield* StatusSources.StatusSources;
-          return yield* sources.list().pipe(
-            Effect.map((entries) =>
-              entries
-                // A link sees only this machine's own shared sources, so mirrors never echo back.
-                .filter((entry) => !linked || (entry.config.shared && entry.origin === undefined))
-                .map(({ config, latest, lastTransition, origin }) => ({
-                  config,
-                  latest,
-                  lastTransition,
-                  ...(origin ? { origin } : {}),
-                })),
-            ),
-            Effect.mapError(unavailable),
-          );
+          // Calendars are personal; an agent reaching this machine through a link reads its own.
+          if (callerLinkOrigin(caller) !== undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Calendars are readable only by agents on their own environment.",
+            });
+          }
+          const zone = timeZone ?? defaultTimeZone();
+          if (!isKnownTimeZone(zone)) return yield* invalid(`Unknown time zone: ${zone}.`);
+          const now = yield* Clock.currentTimeMillis;
+          const first = startDate ?? formatWallTime(now, zone).slice(0, 10);
+          const calendar = yield* CalendarService.CalendarService;
+          const agenda = yield* calendar
+            .agenda({ startDate: first, endDate: addDays(first, days ?? 8), timeZone: zone })
+            .pipe(
+              Effect.catchTags({
+                CalendarError: (error) =>
+                  Effect.fail(
+                    error.reason === "invalid-range" || error.reason === "invalid-time-zone"
+                      ? invalid(error.message)
+                      : unavailable(),
+                  ),
+              }),
+            );
+          const names = new Map(agenda.subscriptions.map((entry) => [entry.id, entry.name]));
+          const local = (value: string, allDay: boolean) =>
+            allDay ? value : formatWallTime(Date.parse(value), zone);
+          return {
+            timeZone: agenda.timeZone,
+            startDate: agenda.startDate,
+            endDate: agenda.endDate,
+            events: agenda.events.map((event) => ({
+              calendar: names.get(event.subscriptionId) ?? "",
+              title: event.title,
+              start: local(event.start, event.allDay),
+              end: local(event.end, event.allDay),
+              ...(event.allDay ? { allDay: true as const } : {}),
+              ...(event.status === "tentative" ? { tentative: true as const } : {}),
+              ...(event.location === undefined ? {} : { location: event.location }),
+              ...(event.description === undefined
+                ? {}
+                : { description: event.description.slice(0, 500) }),
+              ...(event.url === undefined ? {} : { url: event.url }),
+            })),
+            ...(agenda.truncated ? { truncated: true as const } : {}),
+            calendars: agenda.subscriptions.map((entry) => ({
+              name: entry.name,
+              lastRefreshedAt: entry.status.lastRefreshedAt,
+              ...(entry.status.error === null ? {} : { error: entry.status.error.message }),
+            })),
+          };
         }),
       ),
-      t3_environment_read: McpToolAccess.reads(({ projectId }) =>
+      weave_environment_read: McpToolAccess.reads(({ projectId }) =>
         Effect.gen(function* () {
           const { descriptor, settings } = yield* access;
           const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
@@ -363,7 +405,7 @@ export const layer = McpToolAccess.toLayer(
           };
         }),
       ),
-      t3_environment_preferences_update: McpToolAccess.writesEnvironment(
+      weave_environment_preferences_update: McpToolAccess.writesEnvironment(
         ({ mcp, environmentId: _target, ...patch }, check) =>
           Effect.gen(function* () {
             const scope = yield* McpInvocationContext.McpInvocationContext;

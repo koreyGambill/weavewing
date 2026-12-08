@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
@@ -9,7 +9,7 @@ it("leaves out a view the connection lacks the grant for, and keeps one it holds
   const denied = Atom.make(false);
   const unavailable = makeUnavailableViewsAtom([
     { id: "details" },
-    { id: "status", permission: () => granted },
+    { id: "usage", permission: () => granted },
     { id: "throughput", permission: () => denied },
   ]);
   const registry = AtomRegistry.make();

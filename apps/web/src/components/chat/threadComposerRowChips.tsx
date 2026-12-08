@@ -3,9 +3,9 @@ import type {
   ScheduledTaskId,
   ScopedThreadRef,
   VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { Atom } from "effect/reactivity";
 import { CalendarClockIcon } from "lucide-react";
 import { type MouseEvent, type Ref, useImperativeHandle, useRef, useState } from "react";
@@ -57,7 +57,7 @@ function useThreadAutomations(
 function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
   const sidebar = useThreadContextSidebarStore.getState();
   sidebar.selectAutomation({ environmentId, taskId });
-  sidebar.show("automations");
+  sidebar.show("calendar");
 }
 
 interface AutomationListHandle {

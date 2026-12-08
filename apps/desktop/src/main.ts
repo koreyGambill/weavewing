@@ -1,3 +1,4 @@
+import "./legacyEnvAliases.ts";
 import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
 
@@ -20,9 +21,9 @@ import * as Option from "effect/Option";
 
 import * as Electron from "electron";
 
-import * as NetService from "@t3tools/shared/Net";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
+import * as NetService from "@weave/shared/Net";
+import * as HostProcess from "@weave/shared/HostProcess";
+import type { RemoteWeaveRunnerOptions } from "@weave/ssh/tunnel";
 import serverPackageJson from "../../server/package.json" with { type: "json" };
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
@@ -41,7 +42,7 @@ import * as DesktopAppActivation from "./app/DesktopAppActivation.ts";
 import * as DesktopWebLinks from "./app/DesktopWebLinks.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
 import * as DesktopConnectionCatalogStore from "./app/DesktopConnectionCatalogStore.ts";
-import * as DesktopClerk from "./app/DesktopClerk.ts";
+import * as DesktopLaunch from "./app/DesktopLaunch.ts";
 import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
@@ -93,7 +94,7 @@ if (process.argv.includes("--version")) {
   Electron.app.exit(0);
 }
 
-// oxlint-disable-next-line t3code/no-global-process-runtime -- Session policy must register synchronously before Electron is ready.
+// oxlint-disable-next-line weave/no-global-process-runtime -- Session policy must register synchronously before Electron is ready.
 installSpellcheckPolicy(NodeOS.platform());
 
 const layerDesktopEnvironment = Layer.unwrap(
@@ -115,8 +116,8 @@ const layerDesktopEnvironment = Layer.unwrap(
 
 const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
-): RemoteT3RunnerOptions => {
-  const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteT3ServerEntryPath);
+): RemoteWeaveRunnerOptions => {
+  const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteWeaveServerEntryPath);
   if (environment.isDevelopment && devRemoteEntryPath !== undefined) {
     return {
       nodeScriptPath: devRemoteEntryPath,
@@ -244,8 +245,8 @@ const layerDesktopApplication = Layer.mergeAll(
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),
 );
 
-// Clerk resolves userData before Electron is ready, so it gets the synchronous FileSystem.
-const layerDesktopClerk = DesktopClerk.layer.pipe(
+// Launch resolves userData before Electron is ready, so it gets the synchronous FileSystem.
+const layerDesktopLaunch = DesktopLaunch.layer.pipe(
   Layer.provide(DesktopPreReadyFileSystem.layer),
   Layer.provideMerge(ElectronShell.layer),
   Layer.provideMerge(layerDesktopEnvironment),
@@ -260,10 +261,10 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
   Layer.provideMerge(layerElectron),
 );
 
-// Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
-const layerDesktopRuntime = layerDesktopClerk.pipe(
-  Layer.flatMap((clerkContext) =>
-    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
+// Pre-ready setup and launch must not yield: Electron reads userData and the profile lock before ready.
+const layerDesktopRuntime = layerDesktopLaunch.pipe(
+  Layer.flatMap((launchContext) =>
+    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(launchContext))),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );

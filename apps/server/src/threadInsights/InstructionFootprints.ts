@@ -6,17 +6,17 @@ import {
   type InstructionFootprintPart,
   type ThreadId,
   type RunId,
-} from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+} from "@weave/contracts";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import {
-  T3_CODE_ORCHESTRATION_SECTIONS,
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
-  T3_CODE_TRACKED_ANSWER_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+  WEAVE_ORCHESTRATION_SECTIONS,
+  WEAVE_BROWSER_TOOL_INSTRUCTIONS,
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS,
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+} from "@weave/provider-core/server/orchestrationInstructions";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@weave/provider-core/server/runtimeInstructions";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -75,39 +75,39 @@ export class InstructionFootprints extends Context.Service<
       runId: RunId | null,
     ) => Effect.Effect<ReadonlyArray<InstructionFootprint>, ThreadInsightsError>;
   }
->()("t3/threadInsights/InstructionFootprints") {}
+>()("weave/threadInsights/InstructionFootprints") {}
 
 const sectionLabel = (text: string) =>
   text.includes("`list_read`")
     ? "Thread list and artifacts"
     : text.includes("### Visuals and preview")
       ? "Visuals and preview"
-      : text.includes("## T3 Code QA")
+      : text.includes("## Weavewing QA")
         ? "QA"
-        : text.includes("## T3 Code orchestration")
+        : text.includes("## Weavewing orchestration")
           ? "Delegation"
           : "Threads and environments";
 const knownParts = [
-  ...T3_CODE_ORCHESTRATION_SECTIONS.map((text) => ({
-    key: `t3:${sectionLabel(text).toLowerCase().replaceAll(" ", "-")}`,
+  ...WEAVE_ORCHESTRATION_SECTIONS.map((text) => ({
+    key: `weave:${sectionLabel(text).toLowerCase().replaceAll(" ", "-")}`,
     label: sectionLabel(text),
     text,
   })),
-  { key: "t3:browser", label: "Browser tools", text: T3_CODE_BROWSER_TOOL_INSTRUCTIONS },
+  { key: "weave:browser", label: "Browser tools", text: WEAVE_BROWSER_TOOL_INSTRUCTIONS },
   {
-    key: "t3:devices",
+    key: "weave:devices",
     label: "Device tools",
-    text: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+    text: WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   },
-  { key: "t3:devices", label: "Device tools", text: T3_CODE_DEVICE_TOOL_INSTRUCTIONS },
-  { key: "t3:questions", label: "Thread questions", text: T3_CODE_QUESTION_TOOL_INSTRUCTIONS },
+  { key: "weave:devices", label: "Device tools", text: WEAVE_DEVICE_TOOL_INSTRUCTIONS },
+  { key: "weave:questions", label: "Thread questions", text: WEAVE_QUESTION_TOOL_INSTRUCTIONS },
   {
-    key: "t3:tracked-answers",
+    key: "weave:tracked-answers",
     label: "Tracked answers",
-    text: T3_CODE_TRACKED_ANSWER_INSTRUCTIONS,
+    text: WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
   },
   {
-    key: "t3:pull-requests",
+    key: "weave:pull-requests",
     label: "Pull request links and watches",
     text: PULL_REQUEST_LINKING_INSTRUCTIONS,
   },
@@ -134,25 +134,25 @@ export function splitPreparedContext(
     text: string,
   ) => {
     if (!text.length) return;
-    const separator = category === "t3" && text.trim() === "";
+    const separator = category === "weave" && text.trim() === "";
     parts.push(
       separator
-        ? { key: "t3:separators", label: "Prompt separators", category, text }
+        ? { key: "weave:separators", label: "Prompt separators", category, text }
         : { key, label, category, text },
     );
   };
   for (const entry of entries) {
     // A notice repeats sections the session lacked; it is its own cost, not those sections'.
-    if (entry.key === "t3_update_notice") {
-      add("t3:update-notice", "Instruction update notice", "t3", entry.text);
+    if (entry.key === "weave_update_notice") {
+      add("weave:update-notice", "Instruction update notice", "weave", entry.text);
       continue;
     }
-    const category = entry.key.startsWith("t3_code_")
-      ? "t3"
+    const category = entry.key.startsWith("weave_")
+      ? "weave"
       : entry.key.startsWith("custom_")
         ? "custom"
         : "app-context";
-    if (category !== "t3") {
+    if (category !== "weave") {
       add(
         entry.key,
         category === "custom" ? "Custom prompt append" : entry.key,
@@ -178,7 +178,7 @@ export function splitPreparedContext(
       ranges.push({
         start: runtime.index,
         end: runtime.index + runtime[0].length,
-        key: "t3:runtime",
+        key: "weave:runtime",
         label: "Runtime identity and output",
       });
     ranges.sort((left, right) => left.start - right.start);
@@ -187,7 +187,7 @@ export function splitPreparedContext(
       ? "Background wait"
       : entry.key.includes("separator")
         ? "Prompt separators"
-        : entry.key === "t3_code_prompt"
+        : entry.key === "weave_prompt"
           ? "Prompt wrapper and mode notes"
           : entry.key;
     for (const range of ranges) {
@@ -214,7 +214,7 @@ const measurePreparedContext = (
   ...(context.sizedEntries ?? []).map((entry) => ({
     key: entry.key,
     label: entry.label,
-    category: "t3" as const,
+    category: "weave" as const,
     bytes: entry.bytes,
     estimatedTokens: Math.ceil(entry.bytes / 4),
   })),

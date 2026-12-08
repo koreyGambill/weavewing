@@ -59,7 +59,7 @@ Items 1-2 are verified in staging. Reply with approve or the items to hold.`,
   },
   {
     id: "advisory",
-    source: "T3 Code (monitoring advisory)",
+    source: "Weavewing (monitoring advisory)",
     message: `Standards review of the last turn found 2 issues:
 1. A commit landed on main without an independent review (rule review-before-landing).
 2. The UI change was reported done without a screenshot.

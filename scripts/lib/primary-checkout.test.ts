@@ -32,17 +32,17 @@ function mainCheckout(root: string): string {
 }
 
 describe("resolvePrimaryCheckout", () => {
-  it("prefers T3CODE_PROJECT_ROOT when the T3 setup action provides it", () =>
+  it("prefers WEAVE_PROJECT_ROOT when the Weave setup action provides it", () =>
     withLayout((root) => {
       const main = mainCheckout(root);
-      expect(resolvePrimaryCheckout(main, { T3CODE_PROJECT_ROOT: root })).toBe(root);
+      expect(resolvePrimaryCheckout(main, { WEAVE_PROJECT_ROOT: root })).toBe(root);
     }));
 
-  it("refuses a T3CODE_PROJECT_ROOT that is not a directory", () =>
+  it("refuses a WEAVE_PROJECT_ROOT that is not a directory", () =>
     withLayout((root) => {
       const main = mainCheckout(root);
       const missing = NodePath.join(root, "missing");
-      expect(() => resolvePrimaryCheckout(main, { T3CODE_PROJECT_ROOT: missing })).toThrow(missing);
+      expect(() => resolvePrimaryCheckout(main, { WEAVE_PROJECT_ROOT: missing })).toThrow(missing);
     }));
 
   it("derives the main checkout of a linked worktree from Git", () =>
@@ -56,7 +56,7 @@ describe("resolvePrimaryCheckout", () => {
   it("treats the main checkout as its own primary", () =>
     withLayout((root) => {
       const main = mainCheckout(root);
-      expect(resolvePrimaryCheckout(main, { T3CODE_PROJECT_ROOT: "" })).toBe(main);
+      expect(resolvePrimaryCheckout(main, { WEAVE_PROJECT_ROOT: "" })).toBe(main);
     }));
 
   it("has no primary checkout for a worktree of a bare repository", () =>

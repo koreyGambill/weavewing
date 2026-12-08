@@ -1,4 +1,4 @@
-import { RunId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { RunId, ThreadId, type OrchestrationV2ThreadShell } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

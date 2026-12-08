@@ -86,15 +86,15 @@ export function ViewSection({
     });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Record committed bodies before a reveal measures the sections below them.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Record committed bodies before a reveal measures the sections below them.
   useLayoutEffect(() => {
     if (bodyMounted && group && !group.mounted.has(id)) group.markMounted(id);
   }, [bodyMounted, group, id]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The scroll hold stays active until input or this view unmounts.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The scroll hold stays active until input or this view unmounts.
   useLayoutEffect(() => () => stopHolding.current?.(), []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The destination can only be measured after the preceding section bodies have committed.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The destination can only be measured after the preceding section bodies have committed.
   useLayoutEffect(() => {
     if (requestedSection === null) return;
     stopHolding.current?.();

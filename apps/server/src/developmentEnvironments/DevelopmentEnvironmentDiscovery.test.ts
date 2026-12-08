@@ -8,7 +8,7 @@ import {
   XwingEnvironmentId,
   type OrchestrationV2ServerCommand,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -75,7 +75,9 @@ const providerThread = (threadId: ThreadId, driver: string, nativeId: string) =>
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-discovery-" }));
+  const root = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "weave-discovery-" }),
+  );
   const source = `${root}/source`;
   const checkout = `${root}/env/repo`;
   yield* fs.makeDirectory(source);
@@ -85,9 +87,9 @@ const fixture = Effect.gen(function* () {
       operation: "test",
       args: [
         "-c",
-        "user.name=T3",
+        "user.name=Weave",
         "-c",
-        "user.email=t3@example.com",
+        "user.email=weave@example.com",
         "-c",
         "commit.gpgsign=false",
         ...args,
@@ -237,8 +239,8 @@ it.effect(
 it.effect("grants worktree files without granting any Git metadata", () =>
   Effect.gen(function* () {
     const { fs, run, environment, root, source, checkout } = yield* fixture;
-    const t3Checkout = `${root}/t3-worktree`;
-    yield* run(source, ["worktree", "add", "-b", "t3", t3Checkout]);
+    const weaveCheckout = `${root}/weave-worktree`;
+    yield* run(source, ["worktree", "add", "-b", "weave", weaveCheckout]);
     const other = `${root}/other`;
     yield* fs.makeDirectory(other);
     yield* run(other, ["init", "--initial-branch=main"]);
@@ -246,7 +248,7 @@ it.effect("grants worktree files without granting any Git metadata", () =>
     yield* fs.symlink(other, escaped);
     const linked = {
       ...thread(),
-      worktreePath: t3Checkout,
+      worktreePath: weaveCheckout,
       linkedDevelopmentEnvironments: [
         {
           xwingEnvironmentId: envId,
@@ -263,7 +265,13 @@ it.effect("grants worktree files without granting any Git metadata", () =>
       repositories: [
         ...environment.repositories,
         { name: "escape", sourcePath: other, path: escaped, branch: "main", present: true },
-        { name: "outside", sourcePath: source, path: t3Checkout, branch: "t3", present: true },
+        {
+          name: "outside",
+          sourcePath: source,
+          path: weaveCheckout,
+          branch: "weave",
+          present: true,
+        },
         {
           name: "mismatch",
           sourcePath: source,
@@ -288,7 +296,7 @@ it.effect("grants worktree files without granting any Git metadata", () =>
         ),
       ),
     );
-    assert.deepEqual(yield* service.writableRoots(id, t3Checkout), [checkout]);
+    assert.deepEqual(yield* service.writableRoots(id, weaveCheckout), [checkout]);
     assert.deepEqual(yield* service.writableRoots(id, other), [checkout]);
     const metadata = `${source}/.git/worktrees/repo`;
     const outsideMetadata = `${root}/outside-metadata`;

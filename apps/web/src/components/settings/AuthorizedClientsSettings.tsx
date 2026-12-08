@@ -4,7 +4,7 @@ import {
   managedCapabilityDenial,
   type AuthEnvironmentScope,
   type AdvertisedEndpoint,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";

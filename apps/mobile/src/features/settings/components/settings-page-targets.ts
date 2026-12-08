@@ -1,7 +1,6 @@
 /** Settings pages a Settings row opens. */
 export const SETTINGS_PAGE_TARGETS = [
   "SettingsEnvironments",
-  "SettingsNotifications",
   "SettingsThreads",
   "SettingsAbout",
   "SettingsArchive",
@@ -13,7 +12,6 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsEnvironmentSourceControl",
   "SettingsWorktrees",
   "SettingsLabs",
-  "SettingsStatusSources",
   "SettingsEnvironmentMaintenance",
   "SettingsProviderAccounts",
   "SettingsKeyboard",

@@ -6,7 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -239,7 +239,7 @@ describe("codexCardProvider", () => {
 });
 
 describe("welcomeOffersPhone", () => {
-  it("offers pairing on the primary computer without requiring a relay", () => {
+  it("offers pairing on the primary computer", () => {
     const policy = (limits: ManagedPolicySummary["limits"]): ManagedPolicySummary => ({
       organization: "Acme",
       lockedSettings: [],
@@ -255,7 +255,6 @@ describe("welcomeOffersPhone", () => {
 
     expect(offers({})).toBe(true);
     expect(offers({ canShare: false })).toBe(false);
-    expect(offers({ policy: policy({ connect: false }) })).toBe(true);
     expect(offers({ policy: policy({ clients: ["desktop"] }) })).toBe(false);
     expect(offers({ isPrimary: false })).toBe(false);
   });

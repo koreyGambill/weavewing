@@ -4,7 +4,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useEffect } from "react";
 
 import { usePreferredEditor } from "../../editorPreferences";
@@ -62,7 +62,7 @@ export function useOpenFavoriteEditorShortcut({
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the active thread's fallback with the shortcut dispatcher
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the active thread's fallback with the shortcut dispatcher
   useEffect(() => {
     if (!enabled || remote.mode === "remote-unavailable") return;
     return registerCommands(

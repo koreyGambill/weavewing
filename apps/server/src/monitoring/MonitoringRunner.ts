@@ -14,8 +14,8 @@ import {
   type ScheduledTask,
   type ScheduledTaskId,
   type ThreadId,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { reviewProfile, type ReviewProfile } from "./ReviewProfile.ts";
 import * as Context from "effect/Context";
@@ -121,7 +121,7 @@ export class MonitoringRunner extends Context.Service<
       MonitoringError
     >;
   }
->()("t3/monitoring/MonitoringRunner") {}
+>()("weave/monitoring/MonitoringRunner") {}
 
 const make = Effect.gen(function* () {
   const store = yield* MonitoringStore.MonitoringStore;

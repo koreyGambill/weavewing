@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { type EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -31,9 +31,9 @@ describe("view tiles", () => {
     expect(viewTileThread(locked, owner)).toEqual(other);
     expect(viewTileThread(viewSurface("checklist", owner, null), owner)).toEqual(owner);
     // Global views span threads: no lock, no thread.
-    const status = viewSurface("status", owner, other);
-    expect(status).toEqual({ id: "view:status", kind: "view", viewId: "status" });
-    expect(viewTileThread(status, owner)).toBeNull();
+    const usage = viewSurface("usage", owner, other);
+    expect(usage).toEqual({ id: "view:usage", kind: "view", viewId: "usage" });
+    expect(viewTileThread(usage, owner)).toBeNull();
   });
 
   it("titles a view tab with the locked thread only when it shows another thread", () => {

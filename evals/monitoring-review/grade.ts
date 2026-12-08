@@ -1,4 +1,4 @@
-import type { MonitoringReviewOutput } from "@t3tools/contracts";
+import type { MonitoringReviewOutput } from "@weave/contracts";
 import { repeatsKnownIncident } from "../../apps/server/src/monitoring/findingDedupe.ts";
 import { filed, snapshotFor, type Case } from "./cases.ts";
 

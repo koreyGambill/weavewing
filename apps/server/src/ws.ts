@@ -6,11 +6,10 @@ import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
-import * as ReviewArtifacts from "./reviewArtifacts/ReviewArtifacts.ts";
-import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import { OrchestrationDispatchCommandError } from "@weave/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -71,7 +70,6 @@ import {
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  CLIENT_CAPABILITIES_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
@@ -94,8 +92,6 @@ import {
   ProjectMutationError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
-  RelayClientInstallFailedError,
-  type RelayClientInstallProgressEvent,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
@@ -115,7 +111,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -140,13 +136,10 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import * as UpstreamClientCompat from "./upstreamClientCompat.ts";
-import * as StatusSources from "./statusSources/StatusSources.ts";
+import * as CalendarService from "./calendar/CalendarService.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
-import * as EvidenceService from "./evidence/EvidenceService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
-import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
@@ -190,7 +183,7 @@ import {
   projectThreadProjectionForWire,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
-import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { dedupeSnapshotBodies } from "@weave/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
@@ -199,8 +192,8 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@weave/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistryRuntimeCoordinator from "@weave/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -208,7 +201,7 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@weave/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -296,18 +289,14 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath } from "@t3tools/shared/path";
-import * as RelayClient from "@t3tools/shared/relayClient";
+import * as SourceControlRateLimit from "@weave/source-control-core/server/SourceControlRateLimit";
+import { isNetworkPath } from "@weave/shared/path";
 import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
-} from "@t3tools/shared/socketFrameParts";
-import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
-import {
-  sameUsageLimitCommandCoverage,
-  withUsageLimitsCommands,
-} from "@t3tools/shared/usageLimits";
+} from "@weave/shared/socketFrameParts";
+import { isTelemetryIdHash } from "@weave/shared/telemetryId";
+import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@weave/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionProgress from "./project/AgentSessionProgress.ts";
@@ -316,7 +305,6 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
-const forClient = UpstreamClientCompat.responseForClient;
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 
 const resolveDiscoveryForConfig = <A, E, R>(
@@ -879,8 +867,8 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
 }
 
 /**
- * Owners a connecting client reports: its hashed T3 Connect account and its
- * hashed device id. Only hashes are accepted, so a raw id never reaches analytics.
+ * The owner a connecting client reports: its hashed device id. Only hashes are
+ * accepted, so a raw id never reaches analytics.
  */
 function readClientOwners(
   request: HttpServerRequest.HttpServerRequest,
@@ -890,12 +878,7 @@ function readClientOwners(
     return [];
   }
   const params = url.value.searchParams;
-  return (
-    [
-      ["connect", params.get("clientOwner")],
-      ["device", params.get("clientDevice")],
-    ] as const
-  ).flatMap(([source, ownerId]) =>
+  return ([["device", params.get("clientDevice")]] as const).flatMap(([source, ownerId]) =>
     ownerId !== null && isTelemetryIdHash(ownerId) ? [{ source, ownerId }] : [],
   );
 }
@@ -1458,7 +1441,6 @@ export const layerWsRpc = (
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  client: UpstreamClientCompat.ClientWireCapabilities,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -1475,7 +1457,6 @@ export const layerWsRpc = (
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
-        | EvidenceService.EvidenceService
         | ThreadWorkspace.ThreadWorkspace
       >();
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -1510,16 +1491,11 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const scheduledTasks = UpstreamClientCompat.scheduledTasksForClient(
-        yield* ScheduledTasks.ScheduledTaskService,
-        client,
-      );
-      const statusSources = yield* StatusSources.StatusSources;
+      const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const calendar = yield* CalendarService.CalendarService;
       const notifications = yield* NotificationService.NotificationService;
-      const evidence = yield* EvidenceService.EvidenceService;
       const followUps = yield* MessageFollowUpService.MessageFollowUpService;
       const secretRequests = yield* SecretRequests.SecretRequests;
-      const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -1561,7 +1537,6 @@ export const layerWsRpc = (
       const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
       const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
       const agentSessionProgress = yield* AgentSessionProgress.AgentSessionProgress;
-      const reviewArtifacts = yield* ReviewArtifacts.ReviewArtifacts;
       const threadWorkspace = yield* ThreadWorkspace.ThreadWorkspace;
       const threadMarks = yield* ThreadMarks.ThreadMarks;
       const contextRecords = yield* ContextRecords.ContextRecords;
@@ -1581,10 +1556,7 @@ export const layerWsRpc = (
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-      const terminalManager = UpstreamClientCompat.terminalManagerForClient(
-        yield* TerminalManager.TerminalManager,
-        client,
-      );
+      const terminalManager = yield* TerminalManager.TerminalManager;
       const prepareTerminalLaunch = yield* makePrepareTerminalLaunch(
         threadManagement.getThreadShell,
       );
@@ -1652,7 +1624,6 @@ export const layerWsRpc = (
       const workMap = yield* WorkMapService.WorkMapService;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
-      const relayClient = yield* RelayClient.RelayClient;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
         currentSession.scopes.includes(AuthOrchestrationOperateScope)
@@ -1761,7 +1732,7 @@ export const layerWsRpc = (
             if (importedThread !== null) {
               return yield* new AcpRegistryOperationError({
                 reason: "session_delete_failed",
-                message: "Delete the imported T3 thread before deleting its native ACP session.",
+                message: "Delete the imported Weave thread before deleting its native ACP session.",
               });
             }
             yield* manager.deleteSession({
@@ -1869,7 +1840,6 @@ export const layerWsRpc = (
         Effect.all({
           pairingLinks: serverAuth.listPairingLinks(),
           clientSessions: serverAuth.listClientSessions(currentSessionId),
-          connectDevices: serverAuth.listConnectDevices(),
         }).pipe(
           Effect.mapError(
             (error) =>
@@ -1900,7 +1870,6 @@ export const layerWsRpc = (
           : commandProviders;
         const settings = ServerSettings.redactServerSettingsForClient(
           yield* serverSettings.getSettings,
-          client,
         );
         const environment = yield* serverEnvironment.getDescriptor;
         const auth = yield* serverAuth.getDescriptor();
@@ -2455,60 +2424,30 @@ export const layerWsRpc = (
               Effect.as(commandOutputHub.subscribe(input)),
             ),
           ),
-        [WS_METHODS.notificationsSubscribe]: () =>
-          notifications.subscribe(client.bookmarkReminderNotifications),
-        [WS_METHODS.notificationsUpdate]: (input) =>
-          notifications.update(input, client.bookmarkReminderNotifications),
-        [WS_METHODS.notificationsMarkAllRead]: () =>
-          notifications.markAllRead(client.bookmarkReminderNotifications),
-        [WS_METHODS.evidenceList]: (input) => evidence.list(input),
-        [WS_METHODS.evidenceGet]: (input) => evidence.get(input),
-        [WS_METHODS.evidenceThread]: (input) => evidence.thread(input),
-        [WS_METHODS.evidenceSetQa]: (input) => evidence.setQa(input),
-        [WS_METHODS.evidenceBulkSetQa]: (input) => evidence.bulkSetQa(input),
-        [WS_METHODS.evidenceSubscribe]: () => evidence.subscribe(),
-        [WS_METHODS.evidenceCoverage]: (input) => evidence.coverage(input),
+        [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),
+        [WS_METHODS.notificationsUpdate]: (input) => notifications.update(input),
+        [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),
         [WS_METHODS.messageFollowUpsList]: (input) => followUps.list(input),
         [WS_METHODS.messageFollowUpsUpdate]: (input) => followUps.update(input),
-        [WS_METHODS.statusSourcesSubscribe]: () => statusSources.subscribe(),
-        [WS_METHODS.statusSourcesUpsert]: (input) => statusSources.upsert(input),
-        [WS_METHODS.statusSourcesDelete]: (input) => statusSources.remove(input),
-        [WS_METHODS.statusSourcesReorder]: (input) => statusSources.reorder(input),
-        [WS_METHODS.statusSourcesSnooze]: (input) => statusSources.snooze(input),
-        [WS_METHODS.statusSourcesRotateWebhookSecret]: (input) =>
-          statusSources.rotateWebhookSecret(input),
+        [WS_METHODS.calendarSubscribe]: () => calendar.subscribe(),
+        [WS_METHODS.calendarUpsert]: (input) => calendar.upsert(input),
+        [WS_METHODS.calendarDelete]: (input) => calendar.remove(input),
+        [WS_METHODS.calendarRefresh]: (input) => calendar.refresh(input),
+        [WS_METHODS.calendarAgenda]: (input) => calendar.agenda(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
-          scheduledTasks
-            .subscribeList()
-            .pipe(
-              Stream.map((result) =>
-                forClient[WS_METHODS.scheduledTasksSubscribe](
-                  withVisibleWebhookUrls(result),
-                  client,
-                ),
-              ),
-            ),
+          scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksSubscribeSummaries]: (_input) =>
           scheduledTasks.subscribeSummaries(),
-        [WS_METHODS.scheduledTasksUpsert]: (input) =>
-          scheduledTasks
-            .upsert(input)
-            .pipe(
-              Effect.map((result) => forClient[WS_METHODS.scheduledTasksUpsert](result, client)),
-            ),
+        [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
-            Effect.map((result) => forClient[WS_METHODS.scheduledTasksSetEnabled](result, client)),
           ),
         [WS_METHODS.scheduledTasksSetThreadEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setThreadEnabled(input)),
-            Effect.map((result) =>
-              forClient[WS_METHODS.scheduledTasksSetThreadEnabled](result, client),
-            ),
           ),
         [WS_METHODS.scheduledTasksDelete]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -2517,18 +2456,10 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksRunNow]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.runNow(input)),
-            Effect.map((result) => forClient[WS_METHODS.scheduledTasksRunNow](result, client)),
           ),
         [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
-            Effect.map((result) =>
-              forClient[WS_METHODS.scheduledTasksRotateWebhookToken](result, client),
-            ),
-          ),
-        [WS_METHODS.guestShareCreate]: (input) =>
-          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(guestShares.create(input)),
           ),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -2884,19 +2815,13 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
-          peerLinks.list.pipe(
-            Effect.map((links) => forClient[WS_METHODS.peerLinksList]({ links }, client)),
-          ),
+          peerLinks.list.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
         [WS_METHODS.peerLinksUnlink]: ({ environmentId }) =>
           peerLinks.unlink(environmentId).pipe(Effect.map((removed) => ({ removed }))),
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
-          ),
-        [WS_METHODS.serverGetSettings]: (_input) =>
-          Effect.map(serverSettings.getSettings, (settings) =>
-            ServerSettings.redactServerSettingsForClient(settings, client),
           ),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -2921,7 +2846,7 @@ export const layerWsRpc = (
                   nextPatch,
                   authorize,
                 );
-            return ServerSettings.redactServerSettingsForClient(settings, client);
+            return ServerSettings.redactServerSettingsForClient(settings);
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
@@ -2964,32 +2889,6 @@ export const layerWsRpc = (
                 input,
               ),
             ),
-          ),
-        [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
-        [WS_METHODS.cloudInstallRelayClient]: (_input) =>
-          Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>
-            relayClient
-              .installWithProgress((event) => Queue.offer(queue, event).pipe(Effect.asVoid))
-              .pipe(
-                Effect.flatMap((status) =>
-                  Queue.offer(queue, {
-                    type: "complete",
-                    status,
-                  }),
-                ),
-                Effect.catchTags({
-                  RelayClientInstallError: (error) =>
-                    Queue.fail(
-                      queue,
-                      new RelayClientInstallFailedError({
-                        reason: error.reason,
-                        message: error.message,
-                      }),
-                    ),
-                }),
-                Effect.andThen(Queue.end(queue)),
-                Effect.forkScoped,
-              ),
           ),
         [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
         [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
@@ -3084,8 +2983,6 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.setLabels(input)),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>
           sourceControlRepositories.lookupRepository(input),
-        [WS_METHODS.sourceControlCloneRepository]: (input) =>
-          sourceControlRepositories.cloneRepository(input),
         [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),
         [WS_METHODS.sourceControlSignInWait]: (input) => sourceControlSignIn.wait(input),
         [WS_METHODS.sourceControlSignInCancel]: (input) => sourceControlSignIn.cancel(input),
@@ -3145,7 +3042,6 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
-        [WS_METHODS.projectsCreateFromThread]: () => UpstreamClientCompat.createProjectFromThread,
         [WS_METHODS.threadsChangeFolder]: (input) => developmentEnvironments.changeFolder(input),
         [WS_METHODS.threadsHandoffToWorktree]: ({ threadId, ...handoff }) =>
           worktreeHandoff.handoffThread(threadId, handoff),
@@ -3278,7 +3174,6 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.threadMarksGet]: (input) => threadMarks.get(input),
-        [WS_METHODS.threadMarksAnnotate]: (input) => threadMarks.annotate(input),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),
@@ -3292,7 +3187,6 @@ export const layerWsRpc = (
         [WS_METHODS.threadNotesSave]: (input) => threadNotes.save(input),
         [WS_METHODS.threadNotesSettings]: () => threadNotes.settings(),
         [WS_METHODS.threadNotesUpdateSettings]: (input) => threadNotes.updateSettings(input),
-        [WS_METHODS.threadNotesSendSelection]: (input) => threadNotes.sendSelection(input),
         [WS_METHODS.threadNotesSaveImage]: (input) => threadNotes.saveImage(input),
         [WS_METHODS.threadWorkspaceGet]: (input) => threadWorkspace.get(input),
         [WS_METHODS.threadTrackMessage]: (input) => threadWorkspace.trackMessage(input),
@@ -3305,21 +3199,11 @@ export const layerWsRpc = (
           threadWorkspace
             .update(input, { by: "user" })
             .pipe(Effect.map((write) => write.workspace)),
-        [WS_METHODS.threadListRewrite]: (input) =>
-          threadWorkspace
-            .rewrite(input, { by: "user" })
-            .pipe(Effect.map((write) => write.workspace)),
         [WS_METHODS.threadArtifactWrite]: (input) => threadWorkspace.artifactWrite(input),
         [WS_METHODS.threadArtifactAnswer]: (input) => threadWorkspace.artifactAnswer(input),
         [WS_METHODS.threadArtifactSubmit]: (input) => threadWorkspace.artifactSubmit(input),
         [WS_METHODS.threadQuestionUpdate]: (input) => threadWorkspace.questionUpdate(input, "user"),
         [WS_METHODS.threadQuestionDraft]: (input) => threadWorkspace.questionDraft(input),
-        [WS_METHODS.reviewsCreate]: (input) => reviewArtifacts.create(input),
-        [WS_METHODS.reviewsList]: (input) => reviewArtifacts.list(input),
-        [WS_METHODS.reviewsGet]: (input) => reviewArtifacts.get(input),
-        [WS_METHODS.reviewsSave]: (input) => reviewArtifacts.save(input),
-        [WS_METHODS.reviewsSubmit]: (input) => reviewArtifacts.submit(input),
-        [WS_METHODS.reviewsDue]: () => reviewArtifacts.due(),
         [WS_METHODS.xwingEnvironmentsList]: () => xwingEnvironments.list(),
         [WS_METHODS.xwingEnvironmentsInspect]: (input) => xwingEnvironments.inspect(input.id),
         [WS_METHODS.developmentEnvironmentsListCheckouts]: (input) =>
@@ -3768,7 +3652,7 @@ export const layerWsRpc = (
                       version: 1 as const,
                       type: "settingsUpdated" as const,
                       payload: {
-                        settings: ServerSettings.redactServerSettingsForClient(settings, client),
+                        settings: ServerSettings.redactServerSettingsForClient(settings),
                         scratchWorkspaceRoot: Option.getOrNull(root),
                       },
                     })),
@@ -3860,20 +3744,8 @@ export const layerWsRpc = (
                 Stream.fromQueue(liveBuffer).pipe(
                   Stream.mapEffect((change) =>
                     Ref.updateAndGet(revisionRef, (revision) => revision + 1).pipe(
-                      Effect.flatMap((revision) =>
-                        // Device trust has no incremental event older clients could decode.
-                        change.type === "connectDevicesChanged"
-                          ? loadAuthAccessSnapshot().pipe(
-                              Effect.map((payload): AuthAccessStreamEvent => ({
-                                version: 1,
-                                revision,
-                                type: "snapshot",
-                                payload,
-                              })),
-                            )
-                          : Effect.succeed(
-                              toAuthAccessStreamEvent(change, revision, currentSessionId),
-                            ),
+                      Effect.map((revision) =>
+                        toAuthAccessStreamEvent(change, revision, currentSessionId),
                       ),
                     ),
                   ),
@@ -3999,15 +3871,7 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(
-              session,
-              clientAnalyticsProps,
-              serverBrowser,
-              reportProfiles,
-              UpstreamClientCompat.readClientWireCapabilities(
-                url.value.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM),
-              ),
-            ).pipe(
+            layerWsRpc(session, clientAnalyticsProps, serverBrowser, reportProfiles).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),

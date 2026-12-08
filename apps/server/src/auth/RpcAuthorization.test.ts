@@ -21,7 +21,7 @@ import {
   WS_METHODS,
   clientRpcRequiredScopes,
   WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -48,9 +48,6 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadListRead,
       WS_METHODS.threadArtifactRead,
       WS_METHODS.threadArtifactList,
-      WS_METHODS.reviewsGet,
-      WS_METHODS.reviewsList,
-      WS_METHODS.reviewsDue,
       WS_METHODS.messageFollowUpsList,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
@@ -61,7 +58,6 @@ describe("RPC authorization scopes", () => {
       ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
       ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,
       WS_METHODS.threadListUpdate,
-      WS_METHODS.threadListRewrite,
       WS_METHODS.threadArtifactWrite,
       WS_METHODS.threadArtifactAnswer,
       WS_METHODS.threadArtifactSubmit,
@@ -69,20 +65,10 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadTrackMessage,
       WS_METHODS.threadUpdateAsk,
       WS_METHODS.threadQuestionDraft,
-      WS_METHODS.threadMarksAnnotate,
-      WS_METHODS.reviewsCreate,
-      WS_METHODS.reviewsSave,
-      WS_METHODS.reviewsSubmit,
       WS_METHODS.messageFollowUpsUpdate,
-      WS_METHODS.evidenceSetQa,
-      WS_METHODS.evidenceBulkSetQa,
       ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
-    // A read-only connection sees no bulk dismiss, and the server refuses one it sends anyway.
-    expect(clientRpcRequiredScopes(WS_METHODS.evidenceBulkSetQa, {})).toEqual([
-      AuthOrchestrationOperateScope,
-    ]);
   });
 
   it("lets read-only connections discover Xwing environments but not move threads into one", () => {
@@ -110,22 +96,15 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("treats status source configuration as settings and command sources as terminals", () => {
-    expect(requiredScopeForRpcMethod("statusSources.subscribe")).toBe(AuthOrchestrationReadScope);
-    expect(requiredScopeForRpcMethod("statusSources.snooze")).toBe(AuthOrchestrationOperateScope);
-    for (const method of [
-      "statusSources.upsert",
-      "statusSources.delete",
-      "statusSources.rotateWebhookSecret",
-    ]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
+  it("lets readers see the calendar and keeps feed links behind settings scope", () => {
+    for (const method of [WS_METHODS.calendarSubscribe, WS_METHODS.calendarAgenda]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
-    expect(clientRpcRequiredScopes("statusSources.upsert", { kind: "command" })).toEqual([
-      AuthSettingsWriteScope,
-      AuthTerminalOperateScope,
-    ]);
-    expect(clientRpcRequiredScopes("statusSources.upsert", { kind: "http-health" })).toEqual([
-      AuthSettingsWriteScope,
+    for (const method of [WS_METHODS.calendarUpsert, WS_METHODS.calendarDelete]) {
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthSettingsWriteScope]);
+    }
+    expect(clientRpcRequiredScopes(WS_METHODS.calendarRefresh, {})).toEqual([
+      AuthOrchestrationOperateScope,
     ]);
   });
 
@@ -167,10 +146,6 @@ describe("RPC authorization scopes", () => {
     for (const method of [WS_METHODS.subscribeVcsBranch, WS_METHODS.vcsRefreshBranch]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
-  });
-
-  it("still lets readers load settings the way installed Swift clients ask", () => {
-    expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
 
   it("rejects unknown RPC method names", () => {
@@ -311,69 +286,69 @@ it.effect.each([
   }),
 );
 
-it.effect(
-  "rejects status source mutations before executing a configured command or changing secrets",
-  () =>
-    Effect.gen(function* () {
-      const tested = [
-        WS_METHODS.statusSourcesSubscribe,
-        WS_METHODS.statusSourcesUpsert,
-        WS_METHODS.statusSourcesDelete,
-        WS_METHODS.statusSourcesSnooze,
-        WS_METHODS.statusSourcesRotateWebhookSecret,
-      ] as const;
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
-          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
-            !(tested as ReadonlyArray<string>).includes(tag),
+it.effect("rejects calendar changes and refreshes from a read-only token before they run", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.calendarSubscribe,
+      WS_METHODS.calendarAgenda,
+      WS_METHODS.calendarUpsert,
+      WS_METHODS.calendarDelete,
+      WS_METHODS.calendarRefresh,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const handled: Array<string> = [];
+    const mutation = Effect.sync(() => handled.push("mutation")).pipe(Effect.andThen(Effect.never));
+    const agenda = {
+      startDate: "2026-12-07",
+      endDate: "2026-12-08",
+      timeZone: "UTC",
+      events: [],
+      truncated: false,
+      subscriptions: [],
+    };
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.calendarSubscribe, () => Stream.succeed([])),
+          group.toLayerHandler(WS_METHODS.calendarAgenda, () => Effect.succeed(agenda)),
+          group.toLayerHandler(WS_METHODS.calendarUpsert, () => mutation),
+          group.toLayerHandler(WS_METHODS.calendarDelete, () => mutation),
+          group.toLayerHandler(WS_METHODS.calendarRefresh, () => mutation),
+          RpcAuthorization.layer([AuthOrchestrationReadScope]),
         ),
-      );
-      const handled: Array<string> = [];
-      const mutation = Effect.sync(() => handled.push("mutation")).pipe(
-        Effect.andThen(Effect.never),
-      );
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            group.toLayerHandler(WS_METHODS.statusSourcesSubscribe, () => Stream.succeed([])),
-            group.toLayerHandler(WS_METHODS.statusSourcesUpsert, () => mutation),
-            group.toLayerHandler(WS_METHODS.statusSourcesDelete, () => mutation),
-            group.toLayerHandler(WS_METHODS.statusSourcesSnooze, () => mutation),
-            group.toLayerHandler(WS_METHODS.statusSourcesRotateWebhookSecret, () => mutation),
-            RpcAuthorization.layer([AuthOrchestrationReadScope]),
-          ),
-        ),
-      );
-      expect(yield* Stream.runHead(client[WS_METHODS.statusSourcesSubscribe]({}))).toMatchObject({
-        value: [],
-      });
-      const denied = {
-        _tag: "EnvironmentAuthorizationError",
-        requiredPermission: AuthSettingsWriteScope,
-      };
-      expect(
-        yield* client[WS_METHODS.statusSourcesUpsert]({
-          name: "Checks",
-          kind: "command",
-          icon: "terminal",
-          target: "check",
-        }).pipe(Effect.flip),
-      ).toMatchObject(denied);
-      expect(
-        yield* client[WS_METHODS.statusSourcesDelete]({ id: "checks" }).pipe(Effect.flip),
-      ).toMatchObject(denied);
-      expect(
-        yield* client[WS_METHODS.statusSourcesSnooze]({ id: "checks", until: null }).pipe(
-          Effect.flip,
-        ),
-      ).toMatchObject({ ...denied, requiredPermission: AuthOrchestrationOperateScope });
-      expect(
-        yield* client[WS_METHODS.statusSourcesRotateWebhookSecret]({ id: "checks" }).pipe(
-          Effect.flip,
-        ),
-      ).toMatchObject(denied);
-      expect(handled).toEqual([]);
-    }).pipe(Effect.scoped),
+      ),
+    );
+    expect(yield* Stream.runHead(client[WS_METHODS.calendarSubscribe]({}))).toMatchObject({
+      value: [],
+    });
+    expect(
+      yield* client[WS_METHODS.calendarAgenda]({ startDate: "2026-12-07", endDate: "2026-12-08" }),
+    ).toMatchObject({ events: [] });
+    const denied = {
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthSettingsWriteScope,
+    };
+    expect(
+      yield* client[WS_METHODS.calendarUpsert]({
+        name: "Team",
+        color: "#3366ff",
+        url: "https://calendar.example.com/private/basic.ics",
+      }).pipe(Effect.flip),
+    ).toMatchObject(denied);
+    expect(
+      yield* client[WS_METHODS.calendarDelete]({ id: "team" }).pipe(Effect.flip),
+    ).toMatchObject(denied);
+    expect(yield* client[WS_METHODS.calendarRefresh]({}).pipe(Effect.flip)).toMatchObject({
+      ...denied,
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(handled).toEqual([]);
+  }).pipe(Effect.scoped),
 );
 
 it.effect.each([WS_METHODS.subscribeVcsBranch, WS_METHODS.subscribeVcsStatus] as const)(
@@ -609,48 +584,41 @@ describe("settings mutation authorization", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "does not let a settings grant manage providers or turn off T3 Connect device approval",
-    () =>
-      Effect.gen(function* () {
-        let handled = false;
-        const client = yield* RpcTest.makeClient(group).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
-                Effect.sync(() => {
-                  handled = true;
-                  return DEFAULT_SERVER_SETTINGS;
-                }),
-              ),
-              RpcAuthorization.layer([AuthSettingsWriteScope]),
+  it.effect("does not let a settings grant manage providers", () =>
+    Effect.gen(function* () {
+      let handled = false;
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
+              Effect.sync(() => {
+                handled = true;
+                return DEFAULT_SERVER_SETTINGS;
+              }),
             ),
+            RpcAuthorization.layer([AuthSettingsWriteScope]),
           ),
-        );
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: {},
-            providerInstanceMutation,
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: { requireConnectDeviceApproval: false },
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
-        // Tailnet pairing decides who may pair, which only an access grant may change.
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: { tailnetConnect: { enabled: true } },
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
-        expect(handled).toBe(false);
-      }),
+        ),
+      );
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: {},
+          providerInstanceMutation,
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      // Tailnet pairing decides who may pair, which only an access grant may change.
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: { tailnetConnect: { enabled: true } },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      expect(handled).toBe(false);
+    }),
   );
 });
 

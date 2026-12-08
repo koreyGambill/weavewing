@@ -1,4 +1,4 @@
-import type { FollowUpBehavior, ProviderFollowUpBehavior } from "@t3tools/contracts/settings";
+import type { FollowUpBehavior, ProviderFollowUpBehavior } from "@weave/contracts/settings";
 
 export type { FollowUpBehavior, ProviderFollowUpBehavior };
 

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, XwingEnvironmentId, XwingOperationFailedError } from "@t3tools/contracts";
+import { EnvironmentId, XwingEnvironmentId, XwingOperationFailedError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

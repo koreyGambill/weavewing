@@ -66,7 +66,7 @@ export async function replaceHostFile(
     const folderBefore = await NodeFSP.stat(folder);
     const name = NodePath.join(
       folder,
-      `.${NodePath.basename(realPath)}.${NodeCrypto.randomUUID()}.t3-save`,
+      `.${NodePath.basename(realPath)}.${NodeCrypto.randomUUID()}.weave-save`,
     );
     const output = await NodeFSP.open(
       name,

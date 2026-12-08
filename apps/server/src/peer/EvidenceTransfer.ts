@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- random temporary names have no Effect API.
 import * as NodeCrypto from "node:crypto";
 
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { OrchestrationV2ProjectedTurnItem } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -47,7 +47,7 @@ const EVIDENCE_SECRET_FILE_PATTERNS: ReadonlyArray<RegExp> = [
 /** App bundles are directories; nothing inside one travels. */
 const EXCLUDED_DIRECTORY = /\.app$/i;
 // Repository internals and ignored dev fixtures, which hold signing keys and seeded real data.
-const NEVER_CARRIED_SEGMENTS = new Set([".git", ".t3"]);
+const NEVER_CARRIED_SEGMENTS = new Set([".git", ".weave", ".t3"]);
 
 const EVIDENCE_ROOT_NAME = "evidence";
 const SCRATCH_DIR_NAME = ".scratch";
@@ -57,8 +57,12 @@ const EVIDENCE_ENVS_SEGMENT = "envs";
 const EVIDENCE_ENV_LINK_SEGMENT = "env-link";
 const XWING_NAMESPACE = "xwing";
 const UTF8_ENCODER = new TextEncoder();
+// Archives cross to peers on older versions, which accept only the T3 magic, so packing still
+// writes it. Unpacking also accepts the Weave magic, so packing can switch once no peer needs T3.
 const ARCHIVE_MAGIC = UTF8_ENCODER.encode("T3EVIDENCE2\n");
 const SCRATCH_ARCHIVE_MAGIC = UTF8_ENCODER.encode("T3SCRATCH1\n");
+const ARCHIVE_MAGICS = [ARCHIVE_MAGIC, UTF8_ENCODER.encode("WEAVEEVIDENCE2\n")];
+const SCRATCH_ARCHIVE_MAGICS = [SCRATCH_ARCHIVE_MAGIC, UTF8_ENCODER.encode("WEAVESCRATCH1\n")];
 const ENTRY_PATH_MAX_BYTES = 4096;
 // The longest file or folder name common file systems accept.
 const NAME_MAX_BYTES = 255;
@@ -539,7 +543,7 @@ export class EvidenceTransfer extends Context.Service<
       EvidenceArchiveError | PlatformError.PlatformError
     >;
   }
->()("t3/peer/EvidenceTransfer") {}
+>()("weave/peer/EvidenceTransfer") {}
 
 const u32 = (value: number) => {
   const bytes = new Uint8Array(4);
@@ -1013,7 +1017,7 @@ const make = Effect.gen(function* () {
         state,
         ARCHIVE_MAGIC,
         `${XWING_NAMESPACE}/`,
-        "t3-evidence-",
+        "weave-evidence-",
         "evidence.bin",
       );
     },
@@ -1058,7 +1062,7 @@ const make = Effect.gen(function* () {
       state,
       SCRATCH_ARCHIVE_MAGIC,
       "",
-      "t3-scratch-",
+      "weave-scratch-",
       "scratch.bin",
     );
   });
@@ -1088,7 +1092,7 @@ const make = Effect.gen(function* () {
 
   const readArchiveHeaders = Effect.fnUntraced(function* (
     archivePath: string,
-    magic: Uint8Array,
+    magics: ReadonlyArray<Uint8Array>,
     parseSegments: (raw: string) => ReadonlyArray<string> | null,
   ) {
     const malformed = () => new EvidenceArchiveError({ reason: "malformed" });
@@ -1097,8 +1101,16 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const archive = yield* fileSystem.open(archivePath, { flag: "r" });
         const length = Number((yield* archive.stat).size);
-        const headerMagic = yield* readExact(archive, length, magic.byteLength, 0);
-        if (!headerMagic.every((byte, index) => byte === magic[index])) return yield* malformed();
+        let magic: Uint8Array | undefined;
+        for (const candidate of magics) {
+          if (length < candidate.byteLength) continue;
+          const headerMagic = yield* readExact(archive, length, candidate.byteLength, 0);
+          if (headerMagic.every((byte, index) => byte === candidate[index])) {
+            magic = candidate;
+            break;
+          }
+        }
+        if (magic === undefined) return yield* malformed();
         const entries: Array<{
           segments: ReadonlyArray<string>;
           offset: number;
@@ -1197,7 +1209,7 @@ const make = Effect.gen(function* () {
     function* (archivePath, options) {
       const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
       const envIdRemap = options?.envIdRemap;
-      const headers = yield* readArchiveHeaders(archivePath, ARCHIVE_MAGIC, (raw) => {
+      const headers = yield* readArchiveHeaders(archivePath, ARCHIVE_MAGICS, (raw) => {
         const checked = safeEvidencePath(raw, 4);
         if (!checked.ok) return null;
         const [ns, ...rest] = checked.segments;
@@ -1252,7 +1264,7 @@ const make = Effect.gen(function* () {
     "EvidenceTransfer.stageScratch",
   )(function* (archivePath, targetEnvRoot) {
     const unsafe = () => new EvidenceArchiveError({ reason: "unsafe-path" });
-    const headers = yield* readArchiveHeaders(archivePath, SCRATCH_ARCHIVE_MAGIC, (raw) => {
+    const headers = yield* readArchiveHeaders(archivePath, SCRATCH_ARCHIVE_MAGICS, (raw) => {
       const checked = safeEvidencePath(raw, 1);
       return checked.ok ? checked.segments : null;
     });
@@ -1291,7 +1303,7 @@ const make = Effect.gen(function* () {
           // A fixed-length name, so any name the archive may carry still fits beside it.
           const partial = path.join(
             folder,
-            `.t3-partial-${NodeCrypto.randomBytes(8).toString("hex")}`,
+            `.weave-partial-${NodeCrypto.randomBytes(8).toString("hex")}`,
           );
           const published = yield* Effect.scoped(
             Effect.gen(function* () {

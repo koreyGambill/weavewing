@@ -3,15 +3,15 @@ import {
   automationAppliesTo,
   automationOffForThread,
   type AutomationThreadContext,
-} from "@t3tools/client-runtime/automations";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/client-runtime/automations";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
   ProjectId,
   type ScheduledTask,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
+} from "@weave/contracts";
+import { formatModelSlugName } from "@weave/shared/model";
 import { ArrowLeftIcon, MoreHorizontalIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
@@ -97,7 +97,7 @@ function AutomationDetailBody({
   const refreshKey = `${task.lastRunAt ?? ""}|${task.lastRunEndedAt ?? ""}`;
   const seenKey = useRef(refreshKey);
   const { refresh } = runs;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A run that starts or ends on the server changes the task's run times; the history query refetches then.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A run that starts or ends on the server changes the task's run times; the history query refetches then.
   useEffect(() => {
     if (seenKey.current === refreshKey) return;
     seenKey.current = refreshKey;

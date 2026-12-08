@@ -1,6 +1,6 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverKind } from "@weave/contracts";
+import { ProviderAdapterProtocolError } from "@weave/provider-core/server/ProviderAdapter";
+import type { ProviderInstance } from "@weave/provider-core/server/driver";
 import * as Effect from "effect/Effect";
 
 export const adapterWithoutCapabilityReport = {

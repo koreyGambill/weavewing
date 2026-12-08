@@ -1,10 +1,10 @@
-import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { createChildThreadApprovalsAtom } from "@weave/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useLayoutEffect } from "react";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
+import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { arrayElementsEqual } from "@weave/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -14,13 +14,13 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
-} from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/threads";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -153,7 +153,7 @@ export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   stateAtom: environmentThreads.stateAtom,
 });
 
-const trackedAsksAtom = Atom.family((ref: import("@t3tools/contracts").ScopedThreadRef) =>
+const trackedAsksAtom = Atom.family((ref: import("@weave/contracts").ScopedThreadRef) =>
   Atom.map(
     environmentThreads.stateAtom(ref.environmentId, ref.threadId),
     (result) =>
@@ -165,10 +165,10 @@ const trackedAsksAtom = Atom.family((ref: import("@t3tools/contracts").ScopedThr
 const noTrackedAsksAtom = Atom.make(undefined);
 
 export function useMountedTrackedAnswerTimeline(
-  threadRef: import("@t3tools/contracts").ScopedThreadRef | null,
+  threadRef: import("@weave/contracts").ScopedThreadRef | null,
 ) {
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shared connection follows the lifetime of mounted timelines, including split views.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The shared connection follows the lifetime of mounted timelines, including split views.
   useLayoutEffect(() => {
     if (key === null) return;
     const count = trackedAnswerTimelineCount(key);
@@ -181,8 +181,6 @@ export function useMountedTrackedAnswerTimeline(
   }, [key]);
 }
 
-export function useThreadTrackedAsks(
-  threadRef: import("@t3tools/contracts").ScopedThreadRef | null,
-) {
+export function useThreadTrackedAsks(threadRef: import("@weave/contracts").ScopedThreadRef | null) {
   return useAtomValue(threadRef === null ? noTrackedAsksAtom : trackedAsksAtom(threadRef));
 }

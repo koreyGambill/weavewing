@@ -9,7 +9,7 @@ const question = {
   recommendedOptionIds: ["safe"],
   multiSelect: false,
 };
-const block = (value: unknown) => `\`\`\`t3-question\n${JSON.stringify(value)}\n\`\`\``;
+const block = (value: unknown) => `\`\`\`weave-question\n${JSON.stringify(value)}\n\`\`\``;
 
 describe("artifact question blocks", () => {
   it("reads structured questions alongside ordinary Markdown", () => {
@@ -36,8 +36,8 @@ describe("artifact question blocks", () => {
     block({ ...question, options: [...question.options, ...question.options] }),
     block({ ...question, recommendedOptionIds: ["safe", "safe"] }),
     `${block(question)}\n${block(question)}`,
-    "```t3-question\n{}",
-    "```t3-question\ninvalid json\n```",
+    "```weave-question\n{}",
+    "```weave-question\ninvalid json\n```",
   ])("rejects invalid questions: %s", (content) => {
     expect(() => parseArtifactQuestions(content)).toThrow();
   });

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter, useRouterState, type ParsedLocation } from "@tanstack/react-router";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import {
   ChevronDownIcon,
@@ -16,12 +16,22 @@ import {
   Maximize2,
   Minimize2,
   PanelRight,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
   PinIcon,
   SquarePlus,
   ExternalLink,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { isElectron } from "../env";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
@@ -63,8 +73,6 @@ import {
 } from "../views/viewRegistry";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
 import { promoteViewToTile } from "./chat/viewTileActions";
-import { useStatusSignal } from "./statusSources/StatusSources";
-import { StatusSourceDot } from "./statusSources/StatusSourceIcon";
 import { useRouteDraft, useSideAreaDetailsSetter, useSideAreaThreadRef } from "./threadToolsHost";
 import {
   INITIAL_SIDE_AREA,
@@ -106,6 +114,9 @@ import {
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
 const SIDE_AREA_COVER_VARIABLE = "--side-area-cover-right";
+/** The strip's width with icons only, and with each view's name beside its icon. */
+const STRIP_WIDTH_PX = 44;
+const EXPANDED_STRIP_WIDTH_PX = 176;
 // Popups and dialogs portal outside the side area, and the drop-down terminal sits beside it;
 // using any of them is not a click outside it.
 const LAYER_SELECTOR =
@@ -149,10 +160,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const width = useToolSidebarStore((state) => state.width);
   const maximized = useToolSidebarStore((state) => state.maximized);
   const stripVisible = useToolSidebarStore((state) => state.stripVisible);
+  const stripExpanded = useToolSidebarStore((state) => state.stripExpanded);
   const dragging = useViewDragStore((state) => state.drag !== null);
   const pinned = useToolSidebarStore((state) => state.pinned);
-  const { state: statusState } = useStatusSignal();
-  const statusAlert = statusState === "fail" || statusState === "warn" ? statusState : null;
   const [availableWidth, setAvailableWidth] = useState(1280);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
@@ -175,15 +185,16 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     setRetainedPanel({ maximized, besideStrip: stripVisible });
   }
   const closing = !open && isWide && animatePanel && retainedPanel !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fall back when an exit transition never starts or the browser cancels it
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- fall back when an exit transition never starts or the browser cancels it
   useEffect(() => {
     if (open || retainedPanel === null) return;
     const dispose = window.setTimeout(() => setRetainedPanel(null), closing ? durationMs + 50 : 0);
     return () => window.clearTimeout(dispose);
   }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
-  const stripWidth = isWide && stripVisible ? 44 : 0;
-  const panelStripWidth = closing ? (retainedPanel?.besideStrip ? 44 : 0) : stripWidth;
+  const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
+  const stripWidth = isWide && stripVisible ? shownStripWidth : 0;
+  const panelStripWidth = closing ? (retainedPanel?.besideStrip ? shownStripWidth : 0) : stripWidth;
   const panelWidth = isWide
     ? resolveSideAreaWidth(width, availableWidth - panelStripWidth)
     : availableWidth < 640
@@ -206,7 +217,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     const route = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
     return { route, selected: readSelectedThreadRef(route) };
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Switching threads by route, from a link or a shortcut, closes an unpinned side area unless the view was opened for that arrival.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Switching threads by route, from a link or a shortcut, closes an unpinned side area unless the view was opened for that arrival.
   useEffect(() => {
     if (seenThreadKey.current === routeThreadKey) return;
     seenThreadKey.current = routeThreadKey;
@@ -214,7 +225,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     useToolSidebarStore.getState().dispatch({ type: "routeChanged", context: readContext() });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Only a thread switch dismisses; the router is read for the location it switched to.
   }, [routeThreadKey, readContext]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A page's handoff ends on the entry it went to; focus stays in the side area, which the destination's composer leaves alone.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A page's handoff ends on the entry it went to; focus stays in the side area, which the destination's composer leaves alone.
   useEffect(() => {
     const route = { pathname: routePathname, key: routeKey, index: routeIndex };
     if (!completeSideAreaHandoff(route, toggleRef.current)) return;
@@ -305,6 +316,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
       ref={commandsRef}
       className="relative flex min-h-0 min-w-0 flex-1"
       data-tool-sidebar-layout
+      style={{ "--side-area-strip-width": `${shownStripWidth}px` } as CSSProperties}
     >
       <div
         ref={setTitlebarHost}
@@ -316,11 +328,13 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
       />
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-1",
-          isWide && stripVisible && "pr-11",
+          // Isolated so the chat's own overlays never paint over the side panel or its strip.
+          "isolate flex min-h-0 min-w-0 flex-1",
           coversContent && "invisible",
         )}
+        style={stripWidth > 0 ? { paddingRight: stripWidth } : undefined}
         inert={coversContent || undefined}
+        data-workspace-content
       >
         <WorkspaceContentVisible value={!coversContent}>
           <WorkspaceTitlebarHost value={titlebarHost}>
@@ -345,11 +359,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
               <Button
                 ref={toggleRef}
                 data-side-area-toggle
-                aria-label={
-                  statusAlert && !open
-                    ? `Toggle side panel (status ${statusAlert === "fail" ? "failing" : "warning"})`
-                    : "Toggle side panel"
-                }
+                aria-label="Toggle side panel"
                 aria-pressed={isWide ? stripVisible : open}
                 aria-controls={isWide ? "side-area-strip" : "side-area"}
                 size="icon-sm"
@@ -358,10 +368,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
               />
             }
           >
-            <span className="relative flex">
-              <PanelRight className="size-4" />
-              {!open && statusAlert ? <ToolStatusDot state={statusAlert} /> : null}
-            </span>
+            <PanelRight className="size-4" />
           </TooltipTrigger>
           <TooltipPopup side="bottom">
             Toggle side panel{shortcut ? ` (${shortcut})` : ""}
@@ -444,7 +451,7 @@ function SideArea({
   const { floatingStyle, moveHandle } = useFloatingWindow(panelRef, useNativeTitlebarHeight());
   const insideClicks = useRef(new WeakSet<Event>());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An unpinned side area closes on a click outside it, which only a document listener sees.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- An unpinned side area closes on a click outside it, which only a document listener sees.
   useEffect(() => {
     if (pinned || floating || !panel || !open) return;
     let pending: number | undefined;
@@ -481,7 +488,7 @@ function SideArea({
     };
   }, [pinned, floating, panel, open]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The drop-down terminal portals to the body and stops at the side area's left edge, so the edge is published there.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The drop-down terminal portals to the body and stops at the side area's left edge, so the edge is published there.
   useEffect(() => {
     if (!panel || !wide || !open || floating) return;
     const root = document.documentElement;
@@ -500,7 +507,7 @@ function SideArea({
     };
   }, [panel, wide, open, floating]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {
     if (!panel || !wide || floating) return;
     const navigation = panel
@@ -571,12 +578,13 @@ function SideArea({
       className={cn(
         "workspace-tools-panel absolute flex min-h-0 min-w-0 flex-col",
         floating
-          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-14 z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
-          : "right-0 bottom-0 z-30",
+          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
+          : // Above a tile's browser page, which paints at z-30 from the app root.
+            "right-0 bottom-0 z-[31]",
         !floating && wide && motion.active && "workspace-tools-slide",
         !floating && (wide ? "top-0" : "top-[var(--workspace-topbar-height)]"),
         wide && !maximized && "popover-elevation",
-        !floating && besideStrip && "right-11",
+        !floating && besideStrip && "right-[var(--side-area-strip-width)]",
         // The tiles under the panel take a view dragged from its grip.
         viewDragging && "pointer-events-none opacity-30",
       )}
@@ -881,7 +889,7 @@ function SideAreaBody({
   // A view that spans threads keeps its content and requests when the thread changes.
   const key = definition.scope === "thread" ? threadKey(target.threadRef) : null;
   const [settledKey, setSettledKey] = useState(key);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
   useEffect(() => {
     if (settledKey === key) return;
     // Rendered synchronously so the view's queries subscribe in this task; a deferred render
@@ -908,6 +916,7 @@ function SideAreaBody({
 }
 
 function SideAreaStrip() {
+  const expanded = useToolSidebarStore((state) => state.stripExpanded);
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
   const dispatch = useToolSidebarStore((state) => state.dispatch);
@@ -925,7 +934,7 @@ function SideAreaStrip() {
   const available = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The OS controls the available rail height.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The OS controls the available rail height.
   useLayoutEffect(() => {
     const list = available.current;
     const button = controls.current?.querySelector("button");
@@ -946,9 +955,19 @@ function SideAreaStrip() {
       role="toolbar"
       aria-label="Side panel views"
       aria-orientation="vertical"
-      className="workspace-tools-rail absolute inset-y-0 right-0 z-[31] flex w-11 flex-col items-center pb-1 [-webkit-app-region:no-drag]"
+      data-strip-expanded={expanded || undefined}
+      className={cn(
+        "workspace-tools-rail absolute inset-y-0 right-0 z-[31] flex w-[var(--side-area-strip-width)] flex-col pb-1 [-webkit-app-region:no-drag]",
+        expanded ? "items-stretch px-1.5" : "items-center",
+      )}
     >
-      <div ref={available} className="flex min-h-0 w-full flex-1 flex-col items-center gap-1">
+      <div
+        ref={available}
+        className={cn(
+          "flex min-h-0 w-full flex-1 flex-col gap-1",
+          expanded ? "items-stretch" : "items-center",
+        )}
+      >
         {displayed.map((entry) => {
           const viewThread = entry.scope === "thread" ? thread : null;
           const draggable =
@@ -956,14 +975,14 @@ function SideAreaStrip() {
             canPromoteToTile(entry) &&
             (entry.scope === "global" || viewThread !== null);
           return (
-            <Tooltip key={entry.id}>
+            <Tooltip key={entry.id} disabled={expanded}>
               <TooltipTrigger
                 render={
                   <Button
                     data-strip-view={entry.id}
                     aria-label={entry.title}
                     aria-pressed={active === entry.id}
-                    size="icon-sm"
+                    size={expanded ? "sm" : "icon-sm"}
                     variant="ghost-toggle"
                     draggable={draggable}
                     onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
@@ -983,6 +1002,9 @@ function SideAreaStrip() {
                   <entry.icon />
                   <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
                 </span>
+                {expanded ? (
+                  <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
+                ) : null}
               </TooltipTrigger>
               <TooltipPopup side="left">{entry.title}</TooltipPopup>
             </Tooltip>
@@ -993,7 +1015,7 @@ function SideAreaStrip() {
             <MenuTrigger
               render={
                 <Button
-                  size="icon-sm"
+                  size={expanded ? "sm" : "icon-sm"}
                   variant="ghost-toggle"
                   aria-label="More tools"
                   aria-pressed={overflow.some((entry) => entry.id === active)}
@@ -1001,6 +1023,7 @@ function SideAreaStrip() {
               }
             >
               <EllipsisIcon />
+              {expanded ? <span className="min-w-0 flex-1 text-left">More</span> : null}
             </MenuTrigger>
             <MenuPopup side="left" align="end">
               {overflow.map((entry) => (
@@ -1017,7 +1040,32 @@ function SideAreaStrip() {
           </Menu>
         ) : null}
       </div>
-      <div ref={controls} className="shrink-0 pt-1">
+      <div
+        ref={controls}
+        className={cn(
+          "flex shrink-0 gap-1 pt-1",
+          expanded ? "flex-row items-center justify-between" : "flex-col items-center",
+        )}
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={expanded ? "Hide view names" : "Show view names"}
+                aria-pressed={expanded}
+                aria-controls="side-area-strip"
+                onClick={() => dispatch({ type: "toggleStripLabels" })}
+              />
+            }
+          >
+            {expanded ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
+          </TooltipTrigger>
+          <TooltipPopup side="left">
+            {expanded ? "Hide view names" : "Show view names"}
+          </TooltipPopup>
+        </Tooltip>
         <ViewPicker
           strip
           active={active}
@@ -1080,7 +1128,7 @@ function useSideAreaOpenFocus<Element extends HTMLElement>() {
   const drawerMounted = useMobileSidebarSheetMounted();
   const requests = useToolSidebarStore(sideAreaOpenRequests);
   const trigger = useRef<Element>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The drawer releases modal focus before the panel takes it.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The drawer releases modal focus before the panel takes it.
   useLayoutEffect(() => {
     if (trigger.current && !drawerMounted && takeSideAreaFocusRequest(requests))
       trigger.current.focus({ preventScroll: true });
@@ -1278,13 +1326,5 @@ function ViewPicker({
         ) : null}
       </MenuPopup>
     </Menu>
-  );
-}
-
-function ToolStatusDot({ state }: { state: "fail" | "warn" }) {
-  return (
-    <span className="pointer-events-none absolute -right-1 -top-1 flex rounded-full bg-sidebar p-px">
-      <StatusSourceDot state={state} />
-    </span>
   );
 }

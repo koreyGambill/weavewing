@@ -1,5 +1,5 @@
-import { RELEASE_REPOSITORY, releaseTag } from "@t3tools/shared/releaseIdentity";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { RELEASE_REPOSITORY, releaseTag } from "@weave/shared/releaseIdentity";
+import type { DesktopUpdateState } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

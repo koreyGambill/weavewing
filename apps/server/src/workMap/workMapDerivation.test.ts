@@ -6,7 +6,7 @@ import {
   type XwingEnvironmentDetail,
   type XwingEnvironmentEvent,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -224,7 +224,7 @@ describe("deriveEnvironmentWorkMap", () => {
           name: "weavewing",
           sourcePath: "/code/weavewing",
           path: "/home/dev/.xwing/envs/2250/weavewing",
-          branch: "t3/ready-piece",
+          branch: "weave/ready-piece",
         },
       ],
       {
@@ -244,7 +244,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "xwing",
         sourcePath: "/code/xwing",
         path: "/home/dev/.xwing/envs/2251/xwing",
-        branch: "t3/xwing-fix",
+        branch: "weave/xwing-fix",
       },
     ]);
     const envCherryLanded = makeEnv("cccc111122223333", 2252, "cherry-landed", [
@@ -252,7 +252,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2252/weavewing",
-        branch: "t3/cherry-landed",
+        branch: "weave/cherry-landed",
       },
     ]);
     const envBatching = makeEnv("dddd111122223333", 2253, "landing-now", [
@@ -260,7 +260,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2253/weavewing",
-        branch: "t3/landing-now",
+        branch: "weave/landing-now",
       },
     ]);
 
@@ -276,7 +276,7 @@ describe("deriveEnvironmentWorkMap", () => {
       relationshipToParent: "subagent",
       rootThreadId: lead.id,
       delegateRole: "implementation",
-      branch: "t3/ready-piece",
+      branch: "weave/ready-piece",
       developmentEnvironment: {
         xwingEnvironmentId: envReady.id,
         repositorySource: "/code/weavewing",
@@ -306,7 +306,7 @@ describe("deriveEnvironmentWorkMap", () => {
       relationshipToParent: "subagent",
       rootThreadId: lead.id,
       delegateRole: "implementation",
-      branch: "t3/cherry-landed",
+      branch: "weave/cherry-landed",
       developmentEnvironment: {
         xwingEnvironmentId: envCherryLanded.id,
         repositorySource: "/code/weavewing",
@@ -325,7 +325,7 @@ describe("deriveEnvironmentWorkMap", () => {
       relationshipToParent: "subagent",
       rootThreadId: lead.id,
       delegateRole: "implementation",
-      branch: "t3/landing-now",
+      branch: "weave/landing-now",
       developmentEnvironment: {
         xwingEnvironmentId: envBatching.id,
         repositorySource: "/code/weavewing",
@@ -358,7 +358,7 @@ describe("deriveEnvironmentWorkMap", () => {
         childThreadId: reviewReady.id,
         delegateRole: "review",
         title: "Review #2250",
-        prompt: "Review env #2250 t3/ready-piece",
+        prompt: "Review env #2250 weave/ready-piece",
         status: "completed",
         startedAt: ago(35),
         completedAt: ago(20),
@@ -445,7 +445,7 @@ describe("deriveEnvironmentWorkMap", () => {
             name: "weavewing",
             sourcePath: "/code/weavewing",
             path: "/home/dev/.xwing/envs/2250/weavewing",
-            branch: "t3/ready-piece",
+            branch: "weave/ready-piece",
             headRevision: "sha-ready-1",
             ahead: 2,
             dirty: false,
@@ -459,7 +459,7 @@ describe("deriveEnvironmentWorkMap", () => {
             name: "xwing",
             sourcePath: "/code/xwing",
             path: "/home/dev/.xwing/envs/2251/xwing",
-            branch: "t3/xwing-fix",
+            branch: "weave/xwing-fix",
             headRevision: "sha-xwing-1",
             ahead: 1,
             dirty: true,
@@ -473,7 +473,7 @@ describe("deriveEnvironmentWorkMap", () => {
             name: "weavewing",
             sourcePath: "/code/weavewing",
             path: "/home/dev/.xwing/envs/2252/weavewing",
-            branch: "t3/cherry-landed",
+            branch: "weave/cherry-landed",
             headRevision: "sha-cherry-1",
             ahead: 1,
             dirty: false,
@@ -487,7 +487,7 @@ describe("deriveEnvironmentWorkMap", () => {
             name: "weavewing",
             sourcePath: "/code/weavewing",
             path: "/home/dev/.xwing/envs/2253/weavewing",
-            branch: "t3/landing-now",
+            branch: "weave/landing-now",
             headRevision: "sha-batch-1",
             ahead: 1,
             dirty: false,
@@ -500,7 +500,7 @@ describe("deriveEnvironmentWorkMap", () => {
       [
         "/home/dev/.xwing/envs/2250/weavewing",
         {
-          branch: "t3/ready-piece",
+          branch: "weave/ready-piece",
           base: "origin/main",
           headRevision: "sha-ready-1",
           headCommitAt: ago(45),
@@ -513,7 +513,7 @@ describe("deriveEnvironmentWorkMap", () => {
       [
         "/home/dev/.xwing/envs/2252/weavewing",
         {
-          branch: "t3/cherry-landed",
+          branch: "weave/cherry-landed",
           base: "origin/main",
           headRevision: "sha-cherry-1",
           headCommitAt: ago(50),
@@ -579,7 +579,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2260/weavewing",
-        branch: "t3/missing-gate",
+        branch: "weave/missing-gate",
       },
     ]);
     const lead = makeThread("lead-2");
@@ -588,7 +588,7 @@ describe("deriveEnvironmentWorkMap", () => {
       relationshipToParent: "subagent",
       rootThreadId: lead.id,
       delegateRole: "implementation",
-      branch: "t3/missing-gate",
+      branch: "weave/missing-gate",
       developmentEnvironment: {
         xwingEnvironmentId: env.id,
         repositorySource: "/code/weavewing",
@@ -604,7 +604,7 @@ describe("deriveEnvironmentWorkMap", () => {
       relationshipToParent: "subagent",
       rootThreadId: lead.id,
       delegateRole: "review",
-      branch: "t3/missing-gate",
+      branch: "weave/missing-gate",
       latestRunCompletedAt: ago(10),
     });
     const snapshot = deriveEnvironmentWorkMap(
@@ -645,7 +645,7 @@ describe("deriveEnvironmentWorkMap", () => {
                 name: "weavewing",
                 sourcePath: "/code/weavewing",
                 path: "/home/dev/.xwing/envs/2260/weavewing",
-                branch: "t3/missing-gate",
+                branch: "weave/missing-gate",
                 headRevision: "sha-1",
                 ahead: 1,
                 dirty: false,
@@ -657,7 +657,7 @@ describe("deriveEnvironmentWorkMap", () => {
           [
             "/home/dev/.xwing/envs/2260/weavewing",
             {
-              branch: "t3/missing-gate",
+              branch: "weave/missing-gate",
               base: "origin/main",
               headRevision: "sha-1",
               headCommitAt: ago(30),
@@ -686,7 +686,7 @@ describe("deriveEnvironmentWorkMap", () => {
     const featureThread = makeThread("feat-native", {
       title: "Native worktree feature",
       branch: "feat/native-only",
-      worktreePath: "/tmp/t3-worktrees/feat-native",
+      worktreePath: "/tmp/weave-worktrees/feat-native",
       activeRunStatus: "running",
       latestRunStatus: "running",
       latestRunStartedAt: ago(5),
@@ -702,7 +702,7 @@ describe("deriveEnvironmentWorkMap", () => {
         threads: [chatOnMain, featureThread],
         gitChecks: new Map([
           [
-            "/tmp/t3-worktrees/feat-native",
+            "/tmp/weave-worktrees/feat-native",
             {
               branch: "feat/native-only",
               base: "origin/main",
@@ -737,7 +737,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "xwing",
         sourcePath: "/code/xwing",
         path: "/home/dev/.xwing/envs/2270/xwing",
-        branch: "t3/agy-work",
+        branch: "weave/agy-work",
       },
     ]);
     const agyLead = makeThread("agy-thread-1", {
@@ -756,7 +756,7 @@ describe("deriveEnvironmentWorkMap", () => {
                 name: "xwing",
                 sourcePath: "/code/xwing",
                 path: "/home/dev/.xwing/envs/2270/xwing",
-                branch: "t3/agy-work",
+                branch: "weave/agy-work",
                 headRevision: "sha-landed",
                 ahead: 0,
                 dirty: false,
@@ -832,7 +832,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2271/weavewing",
-        branch: "t3/review-fresh",
+        branch: "weave/review-fresh",
       },
     ]);
     const lead = makeThread("lead-rf", { branch: "main" });
@@ -866,7 +866,7 @@ describe("deriveEnvironmentWorkMap", () => {
           name: "weavewing",
           sourcePath: "/code/weavewing",
           path: "/home/dev/.xwing/envs/2271/weavewing",
-          branch: "t3/review-fresh",
+          branch: "weave/review-fresh",
           headRevision: "sha-new",
           ahead: 2,
           dirty: false,
@@ -937,7 +937,7 @@ describe("deriveEnvironmentWorkMap", () => {
           [
             "/home/dev/.xwing/envs/2271/weavewing",
             {
-              branch: "t3/review-fresh",
+              branch: "weave/review-fresh",
               base: "origin/main",
               headRevision: "sha-new",
               headCommitAt: ago(20),
@@ -983,7 +983,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2272/weavewing",
-        branch: "t3/merged-branch",
+        branch: "weave/merged-branch",
       },
     ]);
     const freshEnv = makeEnv("3333cccc4444dddd", 2273, "brand-new", [
@@ -991,7 +991,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2273/weavewing",
-        branch: "t3/brand-new",
+        branch: "weave/brand-new",
       },
     ]);
     const lead = makeThread("lead-anc", { branch: "main" });
@@ -1037,7 +1037,7 @@ describe("deriveEnvironmentWorkMap", () => {
                 name: "weavewing",
                 sourcePath: "/code/weavewing",
                 path: "/home/dev/.xwing/envs/2272/weavewing",
-                branch: "t3/merged-branch",
+                branch: "weave/merged-branch",
                 baseRevision: "sha-base-0",
                 headRevision: "sha-merged-1",
                 ahead: 0,
@@ -1052,7 +1052,7 @@ describe("deriveEnvironmentWorkMap", () => {
                 name: "weavewing",
                 sourcePath: "/code/weavewing",
                 path: "/home/dev/.xwing/envs/2273/weavewing",
-                branch: "t3/brand-new",
+                branch: "weave/brand-new",
                 baseRevision: "sha-base-0",
                 headRevision: "sha-base-0",
                 ahead: 0,
@@ -1065,7 +1065,7 @@ describe("deriveEnvironmentWorkMap", () => {
           [
             "/home/dev/.xwing/envs/2272/weavewing",
             {
-              branch: "t3/merged-branch",
+              branch: "weave/merged-branch",
               base: "origin/main",
               headRevision: "sha-merged-1",
               ahead: 0,
@@ -1077,7 +1077,7 @@ describe("deriveEnvironmentWorkMap", () => {
           [
             "/home/dev/.xwing/envs/2273/weavewing",
             {
-              branch: "t3/brand-new",
+              branch: "weave/brand-new",
               base: "origin/main",
               headRevision: "sha-base-0",
               ahead: 0,
@@ -1102,7 +1102,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2274/weavewing",
-        branch: "t3/isolated-piece",
+        branch: "weave/isolated-piece",
       },
     ]);
     const lead = makeThread("lead-iso", { branch: "main" });
@@ -1173,7 +1173,7 @@ describe("deriveEnvironmentWorkMap", () => {
                 name: "weavewing",
                 sourcePath: "/code/weavewing",
                 path: "/home/dev/.xwing/envs/2274/weavewing",
-                branch: "t3/isolated-piece",
+                branch: "weave/isolated-piece",
                 headRevision: "sha-b",
                 ahead: 1,
                 dirty: false,
@@ -1185,7 +1185,7 @@ describe("deriveEnvironmentWorkMap", () => {
           [
             "/home/dev/.xwing/envs/2274/weavewing",
             {
-              branch: "t3/isolated-piece",
+              branch: "weave/isolated-piece",
               base: "origin/main",
               headRevision: "sha-b",
               headCommitAt: ago(20),
@@ -1427,7 +1427,7 @@ describe("deriveEnvironmentWorkMap", () => {
         name: "weavewing",
         sourcePath: "/code/weavewing",
         path: "/home/dev/.xwing/envs/2275/weavewing",
-        branch: "t3/bound-piece",
+        branch: "weave/bound-piece",
       },
     ]);
     const binding = {
@@ -1481,7 +1481,7 @@ describe("deriveEnvironmentWorkMap", () => {
                 name: "weavewing",
                 sourcePath: "/code/weavewing",
                 path: "/home/dev/.xwing/envs/2275/weavewing",
-                branch: "t3/bound-piece",
+                branch: "weave/bound-piece",
                 headRevision: "sha-brc",
                 ahead: 1,
                 dirty: false,
@@ -1512,7 +1512,7 @@ describe("deriveEnvironmentWorkMap", () => {
           [
             "/home/dev/.xwing/envs/2275/weavewing",
             {
-              branch: "t3/bound-piece",
+              branch: "weave/bound-piece",
               base: "origin/main",
               headRevision: "sha-brc",
               headCommitAt: ago(35),

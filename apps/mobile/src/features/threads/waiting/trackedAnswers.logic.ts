@@ -2,7 +2,7 @@ import {
   threadQuestionTitle,
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 export const ANSWER_STATE_LABEL: Record<TrackedAsk["state"], string> = {
   queued: "Queued",

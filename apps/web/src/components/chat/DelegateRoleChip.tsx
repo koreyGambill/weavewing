@@ -1,4 +1,4 @@
-import type { OrchestrationV2DelegateRole } from "@t3tools/contracts";
+import type { OrchestrationV2DelegateRole } from "@weave/contracts";
 
 import { Badge } from "../ui/badge";
 

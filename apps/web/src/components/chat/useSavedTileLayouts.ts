@@ -3,8 +3,8 @@ import type {
   ProjectId,
   SavedTileLayout,
   SavedTileViewNode,
-} from "@t3tools/contracts";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
+} from "@weave/contracts";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 
 import {

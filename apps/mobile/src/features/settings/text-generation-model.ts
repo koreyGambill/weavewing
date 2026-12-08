@@ -11,8 +11,8 @@ import {
   type ServerProvider,
   type ServerSettingsPatch,
   textGeneratorForSelection,
-} from "@t3tools/contracts";
-import { followsThreadTextGeneration } from "@t3tools/shared/serverSettings";
+} from "@weave/contracts";
+import { followsThreadTextGeneration } from "@weave/shared/serverSettings";
 import * as Equal from "effect/Equal";
 
 import {

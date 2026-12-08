@@ -4,8 +4,8 @@ import {
   withComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
   withoutThreadQuestionRecords,
-} from "@t3tools/client-runtime/state/thread-questions";
-import type { ArtifactAnswerContextRecord, ThreadWorkspace } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-questions";
+import type { ArtifactAnswerContextRecord, ThreadWorkspace } from "@weave/contracts";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { updateComposerDraftContent, useComposerDraft } from "../../../state/use-composer-drafts";

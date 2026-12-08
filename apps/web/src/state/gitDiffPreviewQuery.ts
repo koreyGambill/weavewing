@@ -1,5 +1,5 @@
-import type { EnvironmentId, ReviewDiffPreviewInput, VcsStatusResult } from "@t3tools/contracts";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisioned-query";
+import type { EnvironmentId, ReviewDiffPreviewInput, VcsStatusResult } from "@weave/contracts";
+import { revisionedQuery } from "@weave/client-runtime/state/revisioned-query";
 import { reviewEnvironment } from "./review";
 
 /** All readers of a Git preview use one revision so a status or workspace update refreshes it once. */

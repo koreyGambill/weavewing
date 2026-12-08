@@ -12,7 +12,6 @@ import {
   type WorkspaceListHeaderProps,
 } from "./WorkspaceListHeader.types";
 import { APP_BASE_NAME } from "../../../lib/mobileBranding";
-import { useEvidenceHeader } from "../../evidence/useEvidenceHeader";
 import { useInboxHeader } from "../../inbox/useInboxHeader";
 import { SheetsOutsideWorkspaceBar, WorkspaceHeaderButton } from "./WorkspaceHeaderButton.android";
 import { NavigationArrow } from "../../../components/ui/NavigationArrow";
@@ -20,14 +19,12 @@ import { useForwardChat } from "./RecentChatsSheet";
 
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const inbox = useInboxHeader();
-  const evidence = useEvidenceHeader();
   const forward = useForwardChat();
   return (
     <>
-      <WorkspaceListAppBar {...props} inbox={inbox} evidence={evidence} forward={forward} />
+      <WorkspaceListAppBar {...props} inbox={inbox} forward={forward} />
       <SheetsOutsideWorkspaceBar>
         {inbox.sheet}
-        {evidence.sheet}
         {forward.sheet}
       </SheetsOutsideWorkspaceBar>
     </>
@@ -37,7 +34,6 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
 function WorkspaceListAppBar(
   props: WorkspaceListHeaderProps & {
     readonly inbox: ReturnType<typeof useInboxHeader>;
-    readonly evidence: ReturnType<typeof useEvidenceHeader>;
     readonly forward: ReturnType<typeof useForwardChat>;
   },
 ) {
@@ -65,7 +61,7 @@ function WorkspaceListAppBar(
     Keyboard.dismiss();
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to BackHandler while searching to close search on Android back
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to BackHandler while searching to close search on Android back
   useEffect(() => {
     if (!searching || !listFocused) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -113,20 +109,9 @@ function WorkspaceListAppBar(
             ]
           : undefined
       }
-      // Evidence sits before Inbox, so Inbox keeps its place as Evidence shows and hides.
       trailing={
         connectionState.hasConnections
           ? [
-              props.evidence.available ? (
-                <WorkspaceHeaderButton
-                  key="evidence"
-                  accessibilityLabel={props.evidence.accessibilityLabel}
-                  icon="checkmark.circle"
-                  badge={null}
-                  dot={props.evidence.waiting}
-                  onPress={props.evidence.open}
-                />
-              ) : null,
               <WorkspaceHeaderButton
                 key="inbox"
                 accessibilityLabel={props.inbox.accessibilityLabel}

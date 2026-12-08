@@ -1,7 +1,7 @@
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   MESSAGE_BOOKMARK_NOTE_MAX_LENGTH,
   type EnvironmentId,
@@ -9,7 +9,7 @@ import {
   type MessageFollowUpUpdateInput,
   type MessageId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
@@ -149,7 +149,7 @@ export function ThreadFollowUpsSheet(
       ? noteEdit
       : null;
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
   const finish = (messageId: MessageId | null) => {
     props.onClose();

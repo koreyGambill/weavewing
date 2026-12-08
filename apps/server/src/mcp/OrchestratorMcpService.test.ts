@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ServerConfig from "../config.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -47,8 +47,8 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
-} from "@t3tools/contracts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+} from "@weave/contracts";
+import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -101,7 +101,7 @@ import {
   type ProjectionRecordFilter,
   threadShellFromProjection,
 } from "../orchestration-v2/ProjectionStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 const decodeScheduleTask = Schema.decodeEffect(OrchestratorMcpScheduleTaskInput);
@@ -1613,7 +1613,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     version: input.enabled === false ? null : "test",
     status: input.enabled === false ? "disabled" : "ready",
     auth: { status: input.enabled === false ? "unknown" : "authenticated" },
-    ...(input.enabled === false ? { message: "Provider is disabled in T3 Code settings." } : {}),
+    ...(input.enabled === false ? { message: "Provider is disabled in Weavewing settings." } : {}),
     checkedAt: "2026-09-13T00:00:00.000Z",
     models:
       input.model === undefined
@@ -2256,7 +2256,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       { id: scoutRunId, ordinal: 1, status: "completed", checkpointId },
                       { id: busyRunId, ordinal: 2, status: "running", checkpointId: null },
                     ],
-                    checkpoints: [{ id: checkpointId, ref: CheckpointRef.make("refs/t3/gone") }],
+                    checkpoints: [{ id: checkpointId, ref: CheckpointRef.make("refs/weave/gone") }],
                   } as never)
                 : Effect.fail(
                     new ThreadManagementService.ThreadManagementThreadNotFoundError({
@@ -2383,7 +2383,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   get: () =>
                     Effect.succeed([
                       {
-                        url: "t3-context-mark:scout",
+                        url: "weave-context-mark:scout",
                         description: "",
                         service: "Mark",
                         timestamp: "2026-11-09T00:00:00.000Z",
@@ -2790,7 +2790,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           );
           assert.include(refused.message, "Cannot start the requested isolated child");
           assert.notInclude(refused.message, "shared");
-          assert.notInclude(refused.message, "t3_xwing_environment_list");
+          assert.notInclude(refused.message, "weave_xwing_environment_list");
           assert.notInclude(refused.message, "workspaceStrategy");
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
@@ -2835,7 +2835,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           status: "running",
           result: null,
         };
-        const newBranch = { sourcePath: "/repo", name: "t3code/build-it", tip: "abc123" };
+        const newBranch = { sourcePath: "/repo", name: "weave/build-it", tip: "abc123" };
         const checkout = {
           xwingEnvironmentId,
           repositorySource: "/repo",
@@ -2866,7 +2866,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                           { xwingEnvironmentId, reason: "checkout-missing" },
                         ),
                       )
-                    : Effect.succeed({ ...checkout, branch: "t3code/build-it" }),
+                    : Effect.succeed({ ...checkout, branch: "weave/build-it" }),
               }),
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 namedProjectsRoot: "/projects",
@@ -2874,7 +2874,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
               Layer.mock(TerminalManager.TerminalManager)({}),
               Layer.mock(WorkspacePaths.WorkspacePaths)({}),
-              ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-xwing-delegation-" }),
+              ServerConfig.layerTest(process.cwd(), { prefix: "weave-mcp-xwing-delegation-" }),
             ),
           ),
         );
@@ -3006,7 +3006,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(command.workspaceStrategy, {
             type: "existing_worktree",
             worktreePath: "/xwing/envs/7/repo",
-            branch: "t3code/build-it",
+            branch: "weave/build-it",
           });
           assert.deepEqual(command.developmentEnvironment, checkout);
           assert.deepEqual(holds, [DevelopmentEnvironmentHolds.holdKey(holdThreadId)]);
@@ -4109,7 +4109,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       runCount: 0,
       webhook: {
         path: "/hooks/scheduled-task/secret",
-        url: "https://t3.example/hooks/secret",
         hasSecret: false,
       },
       ...overrides,
@@ -4180,7 +4179,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         ),
       );
 
-    it.effect("lists a webhook task without its URL to a caller that may run it", () =>
+    it.effect("lists a webhook task with whether it checks a signature", () =>
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);
         const listed = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
@@ -4188,8 +4187,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           Effect.provide(service([task({})], null, upserted)),
         );
         assert.deepEqual(
-          listed.tasks.map((summary) => [summary.webhookUrl, summary.webhookSignature]),
-          [[undefined, "none"]],
+          listed.tasks.map((summary) => summary.webhookSignature),
+          ["none"],
         );
       }),
     );
@@ -4215,38 +4214,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
 
-    it.effect("returns a webhook URL when creating a task, not when updating it", () =>
-      Effect.gen(function* () {
-        const upserted = yield* Ref.make(0);
-        const hook = task({});
-        const timer = task({
-          schedule: { type: "interval", everyMs: 3_600_000 },
-          webhook: undefined,
-        });
-        const created = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.flatMap((mcp) =>
-            mcp.scheduleTask(supervisedClient, {
-              projectId,
-              prompt: hook.prompt,
-              schedule: { type: "webhook" },
-            }),
-          ),
-          Effect.provide(service([hook], null, upserted)),
-        );
-        assert.equal(created.webhookUrl, "https://t3.example/hooks/secret");
-        const converted = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.flatMap((mcp) =>
-            mcp.updateScheduledTask(supervisedClient, {
-              scheduledTaskId: timer.id,
-              schedule: { type: "webhook" },
-            }),
-          ),
-          Effect.provide(service([timer], null, upserted, hook)),
-        );
-        assert.equal(converted.webhookUrl, undefined);
-      }),
-    );
-
     it.effect("checks a bound task against its thread's current modes", () =>
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);
@@ -4260,7 +4227,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Effect.provide(layer),
         );
         const listed = yield* mcp.listScheduledTasks(supervisedClient, { projectId });
-        assert.equal(listed.tasks[0]?.webhookUrl, undefined);
+        assert.equal(listed.tasks.length, 1);
         const error = yield* mcp
           .updateScheduledTask(supervisedClient, {
             scheduledTaskId: bound.id,
@@ -4322,7 +4289,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         });
         assert.equal(yield* Ref.get(upserted), 1);
         assert.equal(updated.scheduledTaskId, bound.id);
-        assert.equal(updated.webhookUrl, undefined);
       }),
     );
   });
@@ -5257,7 +5223,7 @@ describe("OrchestratorMcpService provider resolution", () => {
 
   it.effect("accepts the inherited options it reports back as a delegate target", () =>
     Effect.gen(function* () {
-      // t3_thread_launch keeps a model selection as given, so a thread can hold an option its model lacks.
+      // weave_thread_launch keeps a model selection as given, so a thread can hold an option its model lacks.
       const inherited = {
         instanceId: codexInstanceId,
         model: "gpt-5.4",
@@ -6088,7 +6054,7 @@ describe("OrchestratorMcpService thread stop", () => {
       queued: true,
       stop: { reason: "Make room", message: "Stopped by an agent: Make room" },
     },
-  ])("t3_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
+  ])("weave_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-stop");
       const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));

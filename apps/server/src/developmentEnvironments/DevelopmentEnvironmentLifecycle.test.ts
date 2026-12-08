@@ -20,7 +20,7 @@ import {
   XwingEnvironmentNotFoundError,
   type XwingHold,
   XwingOperationFailedError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -244,7 +244,7 @@ const hold = (owner: string, key: string, label = "work"): XwingHold => ({
 });
 
 const bindingHold = (threadId: string) =>
-  hold(OWNER, DevelopmentEnvironmentHolds.holdKey(threadId), `T3 Code: ${threadId}`);
+  hold(OWNER, DevelopmentEnvironmentHolds.holdKey(threadId), `Weavewing: ${threadId}`);
 
 const records = (fixture: ThreadFixture) =>
   ({
@@ -437,7 +437,7 @@ const realGit: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (request) =>
 
 /** A clone whose `main` is one commit behind `origin/main`. */
 const cloneBehindOrigin = () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-xwing-launch-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-xwing-launch-"));
   const remote = NodePath.join(root, "remote.git");
   const seed = NodePath.join(root, "seed");
   const clone = NodePath.join(root, "clone");
@@ -526,11 +526,12 @@ describe("DevelopmentEnvironmentLifecycle", () => {
       const created = xwing.state.calls.filter((call) => call.startsWith("create "));
       assert.lengthOf(created, 2);
       assert.notEqual(created[0], created[1]);
-      for (const call of created) assert.match(call, /^create Fix the parser \[t3 [0-9a-f]{8}\]$/);
+      for (const call of created)
+        assert.match(call, /^create Fix the parser \[weave [0-9a-f]{8}\]$/);
       const branches = xwing.state.calls.filter((call) => call.startsWith("attach "));
       assert.lengthOf(branches, 2);
       assert.notEqual(branches[0], branches[1]);
-      for (const call of branches) assert.match(call, / t3\/fix-the-parser-[0-9a-f]{8}$/);
+      for (const call of branches) assert.match(call, / weave\/fix-the-parser-[0-9a-f]{8}$/);
     }).pipe(Effect.provide(makeLayer({ xwing })));
   });
 
@@ -923,7 +924,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
   });
 
   it.effect.each([
-    { case: "another T3 server's hold", dirty: false, foreign: true, scheduled: false },
+    { case: "another Weave server's hold", dirty: false, foreign: true, scheduled: false },
     { case: "unsaved work", dirty: true, foreign: false, scheduled: false },
     { case: "a schedule for an idle thread", dirty: false, foreign: false, scheduled: true },
   ])("never releases a hold or deletes while $case remains", ({ dirty, foreign, scheduled }) => {
@@ -931,7 +932,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
       dirty,
       holds: [
         bindingHold("idle"),
-        ...(foreign ? [hold("t3-server-other", "thread-x", "Other T3")] : []),
+        ...(foreign ? [hold("weave-server-other", "thread-x", "Other Weave")] : []),
       ],
     });
     return Effect.gen(function* () {
@@ -990,7 +991,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
       ]);
       assert.deepEqual(
         xwing.state.holds.map((held) => [held.key, held.label]),
-        [[key, "T3 Code: idle"]],
+        [[key, "Weavewing: idle"]],
       );
     }).pipe(
       Effect.provide(

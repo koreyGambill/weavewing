@@ -22,7 +22,7 @@ import {
   THREAD_ROW_PLACEMENTS as SIDEBAR_ROW_PLACEMENTS,
   type ThreadRowItem as SidebarRowItem,
   type ThreadRowPlacement as SidebarRowPlacement,
-} from "@t3tools/client-runtime/state/sidebar-row-items";
+} from "@weave/client-runtime/state/sidebar-row-items";
 import {
   isDefaultSidebarRowLayout,
   RESET_SIDEBAR_ROW_LAYOUT,

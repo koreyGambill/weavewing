@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import { usesChatGptSharing } from "@weave/shared/usageLimits";
 import { useState } from "react";
 import { environmentPresentations } from "../../state/presentation";
 import { OpenAI } from "../Icons";
@@ -15,7 +15,7 @@ import {
 import { ChatGptUsageButton } from "./ChatGptUsageButton";
 import { APP_BASE_NAME } from "~/branding";
 
-const STORAGE_KEY = "t3:chatgpt-sharing-welcome:v1";
+const STORAGE_KEY = "weave:chatgpt-sharing-welcome:v1";
 function readAcknowledgedProfiles(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");

@@ -1,17 +1,17 @@
 import { ThreadLabelDot, threadLabelStyle } from "./threadLabelAccent";
 import { Badge } from "../ui/badge";
-import { scratchThreadFolder } from "@t3tools/client-runtime/state/projects";
-import { fileBasename } from "@t3tools/shared/path";
+import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
+import { fileBasename } from "@weave/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { asLaunchingThread } from "@weave/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+import { resolveThreadCurrentPullRequestLink } from "@weave/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -19,29 +19,29 @@ import {
   canSnooze,
   hasQueuedTurnStart,
   QUEUED_TURN_START_GRACE_MS,
-} from "@t3tools/client-runtime/state/thread-settled";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+} from "@weave/client-runtime/state/thread-settled";
+import { formatDiffCount } from "@weave/client-runtime/diff-count";
 import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
-} from "@t3tools/client-runtime/state/thread-sort";
-import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+} from "@weave/client-runtime/state/thread-sort";
+import { type EnvironmentThreadSearchMatch } from "@weave/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
-} from "@t3tools/client-runtime/state/models";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { toServerClock } from "@t3tools/client-runtime/clock";
+} from "@weave/client-runtime/state/models";
+import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
+import { minuteTickMs, toServerClock } from "@weave/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
   waitingTotalWithAnswers,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { isIndefiniteThreadSnooze } from "@weave/contracts";
+import type { TimestampFormat } from "@weave/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
@@ -61,7 +61,6 @@ import {
   SquarePenIcon,
   TerminalIcon,
   Undo2Icon,
-  UserRoundIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -88,7 +87,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { formatRelativeTimeLabel, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -128,13 +127,14 @@ import {
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { useThreadShell, useWorkingChildAgentCount } from "../../state/entities";
+import { useThreadWait } from "./useThreadWait";
 import { useClientSettings } from "../../hooks/useSettings";
 import { resolveSidebarRowLayout } from "./sidebarRowItems";
 import {
   checkoutDiffAtom,
   NO_CHECKOUT_DIFF_ATOM,
   type ThreadRowItemId as SidebarRowItemId,
-} from "@t3tools/client-runtime/state/sidebar-row-items";
+} from "@weave/client-runtime/state/sidebar-row-items";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -176,9 +176,7 @@ function RelativeTimeLabel(props: { timestamp: string | null }) {
   const nowMinute = useNowMinute();
   return props.timestamp === null
     ? null
-    : compactSidebarTimeLabel(
-        formatRelativeTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`)),
-      );
+    : compactSidebarTimeLabel(formatRelativeTimeLabel(props.timestamp, minuteTickMs(nowMinute)));
 }
 
 function JumpHintBadge(props: { label: string }) {
@@ -290,6 +288,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  waitDetail,
 }: {
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
@@ -307,6 +306,8 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  /** What a waiting thread waits on. */
+  waitDetail?: string | null;
 }) {
   const scratchFolder = scratchThreadFolder(project, thread.worktreePath);
   const projectLabel = scratchFolder ?? projectDisplayName;
@@ -402,6 +403,12 @@ function SidebarThreadTooltip({
             <div className="min-w-0 truncate text-foreground/75">
               {terminalProcessLabel(terminalProcessCount)}
             </div>
+          </div>
+        ) : null}
+        {waitDetail ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <CircleDotDashedIcon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 wrap-anywhere text-foreground/75">{waitDetail}</div>
           </div>
         ) : null}
         {thread.runtime?.lastError ? (
@@ -552,7 +559,7 @@ export function SortableThreadRow(
   // A zero-height boundary also makes dnd-kit scale the source to zero. Only
   // projected peers use scaleY as a visibility sentinel.
   const visibility = !bag.isDragging && !contextDrag && transform?.scaleY === 0 ? "hidden" : "";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes dnd-kit's per-move position to the row node, since a prop would re-render every row the drag preview shifts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- writes dnd-kit's per-move position to the row node, since a prop would re-render every row the drag preview shifts
   useLayoutEffect(() => {
     writeDragStyle(node, translate, shownTransition, visibility);
   }, [node, translate, shownTransition, visibility]);
@@ -620,7 +627,6 @@ const TOP_STATUS_ICONS = {
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
   input: MessageCircleQuestionIcon,
-  request: UserRoundIcon,
   approval: ShieldQuestionIcon,
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
@@ -852,11 +858,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const wait = useThreadWait(thread);
+  const waitDetail = status === "waiting" ? (wait?.detail ?? null) : null;
   const needsAttention =
     isUnread ||
     status === "input" ||
     status === "approval" ||
-    status === "request" ||
     status === "failed" ||
     status === "limited";
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
@@ -903,7 +910,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         }
       : status === "waiting"
         ? {
-            label: "Waiting",
+            label: wait?.label ?? "Waiting",
             icon: "waiting" as const,
             className: "text-muted-foreground",
           }
@@ -919,43 +926,37 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 icon: "input" as const,
                 className: "text-indigo-600 dark:text-indigo-300",
               }
-            : status === "request"
+            : status === "limited"
               ? {
-                  label: "Request",
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
+                  label: "Limited",
+                  icon: "failed" as const,
+                  className: "text-warning-foreground",
                 }
-              : status === "limited"
+              : status === "failed"
                 ? {
-                    label: "Limited",
+                    label: "Failed",
                     icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    className: "text-error-foreground",
                   }
-                : status === "failed"
+                : isWoke
                   ? {
-                      label: "Failed",
-                      icon: "failed" as const,
-                      className: "text-error-foreground",
+                      label: "Woke",
+                      icon: "woke" as const,
+                      className: "text-warning-foreground",
                     }
-                  : isWoke
+                  : needsDecision
                     ? {
-                        label: "Woke",
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
+                        label: "Needs Decision",
+                        icon: "input" as const,
+                        className: "text-indigo-600 dark:text-indigo-300",
                       }
-                    : needsDecision
+                    : isUnread
                       ? {
-                          label: "Needs Decision",
-                          icon: "input" as const,
-                          className: "text-indigo-600 dark:text-indigo-300",
+                          label: "Done",
+                          icon: "done" as const,
+                          className: "text-success-foreground",
                         }
-                      : isUnread
-                        ? {
-                            label: "Done",
-                            icon: "done" as const,
-                            className: "text-success-foreground",
-                          }
-                        : null;
+                      : null;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -998,6 +999,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       modelLabel={modelLabel}
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
+      waitDetail={waitDetail}
       terminalProcessCount={terminalProcessCount}
     />
   );
@@ -1167,7 +1169,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: topStatus?.label ?? null,
+    statusLabel: waitDetail ?? topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
     localityLabel,
@@ -1201,7 +1203,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               "group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
               shouldRecede
                 ? "text-secondary-label"
-                : props.isActive || isWoke || status === "input" || status === "request"
+                : props.isActive || isWoke || status === "input"
                   ? "text-foreground"
                   : isUnread
                     ? "text-muted-foreground"

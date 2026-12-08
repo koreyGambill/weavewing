@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@weave/contracts";
 import { ChevronDownIcon, ChevronRightIcon, ScrollTextIcon } from "lucide-react";
 import { use, useState } from "react";
 

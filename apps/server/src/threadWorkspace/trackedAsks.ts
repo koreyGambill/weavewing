@@ -8,8 +8,8 @@ import {
   type TrackedAnswer,
   type ThreadUpdateAskInput,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
-import { trackedAskAboutLine } from "@t3tools/provider-core/server/orchestrationInstructions";
+} from "@weave/contracts";
+import { trackedAskAboutLine } from "@weave/provider-core/server/orchestrationInstructions";
 
 export const invalidAsk = (message: string) =>
   new ThreadWorkspaceError({ code: "invalid", message });

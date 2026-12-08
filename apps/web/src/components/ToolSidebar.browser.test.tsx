@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { BROWSER_SURFACE_Z_INDEX } from "../browser/browserSurfaceStore";
 import {
   AuthDiagnosticsReadScope,
   AuthStandardClientScopes,
@@ -9,8 +10,8 @@ import {
   type ThreadWorkspace,
   type ThroughputSummary,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -42,9 +43,9 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { isMacPlatform } from "@weave/shared/keybindings";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readSelectedThreadRef } from "~/threadContextSidebar";
 import { ThreadReviewsButton } from "./reviews/ThreadReviewsButton";
@@ -227,12 +228,12 @@ it("fills the workspace height and allows sending from the exposed composer whil
   const { stack, screen } = await mountApp([threadWithHistory("send-with-panel", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const waiting = toolbar.getByRole("button", { name: "Waiting on you", exact: true });
-  await userEvent.click(waiting);
+  const inbox = toolbar.getByRole("button", { name: "Inbox", exact: true });
+  await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const composer = document.querySelector("[data-chat-composer-stack]")!;
   const workspace = document.querySelector("[data-tool-sidebar-layout]")!;
-  await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
+  await expect.element(inbox).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => {
     const bounds = panel.element().getBoundingClientRect();
     const canvas = workspace.getBoundingClientRect();
@@ -266,7 +267,7 @@ it("gives the thread list the whole left sidebar and opens thread views on the r
   expect(list!.getBoundingClientRect().width).toBeGreaterThanOrEqual(
     sidebar!.getBoundingClientRect().width - 2,
   );
-  await act(() => useToolSidebarStore.setState({ view: "status", threadView: "links" }));
+  await act(() => useToolSidebarStore.setState({ view: "calendar", threadView: "links" }));
   await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
   await expect.element(screen.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "links" });
@@ -511,8 +512,8 @@ it("opens a global view as a page from the side panel and hands it back", async 
     )
     .toHaveFocus();
 
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "status" } }));
-  await expect.element(screen.getByRole("heading", { name: "Status", level: 1 })).toHaveFocus();
+  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "throughput" } }));
+  await expect.element(screen.getByRole("heading", { name: "Throughput", level: 1 })).toHaveFocus();
   await act(() => router.history.back());
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
 });
@@ -826,7 +827,7 @@ it.each(["panel", "rail", "shortcut"] as const)(
         await useToolSidebarStore.persist.rehydrate();
         if (source === "panel") return;
         localStorage.setItem(
-          "t3code:thread-context-sidebar",
+          "weave:thread-context-sidebar",
           JSON.stringify({
             version: 2,
             state: { view: source === "rail" ? "inspect" : "threads", lastTool: "inspect" },
@@ -1096,28 +1097,65 @@ it("toggles the strip separately from the floating panel", async () => {
   await expect.element(panel).not.toBeInTheDocument();
 });
 
-it("puts Alerts first and opens it at full width and as a tile", async () => {
+it("puts Inbox first and opens it at full width and as a tile", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const waiting = toolbar.getByRole("button", { name: "Waiting on you", exact: true });
-  const alerts = toolbar.getByRole("button", { name: "Alerts", exact: true });
-  expect(toolbar.getByRole("button").elements().slice(0, 2)).toEqual([
-    alerts.element(),
-    waiting.element(),
-  ]);
+  const inbox = toolbar.getByRole("button", { name: "Inbox", exact: true });
+  expect(toolbar.getByRole("button").elements()[0]).toBe(inbox.element());
+  expect(toolbar.getByRole("button", { name: "Alerts", exact: true }).query()).toBeNull();
   expect(document.querySelector("[data-waiting-on-you-row]")).toBeNull();
-  await userEvent.click(alerts);
+  await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Alerts", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Inbox", level: 2 })).toBeVisible();
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().top).toBe(0));
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   const expanded = panel.element().getBoundingClientRect();
   expect(expanded.left).toBe(0);
   expect(expanded.top).toBe(0);
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  await expect.element(screen.getByRole("tab", { name: "Alerts", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Inbox", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
+});
+
+it("names the strip's views beside their icons and keeps the open panel beside the strip", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("named-strip", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const narrow = toolbar.element().getBoundingClientRect().width;
+  await expect.element(toolbar.getByText("Calendar", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(toolbar.getByRole("button", { name: "Show view names" }));
+  await expect.element(toolbar.getByText("Calendar", { exact: true })).toBeVisible();
+  const strip = toolbar.element().getBoundingClientRect();
+  expect(strip.width).toBeGreaterThan(narrow * 3);
+  await userEvent.click(toolbar.getByRole("button", { name: "Calendar", exact: true }));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await vi.waitFor(() =>
+    expect(panel.element().getBoundingClientRect().right).toBeCloseTo(strip.left),
+  );
+  // A chat overlay layered high, as the minimap and tile overlays are, stays under the panel.
+  const overlay = document.createElement("div");
+  overlay.style.cssText = "position: fixed; inset: 0; z-index: 60;";
+  document.querySelector("[data-workspace-content]")!.append(overlay);
+  const bounds = panel.element().getBoundingClientRect();
+  const hit = document.elementFromPoint(
+    bounds.left + bounds.width / 2,
+    bounds.top + bounds.height / 2,
+  );
+  expect(panel.element().contains(hit)).toBe(true);
+  overlay.remove();
+  // A tile's browser page mounts after the app at its own layer; the panel still covers it.
+  const page = document.createElement("div");
+  page.style.cssText = `position: fixed; inset: 0; z-index: ${BROWSER_SURFACE_Z_INDEX};`;
+  document.body.append(page);
+  const onPage = document.elementFromPoint(
+    bounds.left + bounds.width / 2,
+    bounds.top + bounds.height / 2,
+  );
+  page.remove();
+  expect(panel.element().contains(onPage)).toBe(true);
+  await userEvent.click(toolbar.getByRole("button", { name: "Hide view names" }));
+  await expect.element(toolbar.getByText("Calendar", { exact: true })).not.toBeInTheDocument();
 });
 
 it("opens a restored Throughput panel as Details on a connection without diagnostics", async () => {
@@ -1186,8 +1224,8 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
     vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   });
   await vi.waitFor(() => expect(requests).toBeGreaterThan(0));
-  await userEvent.click(toolbar.getByRole("button", { name: "Alerts", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Alerts", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Inbox", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Inbox", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await expect
     .element(panel.getByRole("button", { name: "Restore side panel size" }))

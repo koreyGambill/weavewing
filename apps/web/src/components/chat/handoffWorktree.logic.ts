@@ -1,4 +1,4 @@
-import type { WorktreeMcpHandoffResult, WorktreeProvider } from "@t3tools/contracts";
+import type { WorktreeMcpHandoffResult, WorktreeProvider } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 
 /**

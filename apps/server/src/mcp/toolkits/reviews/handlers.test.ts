@@ -4,8 +4,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   ThreadWorkspaceError,
-  EvidenceError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ListCaller } from "../../../threadWorkspace/ThreadWorkspace.ts";
@@ -13,7 +12,6 @@ import { McpSchema, McpServer } from "effect/ai";
 import { ThreadWorkspace, emptyWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
-import * as EvidenceService from "../../../evidence/EvidenceService.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 const threadId = ThreadId.make("list-caller");
@@ -104,26 +102,6 @@ const client = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-// Echoes what the handler resolved, so tests see the thread and project it passed.
-const layerEvidence = Layer.mock(EvidenceService.EvidenceService)({
-  record: (input) =>
-    Effect.succeed({
-      landingId: input.id,
-      changes: (input.changes ?? []).map((change) => ({
-        id: change.id,
-        qa: "pending" as const,
-        raised: [],
-      })),
-      warnings: [`${input.threadId} ${input.projectId}`],
-    }),
-  list: (input) =>
-    Effect.succeed({ items: [], next: input.needsQa ? { landedAt: "2026-01-01", id: "x" } : null }),
-  get: ({ landingId }) =>
-    Effect.fail(
-      new EvidenceError({ code: "not_found", message: `No evidence landing ${landingId}.` }),
-    ),
-});
-
 const callers: ListCaller[] = [];
 // What the service reports a write changed and filed, as the locked mutation does.
 const listWrite = (changes: Parameters<typeof mutationWorkspace>[0], threadId?: ThreadId) => {
@@ -154,9 +132,8 @@ const call = (
       );
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(McpHttpServer.layerReviewToolkit, McpHttpServer.layerEvidenceToolkit).pipe(
+      McpHttpServer.layerReviewToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(layerEvidence),
         Layer.provide(
           Layer.mock(ThreadWorkspace)({
             get: () => Effect.succeed(workspace),
@@ -278,15 +255,11 @@ it.effect("exposes only the list and artifact schemas", () =>
     const server = yield* McpServer.McpServer;
     const tools = server.tools
       .map(({ tool }) => tool)
-      .filter((tool) => /^(list_|artifact_|thread_workspace_|review_|evidence_)/.test(tool.name));
-    // Agents record evidence, read QA and record the user's QA from chat.
+      .filter((tool) => /^(list_|artifact_|thread_workspace_|review_)/.test(tool.name));
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "artifact_list",
       "artifact_read",
       "artifact_write",
-      "evidence_qa_update",
-      "evidence_read",
-      "evidence_record",
       "list_read",
       "list_rewrite",
       "list_update",
@@ -296,10 +269,9 @@ it.effect("exposes only the list and artifact schemas", () =>
     ).toHaveProperty("format");
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(McpHttpServer.layerReviewToolkit, McpHttpServer.layerEvidenceToolkit).pipe(
+      McpHttpServer.layerReviewToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(Layer.mock(ThreadWorkspace)({})),
-        Layer.provide(Layer.mock(EvidenceService.EvidenceService)({})),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
       ),
     ),
@@ -406,51 +378,5 @@ it.effect("names the user tasks a call filed so their cards go at the call", () 
       changes: [{ id: "item-1", text: "Ship" }],
     });
     expect(edit.structuredContent).not.toHaveProperty("filedTasks");
-  }),
-);
-
-it.effect("records evidence on the calling thread and reads summaries or one landing", () =>
-  Effect.gen(function* () {
-    const landing = {
-      id: "batch-1",
-      title: "Batch",
-      target: { branch: "main", sha: "abc1234" },
-      verifications: [{ label: "gate", result: "pass" }],
-      changes: [
-        {
-          id: "bw-1",
-          ask: "Fix it",
-          commits: ["abc1234"],
-          summary: "Fixed",
-          review: { verdict: "approved" },
-          captures: [],
-          gaps: [],
-        },
-      ],
-    };
-    // The project always comes from the thread; an agent cannot name another.
-    const refused = yield* Effect.flip(
-      call("evidence_record", { ...landing, projectId: "elsewhere" }),
-    );
-    expect(refused.message).toContain('Unknown argument "projectId"');
-    const recorded = yield* call("evidence_record", landing);
-    const shell = liveThreadShell(threadId);
-    expect(recorded.structuredContent).toEqual({
-      landingId: "batch-1",
-      changes: [{ id: "bw-1", qa: "pending", raised: [] }],
-      warnings: [`${threadId} ${shell.projectId}`],
-    });
-    const reader: Invocation.McpInvocationScope = {
-      ...scope,
-      thread: undefined,
-      client: { sessionId: "reader", label: "Reader", access: "read-only" },
-    };
-    expect((yield* call("evidence_read", { needsQa: true }, reader)).structuredContent).toEqual({
-      items: [],
-      next: { landedAt: "2026-01-01", id: "x" },
-    });
-    const missing = yield* call("evidence_read", { landingId: "nope" }, reader);
-    expect(failureCode(missing)).toBe("invalid_request");
-    expect(failureCode(yield* call("evidence_record", landing, reader))).toBe("capability_denied");
   }),
 );

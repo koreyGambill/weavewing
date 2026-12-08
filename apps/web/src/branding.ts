@@ -1,5 +1,5 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
-import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+import type { DesktopAppBranding } from "@weave/contracts";
+import { RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,

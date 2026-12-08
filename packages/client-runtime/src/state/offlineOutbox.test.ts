@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
 import { createOfflineOutbox, type OfflineSubmission } from "./offlineOutbox.ts";
 
 const environmentId = EnvironmentId.make("primary");

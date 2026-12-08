@@ -35,7 +35,7 @@ export function TerminalFindBar({
   const [result, setResult] = useState<{ active: number; matches: number } | null>(null);
   const currentRef = useRef<TerminalFindMatch | undefined>(undefined);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();

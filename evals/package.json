@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/evals",
+  "name": "@weave/evals",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,9 +19,9 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@weave/contracts": "workspace:*",
+    "@weave/provider-core": "workspace:*",
+    "@weave/shared": "workspace:*",
     "effect": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:"

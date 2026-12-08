@@ -53,7 +53,7 @@ function WorkspaceRootTitle(props: {
   const { state, settingsOpen } = useWorkspaceTabs()!;
   const { hasConnections } = useWorkspaceConnectionState();
   const itemsWidth = use(HeaderItemsWidthContext);
-  // The native compact header can group Search, Inbox and Evidence beside a separate Forward.
+  // The native compact header can group Search and Inbox beside a separate Forward.
   const compactChats = !settingsOpen && state.selectedTab === "threads" && hasConnections;
   const reservedWidth = compactChats ? Math.max(itemsWidth ?? 0, 248) : (itemsWidth ?? 160);
   const maxWidth = Math.max(0, props.columnWidth - reservedWidth);

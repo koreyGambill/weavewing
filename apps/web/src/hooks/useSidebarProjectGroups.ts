@@ -5,10 +5,10 @@ import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
   type ProjectGroupPresentation,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
+import type { ScopedProjectRef } from "@weave/contracts";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import {

@@ -1,4 +1,4 @@
-import type { EnvironmentId, MessageFollowUp } from "@t3tools/contracts";
+import type { EnvironmentId, MessageFollowUp } from "@weave/contracts";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -49,12 +49,12 @@ export function BookmarkRail({
     markCurrentThreadBookmark(threadKey, bookmark);
     onJump(bookmark);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this thread's bookmarks to the command palette and shortcuts, which live outside the transcript
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- offers this thread's bookmarks to the command palette and shortcuts, which live outside the transcript
   useEffect(
     () => publishThreadBookmarks(threadKey, environmentId, bookmarks),
     [threadKey, environmentId, bookmarks],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the rail's rendered height decides which bars are too close to tell apart
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the rail's rendered height decides which bars are too close to tell apart
   useEffect(() => {
     if (!rail) return;
     return observeResize(rail, () => setRailHeight(rail.clientHeight));

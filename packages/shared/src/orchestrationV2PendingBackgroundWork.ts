@@ -1,17 +1,17 @@
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2AwaitedThread,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
-  ThreadId,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+} from "@weave/contracts";
+import { isOrchestrationV2WorkActive, ThreadId } from "@weave/contracts";
 import * as Predicate from "effect/Predicate";
 
-import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import { resolveWeaveMcpToolId } from "./weaveMcpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
@@ -72,9 +72,9 @@ export function deriveBlockedOnThreadWait(input: {
       continue;
     }
     if (item.type !== "dynamic_tool") return false;
-    const tool = resolveT3McpToolId(item.toolName);
+    const tool = resolveWeaveMcpToolId(item.toolName);
     if (
-      tool !== "t3_thread_wait" &&
+      tool !== "weave_thread_wait" &&
       !(
         tool === "delegate_task" &&
         Predicate.isObject(item.input) &&
@@ -88,14 +88,87 @@ export function deriveBlockedOnThreadWait(input: {
   return hasWait;
 }
 
+/**
+ * The threads a blocked run waits on: `weave_thread_wait`'s target, and the delegated children a
+ * blocking `delegate_task` started. Delegate calls carry no task id while they block, so a child
+ * counts when its row opened no earlier than the run's first blocking delegate call.
+ */
+export function deriveAwaitedThreads(input: {
+  readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}): ReadonlyArray<OrchestrationV2AwaitedThread> {
+  if (input.activeRun === null || !deriveBlockedOnThreadWait(input)) return [];
+  const runId = input.activeRun.id;
+  const delegatedChildIds = new Set(
+    input.turnItems.flatMap((item) =>
+      item.type === "subagent" && item.childThreadId !== null ? [item.childThreadId] : [],
+    ),
+  );
+  const awaited = new Map<ThreadId, OrchestrationV2AwaitedThread>();
+  let firstDelegateWaitOrdinal: number | null = null;
+  for (const item of input.turnItems) {
+    if (
+      item.runId !== runId ||
+      item.type !== "dynamic_tool" ||
+      (item.status !== "running" && item.status !== "waiting")
+    ) {
+      continue;
+    }
+    const tool = resolveWeaveMcpToolId(item.toolName);
+    if (tool === "weave_thread_wait" && Predicate.isObject(item.input)) {
+      const threadId = Reflect.get(item.input, "threadId");
+      if (typeof threadId === "string" && threadId.length > 0) {
+        const id = ThreadId.make(threadId);
+        awaited.set(id, { threadId: id, delegated: delegatedChildIds.has(id) });
+      }
+    } else if (tool === "delegate_task" && Reflect.get(Object(item.input), "mode") === "wait") {
+      firstDelegateWaitOrdinal = Math.min(firstDelegateWaitOrdinal ?? item.ordinal, item.ordinal);
+    }
+  }
+  if (firstDelegateWaitOrdinal !== null) {
+    for (const item of input.turnItems) {
+      if (
+        item.type === "subagent" &&
+        item.origin === "app_owned" &&
+        item.runId === runId &&
+        item.childThreadId !== null &&
+        item.ordinal >= firstDelegateWaitOrdinal &&
+        (item.status === "pending" || item.status === "running" || item.status === "waiting")
+      ) {
+        awaited.set(item.childThreadId, { threadId: item.childThreadId, delegated: true });
+      }
+    }
+  }
+  return Array.from(awaited.values());
+}
+
+function backgroundTaskHoldsCompletion(
+  task: Pick<PendingBackgroundWorkTask, "kind" | "awaited">,
+  options?: { readonly awaitUnmarked?: boolean },
+): boolean {
+  return (
+    task.awaited ??
+    (options?.awaitUnmarked === true || backgroundWorkKindHoldsCompletion(task.kind))
+  );
+}
+
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
   options?: { readonly awaitUnmarked?: boolean },
 ): boolean {
-  return tasks.some(
-    (task) =>
-      task.awaited ??
-      (options?.awaitUnmarked === true || backgroundWorkKindHoldsCompletion(task.kind)),
+  return tasks.some((task) => backgroundTaskHoldsCompletion(task, options));
+}
+
+/** The pending tasks a thread's completion waits for, by the same rule as below. */
+export function threadBackgroundTasksHoldingCompletion<
+  Task extends Pick<PendingBackgroundWorkTask, "kind" | "awaited">,
+>(thread: {
+  readonly pendingBackgroundTasks?: ReadonlyArray<Task> | undefined;
+  readonly lineage?: Pick<OrchestrationV2AppThread["lineage"], "relationshipToParent"> | undefined;
+}): ReadonlyArray<Task> {
+  const awaitUnmarked = thread.lineage?.relationshipToParent === "subagent";
+  return (thread.pendingBackgroundTasks ?? []).filter((task) =>
+    backgroundTaskHoldsCompletion(task, { awaitUnmarked }),
   );
 }
 

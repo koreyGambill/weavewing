@@ -6,7 +6,7 @@ import { XwingToolkit } from "./tools.ts";
 
 it("takes only an Xwing environment id from agents, never a checkout path", () => {
   const decode = Schema.decodeUnknownExit(
-    XwingToolkit.tools.t3_xwing_environment_select.parametersSchema,
+    XwingToolkit.tools.weave_xwing_environment_select.parametersSchema,
   );
   expect(Exit.isSuccess(decode({ threadId: "thread-1", xwingEnvironmentId: "0123abcd" }))).toBe(
     true,

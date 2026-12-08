@@ -1,4 +1,4 @@
-import type { ListItem } from "@t3tools/contracts";
+import type { ListItem } from "@weave/contracts";
 
 export type TaskCardStatus =
   | "open"

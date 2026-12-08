@@ -1,4 +1,4 @@
-import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { encodeSpeechPcmRequest } from "@weave/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -7,7 +7,7 @@ import {
   SPEECH_STREAM_PATH,
   type ProjectId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -16,11 +16,9 @@ import type {
   SpeechModelUnloadTimeout,
   SpeechTranscriptionOptions,
   SpeechPostProcessingOptions,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
@@ -53,10 +51,6 @@ const request = Effect.fn("clientRuntime.voiceInput.environmentRequest")(functio
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     group: input.group,
     prepared: input.prepared,
-    signer: yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
-    remoteAuthorization: yield* Effect.serviceOption(
-      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-    ),
     method: input.method,
     url: input.path,
     timeoutMs: input.timeoutMs ?? 30_000,

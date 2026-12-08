@@ -5,7 +5,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
 import {
@@ -27,14 +27,14 @@ describe("resolveSendEnvMode", () => {
     "uses local for non-git projects requesting %s",
     (mode) => {
       expect(
-        resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: false, worktreeProvider: "t3" }),
+        resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: false, worktreeProvider: "weave" }),
       ).toBe("local");
     },
   );
 
   it.each(["local", "worktree"] as const)("preserves %s for git repositories", (mode) => {
     expect(
-      resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: true, worktreeProvider: "t3" }),
+      resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: true, worktreeProvider: "weave" }),
     ).toBe(mode);
     expect(
       resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: true, worktreeProvider: "xwing" }),
@@ -178,7 +178,7 @@ describe("resolveProjectSettings", () => {
   });
 });
 
-describe("resolveProjectSettings with a t3.json", () => {
+describe("resolveProjectSettings with a weave.json", () => {
   it("walks project override, environment value, file, then built-in for file-backed keys", () => {
     const file = { defaultThreadEnvMode: "worktree" as const };
     const fromOverride = resolveProjectSettings(
@@ -204,7 +204,7 @@ describe("resolveProjectSettings with a t3.json", () => {
 
     const fromFile = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, file);
     expect(fromFile.settings.defaultThreadEnvMode).toBe("worktree");
-    expect(fromFile.sources.defaultThreadEnvMode).toBe("t3.json");
+    expect(fromFile.sources.defaultThreadEnvMode).toBe("weave.json");
 
     const builtIn = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, null);
     expect(builtIn.settings.defaultThreadEnvMode).toBe("local");
@@ -219,7 +219,7 @@ describe("resolveProjectSettings with a t3.json", () => {
       file,
     );
     expect(nullOverride.settings.defaultThreadEnvMode).toBe("worktree");
-    expect(nullOverride.sources.defaultThreadEnvMode).toBe("t3.json");
+    expect(nullOverride.sources.defaultThreadEnvMode).toBe("weave.json");
     expect(
       resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, {}).sources
         .defaultThreadEnvMode,
@@ -278,7 +278,7 @@ describe("resolveNewThreadEnvMode", () => {
     expect(resolveNewThreadEnvMode({ ...newProject, newProjectsRoot: undefined })).toBe("worktree");
   });
 
-  it("lets a project override, or a t3.json the environment defers to, keep worktree mode", () => {
+  it("lets a project override, or a weave.json the environment defers to, keep worktree mode", () => {
     for (const projectSettings of [
       resolveProjectSettings(
         {

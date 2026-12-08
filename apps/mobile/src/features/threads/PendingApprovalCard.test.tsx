@@ -1,10 +1,10 @@
 import type {
   ApprovalResponder,
   ThreadApprovalStatus,
-} from "@t3tools/client-runtime/state/thread-requests";
+} from "@weave/client-runtime/state/thread-requests";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import type { RuntimeRequestId } from "@t3tools/contracts";
+import type { RuntimeRequestId } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";

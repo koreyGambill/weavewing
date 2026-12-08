@@ -1,5 +1,5 @@
-import { selectProjectGroupIcon } from "@t3tools/client-runtime/state/project-grouping";
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import { selectProjectGroupIcon } from "@weave/client-runtime/state/project-grouping";
+import type { ProjectIconOverride } from "@weave/contracts";
 
 import type {
   SidebarProjectGroupMember,

@@ -19,7 +19,7 @@ import {
   ProviderSessionId,
   ThreadId,
   type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";

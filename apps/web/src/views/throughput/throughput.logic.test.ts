@@ -1,4 +1,4 @@
-import type { ThroughputSummary } from "@t3tools/contracts";
+import type { ThroughputSummary } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

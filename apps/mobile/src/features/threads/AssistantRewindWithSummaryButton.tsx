@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { threadHasCaughtUpTo } from "@weave/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type MessageId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Haptics from "expo-haptics";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";

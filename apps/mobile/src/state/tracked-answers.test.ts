@@ -1,4 +1,4 @@
-import { AuthOrchestrationReadScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, EnvironmentId, ThreadId } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -18,7 +18,7 @@ vi.mock("@effect/atom-react", () => ({
     return select === undefined ? value : select(value);
   },
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => null,
   createEnvironmentRpcQueryAtomFamily: () => (target: unknown) => target,
 }));

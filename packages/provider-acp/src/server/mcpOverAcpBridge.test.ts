@@ -58,7 +58,7 @@ describe("AcpMcpOverAcpBridge", () => {
         },
       });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "weave" });
       expect(connected).toEqual({ connectionId: "connection-1" });
       const initialize = yield* bridge
         .message({ connectionId: connected.connectionId, method: "initialize" })
@@ -114,7 +114,7 @@ describe("AcpMcpOverAcpBridge", () => {
           return new Promise<Response>(() => {});
         },
       });
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "weave" });
       const request = yield* bridge
         .message({ connectionId: connected.connectionId, method: "tools/list" })
         .pipe(Effect.forkChild);
@@ -151,11 +151,11 @@ describe("AcpMcpOverAcpBridge", () => {
           return Promise.resolve(reply(request.id, { tools: [] }));
         },
       });
-      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+      const { connectionId } = yield* bridge.connect({ serverId: "weave" });
       yield* bridge.message({ connectionId, method: "initialize" });
 
       const wait = yield* bridge
-        .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
+        .message({ connectionId, method: "tools/call", params: { name: "weave_thread_wait" } })
         .pipe(Effect.forkChild);
       yield* Effect.promise(() => waitStarted.promise);
       expect(yield* bridge.message({ connectionId, method: "tools/list" })).toEqual({ tools: [] });
@@ -181,7 +181,7 @@ describe("AcpMcpOverAcpBridge", () => {
         yield* bridge.message({ connectionId: "missing", method: "tools/list" }).pipe(Effect.flip),
       ).toMatchObject({ _tag: "AcpMcpOverAcpError" });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "weave" });
       const failure = yield* bridge
         .message({
           connectionId: connected.connectionId,
@@ -203,7 +203,7 @@ describe("AcpMcpOverAcpBridge", () => {
         deferMcpTools: true,
         allocateConnectionId: Effect.succeed("connection-deferred"),
         fetchImplementation: async (_url, init) => {
-          headersSeen.push(new Headers(init?.headers).get("t3-tool-exposure"));
+          headersSeen.push(new Headers(init?.headers).get("weave-tool-exposure"));
           const request = JSON.parse(String(init?.body)) as { id?: unknown; method?: unknown };
           if (request.method === "initialize") {
             return new Response(
@@ -228,7 +228,7 @@ describe("AcpMcpOverAcpBridge", () => {
         },
       });
 
-      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+      const { connectionId } = yield* bridge.connect({ serverId: "weave" });
       yield* bridge.message({ connectionId, method: "initialize" });
       const result = yield* bridge.message(
         {
@@ -308,7 +308,7 @@ describe("AcpMcpOverAcpBridge", () => {
           },
         });
 
-        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        const { connectionId } = yield* bridge.connect({ serverId: "weave" });
         yield* bridge.message({ connectionId, method: "initialize" });
 
         const callFiber = yield* bridge
@@ -385,11 +385,11 @@ describe("AcpMcpOverAcpBridge", () => {
           },
         });
 
-        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        const { connectionId } = yield* bridge.connect({ serverId: "weave" });
         yield* bridge.message({ connectionId, method: "initialize" });
 
         const fiber = yield* bridge
-          .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
+          .message({ connectionId, method: "tools/call", params: { name: "weave_thread_wait" } })
           .pipe(Effect.forkChild);
         const signal = yield* Effect.promise(() => headersSent.promise);
         yield* Fiber.interrupt(fiber);
@@ -455,7 +455,7 @@ describe("AcpMcpOverAcpBridge", () => {
           },
         });
 
-        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        const { connectionId } = yield* bridge.connect({ serverId: "weave" });
         yield* bridge.message({ connectionId, method: "initialize" });
 
         const result = yield* bridge.message({
@@ -526,11 +526,11 @@ describe("AcpMcpOverAcpBridge", () => {
           },
         });
 
-        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        const { connectionId } = yield* bridge.connect({ serverId: "weave" });
         yield* bridge.message({ connectionId, method: "initialize" });
 
         const fiber = yield* bridge
-          .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
+          .message({ connectionId, method: "tools/call", params: { name: "weave_thread_wait" } })
           .pipe(Effect.forkChild);
         yield* Effect.promise(() => headersSent.promise);
         yield* Fiber.interrupt(fiber);

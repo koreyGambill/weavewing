@@ -2,7 +2,7 @@ import type {
   OrchestrationV2RunStatus,
   ThreadTimeline,
   ThreadTimelineRelation,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 /** Lanes past this keep the requested thread and the most recently active others. */
 export const TIMELINE_LANE_LIMIT = 60;

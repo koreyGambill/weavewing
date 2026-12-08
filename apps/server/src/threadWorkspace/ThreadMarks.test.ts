@@ -11,7 +11,7 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   type ThreadMarkAnnotation,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

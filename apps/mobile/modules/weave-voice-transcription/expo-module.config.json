@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["WeaveVoiceTranscriptionModule"],
+    "podspecPath": "ios/WeaveVoiceTranscription.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.weavevoicetranscription.WeaveVoiceTranscriptionModule"]
+  }
+}

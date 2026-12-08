@@ -5,13 +5,13 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
-import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@weave/contracts";
+import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
@@ -614,6 +614,7 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.pendingSubagentRequest === candidate.pendingSubagentRequest &&
             thread.runtime?.status === candidate.runtime?.status &&
             thread.blockedOnThreadWait === candidate.blockedOnThreadWait &&
+            thread.awaitedThreads === candidate.awaitedThreads &&
             threadBackgroundWorkHoldsCompletion(thread) ===
               threadBackgroundWorkHoldsCompletion(candidate) &&
             Boolean(thread.latestUserMessageAt) === Boolean(candidate.latestUserMessageAt)

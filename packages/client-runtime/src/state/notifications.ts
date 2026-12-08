@@ -1,8 +1,4 @@
-import type {
-  Notification,
-  NotificationSeverity,
-  NotificationStreamEvent,
-} from "@t3tools/contracts";
+import type { Notification, NotificationSeverity, NotificationStreamEvent } from "@weave/contracts";
 
 /** One environment's inbox, folded from `notifications.subscribe`. */
 export interface NotificationInbox {

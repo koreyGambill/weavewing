@@ -1,5 +1,5 @@
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
-import { CommandId, MessageId, MonitoringError, type MonitoringFinding } from "@t3tools/contracts";
+import { CommandId, MessageId, MonitoringError, type MonitoringFinding } from "@weave/contracts";
 import type { ReviewProfile } from "./ReviewProfile.ts";
 import { clip } from "./reviewNotification.ts";
 import * as Context from "effect/Context";
@@ -61,7 +61,7 @@ export class MonitoringDelivery extends Context.Service<
       MonitoringError
     >;
   }
->()("t3/monitoring/MonitoringDelivery") {}
+>()("weave/monitoring/MonitoringDelivery") {}
 
 export const layer = Layer.effect(
   MonitoringDelivery,

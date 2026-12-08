@@ -1,0 +1,4 @@
+interface:
+  display_name: "Weave App Testing"
+  short_description: "Test web and desktop in Weave's Browser panel"
+  default_prompt: "Use $test-weave-app to verify the affected web or desktop flow through Weave's Browser panel."

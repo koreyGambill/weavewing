@@ -1,6 +1,6 @@
 // @effect-diagnostics globalTimers:off globalDate:off - Render clocks for React hooks, outside an Effect runtime.
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 
 /**
  * A `useSyncExternalStore`-shaped clock. Snapshots stay cached between
@@ -66,11 +66,14 @@ export const secondTick: ClockStore<number> = makeTickStore(
   1000,
 );
 
-/** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
+/** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`), in UTC without a zone suffix. */
 export const minuteTick: ClockStore<string> = makeTickStore(
   () => new Date().toISOString().slice(0, 16),
   60_000,
 );
+
+/** Epoch ms for a `minuteTick` value; parsing it bare would read it as local time. */
+export const minuteTickMs = (minute: string): number => Date.parse(`${minute}:00Z`);
 
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.

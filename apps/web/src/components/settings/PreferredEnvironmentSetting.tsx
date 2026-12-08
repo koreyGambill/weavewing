@@ -1,5 +1,5 @@
-import { connectionStatusText } from "@t3tools/client-runtime/connection";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { connectionStatusText } from "@weave/client-runtime/connection";
+import { type EnvironmentId, resolveEnvironmentMachineKind } from "@weave/contracts";
 
 import { updateClientSettings, useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";

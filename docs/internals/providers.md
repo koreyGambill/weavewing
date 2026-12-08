@@ -12,25 +12,25 @@ session or catalog state. For a new driver, start with [adding a provider](./add
 ## Process and account isolation
 
 The `opencode` driver probes the installed version and runs the 1.x or 2.x runtime. OpenCode's MCP
-registrations are directory-scoped, while T3's MCP connection is thread-scoped, so threads in one
-directory must not share one T3 MCP entry.
+registrations are directory-scoped, while Weave's MCP connection is thread-scoped, so threads in one
+directory must not share one Weave MCP entry.
 
-- **1.x** uses one T3-managed chat server per thread, so threads cannot replace each other's
+- **1.x** uses one Weave-managed chat server per thread, so threads cannot replace each other's
   connection. Catalog and text-generation work can share the
   [instance-owned helper](../../packages/provider-opencode/src/server/OpenCodeServerOwner.ts), which closes
   after an idle period. See the [1.x adapter](../../packages/provider-opencode/src/server/adapter.ts).
 - **2.x** serves every directory from one
   [server per instance](../../packages/provider-opencode/src/server/v2/OpenCode2Server.ts). Each thread
-  registers its own `t3-code-<thread>` MCP entry, and session permission rules deny every other
+  registers its own `weave-<thread>` MCP entry, and session permission rules deny every other
   thread's entry. See the [2.x adapter](../../packages/provider-opencode/src/server/v2/adapter.ts).
 
 External OpenCode servers remain externally owned and can require an external restart to pick up
 configuration changes. OpenCode stores "always" approval grants for the whole project. Automatic
 full-access replies use `once` so they cannot widen a supervised thread's permissions on a shared
-server. On 2.x, a session-wide approval also replies `once` and becomes T3's own rule on that session.
+server. On 2.x, a session-wide approval also replies `once` and becomes Weave's own rule on that session.
 
 Pi runs the user's own `pi` install in RPC mode and owns native extension, package, and project
-trust discovery. T3 injects only its namespaced MCP bridge, so a Pi session behaves as it does in
+trust discovery. Weave injects only its namespaced MCP bridge, so a Pi session behaves as it does in
 the Pi TUI. Pi session files back native resume, rollback, and same-instance thread forks.
 Forks use Pi's CLI in the destination directory because RPC session switching retains the source
 session's cwd. Provider switches still use portable handoff summaries.
@@ -38,7 +38,7 @@ See the [adapter](../../packages/provider-pi/src/server/adapter.ts).
 
 A Google-account Antigravity instance without a profile path shares the user's own `agy` sign-in,
 as Claude and Codex share `~/.claude` and `~/.codex`: it runs the CLI with `--gemini-dir ~/.gemini`
-and the CLI's default app data directory. T3 never writes the CLI's settings or permissions there,
+and the CLI's default app data directory. Weave never writes the CLI's settings or permissions there,
 so the CLI's own settings and credential storage apply; sign-in stores the CLI's credential there,
 and sessions write their conversations there. Sign-out is not offered for a shared instance,
 because it would sign the CLI out too, and instances that share it change credentials one at a
@@ -70,10 +70,10 @@ session creation for this reason. Antigravity likewise reserves authenticated ca
 explicit setup or model refresh; its status probe resolves the executable and never spawns ACP.
 
 [Antigravity sign-in](../../apps/server/src/provider/AntigravityAuth.ts) belongs to the initiating
-T3 auth session. It runs `agy acp --login`, which prints a Google link whose final page shows a
+Weave auth session. It runs `agy acp --login`, which prints a Google link whose final page shows a
 code. The client pastes that code, or the final page's URL, and the server writes it to the CLI's
 stdin, so sign-in works from a browser on any device. The CLI owns token exchange and storage, and
-T3 confirms access by opening a session afterwards. ACP sessions never authenticate with Google
+Weave confirms access by opening a session afterwards. ACP sessions never authenticate with Google
 themselves: authenticating there would open a browser on the environment, so a session without a
 sign-in fails as unauthenticated and Settings offers sign-in.
 
@@ -109,11 +109,11 @@ those providers stay manual-only unless that layout is proven. Mise is checked
 first, since a `mise x` wrapper can sit at a native installer's path, and `MISE_DATA_DIR` can put
 installs anywhere, so `mise which` is asked whenever mise is on `PATH`. Each driver names its fixed
 mise tool; mise must resolve the binary and list it in an active install of that tool requested as
-`latest`, which gets `mise upgrade <tool>`. T3 Code keeps launching the configured path, so that
+`latest`, which gets `mise upgrade <tool>`. Weavewing keeps launching the configured path, so that
 path must be a shim or under the tool's `latest` link, which the upgrade repoints: a version
 directory (including one `mise activate` put on `PATH`) would keep running the old binary until mise
 prunes it. Everything else mise touches (fixed version paths, pinned tools, wrappers, OpenCode 1.x,
-whose mise tool crosses into 2.x) stays manual-only, so T3 Code never edits mise config. Nix store installs stay manual-only too, since the store is read-only. `mise latest` supplies the version, because settings such as
+whose mise tool crosses into 2.x) stays manual-only, so Weavewing never edits mise config. Nix store installs stay manual-only too, since the store is read-only. `mise latest` supplies the version, because settings such as
 `minimum_release_age` can hold mise behind npm. A Grok cask whose Homebrew prefix
 cannot be verified also stays manual-only: `grok update` would install a second copy. npm updates pin `--prefix` because the
 `npm` on `PATH` can belong to a different Node than the one that owns the provider. Homebrew
@@ -160,9 +160,9 @@ also survive normalization; a display label is not necessarily a valid reply.
 
 ## Instruction text after an update
 
-Codex takes T3's instruction text with every turn, so a thread resumed after an update gets the
+Codex takes Weave's instruction text with every turn, so a thread resumed after an update gets the
 new text. Claude Code does not: on every `--resume` it replays the system prompt the session last
-built, at its start or its latest compaction, and ignores the append T3 passes.
+built, at its start or its latest compaction, and ignores the append Weave passes.
 
 The [Claude adapter](../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts) therefore
 records, in the provider thread's native metadata, digests of the append sections the session
@@ -185,7 +185,7 @@ record follows Claude Code's own behaviour:
 
 The session importer strips the marked notice from Claude sessions only, and only when the span
 from its marker line to its own closing tag is exact, so an imported Claude session does not show
-it as the user's text. The context breakdown reports the recorded start append, not the one T3 passed,
+it as the user's text. The context breakdown reports the recorded start append, not the one Weave passed,
 and charges the notice to the turn whose prompt carries it. Tool descriptions are not covered: a
 tool Claude already loaded keeps its old description, so guidance whose change must reach existing
 threads belongs in the instruction text.
@@ -215,7 +215,7 @@ before redaction and serialization, so logging a large response does not require
 copies. These limits apply to diagnostics; provider event handling is unchanged.
 
 Codex resumes with metadata-only reads when it needs a thread's identity and update time. Its
-initialization capabilities opt out of `turn/diff/updated`: T3 derives diffs from checkpoints.
+initialization capabilities opt out of `turn/diff/updated`: Weave derives diffs from checkpoints.
 The logger filters those notifications before traversal when an older provider still sends them.
 
 Model classification has its own [manifest constraints](./model-manifest.md). Assistant-reference

@@ -1,4 +1,4 @@
-import type { ThreadApprovalStatus } from "@t3tools/client-runtime/state/thread-requests";
+import type { ThreadApprovalStatus } from "@weave/client-runtime/state/thread-requests";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { ApprovalCard } from "./ApprovalCard";

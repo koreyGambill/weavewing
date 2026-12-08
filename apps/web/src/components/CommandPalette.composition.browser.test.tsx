@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { Project } from "../types";
 import { act, render } from "../../test/render";
 import { dispatchCommandPalette } from "../commandPaletteStore";

@@ -1,4 +1,4 @@
-import { outgoingT3MessageLabel } from "@t3tools/client-runtime/t3ToolSummary";
+import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
 import { ApprovalStatusBadge } from "./ApprovalCard";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
@@ -7,15 +7,15 @@ import {
   getQuestionAnswerText,
   getQuestionTextPreview,
   hasQuestionAnswer,
-} from "@t3tools/client-runtime/work-log/user-input";
+} from "@weave/client-runtime/work-log/user-input";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   EnvironmentId,
   ThreadId,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { Link } from "@tanstack/react-router";
-import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import { notificationChildThreadId } from "@weave/client-runtime/state/thread-execution";
 import {
   resolveViewedImageAsset,
   workEntryIconPresentation,
@@ -23,12 +23,12 @@ import {
   toolGroupAction,
   workEntryViewedImagePath,
   workEntryOutgoingMessage,
-} from "@t3tools/client-runtime/work-log/presentation";
+} from "@weave/client-runtime/work-log/presentation";
 import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
-} from "@t3tools/client-runtime/work-log/item-detail";
-import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
+} from "@weave/client-runtime/work-log/item-detail";
+import { claudeSkillInvocation } from "@weave/shared/toolActivity";
 import { memo, use, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -239,7 +239,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const outgoingRecord = outgoingTarget ? { ...outgoingTarget, title: "Thread" } : null;
   const { shell: outgoingShell, title: outgoingTitle } = useThreadContextMetadata(outgoingRecord);
   const outgoingLabel = outgoing
-    ? outgoingT3MessageLabel(outgoing, threadRef, outgoingShell)
+    ? outgoingWeaveMessageLabel(outgoing, threadRef, outgoingShell)
     : null;
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
@@ -693,7 +693,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
 function QuestionAnswerHistory({
   answer,
 }: {
-  answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  answer: import("@weave/contracts").UserInputAttachmentAnswerPayload;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();

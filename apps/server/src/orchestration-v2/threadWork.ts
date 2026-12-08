@@ -5,9 +5,9 @@ import {
   type ProjectId,
   type OrchestrationV2Subagent,
   type RunId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestExecutedRun } from "@weave/shared/orchestrationV2ThreadError";
 
 import { stopHoldsQueuedMessage } from "./NotificationMailbox.ts";
 

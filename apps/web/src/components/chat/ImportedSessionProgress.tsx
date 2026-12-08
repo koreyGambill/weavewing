@@ -1,5 +1,5 @@
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
+import type { TimestampFormat } from "@weave/contracts/settings";
 import { ChevronRightIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
 

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { inferProjectTitleFromPath } from "@weave/client-runtime/state/projects";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
   AgentContextError,
   AuthFilesystemReadScope,
@@ -20,8 +20,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+} from "@weave/contracts";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ChevronRightIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
@@ -360,7 +360,7 @@ function AgentContextSections({
       >
         {!overview.instructionsSupported ? (
           <p className="px-4 py-3 text-xs text-muted-foreground">
-            T3 does not resolve instruction files for this provider.
+            Weave does not resolve instruction files for this provider.
           </p>
         ) : overview.instructions.length === 0 ? (
           <p className="px-4 py-3 text-xs text-muted-foreground">
@@ -453,7 +453,7 @@ function AgentContextSections({
       >
         <p className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
           {overview.skillsSupport === "unsupported"
-            ? "This provider reports no skills to T3 here."
+            ? "This provider reports no skills to Weave here."
             : `~${formatTokens(totals.listingTokens)} tok/turn${overview.skillsSupport === "estimate" ? " (estimate)" : ""}`}
         </p>
         {focusedSkill && (
@@ -1202,12 +1202,12 @@ function LoadWatchersSection({ environmentId }: { readonly environmentId: Enviro
 }
 
 const CATEGORY_NAMES: Record<DefaultContextItem["category"], string> = {
-  t3: "T3 instructions",
+  weave: "Weave instructions",
   "app-context": "App context",
   custom: "Custom append",
   files: "Instruction file",
   skills: "Skill listing",
-  tools: "T3 tool",
+  tools: "Weave tool",
 };
 
 function CompiledView({

@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderSession, ServerProvider } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderSession, ServerProvider } from "@weave/contracts";
 
 type AnswerToolSession = Pick<
   OrchestrationV2ProviderSession,

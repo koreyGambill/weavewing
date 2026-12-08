@@ -128,13 +128,21 @@ export function releaseInputs(version: string, platforms: string, channel: strin
   return { version, channel: channel as ReleaseChannel, platforms: selected as Platform[], tag: `${TAG_PREFIX}${version}` };
 }
 
+/**
+ * The CLI archive and its TEMPORARY `t3-*` copy, which installs from before the Weave rename
+ * download. Drop the copy once those installs have updated (see docs/user/install.md).
+ */
+export function cliArchives(version: string, suffix: string): string[] {
+  return [`weave-${version}-${suffix}`, `t3-${version}-${suffix}`];
+}
+
 export function expectedAssets(version: string, platforms: readonly Platform[], channel: ReleaseChannel = "stable"): string[] {
   const feed = channel === "test" ? "nightly" : "latest";
   return ["release-metadata.json", ...platforms.flatMap((platform) => {
     switch (platform) {
-      case "linux": return [`Weavewing-${version}-x86_64.AppImage`, `Weavewing-${version}-amd64.deb`, `${feed}-linux.yml`, `t3-${version}-linux-x64.tar.gz`];
-      case "win": return [`Weavewing-${version}-x64.exe`, `Weavewing-${version}-x64.exe.blockmap`, `${feed}.yml`, `t3-${version}-win32-x64.zip`];
-      case "mac": return [`Weavewing-${version}-arm64.dmg`, `Weavewing-${version}-arm64.dmg.blockmap`, `Weavewing-${version}-arm64.zip`, `Weavewing-${version}-arm64.zip.blockmap`, `${feed}-mac.yml`, `t3-${version}-darwin-arm64.tar.gz`];
+      case "linux": return [`Weavewing-${version}-x86_64.AppImage`, `Weavewing-${version}-amd64.deb`, `${feed}-linux.yml`, ...cliArchives(version, "linux-x64.tar.gz")];
+      case "win": return [`Weavewing-${version}-x64.exe`, `Weavewing-${version}-x64.exe.blockmap`, `${feed}.yml`, ...cliArchives(version, "win32-x64.zip")];
+      case "mac": return [`Weavewing-${version}-arm64.dmg`, `Weavewing-${version}-arm64.dmg.blockmap`, `Weavewing-${version}-arm64.zip`, `Weavewing-${version}-arm64.zip.blockmap`, `${feed}-mac.yml`, ...cliArchives(version, "darwin-arm64.tar.gz")];
     }
   })].sort();
 }
@@ -211,7 +219,7 @@ export function assertUpdaterConfig(file: string) {
   return { provider: "github", owner, repo };
 }
 
-const MAC_SIGNED_ASSET = /^(?:Weavewing-.+-arm64\.(?:dmg|zip)|t3-.+-darwin-arm64\.tar\.gz)$/;
+const MAC_SIGNED_ASSET = /^(?:Weavewing-.+-arm64\.(?:dmg|zip)|(?:weave|t3)-.+-darwin-arm64\.tar\.gz)$/;
 const MAC_SIGNING_RECEIPTS = Path.join(
   OS.homedir(),
   ".xwing/evidence/projects/weavewing/sparkwing/mac-signing",
@@ -219,7 +227,7 @@ const MAC_SIGNING_RECEIPTS = Path.join(
 
 /** The Mac assets whose bytes carry the app or CLI signature. */
 export function macSignedAssets(version: string): string[] {
-  return [`Weavewing-${version}-arm64.dmg`, `Weavewing-${version}-arm64.zip`, `t3-${version}-darwin-arm64.tar.gz`].sort();
+  return [`Weavewing-${version}-arm64.dmg`, `Weavewing-${version}-arm64.zip`, ...cliArchives(version, "darwin-arm64.tar.gz")].sort();
 }
 
 /** Name and SHA-256 of each signed Mac asset among `names` in `dir`, sorted by name. */
@@ -237,8 +245,9 @@ const receiptFile = (receipts: string, digests: ReturnType<typeof macAssetDigest
  */
 export function recordMacSigning(proofFile: string, assets: string, version: string, receipts = MAC_SIGNING_RECEIPTS): MacSigning {
   const proof = JSON.parse(FS.readFileSync(proofFile, "utf8"));
-  const digests = macAssetDigests(assets, macSignedAssets(version));
-  if (digests.length !== 3 || JSON.stringify(proof.assets) !== JSON.stringify(digests))
+  const signedAssets = macSignedAssets(version);
+  const digests = macAssetDigests(assets, signedAssets);
+  if (digests.length !== signedAssets.length || JSON.stringify(proof.assets) !== JSON.stringify(digests))
     throw new Error("mac-proof.json does not cover the macOS assets copied from the build");
   if (proof.signed && proof.developerId?.failures?.length !== 0) throw new Error("mac-proof.json records an unproven Developer ID build");
   const signing: MacSigning = proof.signed ? "developer-id" : "ad-hoc";
@@ -268,8 +277,8 @@ export function draftMacSigning(dir: string, names: readonly string[], receipts 
 export function buildEnvironment(path: string, home: string, tmp: string, channel: ReleaseChannel = "stable"): Record<string, string> {
   return {
     PATH: path, HOME: home, TMPDIR: tmp, LANG: "C.UTF-8", CI: "true",
-    T3CODE_DESKTOP_UPDATE_REPOSITORY: RELEASE_REPOSITORY,
-    T3CODE_DESKTOP_CHANNEL: channel === "test" ? "nightly" : "latest", CSC_IDENTITY_AUTO_DISCOVERY: "false",
+    WEAVE_DESKTOP_UPDATE_REPOSITORY: RELEASE_REPOSITORY,
+    WEAVE_DESKTOP_CHANNEL: channel === "test" ? "nightly" : "latest", CSC_IDENTITY_AUTO_DISCOVERY: "false",
     CARGO_BUILD_JOBS: "6", RAYON_NUM_THREADS: "6", UV_THREADPOOL_SIZE: "6", MAKEFLAGS: "-j6", XZ_DEFAULTS: "-T6",
     ...(process.env.WSL_INTEROP ? { WSL_INTEROP: process.env.WSL_INTEROP } : {}),
   };
@@ -320,7 +329,7 @@ export function assertCleanBundle(root: string) {
       const unsanctioned = HOSTED_APP_MENTIONS.reduce((rest, mention) => rest.replace(mention, ""), text);
       if (UPSTREAM_HOSTS.test(unsanctioned) || (!LICENSE_MANIFESTS.has(`${dir}/${relative}`) && UPSTREAM_REPOSITORY.test(unsanctioned)))
         throw new Error(`Upstream resource baked into ${dir}/${relative}`);
-      if (/__T3CODE_BUILD_(?:RELAY|CLERK)[A-Z_]*__/.test(text))
+      if (/__WEAVE_BUILD_(?:RELAY|CLERK)[A-Z_]*__/.test(text))
         throw new Error(`Unresolved public build constant in ${dir}/${relative}`);
       if (/https?:[^\s"'`]*(?:\/v1\/(?:traces|metrics|logs)|:\b431[78]\b|otlp)[^\s"'`]*/i.test(text))
         throw new Error(`OTLP endpoint baked into ${dir}/${relative}`);
@@ -328,9 +337,9 @@ export function assertCleanBundle(root: string) {
         if (/(["'`])[^"'`]+\1/.test(initializer(text, match.index + match[0].length)))
           throw new Error(`Non-empty tracing default in ${dir}/${relative}`);
       if (
-        /["'`]T3CODE_TELEMETRY_ENABLED["'`]\s*\)\s*\.pipe\(\s*[\w$.]+\(\s*(?:true|!0)\s*\)/.test(text) ||
-        /["'`]T3CODE_TELEMETRY_ENABLED["'`]\s*\)\s*,\s*(?:true|!0)\s*\)/.test(text) ||
-        /\bT3CODE_TELEMETRY_ENABLED["'`]?\]?\s*(?:\?\?|\|\|)\s*(?:true|!0|["'`]true["'`])/.test(text)
+        /["'`]WEAVE_TELEMETRY_ENABLED["'`]\s*\)\s*\.pipe\(\s*[\w$.]+\(\s*(?:true|!0)\s*\)/.test(text) ||
+        /["'`]WEAVE_TELEMETRY_ENABLED["'`]\s*\)\s*,\s*(?:true|!0)\s*\)/.test(text) ||
+        /\bWEAVE_TELEMETRY_ENABLED["'`]?\]?\s*(?:\?\?|\|\|)\s*(?:true|!0|["'`]true["'`])/.test(text)
       )
         throw new Error(`Telemetry enabled by default in ${dir}/${relative}`);
       if (/(?:analyticsEnabled|posthogEnabled)\s*[:=]\s*(?:true|!0)\b/.test(text))
@@ -423,11 +432,11 @@ Download the assets for your platform from this release. Verify them against SHA
 
 - Linux x64: make the AppImage executable, or install the deb with \`sudo apt install ./Weavewing-${source.version}-amd64.deb\`.
 - Windows x64: run the NSIS installer. For SmartScreen, choose **More info → Run anyway**.
-- CLI: unpack the matching \`t3-${source.version}-<platform>-<arch>\` archive and keep its runtime files together.
+- CLI: unpack the matching \`weave-${source.version}-<platform>-<arch>\` archive and keep its runtime files together. The \`t3-*\` archives are temporary copies for installs from before the Weave rename.
 
 ${macSigningSection(source.macSigning)}
 
-Weavewing and T3 Code share the default \`~/.t3\` home. Use separate homes if running both.
+Weavewing and Weavewing share the default \`~/.weave\` home. Use separate homes if running both.
 T3 Connect is unavailable in these builds. Provider subscriptions and direct remote connections work as usual.
 For managed machines, see [managed policy](https://github.com/${RELEASE_REPOSITORY}/blob/main/docs/user/managed-policy.md).
 `;

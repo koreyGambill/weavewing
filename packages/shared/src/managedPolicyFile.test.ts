@@ -10,6 +10,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "./HostProcess.ts";
 
 import {
+  legacyManagedPolicyPath,
   MACOS_MANAGED_PREFERENCES_PATH,
   managedPolicyPath,
   readManagedPolicy,
@@ -29,21 +30,34 @@ type Result = { readonly stdout: string; readonly exitCode: number };
 type RegistryAnswer = Readonly<Record<string, RegistryKey>> | WindowsRegistryError;
 const isRegistryError = Schema.is(WindowsRegistryError);
 const POLICY_SUBKEY = WINDOWS_POLICY_KEY.slice("HKLM\\".length);
+const LEGACY_POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
+const LEGACY_PROFILE_PATH = "/Library/Managed Preferences/com.t3tools.t3code.plist";
 
-/** Files that exist, what a command prints and exits with by command name, and the registry. */
+/** `subkey` relative to `root` ("" for the root itself), or undefined when outside it. */
+const below = (root: string, subkey: string) =>
+  subkey === root ? "" : subkey.startsWith(`${root}\\`) ? subkey.slice(root.length + 1) : undefined;
+
+/**
+ * Files that exist, what a command prints and exits with by command name, the registry under the
+ * policy key, and the registry under the key from before the Weave rename.
+ */
 const machine = (
   files: Readonly<Record<string, string>>,
   commands: Readonly<Record<string, Result>>,
   registry: RegistryAnswer,
+  legacyRegistry: Readonly<Record<string, RegistryKey>> = {},
 ) =>
   Layer.mergeAll(
     Layer.succeed(
       WindowsRegistry,
       WindowsRegistry.of({
-        readMachineKey: (subkey) =>
-          isRegistryError(registry)
-            ? Effect.fail(registry)
-            : Effect.succeed(registry[subkey.slice(POLICY_SUBKEY.length + 1)]),
+        readMachineKey: (subkey) => {
+          if (isRegistryError(registry)) return Effect.fail(registry);
+          const current = below(POLICY_SUBKEY, subkey);
+          if (current !== undefined) return Effect.succeed(registry[current]);
+          const legacy = below(LEGACY_POLICY_SUBKEY, subkey);
+          return Effect.succeed(legacy === undefined ? undefined : legacyRegistry[legacy]);
+        },
       }),
     ),
     FileSystem.layerNoop({
@@ -102,13 +116,14 @@ const read = (
   files: Readonly<Record<string, string>>,
   commands: Parameters<typeof machine>[1] = {},
   registry: RegistryAnswer = {},
+  legacyRegistry: Readonly<Record<string, RegistryKey>> = {},
 ) =>
   readManagedPolicy(platform).pipe(
     Effect.map((found) => found?.source),
     Effect.catchTags({
       ManagedPolicyFileError: (error) => Effect.succeed(`error: ${error.reason}`),
     }),
-    Effect.provide(machine(files, commands, registry)),
+    Effect.provide(machine(files, commands, registry, legacyRegistry)),
   );
 
 describe("readManagedPolicy", () => {
@@ -165,6 +180,63 @@ describe("readManagedPolicy", () => {
     }),
   );
 
+  it.effect("keeps applying a policy file deployed before the Weave rename", () =>
+    Effect.gen(function* () {
+      for (const platform of ["darwin", "linux", "win32"] as const) {
+        const legacy = { [legacyManagedPolicyPath(platform)]: policy };
+        assert.equal(yield* read(platform, legacy), legacyManagedPolicyPath(platform));
+        // A file at the current path replaces the old deployment.
+        assert.equal(
+          yield* read(platform, { ...legacy, [managedPolicyPath(platform)]: policy }),
+          managedPolicyPath(platform),
+        );
+      }
+    }),
+  );
+
+  it.effect("keeps applying a macOS profile for the domain from before the Weave rename", () =>
+    Effect.gen(function* () {
+      const plutil = { "/usr/bin/plutil": { stdout: policy, exitCode: 0 } };
+      const legacy = { [LEGACY_PROFILE_PATH]: "<binary plist>" };
+      assert.equal(yield* read("darwin", legacy, plutil), LEGACY_PROFILE_PATH);
+      // A profile for the current domain replaces the old one.
+      assert.equal(
+        yield* read("darwin", { ...legacy, [MACOS_MANAGED_PREFERENCES_PATH]: "<plist>" }, plutil),
+        MACOS_MANAGED_PREFERENCES_PATH,
+      );
+      // An old profile beside any policy file is still two sources.
+      for (const path of [managedPolicyPath("darwin"), legacyManagedPolicyPath("darwin")]) {
+        assert.include(
+          yield* read("darwin", { ...legacy, [path]: policy }, plutil),
+          "deploy the policy one way",
+        );
+      }
+    }),
+  );
+
+  it.effect("keeps applying the registry key from before the Weave rename", () =>
+    Effect.gen(function* () {
+      const legacyKey = `HKLM\\${LEGACY_POLICY_SUBKEY}`;
+      const json = policyKey([text("Policy", policy)]);
+      const template = policyKey([text("Organization", "Example Corp")], {
+        Clients: { desktop: 1 },
+      });
+      assert.equal(yield* read("win32", {}, {}, {}, json), legacyKey);
+      // Group Policy settings under the old key, including its list subkeys, still build.
+      assert.equal(yield* read("win32", {}, {}, {}, template), legacyKey);
+      assert.include(
+        yield* read("win32", {}, {}, {}, policyKey([text("Organization", "x")], { Other: {} })),
+        "Other is not a Weavewing policy key",
+      );
+      // The current key replaces the old one rather than merging with it.
+      assert.equal(yield* read("win32", {}, {}, json, template), WINDOWS_POLICY_KEY);
+      assert.include(
+        yield* read("win32", { [managedPolicyPath("win32")]: policy }, {}, {}, json),
+        "deploy the policy one way",
+      );
+    }),
+  );
+
   it.effect(
     "reads a Policy value of JSON from the registry, and treats only an absent key as none",
     () =>
@@ -187,7 +259,7 @@ describe("readManagedPolicy", () => {
         }
         assert.include(
           yield* win32({}, new WindowsRegistryError({})),
-          "cannot load its registry reader; reinstall T3 Code",
+          "cannot load its registry reader; reinstall Weavewing",
         );
         assert.include(
           yield* win32({}, policyKey([{ name: "Policy", type: "other" }])),
@@ -296,14 +368,14 @@ describe("readManagedPolicy", () => {
       // Anything the template does not write fails closed rather than being ignored.
       for (const [registry, reason] of [
         [policyKey([organization, dword("Telemetry", 2)]), "DWORD of 0 or 1"],
-        [policyKey([organization, text("MaxMode", "auto")]), "not a T3 Code policy value"],
-        [policyKey([organization], { Other: { x: 1 } }), "Other is not a T3 Code policy key"],
+        [policyKey([organization, text("MaxMode", "auto")]), "not a Weavewing policy value"],
+        [policyKey([organization], { Other: { x: 1 } }), "Other is not a Weavewing policy key"],
         [
           {
             ...policyKey([organization, dword("Clients", 1)], { Clients: { desktop: 1 } }),
             Clients: { values: [dword("desktop", 1)], subkeys: ["Nested"] },
           },
-          "Clients\\Nested is not a T3 Code policy key",
+          "Clients\\Nested is not a Weavewing policy key",
         ],
         [policyKey([organization, text("Settings", "{")]), "not valid JSON"],
         [policyKey([organization, dword("Clients", 2)]), "DWORD of 0 or 1"],
@@ -320,7 +392,7 @@ describe("readManagedPolicy", () => {
         [policyKey([{ name: "Organization", type: "other" }]), "Organization must be a string"],
         [
           policyKey([text("MaxRuntimeMode", "auto-accept-edits")]),
-          "set the Organization policy whenever another T3 Code policy is set",
+          "set the Organization policy whenever another Weavewing policy is set",
         ],
       ] as const) {
         assert.include(yield* document(registry), reason);
@@ -340,7 +412,7 @@ describe("readManagedPolicy", () => {
         const product = value("ProductName");
         assert.match(product?.type === "REG_SZ" ? product.data : "", /Windows/);
         assert.equal(value("CurrentMajorVersionNumber")?.type, "REG_DWORD");
-        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\T3CodeNoSuchKey"));
+        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\WeaveNoSuchKey"));
         const windows = yield* registry.readMachineKey(
           "SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
         );

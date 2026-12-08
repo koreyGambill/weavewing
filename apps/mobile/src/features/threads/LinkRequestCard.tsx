@@ -13,17 +13,17 @@ import {
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
-} from "@t3tools/client-runtime/link-request";
+} from "@weave/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { useMemo, useRef, useState } from "react";
@@ -133,7 +133,7 @@ function PendingLinkRequest(props: {
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
+        <Text className="font-weave-bold text-base text-foreground">
           {picksMachine(item)
             ? "Link a machine to this environment"
             : `Link ${target} to this environment`}
@@ -313,7 +313,9 @@ function LinkRequestSheet(props: {
             accessibilityRole="alert"
             className="gap-1 rounded-xl border border-warning-border bg-warning p-3"
           >
-            <Text className="font-t3-bold text-sm text-warning-foreground">Check this address</Text>
+            <Text className="font-weave-bold text-sm text-warning-foreground">
+              Check this address
+            </Text>
             <Text className="font-sans text-xs leading-snug text-warning-foreground">
               This app cannot confirm it is one of your machines. The pairing code you paste is sent
               there.
@@ -449,13 +451,7 @@ function MachineRow(props: {
   readonly onPress: () => void;
 }) {
   const { machine } = props;
-  const status = machine.linked
-    ? "Linked"
-    : machine.connected
-      ? null
-      : machine.connectOnly
-        ? "T3 Connect"
-        : "Not connected";
+  const status = machine.linked ? "Linked" : machine.connected ? null : "Not connected";
   return (
     <Pressable
       accessibilityRole="radio"

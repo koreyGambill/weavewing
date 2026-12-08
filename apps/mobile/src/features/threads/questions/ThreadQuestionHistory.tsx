@@ -1,4 +1,4 @@
-import { sectionThreadQuestions } from "@t3tools/client-runtime/state/thread-questions";
+import { sectionThreadQuestions } from "@weave/client-runtime/state/thread-questions";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -21,7 +21,7 @@ export function ThreadQuestionHistory(props: {
   if (closed.length === 0) return null;
   return (
     <View className="gap-2">
-      <Text className="px-1 font-t3-bold text-xs text-foreground-muted">Questions</Text>
+      <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Questions</Text>
       {closed.map((question) => (
         <ThreadQuestionCard
           key={question.id}

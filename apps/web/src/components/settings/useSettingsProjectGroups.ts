@@ -1,9 +1,9 @@
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
 import { useClientSettings } from "../../hooks/useSettings";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useProjects, useServerConfigs } from "../../state/entities";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
 
 export function useSettingsProjectGroups() {
   const projects = useProjects();

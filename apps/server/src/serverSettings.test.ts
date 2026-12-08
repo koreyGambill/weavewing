@@ -1,6 +1,6 @@
 import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { AuthSettingsWriteScope, AuthProvidersManageScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, AuthProvidersManageScope } from "@weave/contracts";
 import { authorizeSettingsUpdate } from "./auth/RpcAuthorization.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -19,8 +19,8 @@ import {
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceId,
-} from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
+} from "@weave/contracts";
+import { createModelSelection } from "@weave/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,15 +32,13 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import * as ServerSettingsModule from "./serverSettings.ts";
-import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
 
@@ -69,7 +67,7 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
+          prefix: "weave-server-settings-test-",
         }),
       ),
     ),
@@ -83,7 +81,7 @@ const layerServerSettingsWithSecrets = (secretsLayer = ServerSecretStore.layer) 
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
+          prefix: "weave-server-settings-test-",
         }),
       ),
     ),
@@ -121,36 +119,6 @@ const recordProviderUsage = (provider: string, instanceId: string | null = provi
       )
     `;
   });
-
-/** Paths of fields typed `SettingsSecretValue` that clients decode with the settings schema itself. */
-function strictSecretReferencePaths(
-  ast: SchemaAST.AST,
-  path = "",
-  seen = new Set<SchemaAST.AST>(),
-): ReadonlyArray<string> {
-  if (seen.has(ast)) return [];
-  seen.add(ast);
-  const walk = (type: SchemaAST.AST, at: string): ReadonlyArray<string> =>
-    type.context?.annotations?.settingsSecretReference === true
-      ? [at]
-      : strictSecretReferencePaths(type, `${at}.`, seen);
-  if (SchemaAST.isObjects(ast)) {
-    return [
-      ...ast.propertySignatures.flatMap((property) =>
-        walk(property.type, `${path}${String(property.name)}`),
-      ),
-      ...ast.indexSignatures.flatMap((signature) => walk(signature.type, `${path}*`)),
-    ];
-  }
-  if (SchemaAST.isArrays(ast)) {
-    return [...ast.elements, ...ast.rest].flatMap((element) => walk(element, `${path}[]`));
-  }
-  if (SchemaAST.isUnion(ast)) {
-    return ast.types.flatMap((member) => strictSecretReferencePaths(member, path, seen));
-  }
-  if (SchemaAST.isSuspend(ast)) return strictSecretReferencePaths(ast.thunk(), path, seen);
-  return [];
-}
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
   it.effect(
@@ -229,9 +197,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.notInclude(raw, "project-token");
         assert.notInclude(raw, "only-readable");
         assert.include(raw, "${MCP_NO_PROXY}");
-        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved, {
-          secretReferences: true,
-        });
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved);
         assert.deepEqual(envVars(forClient, "env"), [
           { name: "SUPABASE_ACCESS_TOKEN", value: "", sensitive: true, valueRedacted: true },
           { name: "READ_ONLY", value: "", sensitive: true, valueRedacted: true },
@@ -405,9 +371,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         `mcp-env-${Buffer.from(server).toString("base64url")}-env-${Buffer.from(variable).toString("base64url")}`;
       assert.isTrue(Option.isNone(yield* secrets.get(secretName("supabase", "SUPABASE_TOKEN"))));
       assert.isTrue(Option.isSome(yield* secrets.get(secretName("db", "SUPABASE_ACCESS_TOKEN"))));
-      const forClient = ServerSettingsModule.redactServerSettingsForClient(renamed, {
-        secretReferences: true,
-      });
+      const forClient = ServerSettingsModule.redactServerSettingsForClient(renamed);
       const echoed = forClient.mcpServers.db?.transport;
       assert.notProperty(echoed?.type === "stdio" ? echoed.env[0] : {}, "storedAs");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
@@ -648,7 +612,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const settingsWire = Schema.toCodecJson(ServerSettings);
       const eventWire = Schema.toCodecJson(ServerConfigStreamEvent);
       const forClient = (settings: ServerSettings) =>
-        ServerSettingsModule.redactServerSettingsForClient(settings, { secretReferences: true });
+        ServerSettingsModule.redactServerSettingsForClient(settings);
       const loaded = yield* service.getSettings;
       const response = yield* Schema.encodeEffect(settingsWire)(forClient(loaded));
       const received = yield* Schema.decodeEffect(settingsWire)(response);
@@ -752,8 +716,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       });
       assert.deepStrictEqual<unknown>(
-        ServerSettingsModule.redactServerSettingsForClient(settings, { secretReferences: true })
-          .secretProviders,
+        ServerSettingsModule.redactServerSettingsForClient(settings).secretProviders,
         {
           personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
           vault: { kind: "openbao", label: "Vault" },
@@ -787,7 +750,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "weave-settings-dotfiles-" });
       const linkedSettingsPath = path.join(dotfiles, "settings.json");
       yield* fs.writeFileString(linkedSettingsPath, `{ "responseStreamingMode": "turn" }`);
       yield* fs.remove(config.settingsPath, { force: true });
@@ -1381,7 +1344,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
 
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
-      // With no earlier read to fall back on, an unreadable policy refuses T3 worktrees.
+      // With no earlier read to fall back on, an unreadable policy refuses Weave worktrees.
       assert.equal(settings.worktreeProvider, "off");
       assert.equal(yield* serverSettings.worktreeProvider, "off");
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), raw);
@@ -1465,7 +1428,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
         Layer.fresh(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-secret-cache-test-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-settings-secret-cache-test-" }),
         ),
       ),
     );
@@ -1514,7 +1477,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(
         Layer.fresh(
           ServerConfig.layerTest(process.cwd(), {
-            prefix: "t3code-inline-secret-failure-test-",
+            prefix: "weave-inline-secret-failure-test-",
           }),
         ),
       ),
@@ -1811,9 +1774,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "quota-secret",
           "expo-secret",
         ];
-        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-          secretReferences: true,
-        });
+        const client = ServerSettingsModule.redactServerSettingsForClient(saved);
         const disk = yield* fs.readFileString(config.settingsPath);
         for (const value of values) {
           assert.include(JSON.stringify(saved), value);
@@ -1847,9 +1808,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             instance: { ...client.providerInstances[instanceId]!, config: { apiKey } },
           });
           assert.propertyVal(changed.providerInstances[instanceId]?.config, "apiKey", apiKey);
-          const redacted = ServerSettingsModule.redactServerSettingsForClient(changed, {
-            secretReferences: true,
-          });
+          const redacted = ServerSettingsModule.redactServerSettingsForClient(changed);
           assert.propertyVal(
             redacted.providerInstances[instanceId]?.config,
             "apiKey",
@@ -1898,8 +1857,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.isTrue(Option.isNone(yield* store.get(secretNames[1]!)));
         assert.deepEqual(
-          ServerSettingsModule.redactServerSettingsForClient(referenced, { secretReferences: true })
-            .providerInstances[instanceId]?.environment,
+          ServerSettingsModule.redactServerSettingsForClient(referenced).providerInstances[
+            instanceId
+          ]?.environment,
           [{ name: "API_TOKEN", value: secret, sensitive: true }],
         );
         yield* service.updateSettings({
@@ -1946,9 +1906,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "serverPassword",
         "legacy-password",
       );
-      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-        secretReferences: true,
-      });
+      const client = ServerSettingsModule.redactServerSettingsForClient(saved);
       for (const value of ["legacy-api-key", "legacy-password"]) {
         assert.notInclude(yield* fs.readFileString(config.settingsPath), value);
         assert.notInclude(JSON.stringify(client), value);
@@ -1992,9 +1950,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         for (const secret of ["bb-access", "ghp_dotcom", "ghp_ghe"]) assert.notInclude(raw, secret);
         assert.include(raw, "me@example.com");
 
-        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved, {
-          secretReferences: true,
-        }).sourceControlHosts;
+        const forClient =
+          ServerSettingsModule.redactServerSettingsForClient(saved).sourceControlHosts;
         assert.equal(forClient.bitbucket?.email, "me@example.com");
         assert.notInclude(String(forClient.bitbucket?.accessToken), "bb-access");
         assert.isAbove(String(forClient.bitbucket?.accessToken).length, 0);
@@ -2056,134 +2013,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.isTrue(Option.isNone(yield* stored("bitbucket", "accessToken", null)));
         assert.isTrue(Option.isNone(yield* stored("github", "tokens", "github.com")));
         assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
-        const redacted = ServerSettingsModule.redactServerSettingsForClient(referenced, {
-          secretReferences: true,
-        }).sourceControlHosts;
+        const redacted =
+          ServerSettingsModule.redactServerSettingsForClient(referenced).sourceControlHosts;
         assert.deepEqual(redacted.bitbucket?.accessToken, reference);
         const tokens = redacted.github?.tokens as Record<string, unknown>;
         assert.deepEqual(tokens["github.com"], gitHubReference);
         assert.notEqual(tokens["ghe.acme.test"], "ghp_ghe");
-
-        // A client that cannot decode references sees saved secrets and can send them back.
-        const usageReference = {
-          provider: SecretProviderId.make("personal"),
-          reference: "op://Private/Hub/key",
-        };
-        const easReference = {
-          provider: SecretProviderId.make("personal"),
-          reference: "op://Private/Expo/token",
-        };
-        const simlockReference = {
-          provider: SecretProviderId.make("personal"),
-          reference: "op://Private/Simlock/token",
-        };
-        const antigravityReference = {
-          provider: SecretProviderId.make("personal"),
-          reference: "op://Private/Gemini/key",
-        };
-        const openCodeReference = {
-          provider: SecretProviderId.make("personal"),
-          reference: "op://Private/OpenCode/password",
-        };
-        const antigravity = ProviderInstanceId.make("antigravity");
-        const openCode = ProviderInstanceId.make("opencode");
-        const hub = UsageLimitSourceId.make("hub");
-        const router = ProviderInstanceId.make("openrouter");
-        const withUsage = yield* serverSettings.updateSettings({
-          cloudSpeechCredentials: { openai: usageReference, xai: "literal-fixture" },
-          textGenerators: {
-            [router]: {
-              kind: "openaiCompatible",
-              baseUrl: "https://openrouter.ai/api/v1",
-              apiKey: usageReference,
-              enabled: true,
-            },
-          },
-          usageLimitSources: {
-            [hub]: {
-              kind: "cliproxy",
-              url: "https://hub.test",
-              managementKey: usageReference,
-              enabled: true,
-            },
-          },
-          easDeviceHosts: [
-            {
-              kind: "eas",
-              id: "eas",
-              label: "Expo Simulators",
-              accessToken: easReference,
-              maxSessionMinutes: 30,
-              idleMinutes: 10,
-              maxConcurrentSessions: 2,
-            },
-          ],
-          simlockDeviceHosts: [
-            {
-              kind: "simlock",
-              id: "pool",
-              label: "Device pool",
-              gatewayUrl: "https://simlock.test:4700",
-              agentToken: simlockReference,
-              maxLeases: 2,
-              maxLeaseMinutes: 60,
-            },
-          ],
-          providerInstances: {
-            [antigravity]: {
-              driver: ProviderDriverKind.make("antigravity"),
-              config: { authMethod: "gemini-api-key", apiKey: antigravityReference },
-            },
-            [openCode]: {
-              driver: ProviderDriverKind.make("opencode"),
-              config: { serverUrl: "http://127.0.0.1:4096", serverPassword: openCodeReference },
-            },
-          },
-        });
-        const legacy = ServerSettingsModule.redactServerSettingsForClient(withUsage, {
-          secretReferences: false,
-        });
-        assert.notInclude(JSON.stringify(legacy), "op://");
-        assert.deepEqual(legacy.cloudSpeechCredentials, {
-          openai: SECRET_REDACTED,
-          xai: SECRET_REDACTED,
-          openrouter: "",
-        });
-        assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
-        assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
-        assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
-        assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
-        assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
-        const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
-          settings.providerInstances[id]?.config as Record<string, unknown> | undefined;
-        assert.equal(configOf(legacy, antigravity)?.apiKey, SECRET_REDACTED);
-        assert.equal(configOf(legacy, openCode)?.serverPassword, SECRET_REDACTED);
-        const echoed = yield* serverSettings.updateSettings({
-          cloudSpeechCredentials: legacy.cloudSpeechCredentials,
-          sourceControlHosts: legacy.sourceControlHosts,
-          usageLimitSources: legacy.usageLimitSources,
-          textGenerators: legacy.textGenerators,
-          easDeviceHosts: legacy.easDeviceHosts,
-          simlockDeviceHosts: legacy.simlockDeviceHosts,
-          providerInstances: legacy.providerInstances,
-        });
-        assert.deepEqual(echoed.sourceControlHosts.bitbucket?.accessToken, reference);
-        assert.deepEqual(echoed.sourceControlHosts.github?.tokens, {
-          "github.com": gitHubReference,
-          "ghe.acme.test": "ghp_ghe",
-        });
-        assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
-        assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
-        assert.deepEqual(echoed.cloudSpeechCredentials, {
-          openai: usageReference,
-          xai: "literal-fixture",
-          openrouter: "",
-        });
-        assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
-        assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
-        assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
-        assert.deepEqual(configOf(echoed, openCode)?.serverPassword, openCodeReference);
-        assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
@@ -2240,17 +2075,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         ],
       });
 
-      // An older client's save echoes a reference it cannot decode as the redacted marker.
       const removed = yield* service.updateSettings({
         secretProviders: { [SecretProviderId.make("personal")]: null },
-        usageLimitSources: {
-          [hub]: {
-            kind: "cliproxy",
-            url: "https://hub.test",
-            managementKey: SECRET_REDACTED,
-            enabled: true,
-          },
-        },
       });
       assert.notInclude(JSON.stringify(removed), "op://Private");
       assert.deepEqual(removed.providerInstances[instanceId]?.environment, [
@@ -2267,21 +2093,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
-  );
-
-  it.effect("knows every strictly decoded field that can hold a secret reference", () =>
-    Effect.sync(() => {
-      // Shipped clients decode these as strings. Each must be covered by the older-client case above.
-      assert.deepEqual(strictSecretReferencePaths(ServerSettings.ast), [
-        "cloudSpeechCredentials.openai",
-        "cloudSpeechCredentials.xai",
-        "cloudSpeechCredentials.openrouter",
-        "easDeviceHosts.[].accessToken",
-        "simlockDeviceHosts.[].agentToken",
-        "usageLimitSources.*.managementKey",
-        "textGenerators.*.apiKey",
-      ]);
-    }),
   );
 
   it.effect("keeps the retired keys for another load when a token cannot be copied", () => {
@@ -2302,7 +2113,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(
         Layer.fresh(
           ServerConfig.layerTest(process.cwd(), {
-            prefix: "t3code-server-settings-legacy-failure-test-",
+            prefix: "weave-server-settings-legacy-failure-test-",
           }),
         ),
       ),
@@ -2561,7 +2372,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         Layer.provideMerge(
           Layer.fresh(
             ServerConfig.layerTest(process.cwd(), {
-              prefix: "t3code-server-settings-materialization-failure-test-",
+              prefix: "weave-server-settings-materialization-failure-test-",
             }),
           ),
         ),
@@ -3387,7 +3198,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       const shared = ServerSecretStore.layer.pipe(
         Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
         Layer.provideMerge(
-          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-hidden-secret-" })),
+          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "weave-hidden-secret-" })),
         ),
       );
       const withPolicy = <A, E>(

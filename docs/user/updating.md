@@ -115,7 +115,7 @@ The offered action depends on how the server runs:
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Update server**          | Keep the client open while it installs and reconnects. Supported background services update remotely. For a desktop-hosted server, this also closes and relaunches the desktop app on the host. |
 | **Update the desktop app** | Update the desktop app on the machine running the server, then reopen it if needed.                                                                                                             |
-| **Copy update command**    | Run the command on the named host to update the detected global npm install or installed `t3` command, then restart the server with your usual options.                                         |
+| **Copy update command**    | Run the command on the named host to update the detected global npm install or installed `weave` command, then restart the server with your usual options.                                      |
 | **Copy relaunch command**  | Stop the command-line server on its host and relaunch with the copied command, keeping your usual subcommand and options. This does not update an installed `weavewing` command.                |
 
 On the host, run:
@@ -143,18 +143,18 @@ update can roll back to the previous version. If the update still fails:
 2. Check that you updated the server's machine, not only the device you are using.
 3. For a command-line server, stop it and relaunch the exact version shown in the notice.
 
-Only one server can use a T3 home directory at a time. If startup reports that
+Only one server can use a Weave home directory at a time. If startup reports that
 another server owns it, stop that server before retrying, or use a separate home
 directory and pair with the running server.
 
 ### macOS app does not reopen after an Alpha update
 
 This applies to upstream T3 Code installs. Updating an older **T3 Code (Alpha)** installation can replace it with
-**T3 Code (Beta)** without reopening the app. Open **T3 Code (Beta)** from
+**Weavewing (Beta)** without reopening the app. Open **Weavewing (Beta)** from
 Applications, or run:
 
 ```sh
-open "/Applications/T3 Code (Beta).app"
+open "/Applications/Weavewing (Beta).app"
 ```
 
 If an old Dock shortcut no longer opens the app, remove it and add the Beta app

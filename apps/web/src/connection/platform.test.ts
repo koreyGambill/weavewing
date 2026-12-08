@@ -5,16 +5,13 @@ import {
   type DesktopBridge,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { afterEach, vi } from "vite-plus/test";
-import { ClientCapabilities } from "@t3tools/client-runtime/platform";
-import {
-  ConnectionBlockedError,
-  ConnectionTransientError,
-} from "@t3tools/client-runtime/connection";
+import { ClientCapabilities } from "@weave/client-runtime/platform";
+import { ConnectionBlockedError, ConnectionTransientError } from "@weave/client-runtime/connection";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
@@ -266,7 +263,7 @@ describe("desktop SSH pairing", () => {
     const bridge = makeBridge([]);
     vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
       new Error(
-        `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: ${fetchError}\nCould not download t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases/download/weavewing-v0.1.9/SHA256SUMS. If this host cannot reach it, install t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases.\nNo running T3 Code desktop app was found in /home/me/.t3 to connect to instead. Open the app on this host and retry.${diagnostic}`,
+        `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: ${fetchError}\nCould not download weave 0.1.9 from https://github.com/koreyGambill/weavewing/releases/download/weavewing-v0.1.9/SHA256SUMS. If this host cannot reach it, install weave 0.1.9 from https://github.com/koreyGambill/weavewing/releases.\nNo running Weavewing desktop app was found in /home/me/.weave to connect to instead. Open the app on this host and retry.${diagnostic}`,
       ),
     );
     return provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
@@ -278,7 +275,7 @@ describe("desktop SSH pairing", () => {
       Effect.gen(function* () {
         const error = yield* failSetup(
           "curl: (22) The requested URL returned error: 404",
-          "\nt3-ssh: release-not-found 0.1.9",
+          "\nweave-ssh: release-not-found 0.1.9",
         );
 
         expect(error).toBeInstanceOf(ConnectionTransientError);

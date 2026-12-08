@@ -4,7 +4,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type MonitoringFinding,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { MonitoringSnapshotData } from "../../apps/server/src/monitoring/MonitoringSnapshot.ts";
 
 /**

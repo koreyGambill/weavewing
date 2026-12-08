@@ -42,7 +42,7 @@ const send = async (
           caller,
           environmentLabel: "Desk",
           pairingUrl,
-          appLink: `t3code://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`,
+          appLink: `weave://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`,
           expiresAt: DateTime.makeUnsafe(0),
         };
       }),
@@ -50,7 +50,7 @@ const send = async (
   // The packaged CORS layer: no dev URL, so every other route answers any origin.
   const layerApp = Layer.merge(TailnetHttp.layer, ServerHttp.layerBrowserApiCors).pipe(
     Layer.provide(layerService),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tailnet-http-test-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-tailnet-http-test-" })),
     Layer.provide(NodeServices.layer),
   );
   const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });

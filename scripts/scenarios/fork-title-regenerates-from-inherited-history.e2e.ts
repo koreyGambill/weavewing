@@ -1,15 +1,15 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./weave.ts";
 
 // The replay provider rejects title generation. Reaching it proves the inherited history was accepted.
 test(
   "Regenerate title on a fresh fork reaches the title model with the inherited history",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Earlier work", messages: ["first"] });
-    await t3.open(thread);
+  async ({ weave, app, screen }) => {
+    const project = await weave.project("demo");
+    const thread = await weave.thread({ project, title: "Earlier work", messages: ["first"] });
+    await weave.open(thread);
 
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
     await screen.getByRole("button", "Fork from this response").first().tap();

@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthStandardClientScopes, EnvironmentId, type ServerSettings } from "@t3tools/contracts";
-import { getPairingTokenFromUrl, readPairingAppLink } from "@t3tools/shared/remote";
-import type { DeepPartial } from "@t3tools/shared/Struct";
-import type { TailscaleNode, TailscaleWhois } from "@t3tools/tailscale";
+import { AuthStandardClientScopes, EnvironmentId, type ServerSettings } from "@weave/contracts";
+import { getPairingTokenFromUrl, readPairingAppLink } from "@weave/shared/remote";
+import type { DeepPartial } from "@weave/shared/Struct";
+import type { TailscaleNode, TailscaleWhois } from "@weave/tailscale";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -62,7 +62,7 @@ const WHOIS: Record<string, TailscaleWhois | null> = {
 const layerServerConfig = Layer.effect(
   ServerConfig.ServerConfig,
   Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, port: SERVER_PORT })),
-).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tailnet-test-" })));
+).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-tailnet-test-" })));
 
 const layerTailnet = (input: {
   readonly settings?: DeepPartial<ServerSettings["tailnetConnect"]>;
@@ -165,7 +165,7 @@ it.effect("admits only the allowed logins' own devices, asking Tailscale who the
       // Any process on the server's machine, the Windows host's included under WSL.
       [fromPeer("100.64.0.1"), "own_machine"],
       [fromPeer("fd7a:115c:a1e0::1"), "own_machine"],
-      // Tailscale Serve and T3 Connect proxy over loopback.
+      // Tailscale Serve and other local proxies proxy over loopback.
       [{ remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", host: "x" }, "not_tailnet"],
       [{ ...fromPeer("100.64.0.9"), localAddress: "192.168.1.5" }, "not_tailnet"],
       // A DNS-rebinding page reaches this address under its own name.
@@ -216,36 +216,38 @@ it.effect("replaces the node owner with the configured logins", () =>
   }).pipe(Effect.provide(layerTailnet({ settings: { allowedLogins: ["Friend@Example.com"] } }))),
 );
 
-it.effect("mints a standard one-time pairing link the T3 apps accept, at most ten a window", () =>
-  Effect.gen(function* () {
-    const service = yield* TailnetConnect.TailnetConnect;
-    const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    // The page that asks first mints nothing.
-    const described = yield* service.describePairing(fromPeer("100.64.0.9"));
-    assert.equal(described.environmentLabel, "Desk");
-    assert.deepEqual(yield* auth.listPairingLinks(), []);
+it.effect(
+  "mints a standard one-time pairing link the Weave apps accept, at most ten a window",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* TailnetConnect.TailnetConnect;
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      // The page that asks first mints nothing.
+      const described = yield* service.describePairing(fromPeer("100.64.0.9"));
+      assert.equal(described.environmentLabel, "Desk");
+      assert.deepEqual(yield* auth.listPairingLinks(), []);
 
-    const pairing = yield* service.issuePairing(fromPeer("100.64.0.9"));
+      const pairing = yield* service.issuePairing(fromPeer("100.64.0.9"));
 
-    const pairingUrl = new URL(pairing.pairingUrl);
-    assert.equal(pairingUrl.origin, `http://100.64.0.1:${SERVER_PORT}`);
-    assert.equal(pairingUrl.pathname, "/pair");
-    assert.equal(readPairingAppLink(pairing.appLink), pairing.pairingUrl);
-    assert.isAbove(getPairingTokenFromUrl(pairingUrl)?.length ?? 0, 0);
-    const links = yield* auth.listPairingLinks();
-    assert.deepEqual(
-      links.map((link) => [link.subject, link.label, link.permissions]),
-      [["one-time-token", "Tailnet: phone", AuthStandardClientScopes]],
-    );
+      const pairingUrl = new URL(pairing.pairingUrl);
+      assert.equal(pairingUrl.origin, `http://100.64.0.1:${SERVER_PORT}`);
+      assert.equal(pairingUrl.pathname, "/pair");
+      assert.equal(readPairingAppLink(pairing.appLink), pairing.pairingUrl);
+      assert.isAbove(getPairingTokenFromUrl(pairingUrl)?.length ?? 0, 0);
+      const links = yield* auth.listPairingLinks();
+      assert.deepEqual(
+        links.map((link) => [link.subject, link.label, link.permissions]),
+        [["one-time-token", "Tailnet: phone", AuthStandardClientScopes]],
+      );
 
-    for (let index = 1; index < 10; index += 1) {
+      for (let index = 1; index < 10; index += 1) {
+        yield* service.issuePairing(fromPeer("100.64.0.9"));
+      }
+      const refused = yield* service.issuePairing(fromPeer("100.64.0.9")).pipe(Effect.flip);
+      assert.equal(refused._tag === "TailnetConnectRefusedError" && refused.reason, "rate_limited");
+      yield* TestClock.adjust("10 minutes");
       yield* service.issuePairing(fromPeer("100.64.0.9"));
-    }
-    const refused = yield* service.issuePairing(fromPeer("100.64.0.9")).pipe(Effect.flip);
-    assert.equal(refused._tag === "TailnetConnectRefusedError" && refused.reason, "rate_limited");
-    yield* TestClock.adjust("10 minutes");
-    yield* service.issuePairing(fromPeer("100.64.0.9"));
-  }).pipe(Effect.provide(layerTailnet({}))),
+    }).pipe(Effect.provide(layerTailnet({}))),
 );
 
 it.effect("lists this server and each of the caller's other servers once", () => {
@@ -254,13 +256,23 @@ it.effect("lists this server and each of the caller's other servers once", () =>
     string,
     { readonly environmentId: string; readonly label: string } | "hang"
   > = {
-    // Another server on this machine, and one machine's server on two ports.
+    // Another server on this machine, from before the Weave rename so only on the T3 path, and
+    // one machine's server on two ports.
     "http://100.64.0.1:3773/.well-known/t3/environment": { environmentId: "wsl", label: "WSL" },
-    "http://100.64.0.2:3773/.well-known/t3/environment": { environmentId: "lap", label: "Laptop" },
-    "http://100.64.0.2:3774/.well-known/t3/environment": { environmentId: "lap", label: "Laptop" },
+    "http://100.64.0.2:3773/.well-known/weave/environment": {
+      environmentId: "lap",
+      label: "Laptop",
+    },
+    "http://100.64.0.2:3774/.well-known/weave/environment": {
+      environmentId: "lap",
+      label: "Laptop",
+    },
     // A forwarded port that reaches this server again.
-    "http://100.64.0.3:3774/.well-known/t3/environment": { environmentId: SELF_ID, label: "Desk" },
-    "http://100.64.0.3:3773/.well-known/t3/environment": "hang",
+    "http://100.64.0.3:3774/.well-known/weave/environment": {
+      environmentId: SELF_ID,
+      label: "Desk",
+    },
+    "http://100.64.0.3:3773/.well-known/weave/environment": "hang",
   };
   const layer = layerTailnet({
     probed,
@@ -291,10 +303,11 @@ it.effect("lists this server and each of the caller's other servers once", () =>
     );
     assert.deepEqual(probed.toSorted(), [
       "http://100.64.0.1:3773/.well-known/t3/environment",
-      "http://100.64.0.2:3773/.well-known/t3/environment",
-      "http://100.64.0.2:3774/.well-known/t3/environment",
-      "http://100.64.0.3:3773/.well-known/t3/environment",
-      "http://100.64.0.3:3774/.well-known/t3/environment",
+      "http://100.64.0.1:3773/.well-known/weave/environment",
+      "http://100.64.0.2:3773/.well-known/weave/environment",
+      "http://100.64.0.2:3774/.well-known/weave/environment",
+      "http://100.64.0.3:3773/.well-known/weave/environment",
+      "http://100.64.0.3:3774/.well-known/weave/environment",
     ]);
   }).pipe(Effect.provide(layer));
 });

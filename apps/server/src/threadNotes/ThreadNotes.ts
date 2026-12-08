@@ -5,7 +5,7 @@ import {
   CommandId,
   MessageId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   THREAD_NOTES_IMAGE_MAX_BYTES,
   ThreadNotesError,
@@ -16,12 +16,12 @@ import {
   type ThreadNotesSaveInput,
   type ThreadNotesSendSelectionInput,
   type ThreadNotesSettings,
-} from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+} from "@weave/contracts";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import {
   formatComposerContextHref,
   toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
@@ -51,7 +51,7 @@ export class ThreadNotes extends Context.Service<
       input: ThreadNotesSendSelectionInput,
     ) => Effect.Effect<ThreadNote, ThreadNotesError>;
   }
->()("t3/threadNotes/ThreadNotes") {}
+>()("weave/threadNotes/ThreadNotes") {}
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
     const { directory } = yield* settings();
     const key = digest(threadId);
     const filePath = path.join(directory, `thread-${key.slice(0, 20)}.md`);
-    const marker = `<!-- t3-thread-note:${key} -->`;
+    const marker = `<!-- weave-thread-note:${key} -->`;
     const fileInfo = yield* fs.lstat(filePath).pipe(
       Effect.catchIf(
         (cause) => cause.reason._tag === "NotFound",
@@ -166,7 +166,7 @@ const make = Effect.gen(function* () {
       return yield* new ThreadNotesError({
         code: "conflict",
         message:
-          "The note's metadata separator was removed. Restore <!-- notes --> before editing in T3.",
+          "The note's metadata separator was removed. Restore <!-- notes --> before editing in Weave.",
       });
     return {
       threadId,
@@ -193,7 +193,7 @@ const make = Effect.gen(function* () {
           });
         const info = yield* owner(input.threadId);
         const header = [
-          `<!-- t3-thread-note:${digest(input.threadId)} -->`,
+          `<!-- weave-thread-note:${digest(input.threadId)} -->`,
           `# Thread notes: ${info.thread.title.replace(/[\r\n]+/g, " ").trim()}`,
           ...(input.includeThreadId ? [`Thread ID: ${input.threadId}`] : []),
           "",

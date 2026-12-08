@@ -32,9 +32,9 @@ import {
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
   XwingEnvironmentId,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
+} from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { buildServerProvider } from "@weave/provider-core/server/snapshotProbe";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -252,7 +252,7 @@ const layerFor = (options?: {
         Layer.mock(EvidenceTransfer.EvidenceTransfer)({}),
         HandoffBlobs.layer.pipe(
           Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-" })),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
         ),
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
@@ -513,7 +513,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
     }),
     call: (request) =>
       Effect.gen(function* () {
-        if (request.tool === "t3_thread_handoff_check") {
+        if (request.tool === "weave_thread_handoff_check") {
           expect(request.arguments).toMatchObject({ projectId: project.id, conversation });
           expect(request.arguments).not.toHaveProperty("workspace");
           return {
@@ -522,7 +522,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
             records: recordsLink,
           } as typeof request.success.Type;
         }
-        expect(request.tool).toBe("t3_thread_handoff_receive");
+        expect(request.tool).toBe("weave_thread_handoff_receive");
         expect(request.arguments).not.toHaveProperty("workspace");
         // The messages and records travel only in uploads; the call names them.
         expect(request.arguments).not.toHaveProperty("conversation.messages");
@@ -658,7 +658,7 @@ it.effect("hands off to the other machine's checkout of this fork, not another f
       },
     },
     call: (request) =>
-      request.tool === "t3_project_list"
+      request.tool === "weave_project_list"
         ? Effect.succeed({ projects, nextCursor: null } as typeof request.success.Type)
         : Effect.sync(() => {
             transferredTo.push(request.arguments.projectId);
@@ -888,7 +888,7 @@ const stopFirstScenario = (
     }),
     call: (request) =>
       Effect.gen(function* () {
-        const check = request.tool === "t3_thread_handoff_check";
+        const check = request.tool === "weave_thread_handoff_check";
         peerActions.push(check ? "check" : "handoff");
         if (!check) {
           return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
@@ -1300,7 +1300,7 @@ it.effect("registers this machine's checkout of a repository it has no project f
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-project-" });
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-project-" });
     const checkout = path.join(base, "app");
     yield* commitIn(yield* GitVcsDriver.GitVcsDriver, checkout);
     const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
@@ -1363,7 +1363,7 @@ const commitIn = (git: GitVcsDriver.GitVcsDriver["Service"], cwd: string) =>
 const layerRealTransfer = WorkspaceTransfer.layer.pipe(
   Layer.provide(GitVcsDriver.layer),
   Layer.provide(VcsProcess.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-transfer-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-transfer-" })),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
   Layer.orDie,
 );
@@ -1374,19 +1374,19 @@ it.effect("refuses a folder inside a matching checkout, or an interrupted clone,
     const path = yield* Path.Path;
     const git = yield* GitVcsDriver.GitVcsDriver;
     // ~/code is itself a checkout of the repository, so ~/code/app resolves to it.
-    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-inside-" });
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-inside-" });
     yield* commitIn(git, parent);
     const inside = path.join(parent, "app");
     yield* fs.makeDirectory(inside);
     yield* fs.writeFileString(path.join(inside, "notes.txt"), "mine");
     // A clone killed before its first commit was checked out, and one killed mid checkout.
-    const unborn = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-unborn-" });
+    const unborn = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-unborn-" });
     yield* git.execute({
       operation: "test.git",
       cwd: unborn,
       args: ["init", "--quiet", path.join(unborn, "app")],
     });
-    const locked = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-locked-" });
+    const locked = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-locked-" });
     yield* commitIn(git, path.join(locked, "app"));
     yield* fs.writeFileString(path.join(locked, "app", ".git", "index.lock"), "");
 
@@ -1422,7 +1422,7 @@ it.effect("refuses a folder that holds something else and leaves it as it is", (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-project-" });
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-project-" });
     const checkout = path.join(base, "app");
     yield* fs.makeDirectory(checkout);
     yield* fs.writeFileString(path.join(checkout, "notes.txt"), "mine");
@@ -1492,7 +1492,7 @@ const realClones = (
           ),
       }),
     ),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-clone-config-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-clone-config-" })),
     Layer.provide(NodeServices.layer),
     Layer.orDie,
   ),
@@ -1504,7 +1504,7 @@ const bareOrigin = Effect.fn("test.bareOrigin")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-clone-" });
+  const base = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-clone-" });
   const work = path.join(base, "work");
   const bare = path.join(base, "origin.git");
   const run = (cwd: string, args: ReadonlyArray<string>) =>
@@ -1525,7 +1525,7 @@ const bareOrigin = Effect.fn("test.bareOrigin")(function* (
 });
 
 const layerRealGit = GitVcsDriver.layer.pipe(
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-config-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-git-config-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
@@ -1626,7 +1626,7 @@ it.effect("adds a missing project once when two handoffs need it at the same tim
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-concurrent-" });
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-concurrent-" });
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const clones = yield* fakeClones([release], started);
@@ -1675,7 +1675,7 @@ it.effect("publishes only a finished clone, and keeps it when registering it fai
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-partial-" });
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "weave-handoff-partial-" });
     const checkout = path.join(base, "app");
     const clones = yield* fakeClones(["partial", "complete"], yield* Deferred.make<void>());
     const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
@@ -1721,9 +1721,9 @@ it.effect("asks the destination to add the project before handing off to it", ()
       Effect.sync(() => {
         requests.push({ tool: request.tool, arguments: request.arguments });
         return (
-          request.tool === "t3_project_list"
+          request.tool === "weave_project_list"
             ? { projects: [], nextCursor: null }
-            : request.tool === "t3_thread_handoff_check"
+            : request.tool === "weave_thread_handoff_check"
               ? {
                   accepted: true,
                   projectId: ProjectId.make("added"),
@@ -1739,13 +1739,13 @@ it.effect("asks the destination to add the project before handing off to it", ()
     const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
     yield* handoff.move({ threadId, destination: source.environmentId, workspace: "skip" });
     expect(requests).toMatchObject([
-      { tool: "t3_project_list" },
+      { tool: "weave_project_list" },
       {
-        tool: "t3_thread_handoff_check",
+        tool: "weave_thread_handoff_check",
         arguments: { repository: incoming, conversation: { title: source.title } },
       },
-      { tool: "t3_thread_handoff_check", arguments: { projectId: "added" } },
-      { tool: "t3_thread_handoff_receive", arguments: { projectId: "added" } },
+      { tool: "weave_thread_handoff_check", arguments: { projectId: "added" } },
+      { tool: "weave_thread_handoff_receive", arguments: { projectId: "added" } },
     ]);
   }).pipe(Effect.provide(layer));
 });
@@ -1788,7 +1788,7 @@ it.effect(
         projectId: project.id,
         workspace: "skip",
       });
-      expect(tools).toEqual(["t3_thread_transfer"]);
+      expect(tools).toEqual(["weave_thread_transfer"]);
       expect(sent).toEqual([
         {
           action: "handoff",

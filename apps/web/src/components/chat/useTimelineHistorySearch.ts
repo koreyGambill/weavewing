@@ -94,7 +94,7 @@ export function useTimelineHistorySearch<Row>(input: {
     };
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history pages until the sought row is loaded, then scrolls the list to it
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history pages until the sought row is loaded, then scrolls the list to it
   useEffect(() => {
     if (search === null || consumedRef.current === search) return;
     const step = nextTimelineHistorySearchStep({ search, key, rows, history });
@@ -114,7 +114,7 @@ export function useTimelineHistorySearch<Row>(input: {
     if (step._tag !== "drop") search.notFound();
   }, [search, key, rows, history]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes the loading toast from the external toast stack when the timeline unmounts mid-search
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes the loading toast from the external toast stack when the timeline unmounts mid-search
   useEffect(() => () => hideLoadingToast(), []);
 
   return (request: TimelineHistorySearchRequest<Row>) => {

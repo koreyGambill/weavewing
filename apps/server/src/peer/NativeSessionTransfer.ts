@@ -2,8 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
-import type { ThreadHandoffNativeSessionFileRole } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ThreadHandoffNativeSessionFileRole } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -120,7 +120,7 @@ const CODEX_KEPT_SESSION_META = [
   "git",
 ] as const;
 /**
- * The source a carried session resumes as: the one Codex's app server records for T3's own
+ * The source a carried session resumes as: the one Codex's app server records for Weave's own
  * threads, whatever kind of thread it was on the other machine.
  */
 const CODEX_CARRIED_SOURCE = "vscode";
@@ -204,7 +204,7 @@ export class NativeSessionTransfer extends Context.Service<
     /** Removes what an install created; anything written there since stays. */
     readonly uninstall: (installed: InstalledNativeSession) => Effect.Effect<void>;
   }
->()("t3/peer/NativeSessionTransfer") {}
+>()("weave/peer/NativeSessionTransfer") {}
 
 const invalid = (detail: string) => new NativeSessionImportError({ reason: "invalid", detail });
 const isImportError = Schema.is(NativeSessionImportError);
@@ -520,7 +520,9 @@ const make = Effect.gen(function* () {
         const info = yield* fileSystem.stat(rollout);
         if (Number(info.size) > NATIVE_SESSION_FILE_MAX_BYTES)
           return { skipped: "it is too large" };
-        const scratch = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-native-session-" });
+        const scratch = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "weave-native-session-",
+        });
         plain = path.join(scratch, name);
         const compressed = yield* fileSystem.readFile(rollout);
         const decompressed = yield* Effect.try({
@@ -560,7 +562,7 @@ const make = Effect.gen(function* () {
             rewriteClaudeTranscript(text, input.nativeId, input.cwd, "subagent transcript")
         : null;
     };
-    const filtered = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-native-session-" });
+    const filtered = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-native-session-" });
     for (const [index, file] of files.entries()) {
       const rewrite = filter(file);
       if (rewrite === null) continue;

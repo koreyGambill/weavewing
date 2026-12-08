@@ -9,7 +9,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -414,24 +414,6 @@ describe("links to a server this app is not connected to", () => {
     expect(state(model, serverPartyId(VPS), WSL).state).toMatchObject({ level: "full-access" });
     expect(state(model, serverPartyId(WSL), VPS).state).toMatchObject({ level: "full-access" });
     expect(model.trusted).toEqual([]);
-  });
-});
-
-describe("T3 Connect sessions", () => {
-  it("never become a device, a line, a square or something to revoke here", () => {
-    const connect = session({
-      subject: "cloud-connect",
-      client: { deviceType: "mobile", label: "Connect phone", ipAddress: "127.0.0.1" },
-    });
-    const model = buildReachModel({
-      servers: [server({ environmentId: WSL, label: "WSL", sessions: [connect] })],
-    });
-
-    expect(model.rows.map((row) => row.label)).toEqual(["WSL", "This app"]);
-    expect(accessHolders(model, model.columns[0]!)).toEqual([]);
-    expect([...model.squares.values()].flatMap((square) => square.sessionIds)).not.toContain(
-      connect.sessionId,
-    );
   });
 });
 

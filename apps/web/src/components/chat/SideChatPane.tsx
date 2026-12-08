@@ -1,20 +1,20 @@
 import { ForkHistoryStatus } from "./ThreadHistoryControls";
 import { SummaryHandoffAction } from "./SummaryHandoffAction";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type BringBackRecord,
   deriveBringBacks,
-} from "@t3tools/client-runtime/state/thread-workflows";
+} from "@weave/client-runtime/state/thread-workflows";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ArrowUpRightIcon, PanelsTopLeftIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -115,7 +115,7 @@ export default function SideChatPane(props: {
   const { environmentId } = hostRef;
   const inline = inlineParentRef !== undefined;
   const threadRef = scopeThreadRef(environmentId, threadId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the viewing workspace as panel host
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the viewing workspace as panel host
   useEffect(
     () => hostRightPanel(scopeThreadRef(environmentId, threadId), hostRef),
     [environmentId, hostRef, threadId],

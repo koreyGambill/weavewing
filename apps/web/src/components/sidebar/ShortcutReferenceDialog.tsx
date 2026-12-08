@@ -1,4 +1,4 @@
-import type { KeybindingCommand } from "@t3tools/contracts";
+import type { KeybindingCommand } from "@weave/contracts";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import {

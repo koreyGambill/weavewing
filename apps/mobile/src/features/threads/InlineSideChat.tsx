@@ -1,23 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   resolveComposerDispatchMode,
   resolveFollowUpBehavior,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@weave/client-runtime/state/composer-dispatch";
 import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
+} from "@weave/client-runtime/state/pending-user-input";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
+} from "@weave/client-runtime/state/shell";
+import type { ThreadUserInputQuestion } from "@weave/client-runtime/state/thread-requests";
 import {
   resolveActiveThreadRun,
   threadSupportsActiveSteering,
-} from "@t3tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+} from "@weave/client-runtime/state/thread-workflows";
+import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -28,8 +28,8 @@ import {
   type RuntimeRequestId,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
-import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
+} from "@weave/contracts";
+import { renderAssistantCitationsAsText } from "@weave/shared/assistantCitations";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type ReactNode } from "react";
@@ -194,19 +194,19 @@ export function InlineSideChat(props: InlineSideChatProps) {
         />
         <View className="min-w-0 flex-1 gap-0.5">
           <View className="flex-row items-center gap-1.5">
-            <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+            <Text className="shrink font-weave-medium text-xs text-foreground" numberOfLines={1}>
               {child.title}
             </Text>
             {attention !== null ? (
               <View className="shrink-0 rounded-full bg-adaptive-amber-500-a12-a16 px-2 py-0.5">
-                <Text className="font-t3-bold text-3xs text-adaptive-amber-700-300">
+                <Text className="font-weave-bold text-3xs text-adaptive-amber-700-300">
                   {attention === "approval" ? "Approval" : "Input"}
                 </Text>
               </View>
             ) : working ? (
               <View className="shrink-0 flex-row items-center gap-1 rounded-full bg-adaptive-sky-500-a12-a16 px-2 py-0.5">
                 <AppActivityIndicator size="small" />
-                <Text className="font-t3-bold text-3xs text-adaptive-sky-700-300">Working</Text>
+                <Text className="font-weave-bold text-3xs text-adaptive-sky-700-300">Working</Text>
               </View>
             ) : null}
           </View>
@@ -577,7 +577,9 @@ function InlineSideChatConversation(props: {
             size={12}
             tintColorClassName="accent-foreground-secondary"
           />
-          <Text className="font-t3-medium text-xs text-foreground-secondary">Open full chat</Text>
+          <Text className="font-weave-medium text-xs text-foreground-secondary">
+            Open full chat
+          </Text>
         </Pressable>
         {canBringBack ? (
           <Pressable
@@ -591,7 +593,7 @@ function InlineSideChatConversation(props: {
               size={12}
               tintColorClassName="accent-foreground-secondary"
             />
-            <Text className="font-t3-medium text-xs text-foreground-secondary">Bring back</Text>
+            <Text className="font-weave-medium text-xs text-foreground-secondary">Bring back</Text>
           </Pressable>
         ) : null}
         {canOperate && interruptibleRunId !== null ? (
@@ -602,7 +604,7 @@ function InlineSideChatConversation(props: {
             className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 active:opacity-70"
           >
             <SymbolView name="stop.fill" size={11} tintColorClassName="accent-danger-foreground" />
-            <Text className="font-t3-medium text-xs text-danger-foreground">Stop</Text>
+            <Text className="font-weave-medium text-xs text-danger-foreground">Stop</Text>
           </Pressable>
         ) : null}
       </View>
@@ -635,7 +637,7 @@ function InlineSideChatConversation(props: {
               }
               className="min-h-9 self-start rounded-full bg-subtle px-3 py-1.5 active:opacity-70 disabled:opacity-50"
             >
-              <Text className="font-t3-medium text-xs text-foreground-secondary">
+              <Text className="font-weave-medium text-xs text-foreground-secondary">
                 {threadState.history.loading ? "Loading earlier…" : "Load earlier"}
               </Text>
             </Pressable>
@@ -743,7 +745,7 @@ function InlineSideChatConversation(props: {
                   className="max-w-[90%] self-end gap-1 rounded-2xl border border-border bg-subtle px-3 py-2"
                 >
                   <View className="flex-row items-center gap-1.5">
-                    <Text className="font-t3-bold text-3xs uppercase tracking-[0.8px] text-foreground-secondary">
+                    <Text className="font-weave-bold text-3xs uppercase tracking-[0.8px] text-foreground-secondary">
                       {item.statusLabel}
                     </Text>
                     {item.refreshContext ? (
@@ -868,7 +870,7 @@ function InlineSideChatConversation(props: {
                 />
                 <Text
                   className={cn(
-                    "font-t3-medium text-xs",
+                    "font-weave-medium text-xs",
                     sideChatRefreshArmed ? "text-primary-text" : "text-foreground-secondary",
                   )}
                 >
@@ -954,7 +956,7 @@ function InlinePendingUserInputCard(props: {
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-3.5">
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="font-t3-bold text-2xs uppercase tracking-[1px] text-foreground-secondary">
+        <Text className="font-weave-bold text-2xs uppercase tracking-[1px] text-foreground-secondary">
           User input needed
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
@@ -974,7 +976,7 @@ function InlinePendingUserInputCard(props: {
         const stagedAttachments = props.attachmentsByQuestionId[question.id] ?? [];
         return (
           <View key={question.id} className="gap-2">
-            <Text className="font-t3-bold text-xs uppercase tracking-[0.8px] text-foreground-muted">
+            <Text className="font-weave-bold text-xs uppercase tracking-[0.8px] text-foreground-muted">
               {question.header}
             </Text>
             <Text selectable className="font-sans text-sm text-foreground">
@@ -1003,7 +1005,7 @@ function InlinePendingUserInputCard(props: {
                   >
                     <Text
                       className={cn(
-                        "font-t3-bold text-sm",
+                        "font-weave-bold text-sm",
                         selected ? "text-foreground" : "text-foreground-secondary",
                       )}
                     >
@@ -1020,7 +1022,7 @@ function InlinePendingUserInputCard(props: {
             </View>
             {stagedAttachments.length > 0 ? (
               <View className="gap-1.5">
-                <Text className="font-t3-medium text-xs text-foreground-muted">
+                <Text className="font-weave-medium text-xs text-foreground-muted">
                   Staged attachments
                 </Text>
                 <View className="flex-row flex-wrap gap-1.5">
@@ -1057,7 +1059,7 @@ function InlinePendingUserInputCard(props: {
                               }
                               className="shrink-0 rounded-full px-1 py-0.5 active:opacity-70"
                             >
-                              <Text className="font-t3-medium text-3xs text-danger-foreground">
+                              <Text className="font-weave-medium text-3xs text-danger-foreground">
                                 Retry
                               </Text>
                             </Pressable>

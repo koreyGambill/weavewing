@@ -1,5 +1,5 @@
 import { threadQuestionAnswerRecord, threadQuestionHasDraft } from "./threadQuestions.ts";
-import type { ThreadQuestion, ThreadWorkspace } from "@t3tools/contracts";
+import type { ThreadQuestion, ThreadWorkspace } from "@weave/contracts";
 
 /**
  * The answer record to put in the composer for `shown` once its draft writes settled: from the

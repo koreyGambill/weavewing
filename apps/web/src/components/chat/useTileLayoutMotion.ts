@@ -58,7 +58,7 @@ export function useTileLayoutMotion(
         : null;
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Web Animations against committed positions before paint
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts the Web Animations against committed positions before paint
   useLayoutEffect(() => {
     const previous = before.current;
     before.current = null;

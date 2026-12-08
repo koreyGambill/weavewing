@@ -1,6 +1,6 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { useParams, useRouterState } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { createContext, use, useState, type ReactNode } from "react";
 import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
 import { selectContextThread } from "../threadContextSidebar";

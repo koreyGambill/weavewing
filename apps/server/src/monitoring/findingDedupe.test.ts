@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@weave/contracts";
 import { repeatsKnownIncident } from "./findingDedupe.ts";
 import type { MonitoringSnapshotData } from "./MonitoringSnapshot.ts";
 

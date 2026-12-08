@@ -1,5 +1,5 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId, type ScheduledTask } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { EnvironmentId, ThreadId, type ScheduledTask } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -160,7 +160,6 @@ it("lists only event automations that reach this thread through its lineage", as
       task("other project", {
         schedule: { type: "event", event: "run_ended", projectId: "project-b" },
       }),
-      task("status change", { schedule: { type: "event", event: "status_transition" } }),
       task("bound timer", { threadId, schedule: { type: "interval", everyMs: 60_000 } }),
     ],
   };

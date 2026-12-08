@@ -18,9 +18,9 @@ import {
   type OrchestrationV2ThreadDevelopmentEnvironment,
   type XwingListError,
   type OrchestrationV2WorktreeThreadIds,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
-import { normalizeProjectPathForComparison, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { normalizeProjectPathForComparison, workspaceRelativeFilePath } from "@weave/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,7 +49,7 @@ export {
   DevelopmentEnvironmentSelectionRejectedError,
 };
 
-/** Where a stopped thread should work next. `native` leaves Xwing and keeps T3's own checkout rules. */
+/** Where a stopped thread should work next. `native` leaves Xwing and keeps Weave's own checkout rules. */
 export type DevelopmentEnvironmentSelectionTarget =
   | { readonly type: "xwing"; readonly xwingEnvironmentId: string; readonly workspaceRoot?: string }
   | {
@@ -166,7 +166,7 @@ export class DevelopmentEnvironments extends Context.Service<
       DevelopmentEnvironmentPersistenceError
     >;
   }
->()("t3/developmentEnvironments/DevelopmentEnvironments") {}
+>()("weave/developmentEnvironments/DevelopmentEnvironments") {}
 
 const isThreadNotFound = Schema.is(ProjectionStore.ProjectionStoreThreadNotFoundError);
 

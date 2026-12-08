@@ -1,4 +1,4 @@
-import { parseAssistantReactions } from "@t3tools/shared/messageReactions";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import {
   IsoDateTime,
   MessageId,
@@ -14,7 +14,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import {
   messageSearchTokens,
   foldSearchQuery,
@@ -32,8 +32,8 @@ import {
   messageMatcher,
   scoreThreadSearch,
   type ThreadSearchSubject,
-} from "@t3tools/shared/paletteSearch";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+} from "@weave/shared/paletteSearch";
+import { threadSearchPullRequests } from "@weave/shared/threadPullRequests";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
@@ -368,7 +368,7 @@ export class ThreadSearch extends Context.Service<
       readonly limit?: number | undefined;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
   }
->()("t3/orchestration-v2/ThreadSearch") {}
+>()("weave/orchestration-v2/ThreadSearch") {}
 
 // Rows a client gets per search: enough for the shown results without sending every match.
 const OLDER_SETTLED_TITLE_ROWS = 15;

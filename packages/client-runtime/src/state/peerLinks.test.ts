@@ -1,5 +1,5 @@
 import { expect, it, vi } from "@effect/vitest";
-import { EnvironmentId, type PeerLinkSummary, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId, type PeerLinkSummary, WS_METHODS } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

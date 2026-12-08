@@ -1,4 +1,4 @@
-import { AssetWorkspaceAssetNotFoundError } from "@t3tools/contracts";
+import { AssetWorkspaceAssetNotFoundError } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import * as Dialog from "./Dialog";
 import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
@@ -120,7 +120,7 @@ function ResolvedFilePreview(
     props.onRequestClose();
   });
   // Resolves once per presentation and holds local file leases until it closes.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves preview files and holds their local file leases until the preview closes
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- resolves preview files and holds their local file leases until the preview closes
   useEffect(() => {
     const controller = new AbortController();
     const leases: (() => void)[] = [];

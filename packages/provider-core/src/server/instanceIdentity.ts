@@ -1,7 +1,7 @@
-import type { ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
+import type { ProviderDriverKind, ServerProvider } from "@weave/contracts";
 
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import type { ProviderInstance } from "@weave/provider-core/server/driver";
+import type { ServerProviderDraft } from "@weave/provider-core/server/snapshotProbe";
 
 export const withInstanceIdentity =
   (input: {

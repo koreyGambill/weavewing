@@ -21,7 +21,7 @@ for (const { mode, status, attempts } of [
     const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "release-windows-"));
     t.after(() => FS.rmSync(root, { recursive: true }));
     const bin = Path.join(root, "bin");
-    const resources = Path.join(root, "t3code-desktop-win-stage-fixture/app/dist/win-unpacked/resources");
+    const resources = Path.join(root, "weave-desktop-win-stage-fixture/app/dist/win-unpacked/resources");
     FS.mkdirSync(bin);
     FS.mkdirSync(Path.join(root, "scripts/node_modules/.bin"), { recursive: true });
     FS.mkdirSync(resources, { recursive: true });

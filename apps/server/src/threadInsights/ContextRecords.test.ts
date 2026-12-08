@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, RunId, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -61,10 +61,10 @@ it.effect(
       }
       for (const [id, toolName, input] of [
         ["read", "Read", { file_path: "/repo/README.md" }],
-        ["mcp-a", "mcp__t3_code__t3_thread_read", { threadId: "a" }],
-        ["mcp-b", "mcp__t3_code__t3_thread_read", { threadId: "b" }],
-        ["mcp-a-again", "mcp__t3_code__t3_thread_read", { threadId: "a" }],
-        ["ws-a", "mcp__t3_code__list_read", { threadId: "a" }],
+        ["mcp-a", "mcp__weave__weave_thread_read", { threadId: "a" }],
+        ["mcp-b", "mcp__weave__weave_thread_read", { threadId: "b" }],
+        ["mcp-a-again", "mcp__weave__weave_thread_read", { threadId: "a" }],
+        ["ws-a", "mcp__weave__list_read", { threadId: "a" }],
         ["uri-a", "mcp__resources__read_resource", { uri: "notes://latest" }],
         ["uri-b", "mcp__resources__read_resource", { uri: "notes://latest" }],
       ] as const) {
@@ -126,9 +126,9 @@ it.effect(
       expect(result.records[0]?.reads).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ label: "/repo/README.md", count: 3 }),
-          expect.objectContaining({ label: "mcp__t3_code__t3_thread_read a", count: 2 }),
-          expect.objectContaining({ label: "mcp__t3_code__t3_thread_read b", count: 1 }),
-          expect.objectContaining({ label: "mcp__t3_code__list_read a", count: 1 }),
+          expect.objectContaining({ label: "mcp__weave__weave_thread_read a", count: 2 }),
+          expect.objectContaining({ label: "mcp__weave__weave_thread_read b", count: 1 }),
+          expect.objectContaining({ label: "mcp__weave__list_read a", count: 1 }),
         ]),
       );
       expect(

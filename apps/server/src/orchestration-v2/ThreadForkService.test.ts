@@ -15,7 +15,7 @@ import {
   RunId,
   ThreadId,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -65,6 +65,14 @@ function makeSourceThread(): OrchestrationV2AppThread {
     deletedAt: null,
   };
 }
+
+const sourceWaitingMirror = {
+  waiting: [{ kind: "question", ref: "Q1", key: "Q1", title: "Ship it?", state: "open" }],
+  waitingCounts: { question: 1, task: 0 },
+  waitingAnswers: [],
+  trackedAnswersRevision: 3,
+  trackedAsks: [],
+} satisfies Partial<OrchestrationV2AppThread>;
 
 function makeSourceRun(status: OrchestrationV2Run["status"]): OrchestrationV2Run {
   return {
@@ -212,22 +220,30 @@ it.effect(
     }),
 );
 
-it.effect("starts a fork without the source thread's pending title regeneration", () =>
-  Effect.gen(function* () {
-    const sourceRun = makeSourceRun("completed");
-    const titleRegeneration = {
-      requestId: CommandId.make("command:fork-source-title"),
-      startedAt: snoozedAt,
-    };
-    const sourceProjection = {
-      ...makeSourceProjection(sourceRun),
-      thread: { ...makeSourceThread(), titleRegeneration },
-    };
-    const result = yield* planFork(sourceRun, sourceProjection);
+it.effect(
+  "starts a fork without the source thread's pending title regeneration or waiting questions",
+  () =>
+    Effect.gen(function* () {
+      const sourceRun = makeSourceRun("completed");
+      const titleRegeneration = {
+        requestId: CommandId.make("command:fork-source-title"),
+        startedAt: snoozedAt,
+      };
+      const sourceProjection = {
+        ...makeSourceProjection(sourceRun),
+        thread: { ...makeSourceThread(), titleRegeneration, ...sourceWaitingMirror },
+      };
+      const result = yield* planFork(sourceRun, sourceProjection);
 
-    assert.isNull(result.targetThread.titleRegeneration);
-    assert.deepEqual(sourceProjection.thread.titleRegeneration, titleRegeneration);
-  }),
+      assert.isNull(result.targetThread.titleRegeneration);
+      assert.deepEqual(sourceProjection.thread.titleRegeneration, titleRegeneration);
+      // The fork's questions live in its own workspace, so it starts waiting on nobody.
+      assert.isUndefined(result.targetThread.waiting);
+      assert.isUndefined(result.targetThread.waitingCounts);
+      assert.isUndefined(result.targetThread.waitingAnswers);
+      assert.isUndefined(result.targetThread.trackedAnswersRevision);
+      assert.isUndefined(result.targetThread.trackedAsks);
+    }),
 );
 
 it.effect("preserves pull request context without inheriting any watches", () =>

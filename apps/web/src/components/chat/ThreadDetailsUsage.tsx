@@ -1,9 +1,10 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import type {
   ProviderInstanceId,
   ServerProvider,
   ServerProviderUsageWindow,
   UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   collectProviderUsageLimits,
   formatDuration,
@@ -11,19 +12,19 @@ import {
   limitsNotice,
   paceOf,
   remainingPercent,
-} from "@t3tools/shared/usageLimits";
-import { formatContextWindowTokens, formatUsd } from "@t3tools/shared/usageFormat";
+} from "@weave/shared/usageLimits";
+import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
 import type { ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-window";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { threadCostNotes, type ThreadApiCost } from "@t3tools/client-runtime/state/thread-cost";
+import { threadCostNotes, type ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: "Ahead of pace",
@@ -48,7 +49,7 @@ export function ThreadDetailsUsage({
   sources,
 }: Omit<ThreadDetailsUsageInput, "contextWindow" | "cost">) {
   const nowMinute = useNowMinute();
-  const now = Date.parse(`${nowMinute}:00Z`);
+  const now = minuteTickMs(nowMinute);
   const report =
     providerInstanceId !== null
       ? collectProviderUsageLimits(providerInstanceId, providers, sources, now)

@@ -1,7 +1,7 @@
-import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
-import type { AuthGrantScope } from "@t3tools/contracts";
+import { EnvironmentSupervisor } from "@weave/client-runtime/connection";
+import type { RpcSession } from "@weave/client-runtime/rpc";
+import { executeConnectedEnvironmentHttpRequest } from "@weave/client-runtime/state/environmentHttpAuth";
+import type { AuthGrantScope } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";

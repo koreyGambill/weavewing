@@ -3,13 +3,13 @@ import type { StaticScreenProps } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   EnvironmentId,
   type AuthSessionState,
   type ServerSettingsPatch,
   type UsageModelPriceOverride,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useRef, useState, type ReactElement } from "react";
 import { TextInput, View } from "react-native";

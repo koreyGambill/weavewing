@@ -37,7 +37,7 @@ export async function runCliCommand() {
     const importStart = performance.now();
     const { runCli } = await import("./binCli.ts");
     recordStartupTiming("cli.command.loaded");
-    if (process.env.T3CODE_STARTUP_PROFILE_DIR) {
+    if (process.env.WEAVE_STARTUP_PROFILE_DIR) {
       performance.measure("server.import.binCli", { start: importStart });
     }
     runCli();

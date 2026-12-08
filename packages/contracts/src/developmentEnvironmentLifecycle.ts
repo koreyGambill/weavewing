@@ -138,7 +138,7 @@ export const DevelopmentEnvironmentThreadBlock = Schema.Literals([
 ]);
 export type DevelopmentEnvironmentThreadBlock = typeof DevelopmentEnvironmentThreadBlock.Type;
 
-/** A thread that used the environment. Its history stays in T3 Code after cleanup. */
+/** A thread that used the environment. Its history stays in Weavewing after cleanup. */
 export const DevelopmentEnvironmentCleanupThread = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -165,13 +165,13 @@ export const DevelopmentEnvironmentCleanupHold = Schema.Struct({
   owner: Schema.String,
   key: Schema.String,
   label: Schema.String,
-  /** The thread a T3 Code hold names, when it is one this server still knows. */
+  /** The thread a Weavewing hold names, when it is one this server still knows. */
   threadId: Schema.NullOr(ThreadId),
 });
 export type DevelopmentEnvironmentCleanupHold = typeof DevelopmentEnvironmentCleanupHold.Type;
 
 /**
- * T3 Code's verdict on deleting one Xwing environment, combining Xwing's own preview with every
+ * Weavewing's verdict on deleting one Xwing environment, combining Xwing's own preview with every
  * thread that used it, schedules that would run there and holds from other owners. `canClean` is
  * true only when nothing blocks. Cleanup must send back `fingerprint`; any change since refuses it.
  */
@@ -188,7 +188,7 @@ export const DevelopmentEnvironmentCleanupAssessment = Schema.Struct({
   schedules: Schema.Array(DevelopmentEnvironmentCleanupSchedule),
   /** This server's holds; released by cleanup, never by settling a thread. */
   ownHolds: Schema.Array(DevelopmentEnvironmentCleanupHold),
-  /** Holds of other owners, including other T3 Code servers. Each blocks; T3 never releases them. */
+  /** Holds of other owners, including other Weavewing servers. Each blocks; Weave never releases them. */
   foreignHolds: Schema.Array(DevelopmentEnvironmentCleanupHold),
   /** Xwing's remaining reasons, such as uncommitted work. Each blocks. */
   xwingBlockers: Schema.Array(Schema.String),
@@ -242,7 +242,7 @@ const reasonMessages: Record<DevelopmentEnvironmentLifecycleReason, string> = {
   blocked: "Xwing refused: the environment is held, running owned processes or has work to keep.",
   alreadyRunning: "That app is already running with different settings. Stop it first.",
   commandNotDeclared: "The repository does not declare that command in .xwing-env.yaml.",
-  unreadableOutput: "Xwing printed output T3 Code cannot read. Xwing may be newer or older.",
+  unreadableOutput: "Xwing printed output Weavewing cannot read. Xwing may be newer or older.",
   incomplete: "Xwing did not finish.",
   failed: "Xwing failed. The server log has its output.",
   "xwing-unavailable": "Xwing is not installed on this machine or not on the server's PATH.",
@@ -252,7 +252,7 @@ const reasonMessages: Record<DevelopmentEnvironmentLifecycleReason, string> = {
   "not-a-repository": "This project is not in a Git repository, so Xwing cannot check it out.",
   "assessment-changed": "Something changed since you reviewed this cleanup. Review it again.",
   "cleanup-blocked": "Cleanup is blocked. Review the reasons and try again.",
-  "state-unreadable": "T3 Code could not read its threads or schedules for this environment.",
+  "state-unreadable": "Weavewing could not read its threads or schedules for this environment.",
 };
 
 /** App-start failures include bounded diagnostics; other operations keep output in the server log. */

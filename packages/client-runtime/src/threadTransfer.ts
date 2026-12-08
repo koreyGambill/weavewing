@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ContextCarry,
   PeerLinkSummary,
   ThreadHandoffResult,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { contextCarryLabel } from "./handoff.ts";
 

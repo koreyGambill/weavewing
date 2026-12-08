@@ -9,9 +9,9 @@ import {
   type AgentContextSaveResult,
   type AgentContextSkill,
   type AgentContextSourceText,
-} from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@weave/contracts";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -57,7 +57,7 @@ export class AgentContext extends Context.Service<
       input: AgentContextSaveInput,
     ) => Effect.Effect<AgentContextSaveResult, AgentContextError>;
   }
->()("t3/agentContext/AgentContext") {}
+>()("weave/agentContext/AgentContext") {}
 
 const LINKED_OUTSIDE = "Linked outside this project.";
 

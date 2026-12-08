@@ -1,8 +1,5 @@
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -138,22 +135,22 @@ describe("home project scopes", () => {
       makeProject({
         environmentId: localEnvironmentId,
         id: ProjectId.make("project-local"),
-        title: "t3code",
+        title: "weave",
         repositoryIdentity,
       }),
       makeProject({
         environmentId: remoteEnvironmentId,
         id: ProjectId.make("project-remote-with-identity"),
-        title: "t3code",
-        workspaceRoot: "/remote/t3code",
+        title: "weave",
+        workspaceRoot: "/remote/weave",
         repositoryIdentity,
         updatedAt: "2026-06-01T00:00:00.000Z",
       }),
       makeProject({
         environmentId: remoteEnvironmentId,
         id: ProjectId.make("project-remote-fresh"),
-        title: "t3code",
-        workspaceRoot: "/remote/t3code/",
+        title: "weave",
+        workspaceRoot: "/remote/weave/",
         updatedAt: "2026-06-02T00:00:00.000Z",
       }),
     ];
@@ -253,7 +250,7 @@ describe("home project scopes", () => {
     const wslProject = makeProject({
       environmentId: wslId,
       id: ProjectId.make("weavewing-wsl"),
-      title: "t3code",
+      title: "weave",
       workspaceRoot: "/home/devbox/code/weavewing",
       repositoryIdentity: repo,
       projectIcon: { kind: "lucide", name: "globe-2", color: "blue" },
@@ -304,7 +301,7 @@ describe("home project scopes", () => {
       environmentId: wslId,
       id: ProjectId.make("wsl-scratch"),
       title: "No project",
-      workspaceRoot: "/home/devbox/.t3/scratch",
+      workspaceRoot: "/home/devbox/.weave/scratch",
       isScratch: true,
     });
 

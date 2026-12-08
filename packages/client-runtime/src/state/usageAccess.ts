@@ -5,7 +5,7 @@ import {
   type ServerConfig,
   type UsageAccessRequest,
   type UsageSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 

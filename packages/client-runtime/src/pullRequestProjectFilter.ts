@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@weave/contracts";
 
 interface FilterProject {
   readonly id: ProjectId;

@@ -2,7 +2,6 @@ import {
   type ChatAttachment,
   type TurnOrigin,
   type ChatFileAttachment,
-  type GuestMessageAttribution,
   type OrchestrationMessageContext,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
@@ -12,15 +11,15 @@ import {
   type ScheduledTaskId,
   type ScopedThreadRef,
   isChildThread,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { imageMimeType } from "@t3tools/shared/image";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@weave/shared/composerContextReferences";
+import { filePreviewKind } from "@weave/shared/filePreview";
+import { imageMimeType } from "@weave/shared/image";
+import { videoMimeType } from "@weave/shared/video";
 import { PRODUCT_NAME } from "./productName.ts";
 
 /** The working row while the app's own compaction runs. */
@@ -72,27 +71,14 @@ export function resolveUserMessagePresentation(message: {
   readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
   readonly delegatedCompletion?: { readonly taskIds: ReadonlyArray<string> } | undefined;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
-  readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
   readonly sender?: Extract<TurnOrigin, { readonly threadId: unknown }>;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "agent" | "weave" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
-  /** Set when `attribution` is "guest". */
-  readonly guestName?: string;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
-  }
-  // The stored text names the guest for the agent; people see the guest's own words.
-  const guest = message.context?.guest;
-  if (guest !== undefined) {
-    return {
-      text: guest.text,
-      attribution: "guest",
-      scheduledTaskId: undefined,
-      guestName: guest.name,
-    };
   }
   // A server without structured origins still names a linked environment's sending thread.
   const origin =
@@ -111,7 +97,7 @@ export function resolveUserMessagePresentation(message: {
             ? "automation"
             : sender
               ? "agent"
-              : "t3code",
+              : "weave",
       scheduledTaskId: message.scheduledTaskId,
       ...(sender ? { sender } : {}),
     };
@@ -132,7 +118,7 @@ export function resolveUserMessagePresentation(message: {
         : message.creationSource === "server" &&
             message.senderThreadId === undefined &&
             message.delegatedCompletion === undefined
-          ? "t3code"
+          ? "weave"
           : "agent",
     scheduledTaskId: undefined,
   };
@@ -221,7 +207,7 @@ export function nonUserMessageOrigin(
   if (presentation.sender !== undefined) return presentation.sender;
   return presentation.attribution === "automation"
     ? { kind: "scheduled-task", title: "Automation" }
-    : presentation.attribution === "agent" || presentation.attribution === "t3code"
+    : presentation.attribution === "agent" || presentation.attribution === "weave"
       ? { kind: "system", event: "message" }
       : null;
 }

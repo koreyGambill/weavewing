@@ -14,7 +14,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
     const processRunner = yield* ProcessRunner.ProcessRunner;
     return yield* processRunner.run({
       command: "git",
-      args: ["-C", cwd, "-c", "user.name=T3", "-c", "user.email=t3@example.test", ...args],
+      args: ["-C", cwd, "-c", "user.name=Weave", "-c", "user.email=weave@example.test", ...args],
     });
   });
 
@@ -25,7 +25,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 const makeCheckout = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-file-links-test-" });
+  const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-file-links-test-" });
   yield* fileSystem.makeDirectory(path.join(cwd, "src"));
   yield* fileSystem.writeFileString(path.join(cwd, "src", "a.ts"), "a\n");
   yield* git(cwd, ["init", "-b", "main"]);
@@ -150,7 +150,7 @@ it.layer(layer)("SourceControlFileLinks", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-file-links-plain-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-file-links-plain-" });
       const links = yield* SourceControlFileLinks.SourceControlFileLinks;
       expect(yield* links.fileLink({ path: path.join(cwd, "notes.md") })).toEqual({
         _tag: "Unavailable",
@@ -258,7 +258,9 @@ it.layer(layer)("SourceControlFileLinks", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { cwd: source } = yield* makeCheckout;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-file-links-treeless-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "weave-file-links-treeless-",
+      });
       const bare = path.join(root, "remote.git");
       const clone = path.join(root, "clone");
       yield* git(root, ["clone", "--bare", "--branch", "main", source, bare]);

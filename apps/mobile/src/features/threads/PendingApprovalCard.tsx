@@ -2,7 +2,7 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   APPROVAL_ANSWER_HELP,
   APPROVAL_DISCUSS_HELP,
@@ -13,7 +13,7 @@ import {
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   type ThreadApprovalStatus,
-} from "@t3tools/client-runtime/state/thread-requests";
+} from "@weave/client-runtime/state/thread-requests";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -68,7 +68,7 @@ export function ApprovalStatusChip({ status }: { readonly status: ThreadApproval
       accessibilityLabel={`${copy.label}. ${copy.help}`}
       className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}
     >
-      <Text className={cn("font-t3-bold text-2xs", tone.text)}>{copy.label}</Text>
+      <Text className={cn("font-weave-bold text-2xs", tone.text)}>{copy.label}</Text>
     </View>
   );
 }
@@ -118,7 +118,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           size={16}
           tintColorClassName="accent-icon-muted"
         />
-        <Text accessibilityRole="header" className="min-w-0 flex-1 font-t3-bold text-sm">
+        <Text accessibilityRole="header" className="min-w-0 flex-1 font-weave-bold text-sm">
           <Text className="text-foreground">{kind.label}</Text>
           {props.source ? (
             <Text className="font-sans text-foreground-muted"> · {props.source}</Text>
@@ -153,7 +153,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           hitSlop={8}
           onPress={() => setExplanationOpen((open) => !open)}
         >
-          <Text className="font-t3-bold text-xs text-foreground-secondary underline">
+          <Text className="font-weave-bold text-xs text-foreground-secondary underline">
             {FULL_ACCESS_OVERRIDE_QUESTION}
           </Text>
           {explanationOpen ? (

@@ -3,7 +3,7 @@ import {
   XwingEnvironmentId,
   type XwingEnvironmentSummary,
   type XwingRepositorySummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { filterXwingCheckoutChoices, filterXwingEnvironments } from "./xwingEnvironments.logic";
@@ -23,8 +23,8 @@ const environment = (
 const repository = (
   fields: Pick<XwingRepositorySummary, "path" | "branch"> & Partial<XwingRepositorySummary>,
 ): XwingRepositorySummary => ({
-  name: "t3code",
-  sourcePath: "/home/dev/code/t3code",
+  name: "weave",
+  sourcePath: "/home/dev/code/weave",
   present: true,
   ...fields,
 });
@@ -45,7 +45,7 @@ const environments = [
   }),
   environment("56460e7eab92c116", {
     number: 1099,
-    name: "t3-wsl-experience",
+    name: "weave-wsl-experience",
     ticket: "BW-3104",
     repositories: [
       repository({
@@ -70,10 +70,10 @@ const environments = [
   }),
   environment("d1d1d1d1d1d1d1d1", {
     number: 1002,
-    name: "other t3code",
+    name: "other weave",
     repositories: [
       repository({
-        sourcePath: "/home/dev/forks/t3code",
+        sourcePath: "/home/dev/forks/weave",
         path: "/x/envs/1002/t3code",
         branch: "fork",
       }),
@@ -94,14 +94,14 @@ describe("filterXwingCheckoutChoices", () => {
     ): DevelopmentEnvironmentCheckoutChoice => ({
       xwingEnvironmentId: XwingEnvironmentId.make(id),
       name: "env",
-      repositoryName: "t3code",
+      repositoryName: "weave",
       branch: "main",
-      checkoutPath: `/x/envs/${id}/t3code`,
+      checkoutPath: `/x/envs/${id}/weave`,
       ...fields,
     });
     const choices = [
       choice("a9372dfe", { number: 1100, name: "loads-panel-testing", branch: "loads" }),
-      choice("56460e7e", { number: 1099, name: "t3-wsl", ticket: "BW-3104", branch: "wsl" }),
+      choice("56460e7e", { number: 1099, name: "weave-wsl", ticket: "BW-3104", branch: "wsl" }),
     ];
     const ids = (query: string) =>
       filterXwingCheckoutChoices(choices, query).map((entry) => entry.xwingEnvironmentId);
@@ -121,12 +121,12 @@ describe("filterXwingEnvironments", () => {
 
     expect(ids("")).toEqual([
       "loads-panel-testing",
-      "t3-wsl-experience",
-      "other t3code",
+      "weave-wsl-experience",
+      "other weave",
       "fresh",
       "shipped",
     ]);
     expect(ids("archived")).toEqual(["shipped"]);
-    expect(ids("bw-3104 wsl")).toEqual(["t3-wsl-experience"]);
+    expect(ids("bw-3104 wsl")).toEqual(["weave-wsl-experience"]);
   });
 });

@@ -10,7 +10,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
   type WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,7 +20,6 @@ import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 
 import * as ServerConfig from "../config.ts";
-import * as EvidenceService from "../evidence/EvidenceService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -72,8 +71,8 @@ const threadOf = (threadId: ThreadId): OrchestrationV2AppThread =>
   }).thread;
 
 /**
- * Real thread workspaces on disk, QA from a table the test fills, and an orchestrator that applies
- * a waiting sync the way the real one does.
+ * Real thread workspaces on disk, and an orchestrator that applies a waiting sync the way the
+ * real one does.
  */
 const harness = Effect.fn("test.waitingItemsHarness")(function* (
   threadIds: ReadonlyArray<ThreadId>,
@@ -85,8 +84,6 @@ const harness = Effect.fn("test.waitingItemsHarness")(function* (
     ServerConfig.ServerConfig,
   );
   const threads = new Map(threadIds.map((id) => [id, threadOf(id)]));
-  const qa = new Map<ThreadId, ReadonlyArray<WaitingItemSummary>>();
-  const qaChanges = yield* Queue.unbounded<ThreadId>();
   const syncs: ThreadId[] = [];
   const synced = yield* Queue.unbounded<ThreadId>();
   const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
@@ -125,15 +122,9 @@ const harness = Effect.fn("test.waitingItemsHarness")(function* (
         return { sequence: 1, storedEvents: [] };
       }),
   });
-  const evidence = Layer.mock(EvidenceService.EvidenceService)({
-    waitingQa: (threadId) => Effect.sync(() => qa.get(threadId) ?? []),
-    waitingQaThreads: () => Effect.sync(() => [...qa.keys()]),
-    qaThreadChanges: Stream.fromQueue(qaChanges),
-  });
   const dependencies = Layer.mergeAll(
     Layer.succeed(ServerConfig.ServerConfig, config),
     orchestrator,
-    evidence,
     Layer.mock(TicketTracker.TicketTracker)({ get: () => Effect.succeed(null) }),
     Layer.mock(ThreadManagement.ThreadManagementService)({}),
     NodeCrypto.layer,
@@ -151,8 +142,6 @@ const harness = Effect.fn("test.waitingItemsHarness")(function* (
     service: Context.get(context, WaitingItems.WaitingItems),
     workspace: Context.get(workspaceContext, ThreadWorkspace.ThreadWorkspace),
     threads,
-    qa,
-    qaChanges,
     syncs,
     synced,
   };
@@ -203,9 +192,6 @@ it.effect(
         },
         { by: "user" },
       );
-      h.qa.set(asked, [
-        { kind: "qa", ref: "QA1", key: "landing-1/toast", title: "Toast count", state: "open" },
-      ]);
       // The stale mirror claims twelve open questions, as an incremental mirror outliving its
       // files would.
       const stale = (count: number) =>
@@ -234,25 +220,23 @@ it.effect(
       expect(openQuestions()).toBe(2);
       expect(h.threads.get(asked)?.waitingCounts).toEqual({
         question: 1,
-        qa: 1,
         task: 0,
         discussing: 0,
         liveQuestions: 2,
-        live: 3,
+        live: 2,
       });
       expect(h.threads.get(asked)?.waiting?.map((item) => [item.ref, item.state])).toEqual([
         ["Q1", "open"],
         ["Q2", "deferred"],
-        ["QA1", "open"],
       ]);
-      expect(h.threads.get(shrunk)?.waitingCounts).toMatchObject({ question: 1, qa: 0, task: 0 });
+      expect(h.threads.get(shrunk)?.waitingCounts).toMatchObject({ question: 1, task: 0 });
       expect(h.threads.get(gone)?.waiting).toEqual([]);
-      expect(h.threads.get(gone)?.waitingCounts).toMatchObject({ question: 0, qa: 0, task: 0 });
-      expect(h.threads.get(tasked)?.waitingCounts).toMatchObject({ question: 0, qa: 0, task: 1 });
+      expect(h.threads.get(gone)?.waitingCounts).toMatchObject({ question: 0, task: 0 });
+      expect(h.threads.get(tasked)?.waitingCounts).toMatchObject({ question: 0, task: 1 });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("rebuilds a thread whenever its questions, tasks or QA change", () =>
+it.effect("rebuilds a thread whenever its questions or tasks change", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread-live");
     const h = yield* harness([threadId]);
@@ -265,7 +249,7 @@ it.effect("rebuilds a thread whenever its questions, tasks or QA change", () =>
 
     yield* h.workspace.questionAsk({ threadId, questions: [{ prompt: "Cache size?" }] });
     yield* settle;
-    expect(counts()).toMatchObject({ question: 1, qa: 0, task: 0 });
+    expect(counts()).toMatchObject({ question: 1, task: 0 });
 
     yield* h.workspace.update(
       {
@@ -276,23 +260,8 @@ it.effect("rebuilds a thread whenever its questions, tasks or QA change", () =>
       { by: "user" },
     );
     yield* settle;
-    expect(counts()).toMatchObject({ question: 1, qa: 0, task: 1 });
-
-    h.qa.set(threadId, [
-      { kind: "qa", ref: "QA1", key: "landing-1/toast", title: "Toast count", state: "open" },
-    ]);
-    yield* Queue.offer(h.qaChanges, threadId);
-    yield* settle;
-    expect(counts()).toMatchObject({ question: 1, qa: 1, task: 1 });
-
-    // A QA problem waits on the agent, so it stays listed but leaves the user's count.
-    h.qa.set(threadId, [
-      { kind: "qa", ref: "QA1", key: "landing-1/toast", title: "Toast count", state: "problem" },
-    ]);
-    yield* Queue.offer(h.qaChanges, threadId);
-    yield* settle;
-    expect(counts()).toMatchObject({ question: 1, qa: 0, task: 1 });
-    expect(h.threads.get(threadId)?.waiting?.map((item) => item.ref)).toEqual(["Q1", "QA1", "T1"]);
+    expect(counts()).toMatchObject({ question: 1, task: 1 });
+    expect(h.threads.get(threadId)?.waiting?.map((item) => item.ref)).toEqual(["Q1", "T1"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

@@ -4,7 +4,7 @@ import {
   type EnvironmentId,
   type ThreadId,
   type ThreadNote,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState } from "react";
 import { View } from "react-native";
 

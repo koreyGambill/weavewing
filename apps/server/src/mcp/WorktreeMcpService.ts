@@ -13,8 +13,8 @@ import {
   type WorktreeMcpStatusResult,
   type VcsListRefsInput,
   type VcsListRefsResult,
-} from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+} from "@weave/contracts";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
@@ -94,7 +94,7 @@ export class WorktreeMcpService extends Context.Service<
       },
     ) => Effect.Effect<VcsListRefsResult, GitCommandError | PlatformError.PlatformError>;
   }
->()("t3/mcp/WorktreeMcpService") {}
+>()("weave/mcp/WorktreeMcpService") {}
 
 type WorkspaceSelectCommand = Extract<
   OrchestrationV2ServerCommand,
@@ -196,7 +196,7 @@ function handoffNote(
   const lifetime =
     checkout === "worktree"
       ? "The worktree is not removed automatically when the thread is deleted."
-      : "The Xwing environment stays until it is cleaned up through T3 or Xwing; deleting the thread does not remove it.";
+      : "The Xwing environment stays until it is cleaned up through Weave or Xwing; deleting the thread does not remove it.";
   return `Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; ${resume} ${lifetime}`;
 }
 
@@ -223,7 +223,7 @@ const make = Effect.gen(function* () {
       ? Effect.fail(
           failure(
             "thread_credential_required",
-            "Worktree handoff and status act as the calling T3 thread, so they need an agent running inside T3 Code.",
+            "Worktree handoff and status act as the calling Weave thread, so they need an agent running inside Weavewing.",
           ),
         )
       : Effect.succeed(scope as McpThreadInvocationScope);
@@ -488,7 +488,7 @@ const make = Effect.gen(function* () {
   const performHandoff = Effect.fn("WorktreeMcpService.performHandoff")(function* (
     target: HandoffTarget,
     input: WorktreeMcpHandoffInput,
-    worktreeProvider: "t3" | "xwing",
+    worktreeProvider: "weave" | "xwing",
   ) {
     const projection = yield* loadThread(target.threadId);
     if (projection.thread.worktreePath !== null) {
@@ -614,7 +614,7 @@ const make = Effect.gen(function* () {
         branch: launched.branch,
         baseRef,
         startedFromOrigin,
-        // Xwing runs the environment's installs, so T3's setup script does not run here.
+        // Xwing runs the environment's installs, so Weave's setup script does not run here.
         setupScript: { status: "skipped" },
         continuation,
         note: handoffNote(continuation, "Xwing environment"),

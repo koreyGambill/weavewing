@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
@@ -6,7 +6,7 @@ import type { TodoFilter } from "./components/reviews/todoList.logic";
 import { isGlobalViewId, type ViewId, type ViewSectionId } from "./components/ToolSidebar.logic";
 import { adoptRetiredRailSelection, useToolSidebarStore } from "./toolSidebarStore";
 
-export type InboxTab = "inbox" | "snoozed" | "dismissed";
+export type InboxTab = "inbox" | "waiting" | "snoozed" | "dismissed";
 /** A notification opened from the inbox list. */
 export type InboxSelection = {
   readonly kind: "notification";
@@ -38,8 +38,6 @@ export interface AutomationSelection {
   readonly taskId: string;
 }
 
-type EvidenceShow = "all" | "needs-qa" | "notes";
-
 /** What each view remembers between openings: filters, scopes and the item it opens on. */
 interface ThreadContextSidebarState {
   todoFilter: TodoFilter;
@@ -55,14 +53,6 @@ interface ThreadContextSidebarState {
   /** The thread Automations lists only the automations of; null lists every automation. */
   automationThread: ScopedThreadRef | null;
   setAutomationThread: (thread: ScopedThreadRef | null) => void;
-  /** Evidence spans threads, so it starts on All; null follows the context, as older versions did. */
-  evidenceScope: "thread" | "all" | null;
-  /** Every landing, those waiting on QA, or those with a note. */
-  evidenceShow: EvidenceShow;
-  setEvidenceView: (view: { scope?: "thread" | "all"; show?: EvidenceShow }) => void;
-  /** `${environmentId}:${projectId}` → the branch head whose uncovered-merges banner was dismissed. */
-  evidenceCoverageDismissed: Record<string, string>;
-  dismissEvidenceCoverage: (key: string, head: string | null) => void;
   selectAutomation: (selection: AutomationSelection | null) => void;
   /** Sections of merged views the viewer collapsed; every other section is expanded. */
   collapsedSections: ReadonlyArray<ViewSectionId>;
@@ -98,19 +88,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
             ? state.collapsedSections.filter((entry) => entry !== section)
             : [...state.collapsedSections, section],
         })),
-      evidenceScope: "all",
-      evidenceShow: "all",
-      evidenceCoverageDismissed: {},
-      dismissEvidenceCoverage: (key, head) =>
-        set((state) => {
-          const { [key]: _previous, ...rest } = state.evidenceCoverageDismissed;
-          return { evidenceCoverageDismissed: head === null ? rest : { ...rest, [key]: head } };
-        }),
-      setEvidenceView: ({ scope, show }) =>
-        set((state) => ({
-          evidenceScope: scope ?? state.evidenceScope,
-          evidenceShow: show ?? state.evidenceShow,
-        })),
       selectAutomation: (automationSelection) => set({ automationSelection }),
       show: (view, target = {}) => {
         const { section } = target;
@@ -120,7 +97,7 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                 collapsedSections: state.collapsedSections.filter((entry) => entry !== section),
               }
             : {}),
-          ...(view === "automations" ? { automationThread: target.thread ?? null } : {}),
+          ...(view === "calendar" ? { automationThread: target.thread ?? null } : {}),
           ...(view === "artifacts"
             ? {
                 artifactSelection: target.artifactId
@@ -170,22 +147,15 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
       selectInbox: (inboxSelection) => set({ inboxSelection }),
     }),
     {
-      name: "t3code:thread-context-sidebar",
+      name: "weave:thread-context-sidebar",
       version: 3,
       storage: createJSONStorage(() =>
         resolveStorage(typeof window === "undefined" ? undefined : window.localStorage),
       ),
-      partialize: ({
+      partialize: ({ todoFilter, todoShowClosed, todoScope, collapsedSections }) => ({
         todoFilter,
         todoShowClosed,
         todoScope,
-        evidenceCoverageDismissed,
-        collapsedSections,
-      }) => ({
-        todoFilter,
-        todoShowClosed,
-        todoScope,
-        evidenceCoverageDismissed,
         collapsedSections,
       }),
       // v0 stored the retired right panel's { open, view }; v1 and v2 the left rail's view and last

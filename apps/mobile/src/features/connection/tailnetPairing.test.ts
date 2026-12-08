@@ -2,8 +2,8 @@ import {
   BearerConnectionProfile,
   BearerConnectionTarget,
   type ConnectionRoute,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/connection";
+import { EnvironmentId } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { expect, it } from "vite-plus/test";
 import { tailnetPairingPage } from "./tailnetPairing";

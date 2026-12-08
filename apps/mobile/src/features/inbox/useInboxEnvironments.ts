@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { useEnvironments } from "../../state/environments";

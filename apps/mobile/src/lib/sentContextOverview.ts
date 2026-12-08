@@ -1,9 +1,9 @@
-import type { ComposerContextRecord, OrchestrationMessageContext } from "@t3tools/contracts";
+import type { ComposerContextRecord, OrchestrationMessageContext } from "@weave/contracts";
 import {
   sentContextBlocks,
   sentMessageContext,
   type SentContextBlock,
-} from "@t3tools/shared/sentContext";
+} from "@weave/shared/sentContext";
 
 /**
  * What a sent user message's references carried, in first-reference order, with the records the

@@ -6,17 +6,17 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   type TurnOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { ChevronRightIcon, MessageSquareIcon, SettingsIcon } from "lucide-react";
-import { senderCardDetails } from "@t3tools/client-runtime/user-message";
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
+import { senderCardDetails } from "@weave/client-runtime/user-message";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { ThreadContextChip, useThreadContextMetadata } from "../ThreadContextChip";
 import { useServerConfigs } from "../../state/entities";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "../../lib/utils";
 import { WorkLogRow } from "./WorkLog";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat } from "@weave/contracts/settings";
 import { findRevealRef } from "./markdownFindContext";
 
 const stopRowToggle = (event: { stopPropagation: () => void }) => event.stopPropagation();
@@ -32,7 +32,7 @@ export function SenderCard(props: {
   readonly timestampFormat?: TimestampFormat;
   readonly queued?: boolean;
   readonly reaction?:
-    | import("@t3tools/client-runtime/state/message-reactions").InputMessageReaction
+    | import("@weave/client-runtime/state/message-reactions").InputMessageReaction
     | undefined;
   readonly children: ReactNode;
 }) {

@@ -24,7 +24,7 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 // Each test gets its own service and state directory, as a fresh server process would.
 const layer = HandoffBlobs.layer.pipe(
   Layer.provideMerge(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-blobs-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-blobs-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
@@ -32,7 +32,7 @@ const layer = HandoffBlobs.layer.pipe(
 // concurrent take renames a blob between the sweep's listing and its stat.
 const layerVanishingEntries = HandoffBlobs.layer.pipe(
   Layer.provideMerge(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-blobs-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-blobs-" })),
   Layer.provideMerge(
     Layer.effect(
       FileSystem.FileSystem,

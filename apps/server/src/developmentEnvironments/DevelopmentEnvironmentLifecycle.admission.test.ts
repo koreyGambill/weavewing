@@ -14,7 +14,7 @@ import {
   ThreadId,
   XwingEnvironmentId,
   XwingEnvironmentNotFoundError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -39,7 +39,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as Holds from "./DevelopmentEnvironmentHolds.ts";
 import * as Lifecycle from "./DevelopmentEnvironmentLifecycle.ts";
 
@@ -280,7 +280,7 @@ it.effect.each([
             parentCheckpointId: null,
             ordinalWithinScope: 0,
             appRunOrdinal: null,
-            ref: CheckpointRef.make("refs/t3/rollback-target"),
+            ref: CheckpointRef.make("refs/weave/rollback-target"),
             status: "ready",
             files: [],
             capturedAt: now,

@@ -1,9 +1,9 @@
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { formatFilePathForClipboard } from "@weave/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -11,7 +11,7 @@ import {
   type ProjectId,
   type ThreadId,
   type WorktreeProvider,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
   type Ref,

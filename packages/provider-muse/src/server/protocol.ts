@@ -1,4 +1,4 @@
-import type { ProviderApprovalOptionDecision } from "@t3tools/contracts";
+import type { ProviderApprovalOptionDecision } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));

@@ -8,9 +8,9 @@ import {
   type ThreadPullRequestLink,
   type ThreadPullRequestSnapshot,
   type ThreadPullRequestStack,
-} from "@t3tools/contracts";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@weave/contracts";
+import { makeDrainableWorker } from "@weave/shared/DrainableWorker";
+import * as KeyedLock from "@weave/shared/KeyedLock";
 import {
   threadPullRequestKeyOf,
   normalizeThreadPullRequestKey,
@@ -32,7 +32,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { PullRequestProviderError } from "@weave/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -94,7 +94,7 @@ const LISTS_CHANGE_REQUESTS =
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
 /** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
-export function shellScript(input: string): string {
+function shellScript(input: string): string {
   const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
   return wrapped === undefined
     ? input
@@ -106,7 +106,7 @@ export function shellScript(input: string): string {
 }
 
 /** A script's commands with the separator that follows each, split outside quotes. */
-export function shellSteps(
+function shellSteps(
   script: string,
 ): ReadonlyArray<{ readonly segment: string; readonly separator: string | null }> {
   const steps: Array<{ readonly segment: string; readonly separator: string | null }> = [];
@@ -142,9 +142,6 @@ export function shellSteps(
 /** A script split at command separators that sit outside quotes. */
 const shellSegments = (script: string): ReadonlyArray<string> =>
   shellSteps(script).map((step) => step.segment);
-
-/** A script without its heredoc bodies, which are text a command reads, not commands it runs. */
-export const withoutHeredocBodies = (script: string) => script.replace(HEREDOC_BODY, "<<");
 
 /** The commands a script runs, without the text it carries. */
 const shellCode = (script: string) =>
@@ -361,7 +358,7 @@ export class PullRequestSyncReactor extends Context.Service<
     /** Forces reread on the next sweep, including terminal snapshots; rate-limited hosts wait until the pause ends. */
     readonly requestSync: (key: ThreadPullRequestKey) => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/PullRequestSyncReactor") {}
+>()("weave/orchestration-v2/PullRequestSyncReactor") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

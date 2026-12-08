@@ -5,13 +5,11 @@ import {
   scheduledTaskEventProjectIds,
   scheduledWakeLabel,
   type ScheduledTaskEventKind,
-  type StatusState,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   EnvironmentId,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
@@ -25,21 +23,20 @@ import {
   type ProviderInteractionMode,
   type ServerSettings,
   type ThreadId,
-} from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+} from "@weave/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
-  parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookFilterDrafts,
   webhookFilterDraftsChanged,
   type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+} from "@weave/client-runtime/scheduled-task-webhook";
+import { scheduleTimeZoneLabel } from "@weave/client-runtime/scheduled-task-time-zone";
 
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
+} from "@weave/shared/projectSettings";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
@@ -145,7 +142,6 @@ export interface DraftState {
   readonly signaturePrefix: string;
   /** Write-only: empty keeps the secret already stored on the server. */
   readonly signatureSecret: string;
-  readonly maxDeliveryAgeMinutes: string;
   readonly replayKey: string;
   readonly coalesceKey: string;
   readonly coalesceWindowSeconds: string;
@@ -156,8 +152,6 @@ export interface DraftState {
   readonly eventThreadIds: ReadonlyArray<string>;
   readonly eventIncludeDescendants: boolean;
   readonly eventProjectIds: ReadonlyArray<ProjectId> | null | undefined;
-  readonly eventStatusSource: string;
-  readonly eventToState: StatusState | "";
   readonly eventCooldownSeconds: string;
   readonly eventCoalesceSeconds: string;
   /** Set when the automation reviews threads instead of running a turn. */
@@ -183,8 +177,6 @@ export const EVENT_DRAFT_DEFAULTS = {
   eventThreadIds: [],
   eventIncludeDescendants: false,
   eventProjectIds: undefined,
-  eventStatusSource: "",
-  eventToState: "",
   eventCooldownSeconds: "",
   eventCoalesceSeconds: "",
 } as const;
@@ -232,7 +224,7 @@ export function scheduleDraftErrors(draft: DraftState) {
         title: "Invalid coalescing window",
         description: "Enter whole seconds from 0 to 3600, or leave it blank.",
       });
-    if (draft.eventKind !== "status_transition" && draft.eventProjectIds?.length === 0)
+    if (draft.eventProjectIds?.length === 0)
       errors.push({
         title: "Select trigger projects",
         description: "Choose at least one project or select All projects.",
@@ -247,13 +239,6 @@ export function scheduleDraftErrors(draft: DraftState) {
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return [{ title: "Invalid run time", description: "Pick a time." }];
   if (draft.scheduleMode !== "webhook") return [];
-  if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
-    return [
-      {
-        title: "Invalid age limit",
-        description: `Enter whole minutes from 1 to ${MAX_WEBHOOK_DELIVERY_AGE_MINUTES}, or leave it blank.`,
-      },
-    ];
   const errors: Array<{ title: string; description: string }> = [];
   for (const [label, value] of [
     ["Duplicate request key", draft.replayKey],
@@ -313,13 +298,11 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
     };
   }
   if (draft.scheduleMode === "webhook") {
-    const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
     const coalesceWindowSeconds = draft.coalesceWindowSeconds.trim()
       ? Number(draft.coalesceWindowSeconds)
       : undefined;
-    if (maxDeliveryAgeMinutes === undefined) return null;
     const parsedFilters = parseWebhookFilterDrafts(draft.filters);
     if (!("filters" in parsedFilters)) return null;
     const secret = draft.signatureSecret.trim();
@@ -333,7 +316,6 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
             ...(secret ? { secret } : {}),
           }
         : null,
-      maxDeliveryAgeMinutes,
       ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
         ? {
             dedupe: {
@@ -356,16 +338,6 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
       ...(cooldownSeconds === undefined ? {} : { cooldownSeconds }),
       ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
     };
-    if (draft.eventKind === "status_transition") {
-      const statusSource = draft.eventStatusSource.trim();
-      return {
-        type: "event",
-        event: draft.eventKind,
-        ...(statusSource ? { statusSource } : {}),
-        ...(draft.eventToState ? { toState: draft.eventToState } : {}),
-        ...timing,
-      };
-    }
     const threadIds = draft.eventThreadIds.map((id) => id as ThreadId);
     const projectIds =
       draft.eventProjectIds === undefined
@@ -459,10 +431,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       schedule.type === "webhook" && schedule.dedupe?.coalesceWindowSeconds !== undefined
         ? String(schedule.dedupe.coalesceWindowSeconds)
         : "",
-    maxDeliveryAgeMinutes:
-      schedule.type === "webhook" && schedule.maxDeliveryAgeMinutes != null
-        ? String(schedule.maxDeliveryAgeMinutes)
-        : "",
     filters,
     savedFilters: filters,
     ...(schedule.type === "event"
@@ -474,8 +442,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
             schedule.projectId === undefined && schedule.projectIds === undefined
               ? null
               : scheduledTaskEventProjectIds(schedule),
-          eventStatusSource: schedule.statusSource ?? "",
-          eventToState: schedule.toState ?? "",
           eventCooldownSeconds:
             schedule.cooldownSeconds === undefined ? "" : String(schedule.cooldownSeconds),
           eventCoalesceSeconds:

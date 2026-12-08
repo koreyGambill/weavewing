@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { useEffect, useState } from "react";
 
 import { AppText } from "../../../components/ui/AppText";
@@ -91,7 +91,7 @@ function RecentChatsSheet(props: {
   const queuedKeys = useQueuedThreadKeys();
   const [leavingTo, setLeavingTo] = useState<RecentChat | null>(null);
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native sheet's dismissal fallback if its route unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the native sheet's dismissal fallback if its route unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
   const select = (thread: RecentChat) => {
     setLeavingTo(thread);

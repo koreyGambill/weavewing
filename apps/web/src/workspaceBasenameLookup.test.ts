@@ -4,7 +4,7 @@ import {
   authoredFileLinkSuffix,
   fileLinkShownPath,
   verifyRelativeFileLink,
-} from "@t3tools/client-runtime/workspace-basename-lookup";
+} from "@weave/client-runtime/workspace-basename-lookup";
 
 describe("fileLinkShownPath", () => {
   it("keeps the position exactly as the agent wrote it", () => {

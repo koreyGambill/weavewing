@@ -2,13 +2,13 @@ import {
   automationAppliesTo,
   automationOffForThread,
   type AutomationThreadContext,
-} from "@t3tools/client-runtime/automations";
+} from "@weave/client-runtime/automations";
 import {
   scheduledTaskThreadMode,
   type ScheduledTask,
   type ScheduledTaskRun,
   type ScheduledTaskSchedule,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 export type AutomationStatusFilter = "all" | "active" | "paused";
 
@@ -106,7 +106,6 @@ const COMPACT_EVENT_LABELS = {
   run_ended: "On turn end",
   thread_created: "On new thread",
   thread_settled: "On thread settled",
-  status_transition: "On status change",
 } as const;
 
 /** A row's short trigger, as the 212 px list fits it; null falls back to the full label. */

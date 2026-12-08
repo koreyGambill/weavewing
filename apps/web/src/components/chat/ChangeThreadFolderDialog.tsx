@@ -4,8 +4,8 @@ import {
 } from "./changeThreadFolderDialogState";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
-import { CommandId, type ScopedThreadRef, type XwingEnvironmentId } from "@t3tools/contracts";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import { CommandId, type ScopedThreadRef, type XwingEnvironmentId } from "@weave/contracts";
+import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
 import { FolderIcon } from "lucide-react";
 import { useState } from "react";
 

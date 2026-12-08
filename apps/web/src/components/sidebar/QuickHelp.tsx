@@ -1,4 +1,4 @@
-import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+import { RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 
 import { ScrollArea } from "../ui/scroll-area";
 import { Button } from "../ui/button";

@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationReadScope, WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@weave/client-runtime/state/threads";
+import { AuthOrchestrationReadScope, WS_METHODS, type ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 

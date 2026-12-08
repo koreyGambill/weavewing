@@ -1,4 +1,4 @@
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadRuntimeCanArchive } from "@weave/client-runtime/state/models";
 import {
   openThreadHandoff,
   ThreadHandoffSheetHost,
@@ -8,8 +8,8 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { AuthOrchestrationReadScope } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentServerConfig } from "../../state/entities";

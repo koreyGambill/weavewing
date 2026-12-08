@@ -1,8 +1,8 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import type { OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { createContext } from "react";
 
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { threadContextRecord } from "@weave/shared/composerContextReferences";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { requestWorkspaceFocus } from "./workspaceFocus";

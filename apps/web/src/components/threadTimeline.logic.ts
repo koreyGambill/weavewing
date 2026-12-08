@@ -2,7 +2,7 @@ import type {
   OrchestrationV2RunStatus,
   ThreadTimeline,
   ThreadTimelineRelation,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 const TIMELINE_LANE_LIMIT = 150;
 const HOUR = 3_600_000;

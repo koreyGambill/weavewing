@@ -1,21 +1,25 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+import type { EnvironmentServerConfig } from "@weave/client-runtime/connection";
+import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
+import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
+import { isShownUnderParent } from "@weave/client-runtime/state/threads";
+import {
+  presentThreadWait,
+  type ThreadWaitTitleLookup,
+} from "@weave/client-runtime/state/thread-execution";
+import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
+import { threadPullRequestSearchTerms } from "@weave/shared/threadPullRequests";
 import * as React from "react";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
   type ThreadSearchShell,
-} from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+} from "@weave/client-runtime/state/thread-search";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@weave/shared/paletteSearch";
 import {
   isIndefiniteThreadSnooze,
   type ContextMenuItem,
@@ -23,28 +27,28 @@ import {
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+} from "@weave/contracts";
+import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@weave/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
   type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
+} from "@weave/client-runtime/state/thread-settled";
 import {
   getThreadSortTimestamp,
   planPinnedReorder,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
-} from "@t3tools/client-runtime/state/thread-sort";
+} from "@weave/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
-import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { THREAD_STATUS_TEXT } from "@weave/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
-import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
+import { deadlineAfter, deadlineStore, type ClockStore } from "@weave/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
@@ -651,7 +655,7 @@ export function filterSidebarAutomationThreads<
   return threads.filter((thread) => isSidebarAutomationThreadShown(thread, filter, openThreadKey));
 }
 
-export { groupSidebarThreadFamilies } from "@t3tools/client-runtime/state/sidebar-grouping";
+export { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 
 export function buildBulkTitleRegenerationContextMenuItem(input: {
   supportedCount: number;
@@ -686,10 +690,11 @@ export interface ThreadStatusPill {
     | "Failed"
     | "Pending Approval"
     | "Awaiting Input"
-    | "Guest Request"
-    | "Waiting"
+    | `Waiting on ${string}`
     | "Plan Ready"
     | "Needs Decision";
+  /** The full status for the tooltip and accessible label, when the label shortens it. */
+  detail?: string;
   colorClass: string;
   dotClass: string;
   pulse: boolean;
@@ -701,7 +706,6 @@ type ThreadStatusInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
   | "interactionMode"
   | "latestRun"
   | "runtime"
@@ -711,6 +715,7 @@ type ThreadStatusInput = Pick<
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   lineage?: SidebarThreadSummary["lineage"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
+  awaitedThreads?: SidebarThreadSummary["awaitedThreads"] | undefined;
   /** Open questions; pass only while waiting cards are on, so a hidden feature changes no status. */
   openQuestionCount?: number | undefined;
 };
@@ -928,7 +933,6 @@ export function resolveAdjacentThreadId<T>(input: {
 export type SidebarThreadStatus =
   | "approval"
   | "input"
-  | "request"
   | "preparing"
   | "working"
   | "waiting"
@@ -943,12 +947,7 @@ export function shouldRecedeSidebarThread(input: {
   isActive: boolean;
   isSelected: boolean;
 }): boolean {
-  if (
-    input.isActive ||
-    input.isSelected ||
-    input.status === "input" ||
-    input.status === "request"
-  ) {
+  if (input.isActive || input.isSelected || input.status === "input") {
     return false;
   }
   if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
@@ -965,7 +964,6 @@ type SidebarThreadStatusInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
 >;
@@ -976,10 +974,6 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return "input";
-  }
-  // A guest is waiting on the owner; the agent's own requests come first.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return "request";
   }
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
@@ -1028,8 +1022,7 @@ export function resolveSidebarRowStatus(
 
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(thread: SidebarThreadStatusInput): string | null {
-  // A guest waiting doesn't hide that the agent is still working.
-  switch (resolveSidebarThreadStatus({ ...thread, pendingGuestMessageCount: 0 })) {
+  switch (resolveSidebarThreadStatus(thread)) {
     case "approval":
       return THREAD_STATUS_TEXT.approval;
     case "input":
@@ -1053,12 +1046,7 @@ export function resolveSidebarFolderDot(
   threads: ReadonlyArray<ThreadStatusInput & SidebarThreadStatusInput>,
 ): "attention" | "failed" | "unread" | "working" | null {
   const statuses = new Set(threads.map(resolveSidebarRowStatus));
-  if (
-    statuses.has("input") ||
-    statuses.has("approval") ||
-    statuses.has("request") ||
-    statuses.has("limited")
-  ) {
+  if (statuses.has("input") || statuses.has("approval") || statuses.has("limited")) {
     return "attention";
   }
   if (statuses.has("failed")) return "failed";
@@ -1145,7 +1133,6 @@ export type SidebarV2TopStatusKind =
   | "failed"
   | "limited"
   | "input"
-  | "request"
   | "waiting"
   | "woke"
   | "working";
@@ -1164,10 +1151,10 @@ export function firstValidTimestampMs(
 export {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
+} from "@weave/client-runtime/state/thread-inbox";
 
-export { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
-export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
+export { pinOrderKeyBetween } from "@weave/client-runtime/state/thread-sort";
+export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@weave/client-runtime/state/thread-sort";
 
 const EMPTY_CONTENT_MATCH_KEYS: ReadonlySet<string> = new Set<string>();
 
@@ -1276,6 +1263,8 @@ export function sidebarRowNeedsDecision(input: {
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
+  /** Names the threads a waiting thread waits on. */
+  threadTitle?: ThreadWaitTitleLookup | undefined;
 }): ThreadStatusPill | null {
   const { thread } = input;
 
@@ -1290,15 +1279,6 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return { ...AWAITING_INPUT_COLORS, label: "Awaiting Input", pulse: false };
-  }
-
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return {
-      label: "Guest Request",
-      colorClass: "text-guest-foreground",
-      dotClass: "bg-guest",
-      pulse: false,
-    };
   }
 
   if (
@@ -1326,12 +1306,14 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (
-    (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) ||
-    threadBackgroundWorkHoldsCompletion(thread)
-  ) {
+  const wait = presentThreadWait(
+    { ...thread, pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [] },
+    input.threadTitle,
+  );
+  if (wait !== null) {
     return {
-      label: "Waiting",
+      label: wait.label,
+      detail: wait.detail,
       colorClass: "text-sidebar-muted-foreground",
       dotClass: "bg-sidebar-muted-foreground",
       pulse: false,

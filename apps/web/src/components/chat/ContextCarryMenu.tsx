@@ -1,6 +1,6 @@
-import { contextCarryLabel, RECENT_CARRY_TOKEN_PRESETS } from "@t3tools/client-runtime/handoff";
-import type { OrchestrationV2ContextCarry } from "@t3tools/contracts";
-import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
+import { contextCarryLabel, RECENT_CARRY_TOKEN_PRESETS } from "@weave/client-runtime/handoff";
+import type { OrchestrationV2ContextCarry } from "@weave/contracts";
+import { formatContextWindowTokens } from "@weave/shared/usageFormat";
 import { ChevronDownIcon } from "lucide-react";
 
 import { Button } from "../ui/button";

@@ -1,6 +1,6 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { formatModelSlugName } from "@t3tools/shared/model";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
+import { formatModelSlugName } from "@weave/shared/model";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -28,7 +28,7 @@ export function ThreadDetailsSheet(props: {
   const [openedAt] = useState(() => new Date().toISOString());
   const [openingParent, setOpeningParent] = useState(false);
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
   const finish = () => {
     props.onClose();
@@ -58,7 +58,7 @@ export function ThreadDetailsSheet(props: {
       onClose={() => dismissal.complete(openingParent ? finish : props.onClose)}
     >
       <FitSheet header={null} contentContainerClassName="px-5 pb-5 pt-2">
-        <Text selectable className="pb-3 text-lg font-t3-semibold">
+        <Text selectable className="pb-3 text-lg font-weave-semibold">
           {thread.title}
         </Text>
         {parentChat?.onOpen ? (

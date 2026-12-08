@@ -21,7 +21,7 @@ function fixture(dir: string) {
   const source = Path.join(dir, "source");
   FS.mkdirSync(source);
   git(source, "init", "--initial-branch=main");
-  FS.writeFileSync(Path.join(source, ".gitignore"), "node_modules/\ndist/\nbuild/\n.env*\n");
+  FS.writeFileSync(Path.join(source, ".gitignore"), "node_modules/\ndist/\nbuild/\n.env*\n.repos/\n");
   FS.writeFileSync(Path.join(source, "a.test.ts"), "expect(1).toBe(1);\n");
   git(source, "add", ".");
   git(source, "commit", "-m", "main");
@@ -184,7 +184,7 @@ test("the environment the checks read changes the key, and other variables do no
     assert.equal(inputs(root, { TERM: "dumb" }).sources, base);
   }));
 
-test("ignored files a check can import are inputs, and dependency and output folders are not", () =>
+test("ignored files a check can import are inputs, and dependency, output and reference folders are not", () =>
   withFixture((clone) => {
     const root = clone("ignored");
     FS.mkdirSync(Path.join(root, "build"));
@@ -196,6 +196,8 @@ test("ignored files a check can import are inputs, and dependency and output fol
     FS.mkdirSync(Path.join(root, "dist"));
     FS.writeFileSync(Path.join(root, "dist/out.js"), "built\n");
     FS.writeFileSync(Path.join(root, "node_modules/.pnpm/extra.js"), "installed\n");
+    FS.mkdirSync(Path.join(root, ".repos/effect"), { recursive: true });
+    FS.writeFileSync(Path.join(root, ".repos/effect/index.ts"), "export const upstream = 1;\n");
     assert.deepEqual(inputs(root), edited);
   }));
 
@@ -233,18 +235,6 @@ test("a chain of tracked symlinks into an excluded directory makes the gate refu
     FS.symlinkSync("second.ts", Path.join(root, "first.ts"));
     git(root, "add", "first.ts", "second.ts");
     git(root, "commit", "-m", "links into the cache");
-    assert.equal(inputs(root).memoizable, false);
-  }));
-
-test("a vendored reference's link into an excluded directory also refuses to memoize", () =>
-  withFixture((clone) => {
-    const root = clone("vendored");
-    FS.mkdirSync(Path.join(root, ".cache"));
-    FS.writeFileSync(Path.join(root, ".cache/input.ts"), "export const cached = 1;\n");
-    FS.mkdirSync(Path.join(root, ".repos/tool"), { recursive: true });
-    FS.symlinkSync("../../.cache/input.ts", Path.join(root, ".repos/tool/input.ts"));
-    git(root, "add", ".repos/tool/input.ts");
-    git(root, "commit", "-m", "vendored link into the cache");
     assert.equal(inputs(root).memoizable, false);
   }));
 

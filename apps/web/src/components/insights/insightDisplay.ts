@@ -1,4 +1,4 @@
-import type { ThreadLoadEvent, ThreadUsagePoint } from "@t3tools/contracts";
+import type { ThreadLoadEvent, ThreadUsagePoint } from "@weave/contracts";
 
 export function filterLoadEvents(
   events: ReadonlyArray<ThreadLoadEvent>,

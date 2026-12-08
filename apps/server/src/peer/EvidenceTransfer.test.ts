@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type OrchestrationV2ProjectedTurnItem, ThreadId, TurnItemId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { type OrchestrationV2ProjectedTurnItem, ThreadId, TurnItemId } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -14,9 +14,9 @@ import type * as Scope from "effect/Scope";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 
 /** An archive with these entries, framed as `pack` writes them. */
-const archiveOf = (entries: ReadonlyArray<readonly [string, string]>) => {
+const archiveOf = (entries: ReadonlyArray<readonly [string, string]>, magic = "T3EVIDENCE2\n") => {
   const encoder = new TextEncoder();
-  const parts: Array<Uint8Array> = [encoder.encode("T3EVIDENCE2\n")];
+  const parts: Array<Uint8Array> = [encoder.encode(magic)];
   for (const [name, contents] of entries) {
     const path = encoder.encode(name);
     const body = encoder.encode(contents);
@@ -72,7 +72,7 @@ const withHome = <A, E>(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-evidence-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-evidence-" }),
     );
     const home = path.join(root, "home");
     yield* fileSystem.makeDirectory(home);
@@ -411,7 +411,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             yield* write(`.xwing/evidence/projects/weavewing/pc/${name}`, "secret\n");
           }
           yield* write(".xwing/evidence/projects/weavewing/pc/.git/config", "[core]\n");
-          yield* write(".xwing/evidence/projects/weavewing/pc/.T3/state.json", "{}\n");
+          yield* write(".xwing/evidence/projects/weavewing/pc/.Weave/state.json", "{}\n");
 
           const packed = yield* packedEntries(evidence, ["xwing/projects/weavewing/pc"]);
 
@@ -840,12 +840,35 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       ),
     );
 
+    it.effect("merges an archive framed with the Weave magic as well as the older T3 one", () =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const archive = yield* writeArchive(
+            archiveOf([["xwing/projects/weavewing/pc/notes.md", "weave\n"]], "WEAVEEVIDENCE2\n"),
+          );
+
+          const merged = yield* merge(evidence, archive);
+
+          assert.deepStrictEqual(merged, { merged: 1, skipped: [] });
+          assert.strictEqual(
+            yield* fileSystem.readFileString(
+              path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc", "notes.md"),
+            ),
+            "weave\n",
+          );
+        }),
+      ),
+    );
+
     it.effect.each([
       ["a parent segment", "xwing/projects/weavewing/../../escaped.txt"],
       ["an absolute path", "/tmp/escaped.txt"],
       ["a bare file name", "escaped.txt"],
       ["a repository's internals", "xwing/projects/weavewing/pc/.git/hooks/post-checkout"],
-      ["dev fixtures in any case", "xwing/projects/weavewing/pc/.T3/secrets/key.bin"],
+      ["dev fixtures in any case", "xwing/projects/weavewing/pc/.Weave/secrets/key.bin"],
+      ["older dev fixtures in any case", "xwing/projects/weavewing/pc/.T3/secrets/key.bin"],
     ] as const)("refuses an archive naming %s before writing anything", ([, entry]) =>
       withHome(({ home, evidence, writeArchive }) =>
         Effect.gen(function* () {
@@ -988,7 +1011,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         (real) => ({
           ...real,
           open: (file, options) =>
-            (file.includes(".t3-partial-")
+            (file.includes(".weave-partial-")
               ? Effect.gen(function* () {
                   const folder = file.slice(0, file.lastIndexOf("/"));
                   const outside = `${folder.slice(0, folder.indexOf("/.xwing/"))}/outside`;

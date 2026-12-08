@@ -1,6 +1,6 @@
 # Contributing
 
-Weavewing is a fork of [T3 Code](https://github.com/pingdotgg/t3code). This repository has its own
+Weavewing is a fork of [Weavewing](https://github.com/pingdotgg/t3code). This repository has its own
 maintainers, so report Weavewing problems here rather than upstream.
 
 ## Report a bug

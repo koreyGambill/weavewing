@@ -1,4 +1,4 @@
-import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
   ThreadLinkedPullRequest,
@@ -15,7 +15,7 @@ import type {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
@@ -175,6 +175,8 @@ export interface EnvironmentThreadShell {
   readonly latestRunReactionOnly?: boolean;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
+  /** Threads the blocked run waits on, when it names them. */
+  readonly awaitedThreads?: OrchestrationV2ThreadShell["awaitedThreads"];
   /** The server's handoff guard sees work it would stop first; absent from older servers. */
   readonly workInFlight?: boolean;
   /** A queued follow-up Stop would hold, which a handoff refuses; absent from older servers. */
@@ -187,9 +189,7 @@ export interface EnvironmentThreadShell {
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
-  /** Guest messages waiting for the owner to send or dismiss. */
-  readonly pendingGuestMessageCount?: number;
-  /** Questions, QA changes and user tasks still waiting, capped; absent before the first. */
+  /** Questions and user tasks still waiting, capped; absent before the first. */
   readonly waiting?: OrchestrationV2ThreadShell["waiting"];
   /** Items waiting on the user per kind; absent before the first. */
   readonly waitingCounts?: OrchestrationV2ThreadShell["waitingCounts"];
@@ -212,7 +212,7 @@ export interface EnvironmentThreadShell {
   readonly unsettledAt: string | null;
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
-  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecovery | null;
+  readonly limitRecovery?: import("@weave/contracts").OrchestrationV2LimitRecovery | null;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
   readonly pinOrderKey: string | null;
@@ -221,8 +221,8 @@ export interface EnvironmentThreadShell {
   readonly tags?: readonly string[];
   readonly sidebarGroup?: string | null;
   /** Claude only: tools switched on, and MCP servers left out, for this thread. */
-  readonly toolOverrides?: import("@t3tools/contracts").ThreadToolOverrides;
-  readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
+  readonly toolOverrides?: import("@weave/contracts").ThreadToolOverrides;
+  readonly pullRequests: ReadonlyArray<import("@weave/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
   /** The Xwing checkout the thread works in; null outside Xwing or from older servers. */
@@ -234,7 +234,7 @@ export interface EnvironmentThreadShell {
    */
   readonly lastVisitedAt?: string | null;
   /** Server-tracked open history for search ranking. */
-  readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
+  readonly opens?: import("@weave/contracts").OrchestrationV2ThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
   readonly deletedAt: string | null;
   readonly source: OrchestrationV2ThreadShell;
@@ -356,6 +356,7 @@ export function presentThreadShell(
       : { latestRunReactionOnly: thread.latestRunReactionOnly }),
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
+    ...(thread.awaitedThreads === undefined ? {} : { awaitedThreads: thread.awaitedThreads }),
     ...(thread.workInFlight === undefined ? {} : { workInFlight: thread.workInFlight }),
     ...(thread.hasQueuedRun === undefined ? {} : { hasQueuedRun: thread.hasQueuedRun }),
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
@@ -374,7 +375,6 @@ export function presentThreadShell(
         ? iso(thread.pendingRuntimeRequest.createdAt)
         : null,
     pendingSubagentRequest,
-    pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     ...(thread.waiting === undefined || thread.waitingCounts === undefined
       ? {}
       : { waiting: thread.waiting, waitingCounts: thread.waitingCounts }),

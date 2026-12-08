@@ -8,7 +8,7 @@ import type {
   TextGenerationError,
   MonitoringReviewOutput,
   MonitoringAssessment,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type * as Effect from "effect/Effect";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";

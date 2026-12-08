@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell, ThreadId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 type LineageParentRelation = "fork" | "side-chat" | "subagent" | "context";

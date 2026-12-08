@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of one message body.
 import * as NodeCrypto from "node:crypto";
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import type { OrchestrationV2ConversationMessage } from "@weave/contracts";
 
 /** Shorter bodies read well enough from their first line to not pay for a summary. */
 const MIN_SUMMARY_SOURCE_CHARS = 300;
@@ -34,7 +34,7 @@ export function incomingCardSummarySource(
       return `${origin.event === "failed" ? "Failure report" : "Report"} from delegated task "${origin.title}"`;
     case "scheduled-task":
       return `Scheduled task "${origin.title}"`;
-    // T3 Code's own notices are most of the volume and rarely need more than their first line.
+    // Weavewing's own notices are most of the volume and rarely need more than their first line.
     case "wake":
     case "system":
       return null;

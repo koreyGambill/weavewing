@@ -1,6 +1,6 @@
-import { type EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+import { type EnvironmentId, SourceControlProviderKind } from "@weave/contracts";
+import { runAtomCommand } from "@weave/client-runtime/state/runtime";
+import { RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 import * as Schema from "effect/Schema";
 import { StarIcon } from "lucide-react";
 
@@ -12,8 +12,8 @@ import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
 
 // Separate keys so a count written by another tab can never undo a dismissal.
-const SENT_KEY = "t3code:github-star-prompt:sent";
-const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
+const SENT_KEY = "weave:github-star-prompt:sent";
+const DISMISSED_KEY = "weave:github-star-prompt:dismissed";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.

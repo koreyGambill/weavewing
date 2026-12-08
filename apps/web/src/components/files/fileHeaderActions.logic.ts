@@ -2,7 +2,7 @@ import {
   type FileLinkState,
   type FileRemoteAction,
   resolveFileRemoteActions,
-} from "@t3tools/client-runtime/file-remote-actions";
+} from "@weave/client-runtime/file-remote-actions";
 
 /** `null` hides the action; a reason keeps it visible but disabled. */
 export type FileHeaderAction = { readonly disabledReason: string | null } | null;

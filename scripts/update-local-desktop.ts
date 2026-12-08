@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalConsole:off globalDate:off globalTimers:off - The detached worker runs under Electron without repository dependencies.
+import { defaultHomeDirName } from "@weave/shared/weaveHome";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -37,8 +38,8 @@ export function localDesktopBuildEnvironment(env: NodeJS.ProcessEnv) {
   );
   return {
     ...inherited,
-    T3CODE_SINGLE_ORIGIN_DEV: "1",
-    T3CODE_DESKTOP_UPDATE_REPOSITORY: "",
+    WEAVE_SINGLE_ORIGIN_DEV: "1",
+    WEAVE_DESKTOP_UPDATE_REPOSITORY: "",
     GITHUB_REPOSITORY: "",
   };
 }
@@ -101,7 +102,7 @@ let helperReceiptDirectory: string | undefined;
 const pendingHelpers: Array<{ pid: number; platform: string; role: string; at: string }> = [];
 
 function recordHelper(pid: number, role: string) {
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Helper receipts describe the actual standalone host process.
+  // oxlint-disable-next-line weave/no-global-process-runtime -- Helper receipts describe the actual standalone host process.
   pendingHelpers.push({ pid, platform: NodeOS.platform(), role, at: new Date().toISOString() });
   if (!helperReceiptDirectory) return;
   NodeFS.mkdirSync(helperReceiptDirectory, { recursive: true, mode: 0o700 });
@@ -501,7 +502,7 @@ export async function verifyCommandShim(
   digest: string,
   publish: () => Promise<unknown>,
 ) {
-  const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "t3");
+  const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
   let retried = false;
   let publishError: string | undefined;
   if (commandTarget(home) !== expected) {
@@ -545,14 +546,17 @@ export async function runtimeHealth(home: string, digest: string, environmentId?
       NodeFS.readFileSync(NodePath.join(home, "userdata/server-runtime.json"), "utf8"),
     );
     const executable = NodeFS.realpathSync(`/proc/${runtime.pid}/exe`);
-    const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "t3");
+    const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "weave");
     if (executable !== expected) return { healthy: false };
     const identity =
       environmentId ??
       NodeFS.readFileSync(NodePath.join(home, "userdata/environment-id"), "utf8").trim();
-    const descriptor = await fetch(`http://127.0.0.1:${runtime.port}/.well-known/t3/environment`, {
-      signal: AbortSignal.timeout(1000),
-    })
+    const descriptor = await fetch(
+      `http://127.0.0.1:${runtime.port}/.well-known/weave/environment`,
+      {
+        signal: AbortSignal.timeout(1000),
+      },
+    )
       .then(async (response) => (response.ok ? response.json() : null))
       .catch(() => null);
     const descriptorId =
@@ -633,7 +637,7 @@ async function checkMcpResponds(endpoint: string, authorization: string, deadlin
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     authorization,
-    "T3-Mode-Limit": "approval-required/plan",
+    "Weave-Mode-Limit": "approval-required/plan",
   };
   async function request(message: unknown) {
     const response = await fetch(endpoint, {
@@ -677,7 +681,7 @@ async function checkMcpResponds(endpoint: string, authorization: string, deadlin
       id: 2,
       method: "tools/call",
       params: {
-        name: "t3_thread_list",
+        name: "weave_thread_list",
         arguments: {
           allProjects: true,
           includeSubagents: true,
@@ -766,7 +770,7 @@ export async function checkLocalLink(
         const origin = new URL(url);
         if (origin.username || origin.password || !["http:", "https:"].includes(origin.protocol))
           throw new Error("Invalid peer origin");
-        const response = await fetch(new URL("/.well-known/t3/environment", origin), {
+        const response = await fetch(new URL("/.well-known/weave/environment", origin), {
           redirect: "error",
           signal: AbortSignal.timeout(
             Math.max(1, Math.min(2000, Math.floor(deadline - Date.now()))),
@@ -862,7 +866,7 @@ async function worker(mode: string, configFile: string, extra: string[]) {
   ) {
     const windows = mode.endsWith("-windows");
     const userdata = windows
-      ? (config.windowsUserdata ?? NodePath.join(NodeOS.homedir(), ".t3/userdata"))
+      ? (config.windowsUserdata ?? NodePath.join(NodeOS.homedir(), ".weave/userdata"))
       : NodePath.join(config.wslHome, "userdata");
     if (mode.startsWith("capture")) return captureLocalLinks(userdata);
     return checkLocalLink(
@@ -898,7 +902,7 @@ async function worker(mode: string, configFile: string, extra: string[]) {
   }
   if (mode === "backup-windows")
     return backupState(
-      config.windowsUserdata ?? NodePath.join(NodeOS.homedir(), ".t3/userdata"),
+      config.windowsUserdata ?? NodePath.join(NodeOS.homedir(), ".weave/userdata"),
       NodePath.join(config.windowsBackupRoot, "backup-windows"),
       config.backupTimeoutMs,
     );
@@ -1284,7 +1288,15 @@ async function main() {
       "linux-monitor-dir": { type: "string" },
       "windows-monitor": { type: "string" },
       "wsl-distro": { type: "string", default: process.env.WSL_DISTRO_NAME },
-      "wsl-home": { type: "string", default: NodePath.join(NodeOS.homedir(), ".t3") },
+      "wsl-home": {
+        type: "string",
+        default: NodePath.join(
+          NodeOS.homedir(),
+          defaultHomeDirName((relative) =>
+            NodeFS.existsSync(NodePath.join(NodeOS.homedir(), relative)),
+          ),
+        ),
+      },
       "health-seconds": { type: "string", default: "240" },
       "notify-thread": { type: "string" },
       full: { type: "boolean" },
@@ -1303,7 +1315,7 @@ async function main() {
   --linux-monitor-dir PATH        Release resource-monitor directory, with a source-tag file naming that release tag
   --windows-monitor PATH      Matching release's Windows x64 monitor executable
   --wsl-distro NAME           WSL distribution (or WSL_DISTRO_NAME)
-  --wsl-home PATH             Installed T3 home (default ~/.t3)
+  --wsl-home PATH             Installed Weave home (default ~/.weave)
   --health-seconds N          Runtime health deadline (default 240; non-migrating WSL-only capped at 45)
   --notify-thread ID          Send the activation result after restart
   --full / --wsl-only        Force shell replacement / runtime-only update
@@ -1313,7 +1325,7 @@ async function main() {
   --activate PATH            Activate a prepared output directory without rebuilding`);
     return;
   }
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone WSL driver runs without an Effect runtime.
+  // oxlint-disable-next-line weave/no-global-process-runtime -- This standalone WSL driver runs without an Effect runtime.
   if (NodeOS.platform() !== "linux")
     throw new Error("Run this command inside WSL with Windows interop enabled.");
   const repo = NodePath.dirname(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
@@ -1434,8 +1446,10 @@ async function main() {
   }
   if (updatePath === "full" && !values["windows-monitor"])
     throw new Error("Missing --windows-monitor for full update.");
-  if (NodePath.basename(values["wsl-home"]!) !== ".t3")
-    throw new Error("--wsl-home must end in .t3 (the desktop runtime contract).");
+  if (![".weave", ".t3"].includes(NodePath.basename(values["wsl-home"]!)))
+    throw new Error(
+      "--wsl-home must end in .weave, or .t3 before migrate-home (the desktop runtime contract).",
+    );
   const output = values["output-dir"]!;
   if (!NodePath.isAbsolute(output) || NodeFS.existsSync(output))
     throw new Error(
@@ -1470,7 +1484,7 @@ async function main() {
   const vp = NodePath.join(vpHome, "current/bin/vp");
   for (const file of [
     vp,
-    NodePath.join(values["linux-monitor-dir"]!, "linux-x64/t3-resource-monitor"),
+    NodePath.join(values["linux-monitor-dir"]!, "linux-x64/weave-resource-monitor"),
     ...(updatePath === "full" ? [values["windows-monitor"]!] : []),
   ]) {
     if (!NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile())
@@ -1518,7 +1532,7 @@ async function main() {
       PATH: [bin, values["patchelf-dir"], NodePath.join(vpHome, "fallback-bin"), process.env.PATH]
         .filter(Boolean)
         .join(NodePath.delimiter),
-      T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true",
+      WEAVE_DESKTOP_REUSE_RESOURCE_MONITOR: "true",
     };
     const buildTimings: Array<{ command: string; milliseconds: number }> = [];
     const build = async (command: string, args: string[], cwd = repo) => {
@@ -1632,13 +1646,13 @@ async function main() {
             NodePath.dirname(await run("which", ["patchelf"], { stdio: "pipe" })),
           "patchelf",
         ),
-        NodePath.join(values["linux-monitor-dir"]!, "linux-x64/t3-resource-monitor"),
+        NodePath.join(values["linux-monitor-dir"]!, "linux-x64/weave-resource-monitor"),
         ...(updatePath === "full" ? [values["windows-monitor"]!] : []),
       ]),
     });
     const buildsRoot = NodePath.join(NodeOS.homedir(), ".local/share/weavewing-builds");
     const cacheSource = findCachedBuild(buildsRoot, cacheKey);
-    const archive = NodePath.join(output, "current", `t3-${version}-linux-x64.tar.gz`);
+    const archive = NodePath.join(output, "current", `weave-${version}-linux-x64.tar.gz`);
     if (cacheSource) {
       for (const name of ["current", "client", ...(updatePath === "full" ? ["windows"] : [])])
         NodeFS.cpSync(NodePath.join(cacheSource, name), NodePath.join(output, name), {
@@ -1646,11 +1660,11 @@ async function main() {
         });
       console.log(`Reusing verified build output from ${cacheSource}`);
     } else {
-      await build("vp", ["run", "--filter", "t3", "build"]);
+      await build("vp", ["run", "--filter", "weave", "build"]);
       if (updatePath === "full") {
         const windowsMonitor = NodePath.join(
           repo,
-          "native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe",
+          "native/resource-monitor/target/x86_64-pc-windows-msvc/release/weave-resource-monitor.exe",
         );
         NodeFS.mkdirSync(NodePath.dirname(windowsMonitor), { recursive: true });
         NodeFS.copyFileSync(values["windows-monitor"]!, windowsMonitor);

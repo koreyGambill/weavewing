@@ -1,4 +1,4 @@
-import type { AuthClientPresentationMetadata } from "@t3tools/contracts";
+import type { AuthClientPresentationMetadata } from "@weave/contracts";
 import * as Device from "expo-device";
 import { Platform } from "react-native";
 
@@ -8,7 +8,7 @@ export function authClientMetadata(appVersion?: string): AuthClientPresentationM
 
   return {
     // Servers store this label and quote it in triage prompts; clients brand it when they render it.
-    label: "T3 Code Mobile",
+    label: "Weavewing Mobile",
     deviceType:
       Device.deviceType === Device.DeviceType.TABLET
         ? "tablet"

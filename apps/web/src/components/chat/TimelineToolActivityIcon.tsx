@@ -1,8 +1,8 @@
-import type { WorkLogIconName as WorkEntryIconName } from "@t3tools/client-runtime/work-log/presentation";
+import type { WorkLogIconName as WorkEntryIconName } from "@weave/client-runtime/work-log/presentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { type ToolActivityIcon } from "@t3tools/contracts";
-import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
-import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
+import { type ToolActivityIcon } from "@weave/contracts";
+import { toolActivityFaviconUrl } from "@weave/shared/favicon";
+import { getProjectFaviconCacheKey } from "@weave/shared/projectFavicon";
 import { use, useState, type ReactNode } from "react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WeavewingMark } from "../WeavewingMark";
@@ -38,7 +38,7 @@ export function toolIconAcceptsTint(toolIcon: ToolActivityIcon | undefined): boo
   return toolIcon === undefined;
 }
 
-export type { WorkLogIconName as WorkEntryIconName } from "@t3tools/client-runtime/work-log/presentation";
+export type { WorkLogIconName as WorkEntryIconName } from "@weave/client-runtime/work-log/presentation";
 
 export function WorkEntryIconTooltip({
   label,
@@ -250,7 +250,7 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <Code2Icon className={className} aria-hidden />;
     case "device":
       return <SmartphoneIcon className={className} aria-hidden />;
-    case "t3-code":
+    case "weave":
       return <WeavewingMark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;

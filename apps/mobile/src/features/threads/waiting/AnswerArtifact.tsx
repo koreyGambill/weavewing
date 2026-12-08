@@ -3,7 +3,7 @@ import {
   type ArtifactQuestion,
   type ScopedThreadRef,
   type ThreadArtifactVersion,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
@@ -183,7 +183,7 @@ function ArtifactVersion(props: {
   return (
     <View className="gap-3">
       <View className="gap-0.5 px-1">
-        <Text selectable className="font-t3-bold text-base text-foreground">
+        <Text selectable className="font-weave-bold text-base text-foreground">
           {version.title}
         </Text>
         {props.showVersionLabel ? (
@@ -227,7 +227,7 @@ function ReadOnlyQuestion(props: {
   const { question } = props;
   return (
     <View className="gap-2 rounded-2xl border border-border-subtle bg-card px-3.5 py-3">
-      <Text selectable className="font-t3-medium text-sm text-foreground">
+      <Text selectable className="font-weave-medium text-sm text-foreground">
         {question.prompt}
       </Text>
       {question.details ? props.markdown(question.details) : null}

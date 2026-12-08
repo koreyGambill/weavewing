@@ -2,14 +2,14 @@ import {
   type ClientSettings,
   type EnvironmentId,
   resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
-import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { getProjectOrderKey } from "@weave/client-runtime/state/project-grouping";
 import { useProjects, useServerConfigs, useVisibleThreadShells } from "../state/entities";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useProjectPresentationByRef } from "../hooks/useSidebarProjectGroups";
 import {

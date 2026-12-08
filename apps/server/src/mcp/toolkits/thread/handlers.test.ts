@@ -5,7 +5,7 @@ import {
   OrchestratorMcpFailure,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -15,7 +15,6 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
-import * as EvidenceService from "../../../evidence/EvidenceService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as Sqlite from "../../../persistence/Sqlite.ts";
@@ -64,7 +63,7 @@ it.effect("defaults to compact context pages and lets callers request full tool 
     });
     const server = yield* McpServer.McpServer;
     const compact = yield* server
-      .callTool({ name: "t3_context_read", arguments: {} })
+      .callTool({ name: "weave_context_read", arguments: {} })
       .pipe(
         Effect.provideService(Invocation.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
@@ -80,7 +79,7 @@ it.effect("defaults to compact context pages and lets callers request full tool 
     expect(JSON.stringify(compact.structuredContent)).toContain('"injectedToolCount":256');
     const expanded = yield* server
       .callTool({
-        name: "t3_context_read",
+        name: "weave_context_read",
         arguments: {
           beforeOrdinal: 3,
           limit: 1,
@@ -107,7 +106,6 @@ it.effect("defaults to compact context pages and lets callers request full tool 
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
         Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
-        Layer.provide(Layer.mock(EvidenceService.EvidenceService)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
         Layer.provide(Layer.mock(ScheduledTasks.ScheduledTaskService)({})),
         Layer.provide(
@@ -147,7 +145,7 @@ it.effect("defaults to compact context pages and lets callers request full tool 
   ),
 );
 
-it.effect("t3_notify raises from the calling thread and links the thread it names", () =>
+it.effect("weave_notify raises from the calling thread and links the thread it names", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const notifications = yield* NotificationService.NotificationService;
@@ -180,7 +178,7 @@ it.effect("t3_notify raises from the calling thread and links the thread it name
     });
     const notify = (args: Record<string, unknown>, thread = true, threadId = callerId) =>
       server
-        .callTool({ name: "t3_notify", arguments: args })
+        .callTool({ name: "weave_notify", arguments: args })
         .pipe(
           Effect.provideService(Invocation.McpInvocationContext, scope(thread, threadId)),
           Effect.provideService(McpSchema.McpServerClient, client),

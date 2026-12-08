@@ -3,7 +3,7 @@ import {
   readTailscaleWhois,
   type TailscalePeers,
   type TailscaleWhois,
-} from "@t3tools/tailscale";
+} from "@weave/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,7 +29,7 @@ export class TailscaleClient extends Context.Service<
     ) => Effect.Effect<TailscaleWhois | null, TailscaleUnavailableError>;
     readonly peers: Effect.Effect<TailscalePeers, TailscaleUnavailableError>;
   }
->()("t3/tailnet/TailscaleClient") {}
+>()("weave/tailnet/TailscaleClient") {}
 
 /** Asks the `tailscale` CLI, or the Windows host's client from WSL. */
 export const layerCli = Layer.effect(

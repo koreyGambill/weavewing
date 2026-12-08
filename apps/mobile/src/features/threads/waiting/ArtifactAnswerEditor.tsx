@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
   artifactContentParts,
   AuthOrchestrationOperateScope,
@@ -8,7 +8,7 @@ import {
   type ArtifactQuestion,
   type ScopedThreadRef,
   type ThreadArtifactVersion,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
@@ -378,11 +378,11 @@ function QuestionEditor(props: {
   return (
     <View className="gap-3 rounded-2xl border border-border-subtle bg-card px-3.5 py-3">
       <View className="flex-row items-start gap-2">
-        <Text selectable className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+        <Text selectable className="min-w-0 flex-1 font-weave-medium text-sm text-foreground">
           {question.prompt}
         </Text>
         <View className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}>
-          <Text className={cn("font-t3-bold text-2xs", tone.text)}>
+          <Text className={cn("font-weave-bold text-2xs", tone.text)}>
             {ARTIFACT_ANSWER_STATUS_LABELS[props.status]}
           </Text>
         </View>

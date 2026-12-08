@@ -20,12 +20,10 @@ import {
   type WorktreeProvider,
   type ManagedPolicySummary,
   globalIdleCompaction,
-  isSecretReference,
   type McpServerName,
   type McpServerProjectOverride,
-  type SecretReference,
   withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -33,7 +31,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -47,15 +45,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
+import { resolveSymlinkTarget } from "@weave/shared/symlink";
 import * as ServerConfig from "./config.ts";
-import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
-import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
+import { type DeepPartial, deepMerge } from "@weave/shared/Struct";
+import { fromJsonStringPretty, fromLenientJson } from "@weave/shared/schemaJson";
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
-} from "@t3tools/shared/serverSettings";
+} from "@weave/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -66,7 +64,6 @@ import {
 
 import {
   mapSettingsSecrets,
-  mapSettingsSecretValues,
   withoutRemovedSecretProviderReferences,
   SECRET_REDACTED,
   type SettingsSecret,
@@ -75,7 +72,7 @@ import {
 export {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
-} from "@t3tools/shared/serverSettings";
+} from "@weave/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
@@ -141,35 +138,13 @@ const normalizeServerSettings = (
     ),
   );
 
-export function redactServerSettingsForClient(
-  settings: ServerSettings,
-  client: { readonly secretReferences: boolean },
-): ServerSettings {
+export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
   const redacted = mapSettingsSecrets(settings, (secret) =>
     secret.sensitive
       ? { value: "", redacted: secret.redacted || secret.value.length > 0 }
       : { value: secret.value, redacted: false },
   );
-  // Older clients decode secret fields as strings and fail on a reference, so they see a saved secret.
-  const shaped = client.secretReferences
-    ? redacted
-    : mapSettingsSecretValues(redacted, (value) =>
-        isSecretReference(value) ? SECRET_REDACTED : value,
-      );
-  return { ...shaped, secretProviders: withoutUnknownSecretProviderConfigs(shaped) };
-}
-
-/** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
-function withEchoedSecretReferences(current: ServerSettings, next: ServerSettings): ServerSettings {
-  const references = new Map<string, SecretReference>();
-  mapSettingsSecretValues(current, (value, secretName) => {
-    if (isSecretReference(value)) references.set(secretName, value);
-    return value;
-  });
-  if (references.size === 0) return next;
-  return mapSettingsSecretValues(next, (value, secretName) =>
-    value === SECRET_REDACTED ? (references.get(secretName) ?? value) : value,
-  );
+  return { ...redacted, secretProviders: withoutUnknownSecretProviderConfigs(redacted) };
 }
 
 // A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.
@@ -311,7 +286,7 @@ export class ServerSettingsService extends Context.Service<
 
     /**
      * Who may create isolated checkouts, read without secrets. A settings file that cannot be read
-     * or decoded keeps the last value read, and refuses T3 worktrees ("off") before any was read.
+     * or decoded keeps the last value read, and refuses Weave worktrees ("off") before any was read.
      */
     readonly worktreeProvider: Effect.Effect<WorktreeProvider>;
 
@@ -342,7 +317,7 @@ export class ServerSettingsService extends Context.Service<
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   }
->()("t3/serverSettings/ServerSettingsService") {
+>()("weave/serverSettings/ServerSettingsService") {
   static readonly layerTest = (
     overrides: DeepPartial<ServerSettings> = {},
     managedPolicy?: ManagedPolicySummary,
@@ -450,8 +425,8 @@ const PersistedServerSettings = Schema.Struct({
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 
 /**
- * The questions switch became the waiting-cards switch, which also covers QA changes and user
- * tasks; a file that stored the old one keeps its choice.
+ * The questions switch became the waiting-cards switch, which also covers user tasks; a file
+ * that stored the old one keeps its choice.
  */
 const foldRetiredSettingKeys = (stored: unknown): unknown => {
   if (stored === null || typeof stored !== "object" || Array.isArray(stored)) return stored;
@@ -902,7 +877,7 @@ const make = Effect.gen(function* () {
         settings = {
           ...managed.defaults,
           continueThreadsAfterServerUpdate: false,
-          // Nor create T3 worktrees on a guess when the file may forbid them.
+          // Nor create Weave worktrees on a guess when the file may forbid them.
           worktreeProvider: lastKnownWorktreeProvider ?? "off",
         };
         if (failure._tag === "Failure") {
@@ -1155,7 +1130,7 @@ const make = Effect.gen(function* () {
       const keptSecretNames = new Set<string>();
       const writtenSecretNames = new Set<string>();
       const inlineWrites = new Map<string, SecretChange>();
-      const settings = mapSettingsSecrets(withEchoedSecretReferences(current, next), (secret) => {
+      const settings = mapSettingsSecrets(next, (secret) => {
         const metadata = {
           secretName: secret.secretName,
           ...(secret.providerInstanceId !== undefined
@@ -1323,7 +1298,7 @@ const make = Effect.gen(function* () {
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = withEchoedSecretReferences(current, yield* update(current));
+        const updated = yield* update(current);
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
         if (vetted._tag === "Locked") {

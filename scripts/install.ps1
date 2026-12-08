@@ -4,26 +4,29 @@
 #   irm https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.ps1 | iex
 #
 # Environment:
-#   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
+#   WEAVE_CHANNEL           release train to follow: stable, nightly, or preview
 #                            (default: stable; preview is a maintainers' test train)
-#   T3CODE_VERSION           exact version to install (overrides T3CODE_CHANNEL)
-#   T3CODE_HOME              T3 home directory (default: ~\.t3)
-#   T3CODE_INSTALL_BIN_DIR   where the weavewing.cmd shim goes (default: ~\.local\bin)
-#   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
+#   WEAVE_VERSION           exact version to install (overrides WEAVE_CHANNEL)
+#   WEAVE_HOME              Weave home directory (default: ~\.weave)
+#   WEAVE_INSTALL_BIN_DIR   where the weavewing.cmd shim goes (default: ~\.local\bin)
+#   WEAVE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
-# The archive is unpacked into $T3CODE_HOME\runtime\weavewing-versions\<version>, the
+# The archive is unpacked into $WEAVE_HOME\runtime\weavewing-versions\<version>, the
 # store `weavewing service install` uses, so the service reuses this download. Upstream T3 Code
 # and installs from before the rename use runtime\versions, which this script never writes. The
-# archive keeps its t3-<version>-<platform> name and its t3.exe, because installs from before
+# archive keeps its weave-<version>-<platform> name and its weave.exe, because installs from before
 # the rename update from it. A t3.cmd in the bin folder, ours or upstream's, is never written.
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "koreyGambill/weavewing"
 $tagPrefix = "weavewing-v"
-$baseUrl = if ($env:T3CODE_RELEASE_BASE_URL) { $env:T3CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
-$t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $HOME ".t3" }
-$binDir = if ($env:T3CODE_INSTALL_BIN_DIR) { $env:T3CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
+$baseUrl = if ($env:WEAVE_RELEASE_BASE_URL) { $env:WEAVE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
+# A home from before the rename (~\.t3) stays in use until `weavewing migrate-home` copies it.
+$defaultHome = Join-Path $HOME ".weave"
+if (-not (Test-Path $defaultHome) -and (Test-Path (Join-Path $HOME ".t3\userdata"))) { $defaultHome = Join-Path $HOME ".t3" }
+$weaveHome = if ($env:WEAVE_HOME) { $env:WEAVE_HOME } elseif ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { $defaultHome }
+$binDir = if ($env:WEAVE_INSTALL_BIN_DIR) { $env:WEAVE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
 
@@ -148,42 +151,42 @@ $arch = switch ($rawArch) {
   default { Fail "unsupported architecture $rawArch" }
 }
 
-$channel = if ($env:T3CODE_CHANNEL) { $env:T3CODE_CHANNEL } else { "stable" }
-$version = $env:T3CODE_VERSION
+$channel = if ($env:WEAVE_CHANNEL) { $env:WEAVE_CHANNEL } else { "stable" }
+$version = $env:WEAVE_VERSION
 if (-not $version) {
   $tagPattern = switch ($channel) {
     "stable" { "^$tagPrefix\d+\.\d+\.\d+$" }
     "nightly" { "^$tagPrefix\d+\.\d+\.\d+-nightly\.\d+\.\d+$" }
     "preview" { "^$tagPrefix\d+\.\d+\.\d+-preview\.\d+\.\d+$" }
-    default { Fail "T3CODE_CHANNEL must be stable, nightly, or preview" }
+    default { Fail "WEAVE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {
     # release.yml marks only plain stable releases latest. This is a github.com
     # page, so it is not cut off by a page of newer nightlies or the API quota.
-    $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "t3-install"; "Accept" = "application/json" } }
+    $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "weave-install"; "Accept" = "application/json" } }
     $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
   } else {
     $tag = $null
     for ($page = 1; -not $tag -and $page -le 10; $page++) {
-      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "t3-install" } }
+      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "weave-install" } }
       $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
       if (-not $releases) { break }
     }
   }
-  if (-not $tag) { Fail "could not find a $channel release; set T3CODE_VERSION" }
+  if (-not $tag) { Fail "could not find a $channel release; set WEAVE_VERSION" }
   $version = $tag.Substring($tagPrefix.Length)
 }
 if ($version -match '-preview\.') {
-  Write-Warning "Weavewing $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set T3CODE_CHANNEL=stable (the default) for a supported build."
-  if ($channel -ne "preview" -and -not $env:T3CODE_VERSION) {
+  Write-Warning "Weavewing $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set WEAVE_CHANNEL=stable (the default) for a supported build."
+  if ($channel -ne "preview" -and -not $env:WEAVE_VERSION) {
     Fail "refusing a preview build that was not explicitly requested"
   }
 }
 
-$stem = "t3-$version-win32-$arch"
+$stem = "weave-$version-win32-$arch"
 $archive = "$stem.zip"
-$versionsDir = Join-Path $t3Home "runtime\weavewing-versions"
-$legacyVersionsDir = Join-Path $t3Home "runtime\versions"
+$versionsDir = Join-Path $weaveHome "runtime\weavewing-versions"
+$legacyVersionsDir = Join-Path $weaveHome "runtime\versions"
 $targetDir = Join-Path $versionsDir $version
 $marker = Join-Path $targetDir ".install-complete"
 # A folder is reused only when it records this repository's release. The service reads
@@ -193,7 +196,7 @@ $sourceRecord = "$repo $tagPrefix$version"
 
 if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version) -and
   (Test-Path $sourceMarker) -and ((Get-Content $sourceMarker -Raw).Trim() -eq $sourceRecord) -and
-  (Test-Path -PathType Leaf (Join-Path $targetDir "t3.exe"))) {
+  (Test-Path -PathType Leaf (Join-Path $targetDir "weave.exe"))) {
   Step "Version $version is already downloaded."
 } else {
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
@@ -232,13 +235,13 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version) -a
     Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
     Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 
-    & (Join-Path $staging "t3.exe") --version | Out-Null
+    & (Join-Path $staging "weave.exe") --version | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "the downloaded executable does not run" }
     Set-Content -Path (Join-Path $staging ".install-source") -Value $sourceRecord -NoNewline
     Set-Content -Path (Join-Path $staging ".install-complete") -Value $version -NoNewline
 
     if (Test-Path $targetDir) {
-      # A plain rename fails whole while t3.exe runs; Move-Item would fall back to moving file by file.
+      # A plain rename fails whole while weave.exe runs; Move-Item would fall back to moving file by file.
       $aside = Join-Path $versionsDir (".replaced-" + [System.IO.Path]::GetRandomFileName())
       try { [System.IO.Directory]::Move($targetDir, $aside) } catch {
         Remove-Item $staging -Recurse -Force
@@ -264,7 +267,7 @@ $shim = Join-Path $binDir "$commandName.cmd"
 if (Test-Path -LiteralPath $shim) {
   $existingTarget = ""
   # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
-  # Only a shim exactly as written here counts; a user's wrapper that also runs t3.exe does not.
+  # Only a shim exactly as written here counts; a user's wrapper that also runs weave.exe does not.
   $existing = [System.IO.File]::ReadAllText($shim, [System.Text.Encoding]::UTF8)
   if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
   # Full paths, so a target like versions\..\other cannot pass as ours.
@@ -272,19 +275,19 @@ if (Test-Path -LiteralPath $shim) {
   $owned = $false
   foreach ($store in @($versionsDir, $legacyVersionsDir)) {
     $ownedPrefix = [System.IO.Path]::GetFullPath($store).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-    # Exactly <version>\t3.exe, never another program inside a version.
+    # Exactly <version>\weave.exe (t3.exe before the Weave rename), never another program inside a version.
     if ($existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-      ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')) { $owned = $true }
+      ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\(?:weave|t3)\.exe$')) { $owned = $true }
   }
   if (-not $owned) {
-    Fail "another $commandName is already at $shim. Remove it and run this again, or run $(Join-Path $targetDir 't3.exe') directly."
+    Fail "another $commandName is already at $shim. Remove it and run this again, or run $(Join-Path $targetDir 'weave.exe') directly."
   }
 }
 # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
 # non-ASCII characters in the user's home path.
-[System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't3.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
+[System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 'weave.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
 # Pruning keeps what this shim points at; a background service cannot see $binDir otherwise.
-$launchers = Join-Path $t3Home "runtime\launchers"
+$launchers = Join-Path $weaveHome "runtime\launchers"
 $shimPath = (Resolve-Path -LiteralPath $shim).Path
 if (-not ((Test-Path $launchers) -and ((Get-Content $launchers) -contains $shimPath))) {
   [System.IO.File]::AppendAllText($launchers, "$shimPath`r`n", (New-Object System.Text.UTF8Encoding $false))

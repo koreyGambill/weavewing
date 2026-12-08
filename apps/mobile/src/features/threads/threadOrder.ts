@@ -1,11 +1,11 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
-} from "@t3tools/client-runtime/state/thread-sort";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/thread-sort";
+import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
+import type { EnvironmentId } from "@weave/contracts";
 
 export type ThreadMoveDestination =
   | "up"

@@ -13,10 +13,11 @@ import type {
   ProjectReadFileResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
-} from "@t3tools/contracts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isHostPath, isNetworkPath } from "@t3tools/shared/path";
+} from "@weave/contracts";
+import { LEGACY_PROJECT_FILE_NAME, WEAVE_PROJECT_FILE_NAME } from "@weave/contracts";
+import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { isHostPath, isNetworkPath } from "@weave/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -168,7 +169,7 @@ export class WorkspaceFileSystem extends Context.Service<
     >;
     readonly revokeOutsideEdits: (input: ProjectRevokeOutsideEditsInput) => Effect.Effect<void>;
   }
->()("t3/workspace/WorkspaceFileSystem") {}
+>()("weave/workspace/WorkspaceFileSystem") {}
 
 const UTF8_BOM = "\uFEFF";
 
@@ -539,8 +540,8 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
-    "WorkspaceFileSystem.readFile",
+  const readFileAt: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
+    "WorkspaceFileSystem.readFileAt",
   )(function* (input, options) {
     const target = yield* resolveReadTarget(input);
     const absentResult = {
@@ -674,6 +675,17 @@ export const make = Effect.gen(function* () {
     return access.grant === null
       ? { ...result, canGrantEdit: true, ...grantTarget }
       : { ...result, writable: true, editGrant: access.grant, ...grantTarget };
+  });
+
+  // Clients ask for weave.json; a repository from before the rename answers with its t3.json.
+  // Saving still writes weave.json, which then takes precedence.
+  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
+    "WorkspaceFileSystem.readFile",
+  )(function* (input, options) {
+    const result = yield* readFileAt(input, options);
+    if (input.relativePath !== WEAVE_PROJECT_FILE_NAME || result.exists !== false) return result;
+    const legacy = yield* readFileAt({ ...input, relativePath: LEGACY_PROJECT_FILE_NAME }, options);
+    return legacy.exists === false ? result : { ...legacy, relativePath: result.relativePath };
   });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.

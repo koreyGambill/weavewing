@@ -8,8 +8,8 @@ import {
 } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@weave/shared/projectFavicon";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { ChildProcessSpawner } from "effect/process";
@@ -57,7 +57,7 @@ it.live("image searches match the image subset of a file search without fetching
       }
     });
 
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-image-search-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-image-search-" });
     yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
     yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "hidden/\n");
     yield* writeFiles(cwd, [
@@ -118,7 +118,7 @@ it.live("image searches match the image subset of a file search without fetching
 
     // Past 15,000 matches fff drops its filename fallback, which the image glob would otherwise
     // reorder: "x/logo/logo.png" must keep its place relative to "a/xxlogo.png".
-    const largeCwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-image-rank-" });
+    const largeCwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-image-rank-" });
     yield* writeFiles(largeCwd, [
       ...Array.from({ length: 14_998 }, (_, index) => `b/logo-${index}.png`),
       "x/logo/source.ts",
@@ -141,7 +141,7 @@ it.effect("fetches past a first page of Git-ignored results", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-search-ignored-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "weave-search-ignored-" });
       const vcsProcess = yield* VcsProcess.VcsProcess;
       yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
       yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), "hidden/\n");
@@ -300,7 +300,7 @@ it.live("answers content searches with git grep while a slow content index build
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const vcsProcess = yield* VcsProcess.VcsProcess;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-warmup-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-content-warmup-" });
     yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
     yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
@@ -476,7 +476,7 @@ it.effect("keeps shared scratch search shallow and skips dependency trees", () =
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-index-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-index-" });
       const cwd = path.join(home, "code");
       yield* fs.makeDirectory(path.join(cwd, "repo", "node_modules"), { recursive: true });
       yield* fs.writeFileString(path.join(cwd, "repo", "source.ts"), "nested content");
@@ -519,7 +519,7 @@ it.effect(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const vcsProcess = yield* VcsProcess.VcsProcess;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-repos-" });
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-repos-" });
         const cwd = path.join(home, "code");
         const write = Effect.fn(function* (relativePath: string) {
           yield* fs.makeDirectory(path.dirname(path.join(cwd, relativePath)), { recursive: true });
@@ -586,7 +586,7 @@ it.effect("keeps a shared scratch folder inside a repository to its own top leve
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-in-repo-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-in-repo-" });
       const cwd = path.join(home, "code");
       yield* fs.makeDirectory(path.join(cwd, "inner"), { recursive: true });
       yield* fs.writeFileString(path.join(cwd, "inner", "README.md"), "");
@@ -690,8 +690,8 @@ it.effect("reads symlinks again after the watcher reports a change", () =>
       if ((yield* HostProcess.Platform) === "win32") return;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-symlink-watch-" });
-      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-outside-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-symlink-watch-" });
+      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-outside-" });
       yield* fileSystem.writeFileString(path.join(cwd, "a.ts"), "");
       yield* fileSystem.symlink("a.ts", path.join(cwd, "old-link.ts"));
       const { directorySearch, notifyWatchers } = fakeSymlinkFinder([]);
@@ -731,7 +731,7 @@ it.effect("answers from the last symlink scan while a slow rescan runs", () =>
       if ((yield* HostProcess.Platform) === "win32") return;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-symlink-stale-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-symlink-stale-" });
       yield* fileSystem.writeFileString(path.join(cwd, "a.ts"), "");
       yield* fileSystem.symlink("a.ts", path.join(cwd, "old-link.ts"));
       const { notifyWatchers } = fakeSymlinkFinder([]);
@@ -769,7 +769,7 @@ it.effect("keeps symlinks once the watcher subscribes after starting late", () =
       if ((yield* HostProcess.Platform) === "win32") return;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-symlink-watch-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-symlink-watch-" });
       yield* fileSystem.writeFileString(path.join(cwd, "a.ts"), "");
       yield* fileSystem.symlink("a.ts", path.join(cwd, "link.ts"));
       const { directorySearch } = fakeSymlinkFinder([], { watchFailures: 2 });
@@ -797,8 +797,8 @@ it.effect(
         if ((yield* HostProcess.Platform) === "win32") return;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-symlink-dupe-" });
-        const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-outside-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-symlink-dupe-" });
+        const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-outside-" });
         yield* fileSystem.makeDirectory(path.join(cwd, "src"));
         yield* fileSystem.symlink("src", path.join(cwd, "src-link"));
         // A link the scan rejects stays out even when the watcher indexed it.
@@ -839,7 +839,7 @@ it.effect("finds symlinks in folders past the first page of the index", () =>
       if ((yield* HostProcess.Platform) === "win32") return;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-symlink-pages-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-symlink-pages-" });
       yield* fileSystem.makeDirectory(path.join(cwd, "late"));
       yield* fileSystem.writeFileString(path.join(cwd, "late/a.ts"), "");
       yield* fileSystem.symlink("a.ts", path.join(cwd, "late/link.ts"));
@@ -866,7 +866,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-search-home-" }),
+          yield* fs.makeTempDirectoryScoped({ prefix: "weave-search-home-" }),
         );
         yield* fs.makeDirectory(path.join(home, "OneDrive", "Remix"), { recursive: true });
         yield* fs.writeFileString(path.join(home, "OneDrive", "Remix", "part.stl"), "solid part\n");
@@ -918,7 +918,7 @@ it.effect("skips child folders whose repository lives outside the shared scratch
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-escape-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-escape-" });
       const cwd = path.join(home, "code");
       const outside = path.join(home, "outside");
       const git = (dir: string, ...args: ReadonlyArray<string>) =>
@@ -954,7 +954,7 @@ it.effect("leaves deleted files, gitlinks and nested repositories out of a child
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-openable-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-openable-" });
       const repo = path.join(home, "code", "repo");
       const git = (...args: ReadonlyArray<string>) =>
         vcsProcess.run({ operation: "test.git", command: "git", args, cwd: repo });
@@ -993,7 +993,7 @@ it.effect("rebuilds a shared scratch folder's repository list once for concurren
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-single-flight-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-single-flight-" });
       const repo = path.join(home, "code", "repo");
       yield* fs.makeDirectory(repo, { recursive: true });
       yield* fs.writeFileString(path.join(repo, "README.md"), "");
@@ -1063,7 +1063,7 @@ const slowListingFixture = Effect.fn(function* (prefix: string) {
 it.effect("finishes a rebuild for the other searches when the first one is cancelled", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const fixture = yield* slowListingFixture("t3-scratch-cancel-");
+      const fixture = yield* slowListingFixture("weave-scratch-cancel-");
       const first = yield* Effect.forkChild(fixture.index.search("readme", 20, "file"));
       yield* Deferred.await(fixture.started);
       const second = yield* Effect.forkChild(fixture.index.search("readme", 20, "file"));
@@ -1083,7 +1083,7 @@ it.effect("keeps the paths a listing read before its output cap", () =>
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capped-listing-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "weave-capped-listing-" });
       const repo = path.join(cwd, "repo");
       // Records this long fill the output cap before the entry limit is reached.
       const folder = ["a", "b", "c"].map((letter) => letter.repeat(230)).join("/");
@@ -1120,7 +1120,7 @@ it.live("keeps the records a listing printed before it timed out", () =>
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-timed-out-listing-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "weave-timed-out-listing-" });
       yield* fs.makeDirectory(path.join(cwd, "repo"));
       // Prints past the output cap, then stays open past the timeout.
       const records = Array.from({ length: 300 }, (_, index) => `? file${index}.md`).join("\\0");
@@ -1155,7 +1155,7 @@ it.live("runs one repository listing at a time across refreshes and searches", (
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-one-listing-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-one-listing-" });
       const repo = path.join(home, "code", "repo");
       yield* fs.makeDirectory(repo, { recursive: true });
       yield* fs.writeFileString(path.join(repo, "README.md"), "");
@@ -1212,7 +1212,7 @@ it.live("shares one rebuild among concurrent searches and rebuilds after a refre
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-shared-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-shared-" });
       const repo = path.join(home, "code", "repo");
       yield* fs.makeDirectory(repo, { recursive: true });
       yield* fs.writeFileString(path.join(repo, "README.md"), "");
@@ -1256,7 +1256,7 @@ it.live("shares one rebuild among concurrent searches and rebuilds after a refre
 it.effect("ends a rebuild at its deadline and marks the result truncated", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const fixture = yield* slowListingFixture("t3-scratch-deadline-");
+      const fixture = yield* slowListingFixture("weave-scratch-deadline-");
       const search = yield* Effect.forkChild(fixture.index.search("readme", 20, "file"));
       yield* Deferred.await(fixture.started);
       yield* TestClock.adjust("15 seconds");
@@ -1271,7 +1271,7 @@ it.effect.each(["repo ", "repo\r"])("keeps a child repository named %j as it is"
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-space-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "weave-scratch-space-" });
       const repo = path.join(home, "code", name);
       yield* fs.makeDirectory(repo, { recursive: true });
       yield* fs.writeFileString(path.join(repo, "README.md"), "");

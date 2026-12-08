@@ -1,12 +1,12 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
-import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { chatMarkdownLinkSources } from "@t3tools/shared/markdownPipeline";
-import { getProjectionArrayReplacementIndex } from "@t3tools/client-runtime/state/orchestration-v2-projection";
+import type { OrchestrationV2ProjectedTurnItem } from "@weave/contracts";
+import { parseComposerContextHref } from "@weave/shared/composerContextReferences";
+import { chatMarkdownLinkSources } from "@weave/shared/markdownPipeline";
+import { getProjectionArrayReplacementIndex } from "@weave/client-runtime/state/orchestration-v2-projection";
 import {
   isHostPath,
   normalizeProjectPathForComparison,
   stripSlashPrefixedWindowsDrive,
-} from "@t3tools/shared/path";
+} from "@weave/shared/path";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { chatMarkdownUrlTransform } from "./components/chat/markdownRenderer";

@@ -3,11 +3,11 @@ import type {
   ProviderInstanceId,
   ResolvedMcpServer,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 /**
  * The user's tools for one thread, resolved from Settings → Tools when the
- * session is prepared. Adapters add the servers next to `t3-code` and hide
+ * session is prepared. Adapters add the servers next to `weave` and hide
  * the skills where their provider can.
  */
 export interface McpProviderSessionTools {
@@ -30,10 +30,10 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
 import type * as Effect from "effect/Effect";
 
 /**
- * Sent by MCP clients that cannot defer tools themselves. The T3 MCP server then
+ * Sent by MCP clients that cannot defer tools themselves. The Weave MCP server then
  * lists only a core set plus `tool_search`, which lists the rest on demand.
  */
-export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+export const MCP_TOOL_EXPOSURE_HEADER = "weave-tool-exposure";
 
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;

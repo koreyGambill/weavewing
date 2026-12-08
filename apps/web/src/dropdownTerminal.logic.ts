@@ -1,12 +1,12 @@
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ConnectionTarget } from "@weave/client-runtime/connection";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   DROPDOWN_TERMINAL_THREAD_ID,
   isDropdownTerminalThreadId,
   ThreadId,
   type EnvironmentId,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { isEnvironmentOnThisComputer } from "./connection/desktopLocal";
 import { randomUUID } from "./lib/utils";

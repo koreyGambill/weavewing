@@ -2,9 +2,9 @@ import {
   INITIAL_DEFAULT_CONTEXT_REFRESH_STATE,
   nextDefaultContextRefreshState,
   type DefaultContextRefreshState,
-} from "@t3tools/client-runtime/state/context-window";
-import { WS_METHODS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/context-window";
+import { WS_METHODS, type EnvironmentId, type ThreadId } from "@weave/contracts";
+import { createEnvironmentRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { subtreeRunSignal } from "../components/threadTimeline.logic";

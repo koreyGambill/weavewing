@@ -3,7 +3,7 @@ import type {
   OrchestrationV2DelegateRole,
   ScopedThreadRef,
   ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   selectThreadTileLayout,
   useRightPanelStore,

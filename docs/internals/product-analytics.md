@@ -23,16 +23,15 @@ with it. Who an install belongs to is a separate fact, sent as
 a rule can change and apply to all history.
 
 [Owner sources](../../apps/server/src/telemetry/Identify.ts), strongest first:
-T3 Connect, then the OpenAI and Claude person ids, then the client device. The
-server reports what it can read itself: the linked Connect account and provider
-logins. A connecting client reports its signed-in Connect account and its device,
-which links every environment opened from one phone, browser, or desktop. Use the
+the OpenAI and Claude person ids, then the client device. The
+server reports what it can read itself: provider logins. A connecting client
+reports its device, which links every environment opened from one phone, browser,
+or desktop. Use the
 OpenAI `user_id` claim, not the Codex `account_id` (the ChatGPT workspace, which a
-whole Team shares) or the token `sub` (one per login method). Two Connect accounts are never the same person, whatever
-weaker ids they share.
+whole Team shares) or the token `sub` (one per login method).
 
 Every id is SHA-256 hashed with [one helper](../../packages/shared/src/telemetryId.ts)
-on both sides, so a Connect account hashes the same on the client and the server.
+on both sides, so a device hashes the same on the client and the server.
 The server accepts only hashes from clients.
 
 ## Attribution boundaries
@@ -51,7 +50,7 @@ runs; use `surface` for the connected client.
 ## Interpreting events
 
 Use `client.turn.requested` for active-use reports. There is no connection event,
-because T3 Connect sessions expire hourly and each reconnect would count again.
+because sessions renew and each reconnect would count again.
 A command whose id was already accepted is a retry, so it records nothing again.
 One identity can appear in several client groups during a period; adding those
 groups double-counts users.
@@ -61,15 +60,15 @@ is one provider turn, and `segment` says what started it: the run's first
 attempt (`initial`), a `steering_restart`, a provider `continuation` such as a
 Codex goal turn, or a `native_child` subagent. `createdBy`, `creationSource`,
 `scheduled`, and `subagent` describe the run's starting message, and `childKind`
-separates native subagents from T3-managed child threads. Use this event for
+separates native subagents from Weave-managed child threads. Use this event for
 per-turn measurements, not for counting requests.
 
 `provider.request.completed` is one run, recorded when the run settles in the
 server process that ran it. It adds each root turn once, so continuations,
 steering, and replayed provider events do not add rows. `requestKind: "user"`
 counts what people asked for. Native subagent turns are summed apart from the
-root (`childUsageStatus`, `childInputTokens`); T3-managed child threads report
-their own requests as `t3_child`. A child still running at settlement is never
+root (`childUsageStatus`, `childInputTokens`); Weave-managed child threads report
+their own requests as `weave_child`. A child still running at settlement is never
 added later, and the summary sets `childrenRunning`. A server restart loses the
 summary of a run in progress. A run that continues after a restart reports its
 own usage with `restartContinuation` and `lifecycleObserved: false`; it cannot
@@ -153,6 +152,6 @@ send prompts, authentication material, raw provider payloads, user-assigned devi
 names, or conversation identifiers. Client metadata is best effort; invalid values
 must not reject a connection. PostHog person profiles remain disabled.
 
-Dev-runner servers and the CI archive smoke test turn telemetry off, which also
-stops relay tracing, because each would count as a new install. Set
-`T3CODE_TELEMETRY_ENABLED=true` to test analytics or relay tracing from a dev server.
+Dev-runner servers and the CI archive smoke test turn telemetry off, because each
+would count as a new install. Set `WEAVE_TELEMETRY_ENABLED=true` to test analytics
+from a dev server.

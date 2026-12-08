@@ -3,13 +3,13 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderUsageAccess,
-} from "@t3tools/contracts";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+} from "@weave/contracts";
+import { resolveProviderInstanceDisplayName } from "@weave/client-runtime/state/provider-instance-display";
+import { usageAccessReadsLabel } from "@weave/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

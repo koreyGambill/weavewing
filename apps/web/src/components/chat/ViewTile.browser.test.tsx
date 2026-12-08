@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { WS_METHODS, type ThreadId } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { WS_METHODS, type ThreadId } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -141,13 +141,13 @@ it("promotes the side panel's view by keyboard into a tile beside the chat and f
 
   // A pinned panel stays open and can show another view.
   await act(() => {
-    useToolSidebarStore.getState().dispatch({ type: "show", view: "status" });
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" });
     useToolSidebarStore.getState().dispatch({ type: "pin" });
   });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  expect(groupsOf(thread)[1]?.tabs).toEqual(["view:details", "view:status"]);
+  expect(groupsOf(thread)[1]?.tabs).toEqual(["view:details", "view:calendar"]);
   expect(useToolSidebarStore.getState().open).toBe(true);
-  await vi.waitFor(() => expect(focusedTile()).toBe("view:status"));
+  await vi.waitFor(() => expect(focusedTile()).toBe("view:calendar"));
 });
 
 it("offers tile controls for global panel views without carrying over the thread lock", async () => {
@@ -167,7 +167,6 @@ it("offers tile controls for global panel views without carrying over the thread
   for (const [view, title] of [
     ["inbox", "Inbox"],
     ["calendar", "Calendar"],
-    ["status", "Status"],
   ] as const) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view }));
     const promote = panel.getByRole("button", { name: "Open as tile" });

@@ -3,7 +3,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   executeAtomQuery,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
@@ -12,7 +12,7 @@ import {
   type ThreadId,
   type ThreadQuestionSentNote,
   type ThreadWorkspace,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
@@ -145,11 +145,11 @@ export function useArtifactAnswerWorkspace(threadRef: ScopedThreadRef) {
   const mutationId = useAtomValue(environmentThreadDetails.workspaceMutationIdAtom(threadRef));
   const { active, error, refresh, workspace } = read;
   const { environmentId, threadId } = threadRef;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a completed tool can publish an artifact before the next workspace poll
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a completed tool can publish an artifact before the next workspace poll
   useEffect(() => {
     if (active && mutationId !== null) refresh();
   }, [active, mutationId, refresh]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shed draft references whose saved answers changed
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- shed draft references whose saved answers changed
   useEffect(() => {
     if (workspace && error === null)
       removeStaleArtifactAnswers({ environmentId, threadId }, workspace);

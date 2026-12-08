@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import type { TimelineEntry } from "../../session-logic";
 import { groupContextArchiveEntries } from "./contextArchiveEntries";

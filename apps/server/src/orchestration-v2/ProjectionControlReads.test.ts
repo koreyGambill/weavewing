@@ -17,7 +17,7 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -31,7 +31,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 
@@ -380,7 +380,7 @@ it.effect.each(storageCases)(
           messageId: steeringMessageId,
         });
         const steeringText =
-          '<t3_origin n="2" from="thread" title="Peer" thread="thread:peer">An agent, not the user.</t3_origin>\n\nOne more finding.';
+          '<weave_origin n="2" from="thread" title="Peer" thread="thread:peer">An agent, not the user.</weave_origin>\n\nOne more finding.';
         assert.equal(calls.at(-1), steeringText);
         const wrongSession = ProviderSessionId.make("session:wrong");
         assert.equal(

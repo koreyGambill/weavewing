@@ -14,7 +14,7 @@ import { ChildProcessSpawner } from "effect/process";
 import {
   issueRemotePairingToken,
   launchOrReuseRemoteServer,
-  type RemoteT3RunnerOptions,
+  type RemoteWeaveRunnerOptions,
 } from "./tunnel.ts";
 
 const TARGET = { alias: "test", hostname: "test.invalid", username: null, port: null } as const;
@@ -56,10 +56,10 @@ const captureScript = Effect.fn("test.captureScript")(function* <E, R>(
   return script;
 });
 
-export const captureLauncherFor = (runner: RemoteT3RunnerOptions) =>
+export const captureLauncherFor = (runner: RemoteWeaveRunnerOptions) =>
   captureScript(launchOrReuseRemoteServer(TARGET, undefined, runner), '{"remotePort":3773}\n');
 
-export const capturePairingFor = (runner: RemoteT3RunnerOptions) =>
+export const capturePairingFor = (runner: RemoteWeaveRunnerOptions) =>
   captureScript(issueRemotePairingToken(TARGET, undefined, runner), '{"credential":"captured"}\n');
 
 export const captureLauncher = captureLauncherFor({ nodeScriptPath: "/fake/server.ts" });
@@ -98,7 +98,7 @@ export function runLauncher(
   const home = NodeFS.mkdtempSync(NodePath.join(root, "packages/ssh/.ssh-launcher-test-"));
   try {
     const bin = NodePath.join(home, "bin");
-    const runtime = NodePath.join(home, ".t3/runtime");
+    const runtime = NodePath.join(home, ".weave/runtime");
     NodeFS.mkdirSync(bin);
     NodeFS.mkdirSync(runtime, { recursive: true });
     const markerPath = NodePath.join(runtime, "desktop-update-in-progress");
@@ -141,7 +141,7 @@ case "\${2:-}" in
     elif [ "$TEST_PUBLISH_AFTER_FIRST_READ" = 1 ]; then
       mkdir -p "\${2%/*}"
       printf '{}' > "$2"
-      rm -f "$HOME/.t3/runtime/desktop-update-in-progress"
+      rm -f "$HOME/.weave/runtime/desktop-update-in-progress"
       exit 1
     elif [ -n "$TEST_INITIAL_PORT" ]; then printf '%s %s' "$TEST_SERVER_PID" "$TEST_INITIAL_PORT"
     else exit 1; fi ;;
@@ -152,7 +152,7 @@ case "\${2:-}" in
   [0-9]*)
     NOW="$(cat "$HOME/clock")"
     printf 'probe %s %s\\n' "$2" "$NOW" >> "$HOME/events"
-    [ "$2" = 5999 ] || { [ "$2" = 4888 ] && { [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$HOME/.t3/userdata/server-runtime.json" ]; }; } ;;
+    [ "$2" = 5999 ] || { [ "$2" = 4888 ] && { [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$HOME/.weave/userdata/server-runtime.json" ]; }; } ;;
   */desktop-update-in-progress)
     printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
     exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$@" ;;
@@ -164,7 +164,7 @@ esac`,
       `awk -v seconds="$1" '{ printf "%.0f", $1 + seconds * 1000 }' "$HOME/clock" > "$HOME/clock.next"
 mv "$HOME/clock.next" "$HOME/clock"
 if [ "$TEST_CLEAR_MARKER" = 1 ] && [ "$(cat "$HOME/clock")" -ge "$TEST_READY_AT" ]; then
-  rm -f "$HOME/.t3/runtime/desktop-update-in-progress"
+  rm -f "$HOME/.weave/runtime/desktop-update-in-progress"
 fi
 if [ -n "$TEST_CLOCK_JUMP" ] && [ ! -e "$HOME/jumped" ]; then
   printf '%s' "$TEST_CLOCK_JUMP" > "$HOME/clock"
@@ -177,23 +177,23 @@ fi`,
       "ps",
       `if [ "$*" = "-ww -o args= -p $TEST_SERVER_PID" ]; then
   if [ "$TEST_DESKTOP_SERVER" = 1 ]; then
-    printf '/Applications/T3 Code.app/Contents/MacOS/T3 Code app.asar/apps/server/dist/bin.mjs --bootstrap-fd 3\\n'
+    printf '/Applications/Weavewing.app/Contents/MacOS/Weavewing app.asar/apps/server/dist/bin.mjs --bootstrap-fd 3\\n'
   else
-    printf '/bin/sh %s/.t3/ssh-launch/test-target/run-t3.sh serve --host 127.0.0.1 --port 5999\\n' "$HOME"
+    printf '/bin/sh %s/.weave/ssh-launch/test-target/run-weave.sh serve --host 127.0.0.1 --port 5999\\n' "$HOME"
   fi
   exit 0
 fi
 PATH=/usr/bin:/bin exec ps "$@"`,
     );
     if (options.recordedKind) {
-      const state = NodePath.join(home, ".t3/ssh-launch/test-target");
+      const state = NodePath.join(home, ".weave/ssh-launch/test-target");
       NodeFS.mkdirSync(state, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(state, "pid"), String(process.pid));
       NodeFS.writeFileSync(NodePath.join(state, "port"), "5999");
       NodeFS.writeFileSync(NodePath.join(state, "managed"), options.recordedKind);
       const runner = script.split("cat >\"$RUNNER_NEXT\" <<'SH'\n")[1]?.split("\nSH\n")[0];
       if (!runner) throw new Error("runner missing");
-      NodeFS.writeFileSync(NodePath.join(state, "run-t3.sh"), runner + "\n");
+      NodeFS.writeFileSync(NodePath.join(state, "run-weave.sh"), runner + "\n");
     }
     if (options.archive) {
       executable("node", 'printf "unexpected host node invocation\\n" >&2; exit 1');
@@ -214,11 +214,11 @@ import { sshHelperCommand } from ${JSON.stringify(NodePath.join(root, "apps/serv
 await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer)));
 `,
       );
-      const fakeT3 = `#!/bin/sh
+      const fakeWeave = `#!/bin/sh
 set -eu
 if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 if [ "$1" = auth ]; then
-  case "$0" in */.t3/bin/t3 | */.t3/command/weavewing) printf '{"credential":"desktop"}' ;; *) printf '{"credential":"runner"}' ;; esac
+  case "$0" in */.weave/bin/t3 | */.weave/command/weavewing) printf '{"credential":"desktop"}' ;; *) printf '{"credential":"runner"}' ;; esac
   exit
 fi
 [ "$1" = __ssh-helper ]
@@ -229,18 +229,19 @@ case "$2" in
   *) exit 1 ;;
 esac
 `;
-      const installT3 = (directory: string, name = "t3") => {
+      const installWeave = (directory: string, name = "weave") => {
         NodeFS.mkdirSync(directory, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(directory, name), fakeT3, { mode: 0o755 });
+        NodeFS.writeFileSync(NodePath.join(directory, name), fakeWeave, { mode: 0o755 });
       };
       if (!options.archiveMissing) {
-        const version = NodePath.join(home, ".t3/runtime/weavewing-versions/1.2.3");
-        installT3(version);
+        const version = NodePath.join(home, ".weave/runtime/weavewing-versions/1.2.3");
+        installWeave(version);
         NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
       }
       if (options.desktopApp) {
-        if (options.desktopLauncher === "legacy") installT3(NodePath.join(home, ".t3/bin"));
-        else installT3(NodePath.join(home, ".t3/command"), "weavewing");
+        if (options.desktopLauncher === "legacy")
+          installWeave(NodePath.join(home, ".weave/bin"), "t3");
+        else installWeave(NodePath.join(home, ".weave/command"), "weavewing");
       }
     }
     using _serving = options.serviceServing

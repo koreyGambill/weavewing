@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthTerminalReadScope, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { AuthTerminalReadScope, type EnvironmentId, type ThreadId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { useEnvironmentScope } from "./session";
-import { createTerminalEnvironmentAtoms } from "@t3tools/client-runtime/state/terminal";
+import { createTerminalEnvironmentAtoms } from "@weave/client-runtime/state/terminal";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

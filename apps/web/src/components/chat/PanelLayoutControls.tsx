@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { ThreadReviewsButton } from "../reviews/ThreadReviewsButton";
 import { PanelBottomIcon, SquareMenuIcon } from "lucide-react";
 import { memo } from "react";

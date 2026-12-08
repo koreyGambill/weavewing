@@ -1,15 +1,11 @@
 {
-  "name": "@t3tools/client-runtime",
+  "name": "@weave/client-runtime",
   "private": true,
   "type": "module",
   "exports": {
     "./project-picker": {
       "types": "./src/projectPicker.logic.ts",
       "default": "./src/projectPicker.logic.ts"
-    },
-    "./qa-card": {
-      "types": "./src/qaCard.logic.ts",
-      "default": "./src/qaCard.logic.ts"
     },
     "./thread-tools": {
       "types": "./src/threadTools.ts",
@@ -183,13 +179,9 @@
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"
     },
-    "./t3ToolSummary": {
-      "types": "./src/t3ToolSummary.ts",
-      "default": "./src/t3ToolSummary.ts"
-    },
-    "./relay": {
-      "types": "./src/relay/index.ts",
-      "default": "./src/relay/index.ts"
+    "./weaveToolSummary": {
+      "types": "./src/weaveToolSummary.ts",
+      "default": "./src/weaveToolSummary.ts"
     },
     "./state/notifications": {
       "types": "./src/state/notifications.ts",
@@ -287,10 +279,6 @@
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"
     },
-    "./state/connectMcpApproval": {
-      "types": "./src/state/connectMcpApproval.ts",
-      "default": "./src/state/connectMcpApproval.ts"
-    },
     "./state/peerPairingCode": {
       "types": "./src/state/peerPairingCode.ts",
       "default": "./src/state/peerPairingCode.ts"
@@ -314,10 +302,6 @@
     "./state/project-grouping": {
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
-    },
-    "./state/relay": {
-      "types": "./src/state/relayDiscovery.ts",
-      "default": "./src/state/relayDiscovery.ts"
     },
     "./state/review": {
       "types": "./src/state/review.ts",
@@ -654,20 +638,20 @@
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-acp-registry": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/provider-cursor": "workspace:*",
-    "@t3tools/provider-fx": "workspace:*",
-    "@t3tools/provider-grok": "workspace:*",
-    "@t3tools/provider-kiro": "workspace:*",
-    "@t3tools/provider-muse": "workspace:*",
-    "@t3tools/provider-opencode": "workspace:*",
-    "@t3tools/provider-pi": "workspace:*",
-    "@t3tools/secret-provider-definitions": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-definitions": "workspace:*",
+    "@weave/contracts": "workspace:*",
+    "@weave/provider-acp-registry": "workspace:*",
+    "@weave/provider-core": "workspace:*",
+    "@weave/provider-cursor": "workspace:*",
+    "@weave/provider-fx": "workspace:*",
+    "@weave/provider-grok": "workspace:*",
+    "@weave/provider-kiro": "workspace:*",
+    "@weave/provider-muse": "workspace:*",
+    "@weave/provider-opencode": "workspace:*",
+    "@weave/provider-pi": "workspace:*",
+    "@weave/secret-provider-definitions": "workspace:*",
+    "@weave/shared": "workspace:*",
+    "@weave/source-control-core": "workspace:*",
+    "@weave/source-control-definitions": "workspace:*",
     "effect": "catalog:",
     "jszip": "3.10.1",
     "remark-gfm": "catalog:",

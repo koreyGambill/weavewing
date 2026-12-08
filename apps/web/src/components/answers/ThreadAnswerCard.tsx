@@ -3,8 +3,8 @@ import {
   type ScopedThreadRef,
   type TrackedAnswer,
   type TrackedAsk,
-} from "@t3tools/contracts";
-import { trackedAnswerPointers } from "@t3tools/client-runtime/state/waiting-item-references";
+} from "@weave/contracts";
+import { trackedAnswerPointers } from "@weave/client-runtime/state/waiting-item-references";
 import { useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";

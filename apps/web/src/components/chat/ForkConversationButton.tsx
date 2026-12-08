@@ -1,6 +1,6 @@
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { canForkProjectedAssistantItem } from "@weave/client-runtime/state/thread-workflows";
+import type { ThreadStructureVisibleTurnItem } from "@weave/client-runtime/state/shell";
+import type { EnvironmentId, RunId, ThreadId } from "@weave/contracts";
 import { GitForkIcon } from "lucide-react";
 import { useState } from "react";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";

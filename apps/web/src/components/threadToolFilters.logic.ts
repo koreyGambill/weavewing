@@ -1,4 +1,4 @@
-import type { ThreadMark } from "@t3tools/contracts";
+import type { ThreadMark } from "@weave/contracts";
 
 /** Every word of the filter appears somewhere in the row's fields, ignoring case. */
 export function matchesToolFilter(

@@ -1,5 +1,5 @@
-import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { ComposerContextId, type ComposerContextRecord } from "@weave/contracts";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sentContextOverview } from "./sentContextOverview";

@@ -6,6 +6,7 @@ import {
   ForwardCompatibleOptional,
   IsoDateTime,
   TrimmedNonEmptyString,
+  LiteralsWithLegacy,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
@@ -132,7 +133,9 @@ export const ProviderAuthState = Schema.Struct({
     ForwardCompatibleArray(ProviderAuthMethod).check(Schema.isMaxLength(32)),
   ),
   interaction: ForwardCompatibleOptional(Schema.NullOr(ProviderAuthInteraction)),
-  credentialOwner: ForwardCompatibleOptional(Schema.Literals(["provider", "t3"])),
+  credentialOwner: ForwardCompatibleOptional(
+    LiteralsWithLegacy(["provider", "weave"], { t3: "weave" }),
+  ),
 });
 export type ProviderAuthState = typeof ProviderAuthState.Type;
 

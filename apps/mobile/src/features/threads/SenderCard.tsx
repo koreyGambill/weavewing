@@ -1,6 +1,6 @@
-import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
-import { senderCardDetails } from "@t3tools/client-runtime/user-message";
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
+import { senderCardDetails } from "@weave/client-runtime/user-message";
+import type { MessageId, ScopedThreadRef } from "@weave/contracts";
 import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
@@ -75,7 +75,7 @@ export function SenderCard(props: {
   const trailing = (
     <View className="shrink-0 flex-row items-center gap-1">
       {props.width >= TIMESTAMP_MIN_WIDTH ? (
-        <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+        <Text className="font-weave-medium text-xs tabular-nums text-foreground-secondary">
           {props.timestampLabel}
         </Text>
       ) : null}
@@ -132,7 +132,7 @@ export function SenderCard(props: {
           ) : !sender && name ? (
             <Text
               numberOfLines={1}
-              className="min-w-0 max-w-[45%] shrink font-t3-medium text-sm text-foreground-muted"
+              className="min-w-0 max-w-[45%] shrink font-weave-medium text-sm text-foreground-muted"
             >
               {name}
             </Text>

@@ -1,6 +1,6 @@
 export const BUILT_IN_THEME_IDS = ["cyber", "t3-chat", "grove", "ocean", "ember", "iris"] as const;
 
-export const MOBILE_DEFAULT_THEME_ID = "t3-code";
+export const MOBILE_DEFAULT_THEME_ID = "weave";
 
 export const MOBILE_THEME_IDS = [MOBILE_DEFAULT_THEME_ID, ...BUILT_IN_THEME_IDS] as const;
 
@@ -107,7 +107,7 @@ export type ThemeDefinition = Readonly<{
   css?: string;
 }>;
 
-export const T3_CODE_LIGHT_THEME_COLORS: ThemeColors = {
+export const WEAVE_LIGHT_THEME_COLORS: ThemeColors = {
   searchMatchBackground: "#ffde8b",
   searchMatchForeground: "#21180a",
   searchMatchActiveBackground: "#eea52b",
@@ -171,7 +171,7 @@ export const T3_CODE_LIGHT_THEME_COLORS: ThemeColors = {
   terminalScrollbarHover: "#bdbdbd",
 };
 
-export const T3_CODE_DARK_THEME_COLORS: ThemeColors = {
+export const WEAVE_DARK_THEME_COLORS: ThemeColors = {
   searchMatchBackground: "#8c6c1f",
   searchMatchForeground: "#f5f5f5",
   searchMatchActiveBackground: "#eea52b",
@@ -915,7 +915,7 @@ export const CYBER_THEME: ThemeDefinition = {
   label: "Cyber",
   appearance: "dark",
   colors: {
-    ...T3_CODE_DARK_THEME_COLORS,
+    ...WEAVE_DARK_THEME_COLORS,
     canvas: "#080808",
     chrome: "#080808",
     toolbar: "#101010",
@@ -968,7 +968,7 @@ export const CYBER_THEME: ThemeDefinition = {
   },
   variants: {
     light: {
-      ...T3_CODE_LIGHT_THEME_COLORS,
+      ...WEAVE_LIGHT_THEME_COLORS,
       muted: "#f0f5f2",
       focus: "#087da3",
       accent: "#087b56",

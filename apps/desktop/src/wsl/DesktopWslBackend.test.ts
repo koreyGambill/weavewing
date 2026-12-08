@@ -1,4 +1,4 @@
-import { DesktopWslStateSchema } from "@t3tools/contracts";
+import { DesktopWslStateSchema } from "@weave/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@weave/shared/Net";
 
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -65,7 +65,7 @@ const wslStartConfig: DesktopBackendStartConfig = {
     mode: "desktop",
     noBrowser: true,
     port: 41773,
-    t3Home: "/home/user/.t3",
+    weaveHome: "/home/user/.weave",
     host: "127.0.0.1",
     desktopBootstrapToken: "token",
     tailscaleServeEnabled: false,

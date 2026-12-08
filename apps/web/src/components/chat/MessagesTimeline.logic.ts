@@ -1,25 +1,22 @@
 import * as DateTime from "effect/DateTime";
-import { waitingItemReferenceIndex } from "@t3tools/client-runtime/state/waiting-item-references";
+import { waitingItemReferenceIndex } from "@weave/client-runtime/state/waiting-item-references";
 import type { WaitingReferences } from "./timelineRowContext";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
+import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
   waitingOnSubagentsLabel,
-} from "@t3tools/client-runtime/state/subagentRuntime";
+} from "@weave/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
-import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
-import {
-  IDLE_COMPACTING_LABELS,
-  IDLE_COMPACTION_TITLES,
-} from "@t3tools/client-runtime/user-message";
-import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
-import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";
+import { claudeResumeCompactionAge } from "@weave/shared/claudeCompaction";
+import { IDLE_COMPACTING_LABELS, IDLE_COMPACTION_TITLES } from "@weave/client-runtime/user-message";
+import type { HandoffTimelineRun } from "@weave/client-runtime/handoff";
+import { renderCodexDirectivesForCopy } from "@weave/shared/codexMarkdownDirectives";
 import {
   commandDisplayText,
   commandProgramName,
-} from "@t3tools/client-runtime/work-log/command-label";
+} from "@weave/client-runtime/work-log/command-label";
 import {
   liveActivityToolStatus,
   normalizeCompactToolLabel,
@@ -33,7 +30,7 @@ import {
   type ToolGroupSummaryKind,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
-} from "@t3tools/client-runtime/work-log/presentation";
+} from "@weave/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
   formatDuration,
@@ -65,21 +62,21 @@ import {
   RunId,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
-import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
-import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
-import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
-import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
-import { dynamicToolTitle } from "@t3tools/shared/toolActivity";
+} from "@weave/contracts";
+import type { ThreadRunSummary } from "@weave/client-runtime/state/shell";
+import type { ToolCallVisibility } from "@weave/contracts/settings";
+import { resolveWeaveMcpToolDefinition } from "@weave/shared/weaveMcpToolPresentation";
+import { compactDynamicToolOutput } from "@weave/shared/toolOutput";
+import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@weave/shared/htmlRender";
+import { mcpAppReferencesEqual, type McpAppReference } from "@weave/shared/mcpApp";
+import { dynamicToolTitle } from "@weave/shared/toolActivity";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   collectToolFilePaths,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+} from "@weave/shared/toolActivity";
+import { isWindowsAbsolutePath } from "@weave/shared/path";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -95,7 +92,6 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
     entry.kind === "thread-questions" ||
     entry.kind === "thread-tasks" ||
     entry.kind === "thread-answer" ||
-    entry.kind === "thread-evidence" ||
     entry.kind === "question-dismissed"
   ) {
     return entry.runId;
@@ -198,14 +194,14 @@ export function workEntryDisplayLabel(entry: WorkLogEntry, workspaceRoot: string
 export function threadReadTargetId(entry: Pick<WorkLogEntry, "structuredPayload">) {
   const item = entry.structuredPayload;
   if (item?.type !== "dynamic_tool") return null;
-  if (resolveT3McpToolDefinition(item.toolName)?.summaryAction !== "thread-read") return null;
+  if (resolveWeaveMcpToolDefinition(item.toolName)?.summaryAction !== "thread-read") return null;
   const input = item.input;
   const threadId =
     input !== null && typeof input === "object" && "threadId" in input ? input.threadId : null;
   return typeof threadId === "string" && threadId.trim().length > 0 ? threadId.trim() : null;
 }
 
-const THREAD_READ_OBJECT = " a T3 thread";
+const THREAD_READ_OBJECT = " a Weave thread";
 
 export function threadReadTargetTitle(
   shell: Pick<ThreadShell, "title" | "archivedAt" | "deletedAt"> | null,
@@ -690,12 +686,6 @@ type MessagesTimelineRowContent =
       answerRef: { readonly id: string; readonly n: number };
     }
   | {
-      kind: "thread-evidence";
-      id: string;
-      createdAt: string;
-      landingIds: ReadonlyArray<string>;
-    }
-  | {
       kind: "question-dismissed";
       id: string;
       createdAt: string;
@@ -904,7 +894,6 @@ function deriveSupersededAttemptFolds(
       entry.kind === "thread-questions" ||
       entry.kind === "thread-tasks" ||
       entry.kind === "thread-answer" ||
-      entry.kind === "thread-evidence" ||
       entry.kind === "question-dismissed" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
@@ -1124,8 +1113,7 @@ function timelineEntryIsToolBackedCard(entry: TimelineEntry): boolean {
     entry.kind === "sent-message" ||
     entry.kind === "thread-questions" ||
     entry.kind === "thread-tasks" ||
-    entry.kind === "thread-answer" ||
-    entry.kind === "thread-evidence"
+    entry.kind === "thread-answer"
   );
 }
 
@@ -1585,7 +1573,7 @@ function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
       item?.type !== "dynamic_tool" ||
       item.runId === null ||
       (item.status !== "running" && item.status !== "completed") ||
-      resolveT3McpToolDefinition(item.toolName)?.summaryAction !== "delegate"
+      resolveWeaveMcpToolDefinition(item.toolName)?.summaryAction !== "delegate"
     )
       return true;
     const output = compactDynamicToolOutput(item.output);
@@ -2445,16 +2433,6 @@ export function deriveMessagesTimelineRows(input: {
       continue;
     }
 
-    if (timelineEntry.kind === "thread-evidence") {
-      nextRows.push({
-        kind: "thread-evidence",
-        id: timelineEntry.id,
-        createdAt: timelineEntry.createdAt,
-        landingIds: timelineEntry.landingIds,
-      });
-      continue;
-    }
-
     if (timelineEntry.kind === "question-dismissed") {
       nextRows.push({
         kind: "question-dismissed",
@@ -3109,11 +3087,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.answerRef.id === other.answerRef.id &&
         a.answerRef.n === other.answerRef.n
       );
-    }
-
-    case "thread-evidence": {
-      const be = b as typeof a;
-      return a.createdAt === be.createdAt && a.landingIds.join() === be.landingIds.join();
     }
 
     case "question-dismissed": {

@@ -30,16 +30,16 @@ import {
   type KeybindingWhenNode,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   leaderEnabled,
   matchesKeybindingShortcut,
   mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+} from "@weave/shared/keybindings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";

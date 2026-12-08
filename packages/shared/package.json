@@ -1,11 +1,19 @@
 {
-  "name": "@t3tools/shared",
+  "name": "@weave/shared",
   "private": true,
   "type": "module",
   "exports": {
     "./annotationStroke": {
       "types": "./src/annotationStroke.ts",
       "import": "./src/annotationStroke.ts"
+    },
+    "./weaveHome": {
+      "types": "./src/weaveHome.ts",
+      "import": "./src/weaveHome.ts"
+    },
+    "./legacyEnv": {
+      "types": "./src/legacyEnv.ts",
+      "import": "./src/legacyEnv.ts"
     },
     "./serverPaths": {
       "types": "./src/serverPaths.ts",
@@ -207,9 +215,9 @@
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"
     },
-    "./t3ProjectFile": {
-      "types": "./src/t3ProjectFile.ts",
-      "import": "./src/t3ProjectFile.ts"
+    "./weaveProjectFile": {
+      "types": "./src/weaveProjectFile.ts",
+      "import": "./src/weaveProjectFile.ts"
     },
     "./orchestrationTiming": {
       "types": "./src/orchestrationTiming.ts",
@@ -239,18 +247,6 @@
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
     },
-    "./relayAuth": {
-      "types": "./src/relayAuth.ts",
-      "import": "./src/relayAuth.ts"
-    },
-    "./relayUrl": {
-      "types": "./src/relayUrl.ts",
-      "import": "./src/relayUrl.ts"
-    },
-    "./relayJwt": {
-      "types": "./src/relayJwt.ts",
-      "import": "./src/relayJwt.ts"
-    },
     "./oauthScope": {
       "types": "./src/oauthScope.ts",
       "import": "./src/oauthScope.ts"
@@ -267,9 +263,9 @@
       "types": "./src/cliArgs.ts",
       "import": "./src/cliArgs.ts"
     },
-    "./connectAuth": {
-      "types": "./src/connectAuth.ts",
-      "import": "./src/connectAuth.ts"
+    "./hostedApp": {
+      "types": "./src/hostedApp.ts",
+      "import": "./src/hostedApp.ts"
     },
     "./symlink": {
       "types": "./src/symlink.ts",
@@ -342,14 +338,6 @@
     "./terminalLabels": {
       "types": "./src/terminalLabels.ts",
       "import": "./src/terminalLabels.ts"
-    },
-    "./relayClient": {
-      "types": "./src/relayClient.ts",
-      "import": "./src/relayClient.ts"
-    },
-    "./relayTracing": {
-      "types": "./src/relayTracing.ts",
-      "import": "./src/relayTracing.ts"
     },
     "./preview": {
       "types": "./src/preview.ts",
@@ -467,9 +455,9 @@
       "types": "./src/orchestrationV2Timeline.ts",
       "import": "./src/orchestrationV2Timeline.ts"
     },
-    "./t3McpToolPresentation": {
-      "types": "./src/t3McpToolPresentation.ts",
-      "import": "./src/t3McpToolPresentation.ts"
+    "./weaveMcpToolPresentation": {
+      "types": "./src/weaveMcpToolPresentation.ts",
+      "import": "./src/weaveMcpToolPresentation.ts"
     },
     "./Array": {
       "types": "./src/Array.ts",
@@ -631,7 +619,7 @@
   "dependencies": {
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
+    "@weave/contracts": "workspace:*",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",

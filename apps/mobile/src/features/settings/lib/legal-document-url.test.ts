@@ -67,7 +67,7 @@ describe("legal document navigation", () => {
     "http://weavewing.wingstack.dev/legal",
     "mailto:someone@example.com",
     "tel:+15555550100",
-    "t3code://pair",
+    "weave://pair",
     "javascript:alert(1)",
   ])("drops %s without handing it to the system", async (url) => {
     expect(await navigate(url)).toBe(false);

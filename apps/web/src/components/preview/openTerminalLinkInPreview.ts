@@ -1,6 +1,6 @@
 import { getClientSettings } from "~/hooks/useSettings";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@weave/contracts";
+import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";

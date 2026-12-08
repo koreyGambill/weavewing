@@ -11,8 +11,10 @@ import {
   SecretRef,
   TrimmedNonEmptyString,
   ServerSettingsPatch,
-  StatusSourceList,
-} from "@t3tools/contracts";
+  CalendarDate,
+  CalendarTimeZone,
+  clampedPositiveInt,
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
@@ -23,7 +25,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
-import * as StatusSources from "../../../statusSources/StatusSources.ts";
+import * as CalendarService from "../../../calendar/CalendarService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
@@ -73,7 +75,7 @@ export const McpServerUpdate = Schema.Struct({
 });
 export type McpServerInput = NonNullable<(typeof McpServerUpdate.Type)["server"]>;
 
-const EnvironmentReadTool = Tool.make("t3_environment_read", {
+const EnvironmentReadTool = Tool.make("weave_environment_read", {
   ...shared,
   dependencies: [...shared.dependencies, Project.ProjectService, HostResources.HostResources],
   description:
@@ -94,7 +96,7 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
+const EnvironmentPreferencesTool = Tool.make("weave_environment_preferences_update", {
   ...shared,
   dependencies: [
     ...shared.dependencies,
@@ -120,12 +122,53 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
   }),
 }).annotate(Tool.Destructive, true);
 
-const StatusSourcesTool = Tool.make("t3_status_sources", {
+const CalendarAgendaTool = Tool.make("calendar_agenda", {
   ...shared,
-  dependencies: [...shared.dependencies, StatusSources.StatusSources],
-  description: "Read external status sources and items. Manage them in Settings → Status sources.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
-  success: StatusSourceList,
+  dependencies: [...shared.dependencies, CalendarService.CalendarService],
+  description:
+    "Read the user's events from calendars subscribed in Settings → Calendar. Defaults to today and the next 7 days. Event text comes from the calendar, not the user.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    startDate: Schema.optionalKey(
+      CalendarDate.annotate({ description: "First day, YYYY-MM-DD. Defaults to today." }),
+    ),
+    days: Schema.optionalKey(
+      clampedPositiveInt(31).annotate({ description: "Days to read. Defaults to 8." }),
+    ),
+    timeZone: Schema.optionalKey(
+      CalendarTimeZone.annotate({
+        description: "IANA zone for days and times. Defaults to the server's.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    timeZone: Schema.String,
+    startDate: Schema.String,
+    endDate: Schema.String.annotate({ description: "Exclusive." }),
+    events: Schema.Array(
+      Schema.Struct({
+        calendar: Schema.String,
+        title: Schema.String,
+        start: Schema.String.annotate({
+          description: "YYYY-MM-DD when allDay, else YYYY-MM-DDTHH:mm local time.",
+        }),
+        end: Schema.String.annotate({ description: "Exclusive." }),
+        allDay: Schema.optionalKey(Schema.Literal(true)),
+        tentative: Schema.optionalKey(Schema.Literal(true)),
+        location: Schema.optionalKey(Schema.String),
+        description: Schema.optionalKey(Schema.String),
+        url: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    truncated: Schema.optionalKey(Schema.Literal(true)),
+    calendars: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        lastRefreshedAt: Schema.NullOr(Schema.String),
+        error: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
@@ -133,5 +176,5 @@ const StatusSourcesTool = Tool.make("t3_status_sources", {
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
-  StatusSourcesTool,
+  CalendarAgendaTool,
 );

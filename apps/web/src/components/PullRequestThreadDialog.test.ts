@@ -3,7 +3,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { isValidElement, type ReactNode } from "react";
@@ -40,8 +40,8 @@ vi.mock("react", async (importOriginal) => ({
 vi.mock("~/hooks/useSettings", () => ({
   useEnvironmentSettings: (
     _environmentId: unknown,
-    select: (settings: { readonly worktreeProvider: "t3" }) => unknown,
-  ) => select({ worktreeProvider: "t3" }),
+    select: (settings: { readonly worktreeProvider: "weave" }) => unknown,
+  ) => select({ worktreeProvider: "weave" }),
 }));
 vi.mock("@tanstack/react-pacer", () => ({
   useDebouncedValue: (value: unknown) => [value, { state: { isPending: false } }],

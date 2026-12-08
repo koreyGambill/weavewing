@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   threadQuestionImageMarker,
   threadQuestionImageMarkerNumbers,
@@ -7,11 +7,11 @@ import {
   threadQuestionImagesWithoutMarkers,
   threadQuestionStatus,
   withoutThreadQuestionImageMarkers,
-} from "@t3tools/client-runtime/state/thread-questions";
+} from "@weave/client-runtime/state/thread-questions";
 import {
   questionPointers,
   waitingItemDiscussRecord,
-} from "@t3tools/client-runtime/state/waiting-item-references";
+} from "@weave/client-runtime/state/waiting-item-references";
 import {
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
@@ -20,7 +20,7 @@ import {
   type ScopedThreadRef,
   type ThreadQuestion,
   type ThreadQuestionSentNote,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
@@ -57,8 +57,8 @@ import {
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
   withCarriedNote,
-} from "@t3tools/client-runtime/state/thread-question-card";
-import { questionAnswerForComposer } from "@t3tools/client-runtime/state/thread-question-composer";
+} from "@weave/client-runtime/state/thread-question-card";
+import { questionAnswerForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import {
   addQuestionAnswersToComposer,
   removeQuestionAnswerFromComposer,

@@ -50,7 +50,8 @@ jobs:
       # The steps below run the PR's dependency and build scripts; they get no token.
       # checkout keeps it in a file under RUNNER_TEMP that .git/config includes, so both
       # go. Asking checkout not to persist it fails here: that cleanup runs `git submodule
-      # foreach`, which stops at the vendored gitlinks under .repos (no .gitmodules entry).
+      # foreach`, which stops at the gitlinks that revisions from before .repos/ was untracked
+      # still carry (no .gitmodules entry).
       - name: Drop checkout credentials
         if: steps.expo-token.outputs.present == 'true'
         run: |
@@ -82,7 +83,7 @@ jobs:
           cache: true
           run-install: |
             args:
-              - --filter=@t3tools/mobile...
+              - --filter=@weave/mobile...
 
       - name: Expose pnpm
         if: steps.expo-token.outputs.present == 'true'
@@ -105,15 +106,6 @@ jobs:
         working-directory: apps/mobile
         run: |
           eas env:pull preview --non-interactive
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { parseEnv } from "node:util";
-          const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
-          if (googleServicesFile) {
-            appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
-          }
-          NODE
 
       # The same command the Expo action runs, so this is the runtime version the update gets.
       - id: client
@@ -133,7 +125,7 @@ jobs:
             # A client EAS built before this job existed; expired ones are gone.
             link="$(eas build:list --platform ios --build-profile preview:dev --runtime-version "$hash" --status finished --limit 5 --json --non-interactive \
               | sed -n '/^\[/,$p' \
-              | jq -r --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[.[] | select((.expirationDate // "9999") > $now)][0] | select(. != null) | "https://expo.dev/accounts/pingdotgg/projects/t3-code/builds/\(.id)"')"
+              | jq -r --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[.[] | select((.expirationDate // "9999") > $now)][0] | select(. != null) | "https://expo.dev/accounts/pingdotgg/projects/weave/builds/\(.id)"')"
           fi
           echo "link=$link" >> "$GITHUB_OUTPUT"
           if [ -z "$link" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
@@ -194,7 +186,8 @@ jobs:
       # The steps below run the PR's dependency and build scripts; they get no token.
       # checkout keeps it in a file under RUNNER_TEMP that .git/config includes, so both
       # go. Asking checkout not to persist it fails here: that cleanup runs `git submodule
-      # foreach`, which stops at the vendored gitlinks under .repos (no .gitmodules entry).
+      # foreach`, which stops at the gitlinks that revisions from before .repos/ was untracked
+      # still carry (no .gitmodules entry).
       - name: Drop checkout credentials
         if: steps.expo-token.outputs.present == 'true'
         run: |
@@ -226,7 +219,7 @@ jobs:
           cache: true
           run-install: |
             args:
-              - --filter=@t3tools/mobile...
+              - --filter=@weave/mobile...
 
       - name: Expose pnpm
         if: steps.expo-token.outputs.present == 'true'
@@ -249,15 +242,6 @@ jobs:
         working-directory: apps/mobile
         run: |
           eas env:pull preview --non-interactive
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { parseEnv } from "node:util";
-          const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
-          if (googleServicesFile) {
-            appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
-          }
-          NODE
 
       # The same command the Expo action runs, so this is the runtime version the update gets.
       - id: client
@@ -276,7 +260,7 @@ jobs:
             # A client EAS built before this job existed; expired ones are gone.
             link="$(eas build:list --platform android --build-profile preview:dev --runtime-version "$hash" --status finished --limit 5 --json --non-interactive \
               | sed -n '/^\[/,$p' \
-              | jq -r --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[.[] | select((.expirationDate // "9999") > $now)][0] | select(. != null) | "https://expo.dev/accounts/pingdotgg/projects/t3-code/builds/\(.id)"')"
+              | jq -r --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[.[] | select((.expirationDate // "9999") > $now)][0] | select(. != null) | "https://expo.dev/accounts/pingdotgg/projects/weave/builds/\(.id)"')"
           fi
           echo "link=$link" >> "$GITHUB_OUTPUT"
           if [ -z "$link" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
@@ -333,7 +317,8 @@ jobs:
       # The steps below run the PR's dependency and build scripts; they get no token.
       # checkout keeps it in a file under RUNNER_TEMP that .git/config includes, so both
       # go. Asking checkout not to persist it fails here: that cleanup runs `git submodule
-      # foreach`, which stops at the vendored gitlinks under .repos (no .gitmodules entry).
+      # foreach`, which stops at the gitlinks that revisions from before .repos/ was untracked
+      # still carry (no .gitmodules entry).
       - name: Drop checkout credentials
         run: |
           for dir in . .trusted; do
@@ -359,7 +344,7 @@ jobs:
       - name: Prepare build directories
         if: steps.record.outputs.built != 'true'
         run: |
-          cache="$HOME/.cache/t3-android-preview"
+          cache="$HOME/.cache/weave-android-preview"
           {
             echo "GRADLE_USER_HOME=$cache/gradle"
             echo "CCACHE_DIR=$cache/ccache"
@@ -380,7 +365,7 @@ jobs:
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
           key: ${{ github.repository }}-android-preview-build
-          path: ~/.cache/t3-android-preview
+          path: ~/.cache/weave-android-preview
 
       - name: Configure Gradle and ccache
         if: steps.record.outputs.built != 'true'
@@ -408,7 +393,7 @@ jobs:
 
       - name: Install mobile dependencies
         if: steps.record.outputs.built != 'true'
-        run: pnpm install --frozen-lockfile --prefer-offline --filter=@t3tools/mobile...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter=@weave/mobile...
 
       - name: Setup Java
         if: steps.record.outputs.built != 'true'
@@ -430,15 +415,6 @@ jobs:
         working-directory: apps/mobile
         run: |
           eas env:pull preview --non-interactive
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { parseEnv } from "node:util";
-          const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
-          if (googleServicesFile) {
-            appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
-          }
-          NODE
 
       # `eas upload` hosts the APK on EAS and returns the page testers install from.
       - id: build
@@ -447,8 +423,8 @@ jobs:
         working-directory: apps/mobile
         shell: bash
         run: |
-          eas build --local --platform android --profile preview:dev --non-interactive --output "$RUNNER_TEMP/t3code-preview.apk"
-          eas upload --platform android --build-path "$RUNNER_TEMP/t3code-preview.apk" --fingerprint "$FINGERPRINT" --non-interactive --json | tee "$RUNNER_TEMP/upload.json"
+          eas build --local --platform android --profile preview:dev --non-interactive --output "$RUNNER_TEMP/weave-preview.apk"
+          eas upload --platform android --build-path "$RUNNER_TEMP/weave-preview.apk" --fingerprint "$FINGERPRINT" --non-interactive --json | tee "$RUNNER_TEMP/upload.json"
           link="$(sed -n '/^{/,$p' "$RUNNER_TEMP/upload.json" | jq -r '.url // empty')"
           if [ -z "$link" ]; then
             echo "::error::eas upload returned no install link"
@@ -523,7 +499,8 @@ jobs:
       # The steps below run the PR's dependency and build scripts; they get no token.
       # checkout keeps it in a file under RUNNER_TEMP that .git/config includes, so both
       # go. Asking checkout not to persist it fails here: that cleanup runs `git submodule
-      # foreach`, which stops at the vendored gitlinks under .repos (no .gitmodules entry).
+      # foreach`, which stops at the gitlinks that revisions from before .repos/ was untracked
+      # still carry (no .gitmodules entry).
       - name: Drop checkout credentials
         run: |
           for dir in . .trusted; do
@@ -576,7 +553,7 @@ jobs:
 
       - name: Install mobile dependencies
         if: steps.record.outputs.built != 'true'
-        run: pnpm install --frozen-lockfile --prefer-offline --filter=@t3tools/mobile...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter=@weave/mobile...
 
       - name: Setup EAS
         if: steps.record.outputs.built != 'true'
@@ -599,15 +576,6 @@ jobs:
         working-directory: apps/mobile
         run: |
           eas env:pull preview --non-interactive
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { parseEnv } from "node:util";
-          const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
-          if (googleServicesFile) {
-            appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
-          }
-          NODE
 
       # EAS hosts the signed client and returns its install page.
       - id: build
@@ -617,8 +585,8 @@ jobs:
         shell: bash
         run: |
           export EAS_LOCAL_BUILD_WORKINGDIR="$RUNNER_TEMP/eas-build"
-          eas build --local --platform ios --profile preview:dev --non-interactive --output "$RUNNER_TEMP/t3code-preview.ipa"
-          eas upload --platform ios --build-path "$RUNNER_TEMP/t3code-preview.ipa" --fingerprint "$FINGERPRINT" --non-interactive --json | tee "$RUNNER_TEMP/upload.json"
+          eas build --local --platform ios --profile preview:dev --non-interactive --output "$RUNNER_TEMP/weave-preview.ipa"
+          eas upload --platform ios --build-path "$RUNNER_TEMP/weave-preview.ipa" --fingerprint "$FINGERPRINT" --non-interactive --json | tee "$RUNNER_TEMP/upload.json"
           link="$(sed -n '/^{/,$p' "$RUNNER_TEMP/upload.json" | jq -r '.url // empty')"
           if [ -z "$link" ]; then
             echo "::error::eas upload returned no install link"
@@ -638,9 +606,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          profile_path="$(unzip -Z -1 "$RUNNER_TEMP/t3code-preview.ipa" | awk '/^Payload\/[^/]+\.app\/embedded.mobileprovision$/')"
+          profile_path="$(unzip -Z -1 "$RUNNER_TEMP/weave-preview.ipa" | awk '/^Payload\/[^/]+\.app\/embedded.mobileprovision$/')"
           test -n "$profile_path"
-          unzip -p "$RUNNER_TEMP/t3code-preview.ipa" "$profile_path" > "$RUNNER_TEMP/preview.mobileprovision"
+          unzip -p "$RUNNER_TEMP/weave-preview.ipa" "$profile_path" > "$RUNNER_TEMP/preview.mobileprovision"
           security cms -D -i "$RUNNER_TEMP/preview.mobileprovision" > "$RUNNER_TEMP/preview-profile.plist"
           record="$(node .github/scripts/mobile-ios-preview-record.cjs create "$LINK" "$RUNNER_TEMP/preview-profile.plist")"
           old_tag="$(git rev-parse -q --verify "refs/tags/$BUILD_TAG" || true)"

@@ -2,7 +2,7 @@ import type {
   OrchestrationV2HandoffCarry,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 const ACTIVE_SUBAGENT_STATUSES = new Set<OrchestrationV2Subagent["status"]>([
@@ -43,11 +43,16 @@ export function subagentStatusVisual(
   child: {
     readonly hasPendingUserInput: boolean;
     readonly hasPendingApprovals: boolean;
+    /** What the child thread waits on, such as "Waiting on subagent". */
+    readonly waitLabel?: string | null | undefined;
   } | null = null,
 ) {
   if (ACTIVE_SUBAGENT_STATUSES.has(status)) {
     if (child?.hasPendingUserInput) return { dotClass: "bg-info", label: "Input requested" };
     if (child?.hasPendingApprovals) return { dotClass: "bg-info", label: "Approval requested" };
+    if (status === "waiting" && child?.waitLabel) {
+      return { ...STATUS_VISUALS.waiting, label: child.waitLabel };
+    }
   }
   return STATUS_VISUALS[status];
 }

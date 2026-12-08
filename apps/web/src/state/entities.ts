@@ -7,18 +7,18 @@ import type {
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/shell";
 import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
-} from "@t3tools/client-runtime/state/threads";
+} from "@weave/client-runtime/state/threads";
 import {
   arrayElementsEqual,
   parseThreadKey,
   threadKey,
-} from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/entities";
+import type { ScopedProjectRef, ScopedThreadRef } from "@weave/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -27,10 +27,10 @@ import type {
   NodeId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+} from "@weave/contracts";
+import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { waitingQuestionIds } from "../components/questions/questionPlacement.logic";
 import {
   selectLinkableMessages,
@@ -289,24 +289,6 @@ export function useQuietThreadProjection(
 ): EnvironmentThreadStructure | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
-  );
-}
-
-const NO_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null);
-
-/** Whether the thread has delegated work to child threads, from the structure it already holds. */
-export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
-  return useAtomValue(
-    ref === null ? NO_THREAD_STRUCTURE_ATOM : environmentThreadDetails.quietThreadAtom(ref),
-    (thread) => (thread?.projection.subagents.length ?? 0) > 0,
-  );
-}
-
-/** Whether the thread's waiting strip lists a QA change. */
-export function useThreadWaitsOnQa(ref: ScopedThreadRef | null): boolean {
-  return useAtomValue(
-    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
-    (shell) => shell?.waiting?.some((item) => item.kind === "qa") === true,
   );
 }
 

@@ -265,10 +265,6 @@ export const RunAttemptId = makeEntityId("RunAttemptId");
 export type RunAttemptId = typeof RunAttemptId.Type;
 export const NodeId = makeEntityId("NodeId");
 export type NodeId = typeof NodeId.Type;
-export const GuestShareId = makeEntityId("GuestShareId");
-export type GuestShareId = typeof GuestShareId.Type;
-export const GuestMessageId = makeEntityId("GuestMessageId");
-export type GuestMessageId = typeof GuestMessageId.Type;
 export const AuthSessionId = makeEntityId("AuthSessionId");
 export type AuthSessionId = typeof AuthSessionId.Type;
 export const RpcClientId = NonNegativeInt.pipe(Schema.brand("RpcClientId"));
@@ -295,7 +291,7 @@ export type ClientDeviceType = typeof ClientDeviceType.Type;
 export const ClientWebDeployment = Schema.Literals(["hosted", "server"]);
 export type ClientWebDeployment = typeof ClientWebDeployment.Type;
 
-export const ClientConnectionMethod = Schema.Literals(["direct", "ssh", "relay", "unknown"]);
+export const ClientConnectionMethod = Schema.Literals(["direct", "ssh", "unknown"]);
 export type ClientConnectionMethod = typeof ClientConnectionMethod.Type;
 
 export const ProviderItemId = makeEntityId("ProviderItemId");
@@ -331,3 +327,25 @@ export const RawEventId = makeEntityId("RawEventId");
 export type RawEventId = typeof RawEventId.Type;
 export const PlanId = makeEntityId("PlanId");
 export type PlanId = typeof PlanId.Type;
+
+/**
+ * Literals that also decode the names they had before the Weave rename, so saved settings and
+ * older peers keep decoding. Encoding always writes the current name.
+ */
+export const LiteralsWithLegacy = <const L extends readonly [string, ...string[]]>(
+  current: L,
+  legacy: Readonly<Record<string, L[number]>>,
+) => {
+  const Current = Schema.Literals(current);
+  const legacyNames = Object.keys(legacy) as [string, ...string[]];
+  const Legacy = Schema.Literals(legacyNames).pipe(
+    Schema.decodeTo(
+      Current,
+      SchemaTransformation.transform({
+        decode: (name): L[number] => legacy[name]!,
+        encode: (name): string => name,
+      }),
+    ),
+  );
+  return Schema.Union([Current, Legacy]);
+};

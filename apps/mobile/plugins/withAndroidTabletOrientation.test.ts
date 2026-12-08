@@ -52,8 +52,8 @@ async function prebuildAndroid(input = { manifest: MANIFEST, mainActivity: MAIN_
   NodeFS.writeFileSync(activityPath, input.mainActivity);
 
   const config = withAndroidTabletOrientation({
-    name: "T3 Code",
-    slug: "t3code",
+    name: "Weavewing",
+    slug: "weave",
     orientation: "portrait",
   });
   // Prebuild registers Expo's orientation mod after app plugins. Mods run in

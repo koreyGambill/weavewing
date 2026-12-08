@@ -1,4 +1,4 @@
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig } from "@weave/contracts";
 import {
   isExplicitRelativePath,
   isUncPath,
@@ -6,7 +6,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
-} from "@t3tools/shared/path";
+} from "@weave/shared/path";
 
 export { normalizeProjectPathForComparison };
 
@@ -179,7 +179,7 @@ function isUnrenamedScratchTitleProject(project: {
 }
 
 /**
- * Only the managed legacy scratch root (`~/.t3/scratch`) and unrenamed "No project" projects are
+ * Only the managed legacy scratch root (`~/.weave/scratch`) and unrenamed "No project" projects are
  * scratch. Named folders such as `~/code` stay normal projects even when configured as the
  * default start directory.
  */

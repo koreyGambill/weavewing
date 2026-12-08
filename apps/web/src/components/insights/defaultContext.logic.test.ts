@@ -1,5 +1,5 @@
-import type { DefaultContextItem, DefaultContextPreview } from "@t3tools/contracts";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { DefaultContextItem, DefaultContextPreview } from "@weave/contracts";
+import { ProviderInstanceId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,7 +14,7 @@ import {
 
 const item = (overrides: Partial<DefaultContextItem>): DefaultContextItem => ({
   id: overrides.label ?? "x",
-  category: "t3",
+  category: "weave",
   label: "x",
   source: "test",
   delivery: "every-turn",
@@ -81,13 +81,13 @@ describe("defaultContextSummary", () => {
       injectedDiff: 9,
     });
     expect(summary.categories.map((category) => [category.category, category.share])).toEqual([
-      ["t3", 800 / 1649],
+      ["weave", 800 / 1649],
       ["files", 409 / 1649],
       ["skills", 40 / 1649],
       ["tools", 400 / 1649],
     ]);
     expect(summary.groups.map((group) => [group.category, group.items.length])).toEqual([
-      ["t3", 1],
+      ["weave", 1],
       ["files", 2],
       ["skills", 1],
       ["tools", 2],
@@ -126,7 +126,7 @@ describe("paths", () => {
 
 describe("usedContextSources", () => {
   const items = [
-    item({ label: "t3 part", category: "t3", estimatedTokens: 2_000 }),
+    item({ label: "weave part", category: "weave", estimatedTokens: 2_000 }),
     item({
       label: "/home/me/.claude/CLAUDE.md",
       category: "files",
@@ -172,7 +172,7 @@ describe("usedContextSources", () => {
       ["repository-files", 9_700],
       ["global-files", 8_500],
       ["skills", 4_400],
-      ["t3", 2_000],
+      ["weave", 2_000],
     ]);
     expect(total(result)).toBe(163_000);
   });

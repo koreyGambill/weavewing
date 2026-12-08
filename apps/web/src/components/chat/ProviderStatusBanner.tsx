@@ -1,8 +1,4 @@
-import {
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProviderInstanceId, type ServerProvider } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";

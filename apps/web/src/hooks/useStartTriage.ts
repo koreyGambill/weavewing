@@ -1,11 +1,11 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
+} from "@weave/client-runtime/state/runtime";
+import type { EnvironmentId } from "@weave/contracts";
+import { CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import { useRouter } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -19,7 +19,7 @@ import { useScratchProject } from "./useScratchProject";
 import { APP_BASE_NAME } from "~/branding";
 
 // The npm package `t3` is upstream's, so suggest the installed CLI.
-export const TRIAGE_CLI_COMMAND = "t3 triage";
+export const TRIAGE_CLI_COMMAND = "weavewing triage";
 
 const copyTriageCliCommand = () =>
   writeTextToClipboard(TRIAGE_CLI_COMMAND, "command").catch(() =>
@@ -30,7 +30,7 @@ const copyTriageCliCommand = () =>
   );
 
 /**
- * In-app `t3 triage`: the server writes the session files and starts cloning
+ * In-app `weavewing triage`: the server writes the session files and starts cloning
  * the matching source, then a No project draft opens with the playbook linked.
  * The draft hero explains the rest; the user picks a provider and describes
  * the problem.
@@ -48,7 +48,7 @@ export function useStartTriage() {
       stackedThreadToast({
         type: "error",
         title: "Could not start triage",
-        description: `${description} Run ${TRIAGE_CLI_COMMAND} in a terminal on that machine instead. If t3 is missing there, install it from ${CLI_INSTALL_GUIDE_URL}.`,
+        description: `${description} Run ${TRIAGE_CLI_COMMAND} in a terminal on that machine instead. If weave is missing there, install it from ${CLI_INSTALL_GUIDE_URL}.`,
         timeout: 0,
         actionProps: { children: "Copy command", onClick: () => void copyTriageCliCommand() },
         // "Copy command" is the copy that helps here, not the error text.

@@ -1,9 +1,5 @@
-import {
-  THREAD_NOTES_IMAGE_MAX_BYTES,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import type { ThreadNote } from "@t3tools/contracts";
+import { THREAD_NOTES_IMAGE_MAX_BYTES, type EnvironmentId, type ThreadId } from "@weave/contracts";
+import type { ThreadNote } from "@weave/contracts";
 import { create } from "zustand";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import { fetchThreadNote, persistThreadNote, saveThreadNoteImage } from "../../state/threadNotes";

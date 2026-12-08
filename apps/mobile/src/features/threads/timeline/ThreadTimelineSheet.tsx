@@ -1,5 +1,5 @@
 import { LegendList } from "@legendapp/list/react-native";
-import { toServerClock } from "@t3tools/client-runtime/clock";
+import { toServerClock } from "@weave/client-runtime/clock";
 import {
   AuthOrchestrationReadScope,
   ThreadId,
@@ -7,8 +7,8 @@ import {
   type ScopedThreadRef,
   type ThreadTimeline,
   type ThreadTimelineRelation,
-} from "@t3tools/contracts";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@weave/contracts";
+import { formatDuration } from "@weave/shared/orchestrationTiming";
 import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -250,7 +250,7 @@ function TimelineSummaryHeader(props: {
             className="min-w-0 flex-1 gap-0.5"
           >
             <Text className="font-sans text-xs text-foreground-muted">{label}</Text>
-            <Text className="font-t3-medium text-sm text-foreground" numberOfLines={1}>
+            <Text className="font-weave-medium text-sm text-foreground" numberOfLines={1}>
               {value}
             </Text>
           </View>
@@ -322,7 +322,10 @@ function LaneRow(props: {
               tintColorClassName={runs === 0 ? "accent-transparent" : "accent-foreground-muted"}
             />
           </View>
-          <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground" numberOfLines={2}>
+          <Text
+            className="min-w-0 flex-1 font-weave-medium text-sm text-foreground"
+            numberOfLines={2}
+          >
             {lane.title}
           </Text>
         </View>

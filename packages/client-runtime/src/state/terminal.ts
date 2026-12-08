@@ -9,7 +9,7 @@ import {
   type TerminalWriteInput,
   type ThreadId,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";

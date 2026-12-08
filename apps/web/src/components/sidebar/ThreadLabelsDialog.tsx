@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, ThreadTag, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, ThreadTag, type ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { CheckIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";

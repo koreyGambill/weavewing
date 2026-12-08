@@ -1,13 +1,13 @@
 import {
   presentPendingBackgroundWork,
   type PendingDelegatedTaskGroup,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@weave/client-runtime/state/thread-execution";
 import {
   EnvironmentId,
   RunId,
   ThreadId,
   type OrchestrationV2PendingBackgroundTask,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { backgroundWorkFloatingStatus, backgroundWorkStopTargets } from "./floating-working-status";

@@ -2,17 +2,17 @@ import type {
   AuthClientMetadata,
   AuthClientMetadataDeviceType,
   AuthClientPresentationMetadata,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Digest is effectful; the cookie name stays a plain function.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
-import { normalizeHostname } from "@t3tools/shared/hostClassification";
+import { normalizeHostname } from "@weave/shared/hostClassification";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
-const SESSION_COOKIE_NAME = "t3_session";
+const SESSION_COOKIE_NAME = "weave_session";
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
 export function resolveSessionCookieName(input: {
@@ -43,14 +43,20 @@ export function resolveSessionCookieName(input: {
   return `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash}`;
 }
 
-export function resolveLegacySessionCookieName(input: {
-  readonly mode: "web" | "desktop";
-  readonly host: string | undefined;
-  readonly development: boolean;
-}): string | undefined {
+/** Cookies named before the Weave rename; a browser holding one stays signed in. */
+const LEGACY_SESSION_COOKIE_NAME = "t3_session";
+
+/**
+ * Names a session cookie may still carry: the pre-rename form of the current name, and the
+ * unsuffixed name a remote-reachable web server once used.
+ */
+export function resolveLegacySessionCookieNames(
+  input: Parameters<typeof resolveSessionCookieName>[0],
+): ReadonlyArray<string> {
+  const suffix = resolveSessionCookieName(input).slice(SESSION_COOKIE_NAME.length);
   return input.mode === "web" && !input.development && isRemoteReachableHost(input.host)
-    ? SESSION_COOKIE_NAME
-    : undefined;
+    ? [`${LEGACY_SESSION_COOKIE_NAME}${suffix}`, LEGACY_SESSION_COOKIE_NAME]
+    : [`${LEGACY_SESSION_COOKIE_NAME}${suffix}`];
 }
 
 /**

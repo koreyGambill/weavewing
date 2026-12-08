@@ -4,7 +4,7 @@ import {
   type ThreadInsights as Insights,
   type ThreadInsightsGetInput,
   type ThreadUsagePoint,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import { projectLoadEvent } from "./insightProjection.ts";
 export class ThreadInsights extends Context.Service<
   ThreadInsights,
   { readonly get: (input: ThreadInsightsGetInput) => Effect.Effect<Insights, ThreadInsightsError> }
->()("t3/threadInsights/ThreadInsights") {}
+>()("weave/threadInsights/ThreadInsights") {}
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;

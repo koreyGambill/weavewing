@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScheduledTaskSummary } from "@t3tools/contracts";
+import type { EnvironmentId, ScheduledTaskSummary } from "@weave/contracts";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentSummaries } from "./presentation";

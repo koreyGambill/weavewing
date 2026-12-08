@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  ThroughputBucket,
-  ThroughputNotMeasured,
-  ThroughputSummary,
-} from "@t3tools/contracts";
+import type { ThroughputBucket, ThroughputNotMeasured, ThroughputSummary } from "@weave/contracts";
 import { RefreshCwIcon } from "lucide-react";
 import { use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
@@ -48,7 +44,7 @@ function useDocumentVisible() {
 
 /** Refetches every minute while mounted and visible; stops while hidden or covered. */
 function useVisibleRefresh(refresh: () => void, visible: boolean) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps a refresh timer and the page's visibility listener in step with the mounted view.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Keeps a refresh timer and the page's visibility listener in step with the mounted view.
   useEffect(() => {
     if (!visible) return;
     const refresher = createVisibleRefresher({

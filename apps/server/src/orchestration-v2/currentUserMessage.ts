@@ -1,4 +1,4 @@
-import type { MessageId, ThreadId } from "@t3tools/contracts";
+import type { MessageId, ThreadId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -34,6 +34,7 @@ export const currentUserMessage = Effect.fnUntraced(function* (
     AND json_extract(m.payload_json, '$.senderThreadId') IS NULL
     AND json_extract(m.payload_json, '$.linkedSender') IS NULL
     AND json_extract(m.payload_json, '$.delegatedCompletion') IS NULL
+    -- Stored messages from retired guest links are not the user's own.
     AND json_extract(m.payload_json, '$.context.guest') IS NULL`;
   const [row] = yield* sql<{
     readonly current_id: string | null;

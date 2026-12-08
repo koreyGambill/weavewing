@@ -1,13 +1,13 @@
-import { parseAssistantReactions } from "@t3tools/shared/messageReactions";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import type {
   ModelSelection,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
   OrchestrationProjectShell,
   ServerProvider,
-} from "@t3tools/contracts";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { fileBasename } from "@t3tools/shared/path";
+} from "@weave/contracts";
+import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
+import { fileBasename } from "@weave/shared/path";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 

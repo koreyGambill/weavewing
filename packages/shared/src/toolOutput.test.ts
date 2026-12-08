@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   compactDynamicToolOutput,
-  evidenceLandingIdFromToolItem,
   filedTasksFromToolItem,
   MAX_TOOL_OUTPUT_IMAGES,
   mcpToolResultOutput,
@@ -15,7 +14,7 @@ import {
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
-  it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
+  it("extracts IDs through the MCP result envelopes used by Weave summaries", () => {
     const metadata = { threadId: "thread-1", messageId: "message-1", replyToMessageId: "input-1" };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
     for (const value of [
@@ -43,11 +42,11 @@ describe("compactDynamicToolOutput", () => {
 
   it("keeps the ids question_ask assigned so the card can sit at the call", () => {
     const output = [{ type: "text", text: JSON.stringify({ ids: ["Q3", "Q4"] }) }];
-    const compact = compactDynamicToolOutput(output, "mcp__t3-code__question_ask");
+    const compact = compactDynamicToolOutput(output, "mcp__weave__question_ask");
     expect(compact).toEqual({ questionIds: ["Q3", "Q4"] });
     // Clients read the wire's compact form again without the tool name.
     expect(
-      questionIdsFromToolItem({ toolName: "mcp__t3-code__question_ask", output: compact }),
+      questionIdsFromToolItem({ toolName: "mcp__weave__question_ask", output: compact }),
     ).toEqual(["Q3", "Q4"]);
     expect(compactDynamicToolOutput(output, "some_other_tool")).toBeUndefined();
     expect(questionIdsFromToolItem({ toolName: "send_to_user", output: compact })).toEqual([]);
@@ -57,7 +56,7 @@ describe("compactDynamicToolOutput", () => {
   });
 
   it("preserves the answered revision through the tool output projection", () => {
-    const toolName = "mcp__t3-code__answer_give";
+    const toolName = "mcp__weave__answer_give";
     const output = compactDynamicToolOutput(
       { structuredContent: { id: "A3", answer: 2, state: "answered" } },
       toolName,
@@ -69,30 +68,13 @@ describe("compactDynamicToolOutput", () => {
     expect(trackedAnswerFromToolItem({ toolName, status: "failed", output })).toBeUndefined();
   });
 
-  it("keeps the landing evidence_record stored so its QA cards can sit at the call", () => {
-    const result = { landingId: "2026-11-25-toast", changes: [{ id: "toast", qa: "pending" }] };
-    const output = [{ type: "text", text: JSON.stringify(result) }];
-    const compact = compactDynamicToolOutput(output, "mcp__t3-code__evidence_record");
-    expect(compact).toEqual({ landingId: "2026-11-25-toast" });
-    expect(
-      evidenceLandingIdFromToolItem({ toolName: "mcp__t3-code__evidence_record", output: compact }),
-    ).toBe("2026-11-25-toast");
-    expect(compactDynamicToolOutput(output, "evidence_read")).toBeUndefined();
-    expect(
-      evidenceLandingIdFromToolItem({
-        toolName: "evidence_record",
-        output: { isError: true, content: "Duplicate change id: a" },
-      }),
-    ).toBeUndefined();
-  });
-
   it("keeps the user tasks a list write filed so their cards can sit at the call", () => {
     const result = { revision: 4, items: [{ id: "a", text: "Private" }], filedTasks: ["T2"] };
     const output = [{ type: "text", text: JSON.stringify(result) }];
-    const compact = compactDynamicToolOutput(output, "mcp__t3-code__list_update");
+    const compact = compactDynamicToolOutput(output, "mcp__weave__list_update");
     expect(compact).toEqual({ filedTasks: ["T2"] });
     expect(
-      filedTasksFromToolItem({ toolName: "mcp__t3-code__list_update", output: compact }),
+      filedTasksFromToolItem({ toolName: "mcp__weave__list_update", output: compact }),
     ).toEqual(["T2"]);
     expect(filedTasksFromToolItem({ toolName: "list_rewrite", output: result })).toEqual(["T2"]);
     expect(compactDynamicToolOutput(output, "list_read")).toBeUndefined();
@@ -104,15 +86,15 @@ describe("compactDynamicToolOutput", () => {
     ).toEqual(many.slice(0, 100));
   });
 
-  it("extracts cards from Antigravity native Run mcp_t3-code_* and acp-mcp-call outputs", () => {
+  it("extracts cards from Antigravity native Run mcp_weave_* and acp-mcp-call outputs", () => {
     const nativeQuestionOutput =
       'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"ids":["Q1"]}';
-    expect(compactDynamicToolOutput(nativeQuestionOutput, "Run mcp_t3-code_question_ask")).toEqual({
+    expect(compactDynamicToolOutput(nativeQuestionOutput, "Run mcp_weave_question_ask")).toEqual({
       questionIds: ["Q1"],
     });
     expect(
       questionIdsFromToolItem({
-        toolName: "Run mcp_t3-code_question_ask",
+        toolName: "Run mcp_weave_question_ask",
         output: nativeQuestionOutput,
       }),
     ).toEqual(["Q1"]);
@@ -121,12 +103,12 @@ describe("compactDynamicToolOutput", () => {
       output:
         'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\nCommand exited with code 0.\n\nCommand output:\n{"content":[],"structuredContent":{"ids":["Q21"]}}',
     };
-    expect(compactDynamicToolOutput(fallbackQuestionOutput, "t3-code.question_ask")).toEqual({
+    expect(compactDynamicToolOutput(fallbackQuestionOutput, "weave.question_ask")).toEqual({
       questionIds: ["Q21"],
     });
     expect(
       questionIdsFromToolItem({
-        toolName: "t3-code.question_ask",
+        toolName: "weave.question_ask",
         output: fallbackQuestionOutput,
       }),
     ).toEqual(["Q21"]);
@@ -137,7 +119,7 @@ describe("compactDynamicToolOutput", () => {
     };
     expect(
       questionIdsFromToolItem({
-        toolName: "t3-code.question_ask",
+        toolName: "weave.question_ask",
         output: fallbackNoExitLine,
       }),
     ).toEqual(["Q22"]);
@@ -149,41 +131,34 @@ describe("compactDynamicToolOutput", () => {
           output:
             'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\nCommand exited with code 1.\n\nCommand output:\n{"ids":["Q99"]}',
         },
-        "t3-code.question_ask",
+        "weave.question_ask",
       ),
     ).toBeUndefined();
 
-    // Antigravity native prefixes for list_update, list_rewrite, answer_give, evidence_record.
+    // Antigravity native prefixes for list_update, list_rewrite, answer_give.
     expect(
       filedTasksFromToolItem({
-        toolName: "Run mcp_t3-code_list_update",
+        toolName: "Run mcp_weave_list_update",
         output:
           'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"filedTasks":["T7"]}',
       }),
     ).toEqual(["T7"]);
     expect(
       filedTasksFromToolItem({
-        toolName: "Run mcp_t3-code_list_rewrite",
+        toolName: "Run mcp_weave_list_rewrite",
         output: { filedTasks: ["T8"] },
       }),
     ).toEqual(["T8"]);
     expect(
       trackedAnswerFromToolItem({
-        toolName: "Run mcp_t3-code_answer_give",
+        toolName: "Run mcp_weave_answer_give",
         status: "completed",
         output:
           'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"id":"A4","answer":1,"state":"answered"}',
       }),
     ).toEqual({ id: "A4", n: 1 });
-    expect(
-      evidenceLandingIdFromToolItem({
-        toolName: "Run mcp_t3-code_evidence_record",
-        output:
-          'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"landingId":"2026-12-03-antigravity"}',
-      }),
-    ).toBe("2026-12-03-antigravity");
 
-    // Bare "Run <tool>" without a T3 MCP prefix must not match.
+    // Bare "Run <tool>" without a Weave MCP prefix must not match.
     expect(
       filedTasksFromToolItem({ toolName: "Run list_update", output: { filedTasks: ["T9"] } }),
     ).toEqual([]);
@@ -223,13 +198,13 @@ describe("compactDynamicToolOutput", () => {
       output:
         'Created At: 2026-12-03T06:00:00-07:00\nCommand output:\n{"content":[],"structuredContent":{"ids":["Q23"]}}',
     };
-    expect(compactDynamicToolOutput(failedExitOutput, "t3-code.question_ask")?.isError).toBe(true);
+    expect(compactDynamicToolOutput(failedExitOutput, "weave.question_ask")?.isError).toBe(true);
     expect(
-      questionIdsFromToolItem({ toolName: "t3-code.question_ask", output: failedExitOutput }),
+      questionIdsFromToolItem({ toolName: "weave.question_ask", output: failedExitOutput }),
     ).toEqual([]);
     expect(
       questionIdsFromToolItem({
-        toolName: "t3-code.question_ask",
+        toolName: "weave.question_ask",
         output: { ...failedExitOutput, exitCode: 0 },
       }),
     ).toEqual(["Q23"]);

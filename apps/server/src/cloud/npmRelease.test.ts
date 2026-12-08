@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ServerNpmReleaseError } from "@t3tools/contracts";
+import { ServerNpmReleaseError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Result from "effect/Result";
@@ -29,7 +29,7 @@ it.effect.each([
           urls.push(request.url);
           const body = request.url.includes("api.github.com")
             ? index
-            : { version, t3code: { databaseMigration: 84 } };
+            : { version, weave: { databaseMigration: 84 } };
           return Effect.succeed(
             HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body))),
           );
@@ -53,7 +53,7 @@ it.effect.each([
   },
   {
     status: 200,
-    body: { version: "9.9.9", t3code: { databaseMigration: 84 } },
+    body: { version: "9.9.9", weave: { databaseMigration: 84 } },
     reason: "Invalid Weavewing database compatibility metadata.",
   },
   {

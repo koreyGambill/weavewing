@@ -4,7 +4,7 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { incomingCardSummarySource } from "./incomingCardSummary.ts";
@@ -58,7 +58,7 @@ describe("incomingCardSummarySource", () => {
       'Scheduled task "Audit"',
     ],
     [
-      "a T3 Code system message",
+      "a Weavewing system message",
       { origin: { kind: "system", event: "pull request update" } },
       null,
     ],
@@ -75,7 +75,7 @@ describe("incomingCardSummarySource", () => {
         notification: {
           source: { kind: "system" },
           outcome: "updated",
-          summary: "T3 Code restarted",
+          summary: "Weavewing restarted",
         },
       },
       null,

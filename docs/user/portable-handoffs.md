@@ -75,7 +75,7 @@ choices up front):
   inside it, and leaves out everything older.
 
 Commands and guest messages you approve carry what the pending row shows. Messages sent by agents
-(including `t3_worktree_handoff`'s `continuationPrompt`), scheduled tasks and delegated tasks, and
+(including `weave_worktree_handoff`'s `continuationPrompt`), scheduled tasks and delegated tasks, and
 messages from apps that do not offer the choice, carry messages first (or the carry chosen during a
 machine move on that thread's first turn). Forks, merge backs and rewind summaries carry messages
 first. Each handoff row shows what that turn carried and what was left out; a handoff never copies

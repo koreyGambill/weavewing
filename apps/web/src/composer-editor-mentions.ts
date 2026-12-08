@@ -1,12 +1,12 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import type { AssistantCitation } from "@t3tools/contracts";
-import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { collectComposerModelMentions } from "@weave/client-runtime/composer-model-mentions";
+import type { AssistantCitation } from "@weave/contracts";
+import { collectAssistantCitations } from "@weave/shared/assistantCitations";
+import { collectComposerContextReferences } from "@weave/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
   type ComposerInlineToken,
-} from "@t3tools/shared/composerInlineTokens";
+} from "@weave/shared/composerInlineTokens";
 
 export type ComposerPromptSegment =
   | {

@@ -13,7 +13,7 @@ import {
   XwingOutputError,
   XwingUnavailableError,
   XwingUnsupportedError,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -178,7 +178,7 @@ export class XwingEnvironments extends Context.Service<
       readonly pullRequests?: ReadonlyArray<XwingEnvironmentAnnotation>;
     } | null>;
   }
->()("t3/xwing/XwingEnvironments") {}
+>()("weave/xwing/XwingEnvironments") {}
 
 // Xwing records an agent session against an environment whenever these are set,
 // which would attribute server reads to whichever agent launched the server.

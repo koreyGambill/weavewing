@@ -1,4 +1,4 @@
-import type { ModelPreferences } from "@t3tools/contracts/settings";
+import type { ModelPreferences } from "@weave/contracts/settings";
 import {
   DEFAULT_TEXT_GENERATION_MODEL_SELECTION,
   globalIdleCompaction,
@@ -19,7 +19,7 @@ import {
   ServerSettings,
   type ServerSettingsPatch,
   withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";

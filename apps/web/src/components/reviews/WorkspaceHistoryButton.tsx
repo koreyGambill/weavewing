@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { resolveEnvironmentMachineKind, type ScopedThreadRef } from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { resolveEnvironmentMachineKind, type ScopedThreadRef } from "@weave/contracts";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { BotIcon, Clock3Icon, GitBranchIcon } from "lucide-react";
 import { useProject, useQuietThreadShell } from "../../state/entities";
@@ -26,7 +26,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 export function useWorkspaceVisit(threadRef: ScopedThreadRef | null, title: string) {
   const environmentId = threadRef?.environmentId;
   const threadId = threadRef?.threadId;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records route visits from every entry point in recent thread history
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- records route visits from every entry point in recent thread history
   useEffect(() => {
     if (environmentId && threadId)
       useWorkspaceNavigation.getState().visit({ ref: { environmentId, threadId }, title });

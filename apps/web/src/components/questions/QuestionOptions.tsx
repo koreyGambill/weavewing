@@ -1,4 +1,4 @@
-import type { ArtifactQuestion } from "@t3tools/contracts";
+import type { ArtifactQuestion } from "@weave/contracts";
 
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";

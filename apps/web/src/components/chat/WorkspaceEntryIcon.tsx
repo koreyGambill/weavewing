@@ -1,5 +1,5 @@
-import type { EnvironmentId, FilesystemEntryMetadata } from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { EnvironmentId, FilesystemEntryMetadata } from "@weave/contracts";
+import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
 
 import { useFileMetadata } from "../../hooks/useFileMetadata";
 import { PierreEntryIcon } from "./PierreEntryIcon";

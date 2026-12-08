@@ -6,13 +6,13 @@ import {
   formatContextTurnDelta,
   formatContextTurnSummary,
   latestProviderTurnTokenUsage,
-} from "@t3tools/client-runtime/state/context-window";
+} from "@weave/client-runtime/state/context-window";
 import {
   apiKeyThreadCost,
   threadApiCostQuery,
   threadCostLedgerRevision,
   threadCostNotes,
-} from "@t3tools/client-runtime/state/thread-cost";
+} from "@weave/client-runtime/state/thread-cost";
 import {
   AuthOrchestrationReadScope,
   type OrchestrationV2ThreadProjection,
@@ -20,8 +20,8 @@ import {
   type ProviderThreadId,
   type ScopedThreadRef,
   type ServerProvider,
-} from "@t3tools/contracts";
-import { formatContextWindowTokens, formatCount, formatUsd } from "@t3tools/shared/usageFormat";
+} from "@weave/contracts";
+import { formatContextWindowTokens, formatCount, formatUsd } from "@weave/shared/usageFormat";
 import { useMemo, useState } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -138,7 +138,7 @@ export function ComposerContextMeter({
       {open ? (
         <Sheet title="Context usage" onClose={() => setOpen(false)}>
           <FitSheet header={null} contentContainerClassName="gap-4 px-5 pt-4">
-            <Text className="font-t3-medium text-base">
+            <Text className="font-weave-medium text-base">
               {percent === null ? amount : `${amount} (${percent}%)`}
             </Text>
             <View className="gap-2">
@@ -230,7 +230,7 @@ function ContextDefaultSection({
       {rows.length > 0 ? (
         <View className="gap-1.5 border-t border-border pt-3">
           <View className="flex-row items-baseline justify-between gap-2">
-            <Text className="font-t3-medium text-sm">By turn</Text>
+            <Text className="font-weave-medium text-sm">By turn</Text>
             {rows.length > 1 ? (
               <Text className="text-xs text-foreground-muted tabular-nums">
                 {rows.length} turns
@@ -330,7 +330,7 @@ function ThreadApiCostSection({
   return (
     <View className="gap-1.5 border-t border-border pt-3">
       <View className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
-        <Text className="font-t3-medium text-sm">API cost</Text>
+        <Text className="font-weave-medium text-sm">API cost</Text>
         <Text className="text-sm tabular-nums">
           {cost.costUsd === null ? "Unavailable" : formatUsd(cost.costUsd)}
         </Text>

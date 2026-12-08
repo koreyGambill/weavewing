@@ -1,5 +1,5 @@
 import "../index.css";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

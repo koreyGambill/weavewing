@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t3tools/shared/keybindings";
+} from "@weave/shared/keybindings";
 import { createLeaderHandler } from "./leader";
 
 const event = (key: string, ctrlKey = false, repeat = false, timeStamp = 0) => ({

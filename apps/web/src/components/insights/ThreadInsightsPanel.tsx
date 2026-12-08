@@ -4,7 +4,7 @@ import {
   type ScopedThreadRef,
   type ThreadInsights,
   type ThreadLoadEvent,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { FileTextIcon, BookOpenIcon, CircleHelpIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";
@@ -38,7 +38,7 @@ const date = (value: string) =>
     second: "2-digit",
   });
 const categories = {
-  t3: "T3 instructions",
+  weave: "Weave instructions",
   "app-context": "App context",
   custom: "Custom instructions",
 };

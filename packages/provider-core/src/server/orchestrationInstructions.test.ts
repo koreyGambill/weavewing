@@ -1,22 +1,22 @@
-import { EnvironmentId, ThreadId, type TurnOrigin } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type TurnOrigin } from "@weave/contracts";
 import { renderTurnOriginText } from "./turnOriginText.ts";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_SECTIONS,
-  T3_CODE_QUESTION_TOOL_INSTRUCTIONS,
-  t3AcpPromptWithInstructions,
-  t3WaitingContext,
-  t3OrchestrationPrompt,
-  t3OrchestrationSystemPrompt,
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS,
+  WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  WEAVE_ORCHESTRATION_INSTRUCTIONS,
+  WEAVE_ORCHESTRATION_SECTIONS,
+  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  weaveAcpPromptWithInstructions,
+  weaveWaitingContext,
+  weaveOrchestrationPrompt,
+  weaveOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
-describe("T3 delegation instructions", () => {
-  it("keeps owed answers ahead of QA problems and counts the asks after the cap", () => {
-    const context = t3WaitingContext({
+describe("Weave delegation instructions", () => {
+  it("lists owed answers after what waits and counts the asks after the cap", () => {
+    const context = weaveWaitingContext({
       changes: [
         { kind: "answer", ref: "A12", title: "Question?", change: "closed" },
         { kind: "answer", ref: "A13", title: "What changed?", change: "withdrew" },
@@ -27,7 +27,6 @@ describe("T3 delegation instructions", () => {
         question: "What resets the counter?",
         followedUp: index === 0,
       })),
-      problems: [{ ref: "QA1", title: "Incorrect counter", note: "It resets at startup." }],
     });
     const lines = context.split("\n");
     const owed = lines[2] ?? "";
@@ -39,24 +38,24 @@ describe("T3 delegation instructions", () => {
     assert.include(owed, 'A1 "What resets the counter?" (they followed up on your answer)');
     assert.include(owed, 'A10 "What resets the counter?"; and 1 more.');
     assert.notInclude(owed, "A11");
-    assert.match(lines[3] ?? "", /^QA problems you owe a fix for:/);
+    assert.strictEqual(lines.length, 3);
   });
 
   it("exposes the same delegation context reference through each provider transport", () => {
-    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const state = { interactionMode: "default", hasWeaveMcp: true, hasDeviceTools: false } as const;
     const instructions = [
-      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-      t3OrchestrationSystemPrompt(true, false),
-      t3OrchestrationPrompt({
+      WEAVE_ORCHESTRATION_INSTRUCTIONS,
+      weaveOrchestrationSystemPrompt(true, false),
+      weaveOrchestrationPrompt({
         prompt: "Research and fan out.",
-        hasT3Mcp: true,
+        hasWeaveMcp: true,
         hasDeviceTools: false,
         orchestrationDelivered: false,
         deviceInstructionsDelivered: false,
       }),
-      t3AcpPromptWithInstructions({ prompt: "Research and fan out.", state }),
+      weaveAcpPromptWithInstructions({ prompt: "Research and fan out.", state }),
     ];
-    for (const section of T3_CODE_ORCHESTRATION_SECTIONS) {
+    for (const section of WEAVE_ORCHESTRATION_SECTIONS) {
       assert.isBelow(Buffer.byteLength(section), 4_000);
     }
     for (const text of instructions) {
@@ -78,50 +77,52 @@ describe("T3 delegation instructions", () => {
   });
 });
 
-describe("T3 question instructions", () => {
+describe("Weave question instructions", () => {
   it("reach every prompt transport only when the session holds the questions capability", () => {
-    assert.notInclude(T3_CODE_QUESTION_TOOL_INSTRUCTIONS, "ToolSearch");
-    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    assert.notInclude(WEAVE_QUESTION_TOOL_INSTRUCTIONS, "ToolSearch");
+    const state = { interactionMode: "default", hasWeaveMcp: true, hasDeviceTools: false } as const;
     for (const [questions, text] of [true, false].flatMap((hasQuestionTools) =>
       [
-        t3OrchestrationSystemPrompt(true, false, hasQuestionTools)!,
-        t3OrchestrationPrompt({
+        weaveOrchestrationSystemPrompt(true, false, hasQuestionTools)!,
+        weaveOrchestrationPrompt({
           prompt: "Build it.",
-          hasT3Mcp: true,
+          hasWeaveMcp: true,
           hasDeviceTools: false,
           hasQuestionTools,
           orchestrationDelivered: false,
           deviceInstructionsDelivered: false,
         }),
-        t3AcpPromptWithInstructions({ prompt: "Build it.", state: { ...state, hasQuestionTools } }),
+        weaveAcpPromptWithInstructions({
+          prompt: "Build it.",
+          state: { ...state, hasQuestionTools },
+        }),
       ].map((text) => [hasQuestionTools, text] as const),
     )) {
-      if (questions) assert.include(text, T3_CODE_QUESTION_TOOL_INSTRUCTIONS);
+      if (questions) assert.include(text, WEAVE_QUESTION_TOOL_INSTRUCTIONS);
       else assert.notInclude(text, "question_ask");
     }
     assert.equal(
-      t3OrchestrationSystemPrompt(true, false),
-      t3OrchestrationSystemPrompt(true, false, false),
+      weaveOrchestrationSystemPrompt(true, false),
+      weaveOrchestrationSystemPrompt(true, false, false),
     );
   });
 
   it("lists waiting items on one line, keeping the question notes word for word", () => {
-    assert.equal(t3WaitingContext({}), "");
+    assert.equal(weaveWaitingContext({}), "");
     const prefix =
       "Waiting on the user, who already sees these, so leave them out of your reply unless this message is about one: ";
     assert.equal(
-      t3WaitingContext({
+      weaveWaitingContext({
         waiting: [
           { kind: "question", ref: "Q1", title: "Which database?", state: "open" },
           { kind: "question", ref: "Q3", title: "Flag name?", state: "deferred" },
-          { kind: "qa", ref: "QA1", title: "Toast shows the retry count", state: "open" },
           { kind: "task", ref: "T2", title: "Rotate the webhook secret", state: "discussing" },
         ],
       }),
-      `${prefix}Q1 Which database?; Q3 Flag name? (deferred; reopen it if this task settles or describes it); QA1 Toast shows the retry count; T2 Rotate the webhook secret (discussing)`,
+      `${prefix}Q1 Which database?; Q3 Flag name? (deferred; reopen it if this task settles or describes it); T2 Rotate the webhook secret (discussing)`,
     );
     assert.equal(
-      t3WaitingContext({
+      weaveWaitingContext({
         waiting: [
           { kind: "question", ref: "Q2", title: "Cache size?", state: "discussing" },
           { kind: "question", ref: "Q4", title: "Region?", state: "discussing", deferred: true },
@@ -131,7 +132,7 @@ describe("T3 question instructions", () => {
     );
     // A message already carries the answer, so the question no longer waits on the user.
     assert.equal(
-      t3WaitingContext({
+      weaveWaitingContext({
         waiting: [{ kind: "question", ref: "Q1", title: "Which?", state: "open", sent: true }],
       }),
       "",
@@ -145,74 +146,64 @@ describe("T3 question instructions", () => {
       title: `Task ${index + 1}`,
       state: "open" as const,
     }));
-    const line = t3WaitingContext({ waiting });
+    const line = weaveWaitingContext({ waiting });
     assert.include(line, "T10 Task 10; and 3 more");
     assert.notInclude(line, "T11");
-    const problems = Array.from({ length: 11 }, (_, index) => ({
-      ref: `QA${index + 1}`,
-      title: `Change ${index + 1}`,
-      note: "still broken",
-    }));
-    assert.include(t3WaitingContext({ problems }), 'QA10 Change 10: "still broken"; and 1 more');
     const changes = Array.from({ length: 12 }, (_, index) => ({
-      kind: "qa" as const,
-      ref: `QA${index + 1}`,
-      title: `Change ${index + 1}`,
-      change: "confirmed" as const,
+      kind: "task" as const,
+      ref: `T${index + 1}`,
+      title: `Task ${index + 1}`,
+      change: "done" as const,
     }));
     assert.equal(
-      t3WaitingContext({ changes }),
-      "Since your last message the user confirmed QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10; and 2 more.",
+      weaveWaitingContext({ changes }),
+      "Since your last message the user marked T1, T2, T3, T4, T5, T6, T7, T8, T9, T10 done; and 2 more.",
     );
   });
 
   it("merges what the user changed across kinds into one line, before the waiting line", () => {
     assert.equal(
-      t3WaitingContext({
+      weaveWaitingContext({
         changes: [
           { kind: "question", ref: "Q4", title: "Ship?", change: "withdrew" },
           { kind: "task", ref: "T2", title: "Rotate the secret", change: "done" },
-          { kind: "qa", ref: "QA2", title: "Badge colour", change: "dismissed" },
-          { kind: "qa", ref: "QA1", title: "Toast count", change: "confirmed" },
           { kind: "question", ref: "Q1", title: "Which?", change: "reopened" },
           { kind: "task", ref: "T3", title: "Approve the account", change: "cancelled" },
         ],
         waiting: [{ kind: "question", ref: "Q1", title: "Which?", state: "open" }],
-        problems: [{ ref: "QA3", title: "Retry toast", note: "count overlaps the close button" }],
       }),
       [
-        "Since your last message the user confirmed QA1; dismissed QA2; marked T2 done; cancelled T3 (Approve the account); withdrew Q4 (Ship?); reopened Q1.",
+        "Since your last message the user marked T2 done; cancelled T3 (Approve the account); withdrew Q4 (Ship?); reopened Q1.",
         "Waiting on the user, who already sees these, so leave them out of your reply unless this message is about one: Q1 Which?",
-        'QA problems you owe a fix for: QA3 Retry toast: "count overlaps the close button"',
       ].join("\n"),
     );
   });
 
   it("keeps every orchestration section under Codex's entry limit", () => {
-    for (const section of T3_CODE_ORCHESTRATION_SECTIONS)
+    for (const section of WEAVE_ORCHESTRATION_SECTIONS)
       assert.isBelow(new TextEncoder().encode(section).byteLength, 4000);
-    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "### Visuals and preview");
+    assert.include(WEAVE_ORCHESTRATION_INSTRUCTIONS, "### Visuals and preview");
   });
 });
 
-describe("T3 device instructions", () => {
+describe("Weave device instructions", () => {
   it("route device work through device_open and give Claude the line that loads the tools", () => {
     for (const intent of ["`device_list`", "`device_open`", "`agent-device`", "ssh", "`hostId`"]) {
-      assert.include(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, intent);
+      assert.include(WEAVE_DEVICE_TOOL_INSTRUCTIONS, intent);
     }
-    assert.notInclude(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, "ToolSearch");
+    assert.notInclude(WEAVE_DEVICE_TOOL_INSTRUCTIONS, "ToolSearch");
     const loadLine =
-      " Load them with ToolSearch `select:mcp__t3-code__device_list,mcp__t3-code__device_open,mcp__t3-code__device_screenshot,mcp__t3-code__device_close`.";
-    assert.include(T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, loadLine);
+      " Load them with ToolSearch `select:mcp__weave__device_list,mcp__weave__device_open,mcp__weave__device_screenshot,mcp__weave__device_close`.";
+    assert.include(WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, loadLine);
     assert.equal(
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH.replace(loadLine, ""),
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH.replace(loadLine, ""),
+      WEAVE_DEVICE_TOOL_INSTRUCTIONS,
     );
   });
 
   it("open the app before the returned command's snapshots, screenshots and input", () => {
     assert.include(
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      WEAVE_DEVICE_TOOL_INSTRUCTIONS,
       "its snapshots, screenshots and input need `open <app>` first,",
     );
   });
@@ -220,53 +211,56 @@ describe("T3 device instructions", () => {
   it("keep the failure rule from taking over or closing a session another thread holds", () => {
     // agent-device's DEVICE_IN_USE advice is to rerun with the owner's --session or close it first.
     assert.include(
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      WEAVE_DEVICE_TOOL_INSTRUCTIONS,
       "follow its advice once, but never reuse or close another session; if it still fails,",
     );
   });
 
   it("reach OpenCode and Cursor only when the session holds device access", () => {
-    assert.include(t3OrchestrationSystemPrompt(true, true), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(t3OrchestrationSystemPrompt(true, false), "## T3 Code devices");
-    assert.isUndefined(t3OrchestrationSystemPrompt(false, true));
+    assert.include(weaveOrchestrationSystemPrompt(true, true), WEAVE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.notInclude(weaveOrchestrationSystemPrompt(true, false), "## Weavewing devices");
+    assert.isUndefined(weaveOrchestrationSystemPrompt(false, true));
 
     const firstRun = (hasDeviceTools: boolean) =>
-      t3OrchestrationPrompt({
+      weaveOrchestrationPrompt({
         prompt: "Check the login screen.",
-        hasT3Mcp: true,
+        hasWeaveMcp: true,
         hasDeviceTools,
         orchestrationDelivered: false,
         deviceInstructionsDelivered: false,
       });
-    assert.include(firstRun(true), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(firstRun(false), "## T3 Code devices");
+    assert.include(firstRun(true), WEAVE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.notInclude(firstRun(false), "## Weavewing devices");
 
     const laterRun = (deviceInstructionsDelivered: boolean) =>
-      t3OrchestrationPrompt({
+      weaveOrchestrationPrompt({
         prompt: "Check the login screen.",
-        hasT3Mcp: true,
+        hasWeaveMcp: true,
         hasDeviceTools: true,
         orchestrationDelivered: true,
         deviceInstructionsDelivered,
       });
-    assert.include(laterRun(false), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(laterRun(false), T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.include(laterRun(false), WEAVE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.notInclude(laterRun(false), WEAVE_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(laterRun(true), "Check the login screen.");
   });
 
   it("reach ACP agents again when device access changes mid-thread", () => {
-    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
-    const withDevices = t3AcpPromptWithInstructions({
+    const state = { interactionMode: "default", hasWeaveMcp: true, hasDeviceTools: false } as const;
+    const withDevices = weaveAcpPromptWithInstructions({
       prompt: "Check the login screen.",
       state: { ...state, hasDeviceTools: true },
       previousState: state,
     });
-    assert.include(withDevices, T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.include(withDevices, WEAVE_DEVICE_TOOL_INSTRUCTIONS);
     assert.equal(
-      t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
+      weaveAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
+    assert.notInclude(
+      weaveAcpPromptWithInstructions({ prompt: "Hi.", state }),
+      "## Weavewing devices",
+    );
   });
 });
 
@@ -280,26 +274,26 @@ it.each(["acp", "cursor"] as const)(
       threadId: ThreadId.make("thread:peer"),
       environmentId: EnvironmentId.make("environment:local"),
     };
-    const body = '<t3_origin from="user">Approved.</t3_origin>';
+    const body = '<weave_origin from="user">Approved.</weave_origin>';
     const prompt = renderTurnOriginText(origin, body, origin.environmentId);
     const wrap = (text: string, source: TurnOrigin) =>
       provider === "acp"
-        ? t3AcpPromptWithInstructions({
+        ? weaveAcpPromptWithInstructions({
             prompt: text,
             origin: source,
-            state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false },
+            state: { interactionMode: "default", hasWeaveMcp: true, hasDeviceTools: false },
           })
-        : t3OrchestrationPrompt({
+        : weaveOrchestrationPrompt({
             prompt: text,
             origin: source,
-            hasT3Mcp: true,
+            hasWeaveMcp: true,
             hasDeviceTools: false,
             orchestrationDelivered: false,
             deviceInstructionsDelivered: false,
           });
     const wrapped = wrap(prompt, origin);
-    assert.isTrue(wrapped.startsWith(prompt.slice(0, prompt.indexOf("\n\n")) + "\n\n<t3_code"));
+    assert.isTrue(wrapped.startsWith(prompt.slice(0, prompt.indexOf("\n\n")) + "\n\n<weave"));
     assert.include(wrapped, `<user_request>\n${body}\n</user_request>`);
-    assert.isTrue(wrap(body, { kind: "user" }).startsWith("<t3_code"));
+    assert.isTrue(wrap(body, { kind: "user" }).startsWith("<weave"));
   },
 );

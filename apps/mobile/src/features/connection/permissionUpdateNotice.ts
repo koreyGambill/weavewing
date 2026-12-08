@@ -1,7 +1,8 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { sessionHasLegacyPermissions } from "@t3tools/contracts";
+import { sessionHasLegacyPermissions } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import * as SecureStore from "expo-secure-store";
+import { getSecureItemWithLegacy } from "../../persistence/mobile-secure-storage";
 
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -9,7 +10,7 @@ import { projectEnvironmentPresentation } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 
-const storageKey = "t3code.permission-update.v1";
+const storageKey = "weave.permission-update.v1";
 
 const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   [...get(environmentPresentations.presentationsAtom).entries()].flatMap(
@@ -27,7 +28,7 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
 async function loadDismissedEnvironmentIds(): Promise<Set<string>> {
   try {
     await whenProtectedDataAvailable();
-    const raw = await SecureStore.getItemAsync(storageKey);
+    const raw = await getSecureItemWithLegacy(storageKey);
     const value: unknown = raw === null ? [] : JSON.parse(raw);
     return new Set(
       Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [],

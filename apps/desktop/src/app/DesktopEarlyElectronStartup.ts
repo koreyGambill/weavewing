@@ -1,4 +1,5 @@
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { fromLenientJson } from "@weave/shared/schemaJson";
+import { defaultHomeDirName, WEAVE_HOME_DIR_NAME } from "@weave/shared/weaveHome";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -20,6 +21,8 @@ interface EarlyDesktopSettingsInput {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly readFileString: (path: string) => string;
+  /** Picks between the current and a pre-rename home; without it the current home is used. */
+  readonly exists?: (path: string) => boolean;
 }
 
 type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
@@ -31,7 +34,7 @@ export interface EarlyLinuxElectronOptions {
 }
 
 export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
-  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
+  isDevelopment ? "com.weave.Weave.Development.desktop" : "com.weave.Weave.desktop";
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -48,22 +51,29 @@ const decodeEarlyDesktopSettingsJson = Schema.decodeSync(EarlyDesktopSettingsJso
 const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
   trimNonEmpty(env.VITE_DEV_SERVER_URL) !== null;
 
-function resolveEarlyDesktopSettingsPath(input: {
-  readonly env: NodeJS.ProcessEnv;
-  readonly homeDirectory: string;
-  readonly joinPath: JoinPath;
-}): string {
-  const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+/**
+ * The settings path of the home in use. Before the runtime starts, `exists` stands in for its
+ * file system, so a pre-rename ~/.t3 home is found the same way the server finds it.
+ */
+function resolveEarlyDesktopSettingsPath(input: EarlyDesktopSettingsInput): string {
+  const { exists } = input;
+  const weaveHome = Option.fromUndefinedOr(input.env.WEAVE_HOME);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
-    t3Home,
+    weaveHome,
+    homeDirName:
+      exists === undefined
+        ? WEAVE_HOME_DIR_NAME
+        : defaultHomeDirName((relativePath) =>
+            exists(input.joinPath(input.homeDirectory, relativePath)),
+          ),
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,
     isDevelopment: isDevelopmentEnvironment(input.env),
     joinPath: input.joinPath,
-    t3Home,
+    weaveHome,
   });
   return input.joinPath(stateDir, "desktop-settings.json");
 }

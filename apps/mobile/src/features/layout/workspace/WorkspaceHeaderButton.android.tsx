@@ -7,14 +7,13 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
 /**
- * One of the thread list's app bar entries, such as Inbox or Evidence, with a count or a plain dot
- * over the icon; the accessibility label carries what either means.
+ * One of the thread list's app bar entries, such as Inbox, with a count over the
+ * icon; the accessibility label carries what it means.
  */
 export function WorkspaceHeaderButton(props: {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
   readonly badge: string | null;
-  readonly dot?: boolean;
   readonly onPress: () => void;
 }) {
   return (
@@ -24,21 +23,13 @@ export function WorkspaceHeaderButton(props: {
         icon={props.icon}
         onPress={props.onPress}
       />
-      {props.badge === null ? (
-        props.dot === true ? (
-          <View
-            pointerEvents="none"
-            importantForAccessibility="no-hide-descendants"
-            className="absolute top-2.5 right-2.5 size-2 rounded-full bg-primary"
-          />
-        ) : null
-      ) : (
+      {props.badge === null ? null : (
         <View
           pointerEvents="none"
           importantForAccessibility="no-hide-descendants"
           className="absolute top-1 right-0.5 min-w-4.5 items-center rounded-full bg-primary px-1"
         >
-          <Text className="font-t3-bold text-2xs text-primary-foreground tabular-nums">
+          <Text className="font-weave-bold text-2xs text-primary-foreground tabular-nums">
             {props.badge}
           </Text>
         </View>

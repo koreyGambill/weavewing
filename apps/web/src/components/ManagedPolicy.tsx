@@ -1,4 +1,4 @@
-import type { ManagedPolicySummary } from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@weave/contracts";
 import { BuildingIcon } from "lucide-react";
 import type { ReactNode } from "react";
 

@@ -4,7 +4,7 @@ import {
   type OrchestrationV2Command,
   type ThreadId,
   type TurnOrigin,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 /** The origin of the message that continues a turn after `context_rewind`. */
 export const CONTEXT_REWIND_ORIGIN = { kind: "system", event: "context rewind" } as const;

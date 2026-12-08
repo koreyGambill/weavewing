@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -46,7 +46,7 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   });
   const keyOf = (thread: typeof grouped) =>
     scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  const storageKey = "t3code:sidebar:thread-groups:v1";
+  const storageKey = "weave:sidebar:thread-groups:v1";
   localStorage.setItem(
     storageKey,
     JSON.stringify({

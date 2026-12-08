@@ -13,8 +13,8 @@ import {
   type XwingEnvironmentEvent,
   type XwingEnvironmentId,
   type XwingEnvironmentSummary,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -150,7 +150,7 @@ export class WorkMapService extends Context.Service<
   {
     readonly snapshot: (input?: WorkMapSnapshotInput) => Effect.Effect<WorkMapEnvironmentSnapshot>;
   }
->()("t3/workMap/WorkMapService") {}
+>()("weave/workMap/WorkMapService") {}
 
 function parsePorcelainV2Branch(stdout: string): {
   readonly branch: string | null;

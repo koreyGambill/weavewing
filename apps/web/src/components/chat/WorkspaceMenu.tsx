@@ -1,4 +1,4 @@
-import type { LinkTileDestination, SavedTileLayout } from "@t3tools/contracts";
+import type { LinkTileDestination, SavedTileLayout } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplate } from "lucide-react";
 import { useContext, type ReactNode } from "react";

@@ -1,4 +1,4 @@
-import type { EnvironmentId, MessageFollowUp } from "@t3tools/contracts";
+import type { EnvironmentId, MessageFollowUp } from "@weave/contracts";
 import { create } from "zustand";
 
 import { adjacentBookmark, bookmarkKey } from "../reviews/bookmarks.logic";

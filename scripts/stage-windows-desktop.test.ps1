@@ -37,10 +37,10 @@ try {
   Assert (-not (Test-Path (Join-Path $candidate 'payload/obsolete'))) 'Second stage merged stale payload'
   Assert ((Get-ChildItem $root -Directory).Count -eq 3) 'Staging grew extra slots'
   Assert ((Get-Content (Join-Path $install 'keep')) -eq 'installed') 'Install changed'
-  foreach ($relative in @('.git', '.t3', 'userdata', 'user-data', 'state.sqlite', 'state.db', 'turn.jsonl', 'trace.ndjson', 'build.log')) {
+  foreach ($relative in @('.git', '.weave', 'userdata', 'user-data', 'state.sqlite', 'state.db', 'turn.jsonl', 'trace.ndjson', 'build.log')) {
     foreach ($directory in @($source, (Join-Path $candidate 'payload'))) {
       $protected = Join-Path $directory $relative
-      if ($relative -in @('.git', '.t3', 'userdata', 'user-data')) { New-Item -ItemType Directory $protected | Out-Null } else { Set-Content $protected 'evidence' }
+      if ($relative -in @('.git', '.weave', 'userdata', 'user-data')) { New-Item -ItemType Directory $protected | Out-Null } else { Set-Content $protected 'evidence' }
       Must-Refuse { Stage-WindowsDesktop $source $install }
       Assert (Test-Path $protected) 'Protected content removed'
       Remove-Item $protected -Recurse -Force

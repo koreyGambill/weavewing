@@ -1,3 +1,4 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationReadScope,
@@ -7,7 +8,7 @@ import {
   type MessageId,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BookmarkIcon,
@@ -448,7 +449,7 @@ function FollowUpRow({
   const focusAfterMenu = useRef<HTMLElement | null>(null);
   const done = item.doneAt !== null;
   const text = item.excerpt || "Message without text";
-  const elapsed = formatElapsedDurationLabel(item.flaggedAt, Date.parse(`${nowMinute}:00.000Z`));
+  const elapsed = formatElapsedDurationLabel(item.flaggedAt, minuteTickMs(nowMinute));
   const change = (action: MessageFollowUpUpdateInput["action"]) =>
     void update(environmentId, bookmarkUpdate(item, action));
   const jump = () => void navigate(bookmarkNavigation(environmentId, item));

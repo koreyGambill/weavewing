@@ -39,39 +39,37 @@ installing one.
 
 `weavewing uninstall` removes the background service, the `weavewing` launcher, and the
 downloaded versions after showing you the list and asking once. Your projects,
-threads, and settings under `~/.t3/userdata` are kept, along with `service.env`
-under T3 home. Pass `--yes` from a script.
+threads, and settings under `~/.weave/userdata` are kept, along with `service.env`
+under Weave home. Pass `--yes` from a script.
 
 ## Local network access
 
-A new service answers only on this machine. Other devices reach it through
-T3 Connect, or directly once you choose the local network in `weavewing up` (or run
-`weavewing up --lan`, which sets `T3CODE_LAN=true` in `service.env`). It then listens on
-your local network and Tailscale addresses, so the desktop and mobile apps on
-the same network connect directly instead of through T3 Connect. It still does
-not answer on public addresses. Anyone on the same network can reach the port,
-so a pairing code is all that keeps them out. Upstream T3 Code's hosted web app at app.t3.codes
-stays on T3 Connect, because browsers block plain HTTP from an HTTPS page.
+A new service answers only on this machine. Other devices reach it once you
+choose the local network in `weavewing up` (or run `weavewing up --lan`, which
+sets `WEAVE_LAN=true` in `service.env`). It then listens on your local network
+and Tailscale addresses, so the desktop and mobile apps on the same network
+connect directly. It still does not answer on public addresses. Anyone on the
+same network can reach the port, so a pairing code is all that keeps them out.
 
-A service installed before `T3CODE_LAN` existed keeps listening on the local
+A service installed before `WEAVE_LAN` existed keeps listening on the local
 network. `weavewing status` says so, and `weavewing up --no-lan` turns it off. Any
-`T3CODE_HOST` value replaces this setting.
+`WEAVE_HOST` value replaces this setting.
 
 ## Configure the service environment
 
-Put custom environment variables in `service.env` under the service's T3 home
-directory, normally `~/.t3/service.env`. This file survives service installation
+Put custom environment variables in `service.env` under the service's Weave home
+directory, normally `~/.weave/service.env`. This file survives service installation
 and updates. For example:
 
 ```dotenv
-T3CODE_PORT=3773
-T3CODE_HOST=127.0.0.1
+WEAVE_PORT=3773
+WEAVE_HOST=127.0.0.1
 ```
 
 Use `KEY=VALUE` entries, quoting values that contain spaces or `#`. Values are
 literal: shell commands and variable expansion are not evaluated. Entries
-override the inherited service environment, except for `PATH`, `T3CODE_HOME`,
-`T3_BOOT_SERVICE_UNIT`, and `T3_SERVICE_LAUNCHER_CONTEXT` (including case variants).
+override the inherited service environment, except for `PATH`, `WEAVE_HOME`,
+`WEAVE_BOOT_SERVICE_UNIT`, and `WEAVE_SERVICE_LAUNCHER_CONTEXT` (including case variants).
 
 Run `weavewing service restart` after changing the file. Changes apply when the service
 starts again; switching the server version alone keeps the current values.
@@ -79,7 +77,7 @@ For a service installed before env-file support, run `weavewing service install`
 with an up-to-date CLI.
 A missing file is ignored; other read failures stop service startup.
 If the file contains credentials, restrict access to that file with `chmod 600`
-(for the default T3 home, `chmod 600 ~/.t3/service.env`).
+(for the default Weave home, `chmod 600 ~/.weave/service.env`).
 
 ## Platform support
 
@@ -93,14 +91,11 @@ nobody is logged in at the Mac's screen can fail at the final start step; the
 service is still installed and will start at the next login.
 
 Windows starts the service when you log in and stops it when you sign out. It
-runs without a window as the `t3code-<domain>-<user name>` task in Task Scheduler, and Task
+runs without a window as the `weave-<domain>-<user name>` task in Task Scheduler, and Task
 Scheduler starts it again within a minute if it exits. Lock the screen instead
 of signing out, and keep the PC awake, for unattended remote access. Installing
 over SSH while nobody is signed in at the PC can fail at the final start step;
 the service is still installed and will start at the next sign-in.
-
-`weavewing up` installs the service when you set up T3 Connect, but the two are managed
-separately. Signing out of T3 Connect does not stop or uninstall the service.
 
 ## Keep the server responsive when agents use all memory
 
@@ -148,17 +143,14 @@ that session open.
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `linger-unavailable`                    | Run `loginctl show-user "$(id -un)" --property=Linger` and check that systemd-logind is available.                             |
 | `user-manager-unavailable`              | Run `systemctl --user status` in a login session for the service user; check your distribution's systemd user-session support. |
-| `service-disabled` or `service-stopped` | Read the log and, on Linux, `systemctl --user status t3code.service`, then use the repair command printed by Weavewing.        |
+| `service-disabled` or `service-stopped` | Read the log and, on Linux, `systemctl --user status weave.service`, then use the repair command printed by Weavewing.         |
 | `restart-pending`                       | A newer version is installed but the service still runs the previous one. Run `weavewing service restart`.                     |
 
 On macOS, check **System Settings → General → Login Items** if the service no
 longer starts at login. If agent work cannot access Desktop, Documents, or
-Downloads, it may need Full Disk Access for the `t3` executable listed in
+Downloads, it may need Full Disk Access for the `weave` executable listed in
 `ProgramArguments` in
 `~/Library/LaunchAgents/com.t3tools.t3code.service.plist`.
-
-For failures after signing in to T3 Connect, see
-[connection troubleshooting](./t3-connect-troubleshooting.md).
 
 ## Reclaim database space
 

@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
+import { deriveReportedModelSelection } from "@weave/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
 import type {
   EnvironmentProject,
   EnvironmentThread,
   EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@weave/client-runtime/state/shell";
 import {
   EnvironmentId,
   ThreadId,
@@ -14,8 +14,8 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerConfig,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   guessThreadLinkRef,
   hasThreadLinks,
@@ -24,7 +24,7 @@ import {
   threadLinkCandidates,
   threadLinkRefs,
   type ThreadLink,
-} from "@t3tools/shared/threadLinks";
+} from "@weave/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -39,9 +39,9 @@ import {
   buildProjectGroups,
   buildProjectPresentationByRef,
   type ProjectGroupPresentation,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
-import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
+} from "@weave/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
 import { mobilePreferencesAtom } from "./preferences";
 import {
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,

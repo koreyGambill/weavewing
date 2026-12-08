@@ -15,7 +15,7 @@ export const XwingDiagnosticCause = Schema.Null.pipe(
 );
 
 /**
- * Xwing's own id for a development environment. It is unrelated to a T3
+ * Xwing's own id for a development environment. It is unrelated to a Weave
  * `EnvironmentId`, which names the server machine that owns the environment.
  */
 export const XwingEnvironmentId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,64}$/)).pipe(
@@ -197,7 +197,7 @@ export class XwingUnsupportedError extends Schema.TaggedError<XwingUnsupportedEr
   { command: Schema.String, cause: XwingDiagnosticCause },
 ) {
   override get message(): string {
-    return `Xwing '${this.command}' is too old to list environments: T3 Code needs 'xwing env list --sessions'. Update Xwing on this machine.`;
+    return `Xwing '${this.command}' is too old to list environments: Weavewing needs 'xwing env list --sessions'. Update Xwing on this machine.`;
   }
 }
 

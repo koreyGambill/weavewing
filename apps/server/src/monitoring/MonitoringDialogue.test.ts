@@ -18,7 +18,7 @@ import {
   MessageId,
   type MonitoringFinding,
   type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -427,7 +427,7 @@ it.effect("reassesses from a fresh snapshot and rejects citations outside it", (
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(MonitoringRunner.MonitoringRunner)({ validateModel: () => Effect.void }),
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-monitor-followup-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-monitor-followup-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
           Layer.mock(MonitoringSnapshot.MonitoringSnapshot)({

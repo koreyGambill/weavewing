@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@weave/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
@@ -22,8 +22,8 @@ import {
   type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+} from "@weave/contracts";
+import { applyServerSettingsPatch } from "@weave/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -172,59 +172,39 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
-  it("never settles, or keeps snoozed, a thread whose guest is waiting on the owner", () => {
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ pendingGuestMessageCount: 1 }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    const snoozed = shell({
-      snoozedUntil: at(60 * 60 * 1_000),
-      snoozedAt: at(-60 * 60 * 1_000),
-      pendingGuestMessageCount: 1,
-    });
-    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(false);
-  });
-
   it.each([
     {
-      waitingCounts: { question: 2, qa: 0, task: 0, discussing: 0, liveQuestions: 2, live: 2 },
+      waitingCounts: { question: 2, task: 0, discussing: 0, liveQuestions: 2, live: 2 },
       waitingCardsEnabled: true,
       expected: false,
     },
     {
-      waitingCounts: { question: 0, qa: 1, task: 0, discussing: 0, liveQuestions: 0, live: 1 },
+      waitingCounts: { question: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 },
       waitingCardsEnabled: true,
       expected: false,
     },
     {
-      waitingCounts: { question: 0, qa: 0, task: 1, discussing: 0, liveQuestions: 0, live: 1 },
+      waitingCounts: { question: 0, task: 0, answer: 1 },
       waitingCardsEnabled: true,
       expected: false,
     },
     {
-      waitingCounts: { question: 0, qa: 0, task: 0, answer: 1 },
-      waitingCardsEnabled: true,
-      expected: false,
-    },
-    {
-      waitingCounts: { question: 0, qa: 0, task: 0, answer: 1 },
+      waitingCounts: { question: 0, task: 0, answer: 1 },
       waitingCardsEnabled: false,
       expected: true,
     },
     {
-      waitingCounts: { question: 0, qa: 0, task: 0, owed: 1 },
+      waitingCounts: { question: 0, task: 0, owed: 1 },
       waitingCardsEnabled: true,
       expected: true,
     },
     {
-      waitingCounts: { question: 2, qa: 1, task: 1, discussing: 0, liveQuestions: 2, live: 4 },
+      waitingCounts: { question: 2, task: 1, discussing: 0, liveQuestions: 2, live: 3 },
       waitingCardsEnabled: false,
       expected: true,
     },
     {
-      waitingCounts: { question: 0, qa: 0, task: 0, discussing: 0, liveQuestions: 0, live: 0 },
+      waitingCounts: { question: 0, task: 0, discussing: 0, liveQuestions: 0, live: 0 },
       waitingCardsEnabled: true,
       expected: true,
     },
@@ -735,7 +715,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const serverSettings = ServerSettings.ServerSettingsService.of({
     start: Effect.void,
     ready: Effect.void,
-    worktreeProvider: Effect.succeed("t3" as const),
+    worktreeProvider: Effect.succeed("weave" as const),
     getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
       Effect.andThen(Ref.get(settings)),
     ),

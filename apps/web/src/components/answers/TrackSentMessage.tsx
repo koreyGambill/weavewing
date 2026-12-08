@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import { createEnvironmentRpcCommand } from "@weave/client-runtime/state/runtime";
+import { WS_METHODS, type ScopedThreadRef } from "@weave/contracts";
 import { MessageSquareReplyIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -33,8 +33,7 @@ export function TrackSentMessage({
     providerCanAnswer &&
     message.role === "user" &&
     message.createdBy === "user" &&
-    (message.origin?.kind ?? "user") === "user" &&
-    message.context?.guest === undefined;
+    (message.origin?.kind ?? "user") === "user";
   const asks = useTrackedAsks(eligible ? threadRef : null);
   const allowed = useAtomValue(trackMessage.permissionAtom(threadRef?.environmentId ?? null));
   const run = useAtomCommand(trackMessage, { label: "Track answer" });

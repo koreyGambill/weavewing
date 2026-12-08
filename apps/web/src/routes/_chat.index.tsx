@@ -39,7 +39,7 @@ function IndexDraftLanding() {
   const attempt = startState.retryRequest;
   const startDraft = useEffectEvent(() => scratch.startDefaultPlace({ replace: true }));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the default place and navigates to it while still on the index
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a draft thread in the default place and navigates to it while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
     if (!hasStartTarget || startedAttemptRef.current === attempt || !isStillOnIndex()) {

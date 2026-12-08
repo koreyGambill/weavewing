@@ -2,9 +2,9 @@ import type {
   EnvironmentId,
   SourceControlAppAccess,
   SourceControlAppAccessInput,
-} from "@t3tools/contracts";
-import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+} from "@weave/contracts";
+import { appSignInTargetForRemote } from "@weave/client-runtime/source-control-clients";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { Linking } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";

@@ -4,7 +4,7 @@ import {
   type OrchestrationV2RpcSchemas,
   type MessageId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -14,11 +14,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { settingsForThread } from "@t3tools/shared/serverSettings";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { settingsForThread } from "@weave/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@t3tools/provider-core/server/textGenerationPrompts";
+import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGenerationPrompts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -41,7 +41,7 @@ export class MessageSummaryService extends Context.Service<
       readonly messageId: MessageId;
     }) => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/MessageSummaryService") {}
+>()("weave/orchestration-v2/MessageSummaryService") {}
 
 const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: number) {
   const threads = yield* ThreadManagementService.ThreadManagementService;

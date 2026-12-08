@@ -1,17 +1,17 @@
-import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import { buildTrustedPairingInvite } from "@t3tools/shared/remote";
-import { toServerClock } from "@t3tools/client-runtime/clock";
+import { AUTH_SCOPE_OPTIONS } from "@weave/shared/authScopeOptions";
+import { buildTrustedPairingInvite } from "@weave/shared/remote";
+import { toServerClock } from "@weave/client-runtime/clock";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
   type EnvironmentId,
   managedCapabilityDenial,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { PlusIcon } from "lucide-react";
 import { useLocation } from "@tanstack/react-router";
@@ -134,7 +134,7 @@ export function ConnectWizard({
   const { open, step, kind, how } = useWizardStore();
   const set = (next: Partial<WizardState>) => useWizardStore.setState(next);
   const hash = useLocation({ select: (location) => location.hash });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link from elsewhere asks for the wizard through the URL
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link from elsewhere asks for the wizard through the URL
   useEffect(() => {
     if (hash === CONNECT_COMPUTER_HASH) openConnectWizard("computer");
   }, [hash]);

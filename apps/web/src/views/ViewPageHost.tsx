@@ -146,7 +146,7 @@ export function ViewPageHost({ viewId }: { viewId: string }) {
   });
 
   const ownRoute = resolution.kind === "own-route" ? resolution.definition : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A view with a route of its own opens there, replacing this entry so back skips it.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A view with a route of its own opens there, replacing this entry so back skips it.
   useEffect(() => {
     if (ownRoute) void navigateToViewPage(navigate, ownRoute, true);
   }, [navigate, ownRoute]);
@@ -203,7 +203,7 @@ function ViewPageBody({
     return observeResize(node, () => setWidth(node.clientWidth));
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Leaving the page for anywhere but the handoff's entry ends a pending handoff.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Leaving the page for anywhere but the handoff's entry ends a pending handoff.
   useEffect(
     () => () => {
       const { pathname, state } = router.state.location;

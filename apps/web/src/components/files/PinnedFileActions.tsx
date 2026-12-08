@@ -3,7 +3,7 @@ import type {
   EnvironmentId,
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { CheckIcon, CopyIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 

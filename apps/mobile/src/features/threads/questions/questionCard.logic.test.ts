@@ -3,7 +3,7 @@ import type {
   ThreadWorkspace,
   WaitingCounts,
   WaitingItemSummary,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -88,7 +88,7 @@ describe("closedQuestionOutcome", () => {
 
 describe("questionRefreshKey", () => {
   const run = { runId: "run-1", completedAt: null };
-  const counts: WaitingCounts = { question: 1, qa: 1, task: 0, liveQuestions: 1 };
+  const counts: WaitingCounts = { question: 1, task: 1, liveQuestions: 1 };
   const row = (key: string, extra: Partial<WaitingItemSummary> = {}): WaitingItemSummary => ({
     kind: "question",
     ref: key,
@@ -97,17 +97,17 @@ describe("questionRefreshKey", () => {
     state: "open",
     ...extra,
   });
-  const qaRow: WaitingItemSummary = {
-    kind: "qa",
-    ref: "QA1",
-    key: "l/c",
+  const taskRow: WaitingItemSummary = {
+    kind: "task",
+    ref: "T1",
+    key: "t1",
     title: "x",
     state: "open",
   };
-  const key = questionRefreshKey(run, [row("Q1"), qaRow], counts);
+  const key = questionRefreshKey(run, [row("Q1"), taskRow], counts);
 
   it("changes when one open question replaces another though the counts stay equal", () => {
-    expect(questionRefreshKey(run, [row("Q2"), qaRow], counts)).not.toBe(key);
+    expect(questionRefreshKey(run, [row("Q2"), taskRow], counts)).not.toBe(key);
   });
 
   it("changes when a deferred question with a queued answer reopens though the counts stay equal", () => {
@@ -120,14 +120,14 @@ describe("questionRefreshKey", () => {
   it.each([
     {
       change: "a question dismissed",
-      next: () => questionRefreshKey(run, [qaRow], { ...counts, question: 0, liveQuestions: 0 }),
+      next: () => questionRefreshKey(run, [taskRow], { ...counts, question: 0, liveQuestions: 0 }),
     },
     {
       change: "the run ending",
       next: () =>
         questionRefreshKey(
           { ...run, completedAt: "2026-01-01T00:00:00Z" },
-          [row("Q1"), qaRow],
+          [row("Q1"), taskRow],
           counts,
         ),
     },
@@ -135,11 +135,10 @@ describe("questionRefreshKey", () => {
     expect(next()).not.toBe(key);
   });
 
-  it("ignores QA rows and QA and task counts", () => {
+  it("ignores task rows and task counts", () => {
     expect(
-      questionRefreshKey(run, [row("Q1"), { ...qaRow, state: "settled" }], {
+      questionRefreshKey(run, [row("Q1"), { ...taskRow, state: "settled" }], {
         ...counts,
-        qa: 4,
         task: 2,
       }),
     ).toBe(key);

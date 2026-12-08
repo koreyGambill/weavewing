@@ -1,4 +1,4 @@
-import { waitingTotal, type WaitingCounts } from "@t3tools/contracts";
+import { waitingTotal, type WaitingCounts } from "@weave/contracts";
 import { View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -30,7 +30,7 @@ export function ThreadWaitingBadge(props: {
       />
       <Text
         className={cn(
-          "text-xs font-t3-bold tabular-nums",
+          "text-xs font-weave-bold tabular-nums",
           props.foregroundClassName ?? "text-primary-text",
         )}
       >

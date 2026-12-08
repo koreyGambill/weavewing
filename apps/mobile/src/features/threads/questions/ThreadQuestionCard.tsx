@@ -5,14 +5,14 @@ import {
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
   withCarriedNote,
-} from "@t3tools/client-runtime/state/thread-question-card";
+} from "@weave/client-runtime/state/thread-question-card";
 import {
   threadQuestionAnswerRecord,
   threadQuestionReplaced,
   threadQuestionStatus,
   type ThreadQuestionStatus,
-} from "@t3tools/client-runtime/state/thread-questions";
-import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+} from "@weave/client-runtime/state/thread-questions";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import {
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
@@ -20,7 +20,7 @@ import {
   threadQuestionTitle,
   type ThreadQuestion,
   type ThreadQuestionSentNote,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -127,7 +127,7 @@ export function StatusBadge({ status }: { readonly status: ThreadQuestionStatus 
   const tone = STATUS_TONES[status];
   return (
     <View className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}>
-      <Text className={cn("font-t3-bold text-2xs", tone.text)}>
+      <Text className={cn("font-weave-bold text-2xs", tone.text)}>
         {QUESTION_STATUS_LABELS[status]}
       </Text>
     </View>
@@ -177,7 +177,7 @@ export function OptionRow(props: {
         <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
           <Text
             className={cn(
-              "font-t3-bold text-sm",
+              "font-weave-bold text-sm",
               props.selected ? "text-foreground" : "text-foreground-secondary",
             )}
           >
@@ -185,7 +185,9 @@ export function OptionRow(props: {
           </Text>
           {props.recommended ? (
             <View className="rounded-full bg-adaptive-sky-500-a12-a16 px-2 py-0.5">
-              <Text className="font-t3-bold text-2xs text-adaptive-sky-700-300">Recommended</Text>
+              <Text className="font-weave-bold text-2xs text-adaptive-sky-700-300">
+                Recommended
+              </Text>
             </View>
           ) : null}
         </View>
@@ -222,7 +224,7 @@ function QuestionCard(props: {
   const referenced = useWaitingItemKeysInComposer(draftKey, "question").has(question.id);
   const discussing = referenced || inComposer === "discuss";
   const draft = questionDraft(threadRef, question.id);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this card in the draft saver registry until unmount, so the registry drops the question's saver once unheld and idle
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- counts this card in the draft saver registry until unmount, so the registry drops the question's saver once unheld and idle
   useEffect(
     () => holdQuestionDraft({ environmentId, threadId }, question.id),
     [environmentId, threadId, question.id],
@@ -354,9 +356,9 @@ function QuestionCard(props: {
           >
             <Text
               numberOfLines={expanded ? undefined : 1}
-              className="font-t3-medium text-sm text-foreground-secondary"
+              className="font-weave-medium text-sm text-foreground-secondary"
             >
-              <Text className="font-t3-bold text-foreground-muted">
+              <Text className="font-weave-bold text-foreground-muted">
                 {threadQuestionRefLabel(question)}{" "}
               </Text>
               {question.prompt}
@@ -401,7 +403,7 @@ function QuestionCard(props: {
   return (
     <View className="gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="flex-row items-start gap-2">
-        <Text selectable className="min-w-0 flex-1 font-t3-bold text-base text-foreground">
+        <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
           <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
           {question.prompt}
         </Text>

@@ -8,8 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as NetService from "@weave/shared/Net";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -25,11 +25,11 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall command", (it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("weave uninstall command", (it) => {
   it.effect("names another home's service it leaves installed", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-uninstall-cli-test-" });
       const uninstalls: Array<true> = [];
       vi.spyOn(BootService, "layer").mockReturnValue(
         Layer.succeed(
@@ -39,9 +39,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
               supported: true,
               installed: true,
               current: true,
-              installedBaseDir: "/home/me/.t3",
-              unitPath: "/home/me/.config/systemd/user/t3code.service",
-              logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+              installedBaseDir: "/home/me/.weave",
+              unitPath: "/home/me/.config/systemd/user/weave.service",
+              logPath: "/home/me/.weave/userdata/logs/boot-service.log",
             }),
             withStopped: (operation) => operation,
             restart: Effect.die("unexpected restart"),
@@ -71,24 +71,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
         ),
       );
       assert.deepStrictEqual(uninstalls, []);
-      assert.include(output, "--base-dir '/home/me/.t3'");
+      assert.include(output, "--base-dir '/home/me/.weave'");
     }),
   );
 });
 
-it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
+it.layer(NodeServices.layer)("weave uninstall launcher", (it) => {
   it.effect("claims only a launcher that points into this home's runtime tree", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       // macOS spells the temp folder /var but resolves it to /private/var.
       const root = yield* fs
-        .makeTempDirectoryScoped({ prefix: "t3-uninstall-" })
+        .makeTempDirectoryScoped({ prefix: "weave-uninstall-" })
         .pipe(Effect.flatMap(fs.realPath));
       const versionsDir = path.join(root, "runtime/weavewing-versions");
       const owned = yield* findOwnedRuntimes(root);
-      const exe = path.join(versionsDir, "1.0.0/t3");
-      const otherExe = path.join(root, "other/runtime/weavewing-versions/1.0.0/t3");
+      const exe = path.join(versionsDir, "1.0.0/weave");
+      const otherExe = path.join(root, "other/runtime/weavewing-versions/1.0.0/weave");
       const copy = path.join(root, "copy/t3");
       for (const file of [exe, otherExe, copy]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -116,7 +116,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
         ),
         [script],
       );
-      const editedScript = path.join(scriptDir, "t3-edited");
+      const editedScript = path.join(scriptDir, "weave-edited");
       yield* fs.writeFileString(editedScript, `${posixLauncherScript(exe)}# mine\n`);
 
       // On Windows, only the shim exactly as written is ours; a user's wrapper stays.
@@ -136,13 +136,16 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
 
       // npx can run another version than the installed one, so uninstall also reads the
       // recorded launchers: through a symlinked home, and dangling after a prune.
-      const throughAlias = path.join(root, "bin/t3-alias");
-      const pruned = path.join(root, "bin/t3-pruned");
+      const throughAlias = path.join(root, "bin/weave-alias");
+      const pruned = path.join(root, "bin/weave-pruned");
       yield* fs.symlink(root, path.join(root, "alias"));
-      yield* fs.symlink(path.join(root, "alias/runtime/weavewing-versions/1.0.0/t3"), throughAlias);
-      yield* fs.symlink(path.join(versionsDir, "0.9.0/t3"), pruned);
+      yield* fs.symlink(
+        path.join(root, "alias/runtime/weavewing-versions/1.0.0/weave"),
+        throughAlias,
+      );
+      yield* fs.symlink(path.join(versionsDir, "0.9.0/weave"), pruned);
       // Another program inside a version is not a launcher.
-      const sibling = path.join(root, "bin/t3-sibling");
+      const sibling = path.join(root, "bin/weave-sibling");
       yield* fs.symlink(path.join(versionsDir, "1.0.0/node"), sibling);
       yield* fs.writeFileString(
         path.join(root, "runtime/launchers"),
@@ -171,7 +174,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       const cmd = path.join(root, "bin/t3.cmd");
       const edited = path.join(root, "bin/edited.cmd");
       yield* fs.writeFileString(cmd, `@echo off\r\n"${exe}" %*`);
-      yield* fs.writeFileString(edited, `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${exe}" %*`);
+      yield* fs.writeFileString(edited, `@echo off\r\nset "WEAVE_HOME=D:\\other"\r\n"${exe}" %*`);
       yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${cmd}\r\n${edited}\r\n`);
       assert.deepStrictEqual(
         yield* findRecordedLaunchers(owned).pipe(
@@ -184,7 +187,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
-  "t3 uninstall in a home shared with upstream",
+  "weave uninstall in a home shared with upstream",
   (it) => {
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "removes the private store and its own legacy runtimes, never upstream's or a t3 into them",
@@ -193,18 +196,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const root = yield* fs
-            .makeTempDirectoryScoped({ prefix: "t3-uninstall-" })
+            .makeTempDirectoryScoped({ prefix: "weave-uninstall-" })
             .pipe(Effect.flatMap(fs.realPath));
           const runtime = (store: string, version: string, record?: string) =>
             Effect.gen(function* () {
               const dir = path.join(root, "runtime", store, version);
+              // The legacy store's runtimes were unpacked before the Weave rename, so they run `t3`.
+              const entry = path.join(dir, store === "versions" ? "t3" : "weave");
               yield* fs.makeDirectory(dir, { recursive: true });
-              yield* fs.writeFileString(path.join(dir, "t3"), "", { mode: 0o755 });
+              yield* fs.writeFileString(entry, "", { mode: 0o755 });
               yield* fs.writeFileString(path.join(dir, ".install-complete"), `${version}\n`);
               if (record !== undefined) {
                 yield* fs.writeFileString(path.join(dir, ".install-source"), `${record}\n`);
               }
-              return path.join(dir, "t3");
+              return entry;
             });
           const current = yield* runtime("weavewing-versions", "2.0.0");
           const ownLegacy = yield* runtime(
@@ -272,15 +277,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
 );
 
 it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(
-  "t3 uninstall has cmd.exe remove the runtime directory, preserving spaces and literal environment-variable syntax",
+  "weave uninstall has cmd.exe remove the runtime directory, preserving spaces and literal environment-variable syntax",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-" });
-      const runtimeDir = path.join(root, "t3 home %COMSPEC% !COMSPEC! & data", "runtime");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-uninstall-" });
+      const runtimeDir = path.join(root, "weave home %COMSPEC% !COMSPEC! & data", "runtime");
       yield* fs.makeDirectory(path.join(runtimeDir, "versions", "1.0.0"), { recursive: true });
-      yield* fs.writeFileString(path.join(runtimeDir, "versions", "1.0.0", "t3.exe"), "");
+      yield* fs.writeFileString(path.join(runtimeDir, "versions", "1.0.0", "weave.exe"), "");
 
       const child = spawnWindowsRemoval(
         yield* Config.String("ComSpec").pipe(Config.withDefault("cmd.exe")),

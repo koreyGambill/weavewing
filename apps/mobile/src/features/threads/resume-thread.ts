@@ -3,8 +3,8 @@ import type {
   SetThreadInteractionModeInput,
   SetThreadRuntimeModeInput,
   StartThreadTurnInput,
-} from "@t3tools/client-runtime/operations";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+} from "@weave/client-runtime/operations";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   MessageId,
@@ -14,7 +14,7 @@ import type {
   RunId,
   RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;

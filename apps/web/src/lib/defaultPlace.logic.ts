@@ -1,5 +1,5 @@
-import type { WorkEnvironmentChoice } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import type { WorkEnvironmentChoice } from "@weave/client-runtime/environment";
+import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@weave/contracts";
 
 export type DefaultPlace =
   | {

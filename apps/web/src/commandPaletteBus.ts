@@ -2,7 +2,7 @@ import type {
   EnvironmentId,
   PullRequestLinkedThreadsResult,
   ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 
 import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
 

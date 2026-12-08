@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@weave/contracts";
 
 import { AgentContextSettings } from "../components/settings/AgentContextSettings";
 

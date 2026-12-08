@@ -1,4 +1,4 @@
-import type { CheckpointRef, GitCommandError } from "@t3tools/contracts";
+import type { CheckpointRef, GitCommandError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";

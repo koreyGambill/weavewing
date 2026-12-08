@@ -1,8 +1,8 @@
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { AdvertisedEndpoint } from "@t3tools/contracts";
+} from "@weave/client-runtime/state/runtime";
+import type { AdvertisedEndpoint } from "@weave/contracts";
 import { useState } from "react";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -149,11 +149,8 @@ function WaitingLinks({ server }: { readonly server: ReachServer }) {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const endpoints = usePairingEndpoints(server);
   const defaultEndpointKey = useUiStateStore((state) => state.defaultAdvertisedEndpointKey);
-  // T3 Connect devices waiting for approval are listed with T3 Connect, under Privacy.
   const links = sortDesktopPairingLinks(
-    (server.access?.pairingLinks ?? [])
-      .filter((link) => link.connectDeviceRequest === undefined)
-      .map(toDesktopPairingLinkRecord),
+    (server.access?.pairingLinks ?? []).map(toDesktopPairingLinkRecord),
   );
   if (links.length === 0) return null;
   const revoke = async (id: string) => {

@@ -1,12 +1,12 @@
 import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { filePreviewKind } from "@weave/shared/filePreview";
 import {
   sentContextSections,
   sentReferenceQuestionId,
   type SentContextBlock,
-} from "@t3tools/shared/sentContext";
+} from "@weave/shared/sentContext";
 import type { ReactNode } from "react";
 import type {
   ArtifactAnswerContextRecord,
@@ -17,10 +17,10 @@ import type {
   ResponseContextRecord,
   ScopedThreadRef,
   WaitingItemContextRecord,
-} from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@weave/contracts";
+import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import { videoMimeType } from "@weave/shared/video";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { REVIEW_MONO_FONT_FAMILY } from "../features/review/reviewDiffRendering";
@@ -117,7 +117,7 @@ export function ComposerContextSheet(props: {
               className="min-h-11 flex-row items-center gap-3 rounded-xl bg-subtle px-4 py-3 active:opacity-70"
             >
               <View className="min-w-0 flex-1 gap-0.5">
-                <Text numberOfLines={1} className="font-t3-medium text-base text-foreground">
+                <Text numberOfLines={1} className="font-weave-medium text-base text-foreground">
                   {entry.label}
                 </Text>
                 <Text numberOfLines={2} className="text-sm text-foreground-muted">

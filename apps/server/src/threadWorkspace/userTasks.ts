@@ -1,4 +1,4 @@
-import type { ListItem, MessageId, ThreadListUpdateInput } from "@t3tools/contracts";
+import type { ListItem, MessageId, ThreadListUpdateInput } from "@weave/contracts";
 import { NEEDS_USER_MESSAGE } from "../orchestration-v2/currentUserMessage.ts";
 
 /** Who changes the list: the user from a client, or an agent with its turn's user message, if any. */

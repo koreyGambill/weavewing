@@ -4,18 +4,19 @@ import type {
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
   ThreadId,
-} from "@t3tools/contracts";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@weave/contracts";
+import type { EnvironmentThreadShell, ThreadStructure } from "@weave/client-runtime/state/shell";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  backgroundWorkKindNoun,
   derivePendingDelegatedTaskGroups,
   presentPendingBackgroundWork,
   presentProviderGoal,
   type RunStopPresentation,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
-import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@weave/client-runtime/state/thread-execution";
+import { childThreadInputsTitle } from "@weave/client-runtime/state/threads";
+import { commandDisplayText } from "@weave/client-runtime/work-log/command-label";
+import { formatDuration } from "@weave/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 import {
   CircleDashedIcon,
@@ -255,7 +256,10 @@ export function backgroundWorkNowItem(input: {
       typeof only.label !== "string" &&
       only.task.label !== only.task.kind ? (
         <>
-          {presentation.waiting ? "Waiting" : "Running"} · {only.label}
+          {presentation.waiting
+            ? `Waiting on ${backgroundWorkKindNoun(only.task.kind)}`
+            : "Running"}{" "}
+          · {only.label}
         </>
       ) : (
         presentation.title

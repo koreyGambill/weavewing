@@ -6,7 +6,7 @@ import * as Path from "node:path";
 import { ConcurrencyGroup, type Context, definePipeline, workDir } from "@sparkwing/sdk";
 
 import { checkout, checkoutArgs, checkoutAt, git, isCommittedCheckout, logged, type Checkout } from "../lib/checkout.ts";
-import { APPLE_SIGNING_SECRETS, assertCleanBundle, assertMacSigningNotes, assertPushedCommit, assertTagAbsent, assetInventory, buildEnvironment, draftMacSigning, expectedAssets, macCleanup, macHost, macPreflight, normalizeArtifacts, PLATFORMS, RELEASE_REPOSITORY, releaseInputs, releaseFlags, releaseNotes, verifyChecksums, verifyPromotionAssets } from "../lib/release.ts";
+import { APPLE_SIGNING_SECRETS, assertCleanBundle, assertMacSigningNotes, assertPushedCommit, assertTagAbsent, assetInventory, buildEnvironment, cliArchives, draftMacSigning, expectedAssets, macCleanup, macHost, macPreflight, normalizeArtifacts, PLATFORMS, RELEASE_REPOSITORY, releaseInputs, releaseFlags, releaseNotes, verifyChecksums, verifyPromotionAssets } from "../lib/release.ts";
 
 import { smokeCi, verifiedCi } from "../lib/release-ci.ts";
 
@@ -273,7 +273,7 @@ export const releaseBuildPipeline = definePipeline({
     const { platforms, channel } = releaseInputs(version, run.args.platforms || "linux,win,mac", run.args.channel);
     const keepDesktopAssets = (co: Checkout, staging: string, platform: "linux" | "win") => {
       const names = expectedAssets(version, [platform], channel).filter((name) =>
-        name !== "release-metadata.json" && (platform !== "linux" || name !== `t3-${version}-linux-x64.tar.gz`));
+        name !== "release-metadata.json" && (platform !== "linux" || !cliArchives(version, "linux-x64.tar.gz").includes(name)));
       for (const name of names) FS.copyFileSync(Path.join(staging, name), Path.join(assets(co), name));
       const metadata = Path.join(scratch(co), "build-metadata", platform);
       if (FS.existsSync(metadata)) FS.cpSync(metadata, Path.join(co.evidence, "build-metadata", platform), { recursive: true });
@@ -311,7 +311,7 @@ export const releaseBuildPipeline = definePipeline({
       const launcher = Path.join(scratch(co), "launcher");
       await build(ctx, co, "release-metadata", ["node", "scripts/build-npm-launcher.ts", "--version", version, "--output-dir", launcher]);
       FS.mkdirSync(assets(co), { recursive: true });
-      FS.copyFileSync(Path.join(launcher, "t3/package.json"), Path.join(assets(co), "release-metadata.json"));
+      FS.copyFileSync(Path.join(launcher, "weave/package.json"), Path.join(assets(co), "release-metadata.json"));
       return { clean: true };
     }).needs(bundle);
 
@@ -321,11 +321,12 @@ export const releaseBuildPipeline = definePipeline({
       await build(ctx, co, "linux-monitor", ["cargo", "build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml", "--target", "x86_64-unknown-linux-gnu"]);
       const monitor = Path.join(source(co), "release-monitors/linux-x64");
       FS.mkdirSync(monitor, { recursive: true });
-      FS.copyFileSync(Path.join(source(co), "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor"), Path.join(monitor, "t3-resource-monitor"));
+      FS.copyFileSync(Path.join(source(co), "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/weave-resource-monitor"), Path.join(monitor, "weave-resource-monitor"));
       await build(ctx, co, "linux-exe", ["node", "apps/server/scripts/cli.ts", "build-exe"]);
-      await build(ctx, co, "linux-cli", ["node", "scripts/build-cli-archive.ts", "--platform", "linux", "--arch", "x64", "--version", version, "--resource-monitor-dir", Path.dirname(monitor), "--output-dir", assets(co)]);
-      const archive = Path.join(assets(co), `t3-${version}-linux-x64.tar.gz`);
+      await build(ctx, co, "linux-cli", ["node", "scripts/build-cli-archive.ts", "--platform", "linux", "--arch", "x64", "--version", version, "--resource-monitor-dir", Path.dirname(monitor), "--output-dir", assets(co), "--legacy-t3-copy"]);
+      const archive = Path.join(assets(co), `weave-${version}-linux-x64.tar.gz`);
       await build(ctx, co, "linux-cli-smoke", ["node", "scripts/smoke-cli-archive.ts", "--archive", archive, "--expect-version", version]);
+      await build(ctx, co, "linux-legacy-cli-smoke", ["node", "scripts/smoke-cli-archive.ts", "--archive", Path.join(assets(co), `t3-${version}-linux-x64.tar.gz`), "--expect-version", version]);
       if (platforms.includes("linux")) {
         const staging = Path.join(scratch(co), "linux-assets");
         await build(ctx, co, "linux-desktop", ["vp", "run", "dist:desktop:artifact", "--platform", "linux", "--target", "AppImage", "--arch", "x64", "--build-version", version, "--skip-build", "--output-dir", staging, "--verbose"]);
@@ -344,10 +345,10 @@ export const releaseBuildPipeline = definePipeline({
       await build(ctx, co, "win-monitor", ["cargo", "xwin", "build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml", "--target", "x86_64-pc-windows-msvc"]);
       const monitor = Path.join(source(co), "release-monitors-win/win32-x64");
       FS.mkdirSync(monitor, { recursive: true });
-      FS.copyFileSync(Path.join(source(co), "native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe"), Path.join(monitor, "t3-resource-monitor.exe"));
+      FS.copyFileSync(Path.join(source(co), "native/resource-monitor/target/x86_64-pc-windows-msvc/release/weave-resource-monitor.exe"), Path.join(monitor, "weave-resource-monitor.exe"));
       await build(ctx, co, "win-exe", ["node", "apps/server/scripts/cli.ts", "build-exe", "--target", "win-x64"]);
       const staging = Path.join(scratch(co), "win-assets");
-      await build(ctx, co, "win-cli", ["node", "scripts/build-cli-archive.ts", "--platform", "win", "--arch", "x64", "--version", version, "--resource-monitor-dir", Path.dirname(monitor), "--output-dir", staging]);
+      await build(ctx, co, "win-cli", ["node", "scripts/build-cli-archive.ts", "--platform", "win", "--arch", "x64", "--version", version, "--resource-monitor-dir", Path.dirname(monitor), "--output-dir", staging, "--legacy-t3-copy"]);
       await build(ctx, co, "win-desktop-native", ["node", Path.resolve(import.meta.dirname, "../lib/release-windows.ts"), "--assets", staging, "--version", version, "--wsl-runtime", archive]);
       normalizeArtifacts(staging, "win", version, channel);
       keepDesktopAssets(co, staging, "win");

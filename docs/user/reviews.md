@@ -30,7 +30,7 @@ its status or your notes.
 
 Agents ask for the decisions they need as questions without stopping their
 work, while **Waiting-on-you cards** is on in **Settings → Threads**. It is on
-by default and also covers QA cards and your tasks; see
+by default and also covers your tasks; see
 [Waiting on you](#waiting-on-you). Each question appears in the
 chat where the agent asked it, with its options and a note field. Choosing an
 option or typing a note saves a draft; choosing the chosen option again clears
@@ -91,31 +91,26 @@ Agents already running follow a change after they restart.
 
 ## Waiting on you
 
-Three kinds of item wait on you: an agent's questions, landed changes with
-something only you can check (QA cards, see [Thread sidebar](thread-sidebar.md)),
-and Checklist tasks you own. An agent's request for work only you can do is a
+Two kinds of item wait on you: an agent's questions and Checklist tasks you
+own. An agent's request for work only you can do is a
 task question, so it is listed and answered with the questions.
 
 The **Waiting on you** strip above the composer counts each kind that has items
 waiting, and how many you are discussing with the agent. Click it to list them
 by kind. Each row's title shows its card in the chat, or Checklist for a task, and
 its button is the one-click answer: **Answer** puts a question's drafted answer
-in your message box, **Looks good** confirms a change, and **Done** finishes a
-Checklist task. Looks good and Done start no turn. Escape closes the list. On a narrow
+in your message box, and **Done** finishes a Checklist task. Done starts no turn. Escape closes the list. On a narrow
 window each row keeps only its title and button. The strip hides when nothing
 waits on you.
 
-Deferred questions, items you are discussing, and changes the agent is fixing
-leave the count. A QA card or task card has **Discuss** too, which works as it
-does on a question.
+Deferred questions and items you are discussing leave the count. A task card has
+**Discuss** too, which works as it does on a question.
 
 A card that your messages refer to shows a counter such as **1/2** beside its
 status. Press it to scroll the chat to each of your messages about the item in
 turn. It counts the messages that cite the card, such as a Discuss or an answer,
 and for a question or task the message the agent recorded your answer or outcome
-from. A QA card counts only Discuss messages and messages that cite it, not the
-message the agent recorded its outcome from, because that message cannot always
-be told apart from a later, unrelated one.
+from.
 
 ### Your tasks
 
@@ -143,12 +138,10 @@ own, and it must say why when it cancels one.
 With each message you type, the agent sees what still waits on you and what you
 changed since your last message, so a short reply such as "done, rotated it" is
 enough. Questions are listed only where the agent has the question tools; tasks
-and changes to check are listed in every thread. Changes with a problem the
-agent owes a fix for are also listed on turns you did not start, such as a
-scheduled run. Compaction, goal commands and a resumed turn carry none of
+are listed wherever the agent has the list tools. Compaction, goal commands and a resumed turn carry none of
 this; the next ordinary turn does. A thread with items waiting shows one count in the thread
-list; hover it to see them by kind. **Waiting on you** at the top of the thread
-list gathers every such thread in one place (see
+list; hover it to see them by kind. The Inbox's **Waiting on you** tab
+gathers every such thread in one place (see
 [Working with threads](thread-sidebar.md)). Such a thread stays out of automatic
 settling until you answer or close them; you can still settle it yourself.
 
@@ -162,16 +155,6 @@ turned off in Labs keeps it off.
 Choose **All threads and machines** to review work across connected environments,
 including archived and settled conversations. Each entry links back to its thread.
 Disconnected machines show that their work could not be loaded.
-
-QA of landed work lives in the **Evidence** view of the side panel (see
-[Thread sidebar](thread-sidebar.md)). Pending QA does not stop routine work or
-authorized landing.
-
-A QA card leads with one check: where to start, what to do, and what to expect.
-Open **Evidence** on the card to see the landing, review, checks, captures, and
-gaps. A card can still need your attention when it says “No QA check was
-recorded.” You can open its evidence, discuss it, dismiss it, or choose **Looks
-good** if you already checked the change.
 
 Verification entries distinguish a run by another thread from the implementing
 thread's own report. Source review stays labeled as source review, with the tested
@@ -222,10 +205,10 @@ file changes since the marked point when its snapshot is available.
 Personal notes are yours. Choose a notes directory for each environment to save
 thread notes as Markdown files. Preview the current Markdown draft without sharing it.
 Notes remain private until you select text and
-add it to the composer, then send it. You can include the T3 thread ID in the file. The note includes a
+add it to the composer, then send it. You can include the Weave thread ID in the file. The note includes a
 terminal resume command when the provider has a resumable session.
 
-Paste or drop PNG, JPEG, GIF, or WebP images (up to 10 MB each) into a note. T3 saves
+Paste or drop PNG, JPEG, GIF, or WebP images (up to 10 MB each) into a note. Weave saves
 them in a folder beside the note file and links them relatively, so the note still shows
 them in other Markdown viewers. Images stay on disk when you delete their link.
 
@@ -244,7 +227,7 @@ model, and an unavailable tool result has no invented token count.
 
 Tokens shows the usage the provider reported for each turn, including cache
 accounting when available. Instruction sizes are a separate estimate from the
-actual application payload prepared for a turn. They break down T3 instructions
+actual application payload prepared for a turn. They break down Weave instructions
 by section, application context, and custom prompt additions. Estimates use
 UTF-8 bytes divided by four. They are not billed token counts, and they should
 not be added to the provider's totals.

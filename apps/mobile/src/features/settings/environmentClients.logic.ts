@@ -13,7 +13,7 @@ import {
   EnvironmentAuthorizationError,
   type SessionGrantInput,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -96,7 +96,7 @@ const BROWSERS = new Set(["Chrome", "Edge", "Electron", "Firefox", "Opera", "Saf
 const OPERATING_SYSTEMS = new Set(["Android", "iOS", "Linux", "macOS", "Windows"]);
 
 function clientLabel(session: AuthClientSession): string {
-  // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
+  // oxlint-disable-next-line weave/no-rpc-permission-bypass -- This client is auth metadata, not an RPC transport.
   const metadata = session.client;
   // Client-supplied labels and platform names can contain private addresses or credentials.
   if (metadata.label?.startsWith("Tailnet: ")) return "Tailscale device";
@@ -109,7 +109,7 @@ function clientLabel(session: AuthClientSession): string {
 }
 
 export function canSignOutOtherClients(snapshot: AuthAccessSnapshot): boolean {
-  // Bulk revoke keeps one session, while a T3 Connect socket can depend on several renewed sessions.
+  // Bulk revoke keeps only the bearer session that sends it.
   if (
     !snapshot.clientSessions.some(
       (session) => session.current && session.method === "bearer-access-token",
@@ -117,10 +117,7 @@ export function canSignOutOtherClients(snapshot: AuthAccessSnapshot): boolean {
   ) {
     return false;
   }
-  return (
-    snapshot.clientSessions.some((session) => !session.current) ||
-    (snapshot.connectDevices?.length ?? 0) > 0
-  );
+  return snapshot.clientSessions.some((session) => !session.current);
 }
 
 export function clientSessionExpiry(expiresAtMs: number, nowMs: number) {
@@ -147,8 +144,8 @@ export interface EnvironmentPairingLinkRow {
 }
 
 function isOrdinaryPairingLink(link: AuthPairingLink): boolean {
-  // Internal grants can arrive as live upserts without Connect approval metadata.
-  return link.subject === "one-time-token" && link.connectDeviceRequest === undefined;
+  // Internal grants can arrive as live upserts; only one-time tokens are pairing links.
+  return link.subject === "one-time-token";
 }
 
 export function isUnusedPairingLink(link: AuthPairingLink, nowMs: number): boolean {

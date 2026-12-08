@@ -1,38 +1,40 @@
-import type { EnvironmentId, Notification, NotificationId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../../test/render";
+import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
 import { useToolSidebarStore } from "../../../toolSidebarStore";
 import { openInbox } from "../../inbox/openInbox";
 import { SidebarProvider } from "../../ui/sidebar";
 import { openWaitingList } from "./waitingListCommand";
-import { useAlertInboxes, useWaitingOnYou } from "./waitingOnYou";
 import type { WaitingThread } from "./waitingThreads.logic";
-import {
-  AlertsCount,
-  AlertsView,
-  WaitingOnYouCount,
-  WaitingOnYouRow,
-  WaitingOnYouView,
-} from "./WaitingOnYouRow";
+import { useWaitingOnYou } from "./waitingOnYou";
+import { WaitingOnYouRow, WaitingThreadsList } from "./WaitingOnYouRow";
 
 const entry = (id: string, title: string): WaitingThread => ({
   key: `env-1:${id}`,
   ref: { environmentId: "env-1" as EnvironmentId, threadId: id as ThreadId },
   title,
-  counts: [{ kind: "qa", count: 1 }],
+  counts: [{ kind: "task", count: 1 }],
+  items: [],
   discussing: 0,
   updatedAtMs: 0,
 });
 
 vi.mock(import("./waitingOnYou"), () => ({
-  useAlertInboxes: vi.fn(() => []),
   useWaitingOnYou: vi.fn(() => ({
     threads: {
-      waiting: [entry("t1", "Retry toast"), entry("t2", "Webhook backoff")],
+      waiting: [
+        {
+          ...entry("t1", "Retry toast"),
+          counts: [{ kind: "question", count: 2 }],
+          items: [{ kind: "question", ref: "Q12", key: "q12", title: "Keep the retry cap?" }],
+        } satisfies WaitingThread,
+        entry("t2", "Webhook backoff"),
+      ],
       onAgent: [{ ...entry("t3", "Release notes"), counts: [], discussing: 1 }],
     },
     inboxes: [],
@@ -46,7 +48,7 @@ vi.mock(import("./waitingOnYou"), () => ({
 
 it("loads without the cards and chat markdown, so the always-mounted row stays light", () => {
   // ChatMarkdown's file icons add this sprite when their module loads.
-  expect(document.getElementById("t3code-pierre-file-icon-sprite")).toBeNull();
+  expect(document.getElementById("weave-pierre-file-icon-sprite")).toBeNull();
 });
 
 it("opens from the keyboard, moves with arrows, and hands focus back to the row on Escape", async () => {
@@ -61,15 +63,20 @@ it("opens from the keyboard, moves with arrows, and hands focus back to the row 
 
   row.element().focus();
   await userEvent.keyboard("{Enter}");
-  const first = page.getByRole("button", { name: "Retry toast: 1 change to check" });
+  const first = page.getByRole("button", { name: "Retry toast: 2 questions" });
   await vi.waitFor(() => expect(document.activeElement).toBe(first.element()));
   await expect
     .element(page.getByRole("button", { name: "Release notes: 1 discussing" }))
     .toBeVisible();
 
+  // Each waiting item is its own stop, under its thread.
   await userEvent.keyboard("{ArrowDown}");
   expect(document.activeElement).toBe(
-    page.getByRole("button", { name: "Webhook backoff: 1 change to check" }).element(),
+    page.getByRole("button", { name: "Q12 Keep the retry cap?" }).element(),
+  );
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(
+    page.getByRole("button", { name: "Webhook backoff: 1 task" }).element(),
   );
   await userEvent.keyboard("{End}");
   expect(document.activeElement).toBe(page.getByRole("button", { name: /Open Inbox/ }).element());
@@ -103,65 +110,50 @@ it("replaces the wide thread-list row with a side panel entry point", async () =
   );
   expect(screen.container.querySelector("[data-waiting-on-you-row]")).toBeNull();
   expect(openWaitingList()).toBe(true);
-  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "waiting" });
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
+  expect(useThreadContextSidebarStore.getState().inboxTab).toBe("waiting");
 });
 
-it("marks unread alerts separately from the waiting thread count", async () => {
-  await using normal = await render(
-    <>
-      <AlertsCount target={{ threadRef: null, draft: null }} mark="badge" />
-      <WaitingOnYouCount target={{ threadRef: null, draft: null }} mark="badge" />
-    </>,
+it("lists waiting threads, then those waiting on the agent, in the Inbox's Waiting tab", async () => {
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <WaitingThreadsList threads={useWaitingOnYou().threads} />
+    </SidebarProvider>,
   );
-  await expect.element(normal.getByText("2")).toBeVisible();
-  await expect.element(normal.getByText("Unread alerts")).not.toBeInTheDocument();
+  const waiting = screen.getByRole("region", { name: "Threads · 2" });
+  const first = waiting.getByRole("button", { name: "Retry toast: 2 questions" });
+  await expect.element(first).toBeVisible();
+  await expect.element(waiting.getByText("Keep the retry cap?")).toBeVisible();
+  await expect.element(waiting.getByText("Q12")).toBeVisible();
+  await expect.element(waiting.getByText("+1 more")).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("region", { name: "Waiting on the agent" })
+        .getByRole("button", { name: "Release notes: 1 discussing" }),
+    )
+    .toBeVisible();
+  first.element().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(
+    waiting.getByRole("button", { name: /Keep the retry cap\?/ }).element(),
+  );
+});
 
-  const notification: Notification = {
-    id: "alert" as NotificationId,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    severity: "warning",
-    title: "Build is failing",
-    source: { kind: "status-source", sourceId: "ci" },
-    threadId: null,
-    projectId: null,
-    readAt: null,
-    dismissedAt: null,
-    snoozedUntil: null,
-    repeatCount: 0,
-  };
-  const inboxes = [
-    { environmentId: "env-1" as EnvironmentId, unreadCount: 1, items: [notification] },
-  ];
-  const waiting = useWaitingOnYou();
-  await vi.mocked(useAlertInboxes).withImplementation(
-    () => inboxes,
-    () =>
-      vi.mocked(useWaitingOnYou).withImplementation(
-        () => ({ ...waiting, inboxes, unread: 1 }),
-        async () => {
-          await using withAlert = await render(
-            <SidebarProvider defaultOpen>
-              <AlertsCount target={{ threadRef: null, draft: null }} mark="badge" />
-              <WaitingOnYouCount target={{ threadRef: null, draft: null }} mark="badge" />
-              <div aria-label="Waiting list" role="group">
-                <WaitingOnYouView />
-              </div>
-              <AlertsView />
-            </SidebarProvider>,
-          );
-          expect(withAlert.container.querySelector("[data-view-mark]")).toHaveClass(
-            "bg-destructive",
-          );
-          await expect.element(withAlert.getByText("2", { exact: true })).toBeVisible();
-          const waitingList = withAlert.getByRole("group", { name: "Waiting list" });
-          await expect.element(waitingList.getByText("Build is failing")).not.toBeInTheDocument();
-          expect(withAlert.getByText("Build is failing").elements()).toHaveLength(1);
-          await userEvent.click(withAlert.getByRole("button", { name: /Build is failing/ }));
-          expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
-        },
-      ),
+it("opens a thread with an answer to read on its Checklist's answers", async () => {
+  useToolSidebarStore.getState().dispatch({ type: "close" });
+  const answered = { ...entry("t4", "Globe site audit"), counts: [], answersToRead: 1 };
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <WaitingThreadsList threads={{ waiting: [answered], onAgent: [] }} />
+    </SidebarProvider>,
   );
+  await userEvent.click(screen.getByRole("button", { name: /^Globe site audit/ }));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "checklist",
+    revealSection: "checklist:answers",
+  });
 });
 
 it("opens the side panel's Inbox at every width", async () => {

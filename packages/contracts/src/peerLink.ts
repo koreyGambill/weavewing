@@ -1,7 +1,13 @@
 import * as Schema from "effect/Schema";
 
 import { AuthMcpClientAccess } from "./auth.ts";
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  LiteralsWithLegacy,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import { ExecutionEnvironmentCapabilities } from "./environment.ts";
 
 /**
@@ -49,7 +55,7 @@ export const PeerLinkCreateInput = Schema.Struct({
   url: TrimmedNonEmptyString,
   /** More addresses for the same peer, tried after `url`. */
   alternateUrls: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
-  /** A pairing code from the peer (`t3 pair` there, or its Connections settings). */
+  /** A pairing code from the peer (`weavewing pair` there, or its Connections settings). */
   pairingCode: TrimmedNonEmptyString,
   access: AuthMcpClientAccess,
   /**
@@ -70,17 +76,20 @@ export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 
 /** Why linking or calling a peer failed, in words a user can act on. */
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLinkError", {
-  reason: Schema.Literals([
-    "unreachable",
-    "not_a_t3_environment",
-    "incompatible",
-    "self",
-    "pairing_rejected",
-    "expired",
-    "unknown_link",
-    "storage",
-    "disabled",
-  ]),
+  reason: LiteralsWithLegacy(
+    [
+      "unreachable",
+      "not_a_weave_environment",
+      "incompatible",
+      "self",
+      "pairing_rejected",
+      "expired",
+      "unknown_link",
+      "storage",
+      "disabled",
+    ],
+    { not_a_t3_environment: "not_a_weave_environment" },
+  ),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}

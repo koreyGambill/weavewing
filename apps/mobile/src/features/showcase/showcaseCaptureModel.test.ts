@@ -14,24 +14,22 @@ const ready: ShowcaseReadinessInput = {
   hasFixture: true,
   orientationSettled: true,
   themeApplied: true,
-  agentActivityStaged: false,
-  themeId: "t3-code",
+  themeId: "weave",
   renderSignal: null,
   renderReports: 0,
 };
 
 describe("showcaseSceneOnScreen", () => {
-  it("treats the threads list as the agent activity scene only when that scene is requested", () => {
-    expect(showcaseSceneOnScreen("agent-activity", "/")).toBe("agent-activity");
-    expect(showcaseSceneOnScreen("threads", "/")).toBe("threads");
-    expect(showcaseSceneOnScreen("agent-activity", "/threads/env/thread")).toBe("thread");
-    expect(showcaseSceneOnScreen(null, "/threads/env/thread/review?x=1")).toBe("review");
+  it("reads the scene from the route", () => {
+    expect(showcaseSceneOnScreen("/")).toBe("threads");
+    expect(showcaseSceneOnScreen("/threads/env/thread")).toBe("thread");
+    expect(showcaseSceneOnScreen("/threads/env/thread/review?x=1")).toBe("review");
   });
 });
 
 describe("isShowcaseThemeApplied", () => {
   it("waits for the launch request when no theme is requested", () => {
-    const themeIds = { light: "t3-code", dark: "t3-code" } as const;
+    const themeIds = { light: "weave", dark: "weave" } as const;
     expect(
       isShowcaseThemeApplied({ launchRequestRead: false, requestedTheme: null, themeIds }),
     ).toBe(false);
@@ -44,8 +42,8 @@ describe("isShowcaseThemeApplied", () => {
     expect(
       isShowcaseThemeApplied({
         launchRequestRead: true,
-        requestedTheme: "t3-code",
-        themeIds: { light: "t3-code", dark: "material-you" },
+        requestedTheme: "weave",
+        themeIds: { light: "weave", dark: "material-you" },
       }),
     ).toBe(false);
   });
@@ -60,16 +58,6 @@ describe("showcaseReadinessKey", () => {
     expect(showcaseReadinessKey({ ...ready, themeApplied: false })).toBeNull();
   });
 
-  it("waits for agent activity to be staged", () => {
-    const agentActivity = {
-      ...ready,
-      scene: "agent-activity",
-      requestedScene: "agent-activity",
-    } as const;
-    expect(showcaseReadinessKey(agentActivity)).toBeNull();
-    expect(showcaseReadinessKey({ ...agentActivity, agentActivityStaged: true })).not.toBeNull();
-  });
-
   it("waits for review to report a draw in the current theme, and changes key when it redraws", () => {
     const review = { ...ready, scene: "review", requestedScene: "review" } as const;
     expect(showcaseReadinessKey(review)).toBeNull();
@@ -79,7 +67,7 @@ describe("showcaseReadinessKey", () => {
         renderSignal: { scene: "review", themeId: "material-you" },
       }),
     ).toBeNull();
-    const drawn = { ...review, renderSignal: { scene: "review", themeId: "t3-code" } } as const;
+    const drawn = { ...review, renderSignal: { scene: "review", themeId: "weave" } } as const;
     const firstDraw = showcaseReadinessKey({ ...drawn, renderReports: 1 });
     expect(firstDraw).not.toBeNull();
     expect(showcaseReadinessKey({ ...drawn, renderReports: 2 })).not.toBe(firstDraw);

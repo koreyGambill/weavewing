@@ -7,11 +7,11 @@ import {
   threadQuestionTitle,
   type ArtifactAnswerContextRecord,
   type ThreadQuestion,
-} from "@t3tools/contracts";
+} from "@weave/contracts";
 import {
   sanitizeComposerContextLabel,
   toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@weave/shared/composerContextReferences";
 
 export type ThreadQuestionSection = "waiting" | "deferred" | "closed";
 
