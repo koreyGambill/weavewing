@@ -717,6 +717,55 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("fetches the next earlier page as the reader scrolls up", async () => {
+    const props = baseProps();
+    const entries = Array.from({ length: 30 }, (_, index) =>
+      message(`Message ${index} ${"conversation ".repeat(80)}`, {}, `older-${index}`),
+    );
+    const loadEarlier = vi.fn(async () => {});
+    const timeline = (cursor: string, items: Entry[]) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={items}
+        historyControls={{
+          hasMoreHistory: true,
+          historyCursor: cursor,
+          loading: false,
+          error: null,
+          onLoadEarlier: loadEarlier,
+        }}
+      />
+    );
+    await using screen = await renderElement(timeline("first", entries));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    expect(loadEarlier).toHaveBeenCalledTimes(0);
+
+    await act(() => {
+      viewport.scrollTop = 100;
+      viewport.dispatchEvent(new Event("scroll"));
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+    });
+    await vi.waitFor(() => expect(loadEarlier).toHaveBeenCalledTimes(1));
+
+    const older = Array.from({ length: 15 }, (_, index) =>
+      message(`Earlier ${index} ${"history ".repeat(80)}`, {}, `previous-${index}`),
+    );
+    await screen.rerender(timeline("second", [...older, ...entries]));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    expect(loadEarlier).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await act(() => {
+      viewport.scrollTop = 100;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => expect(loadEarlier).toHaveBeenCalledTimes(2));
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");

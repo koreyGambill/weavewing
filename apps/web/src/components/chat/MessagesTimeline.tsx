@@ -263,6 +263,7 @@ const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
 
 export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
+  readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
@@ -1321,6 +1322,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleMinimapRefresh();
   };
 
+  const prefetchedHistory = useRef<{ threadKey: string; cursor: string } | null>(null);
+  const prefetchEarlierHistory = useStableCallback((scrollNode: HTMLElement) => {
+    if (
+      !historyControls?.hasMoreHistory ||
+      historyControls.loading ||
+      historyControls.error !== null ||
+      historyControls.historyCursor === null ||
+      restoringThreadPosition ||
+      settlingListIdentity !== null ||
+      findActive ||
+      citationPositioning ||
+      listRef.current?.getState().data !== rows ||
+      scrollNode.scrollTop > scrollNode.clientHeight / 2
+    ) {
+      return;
+    }
+    const cursor = historyControls.historyCursor;
+    if (
+      prefetchedHistory.current?.threadKey === listIdentityKey &&
+      prefetchedHistory.current.cursor === cursor
+    ) {
+      return;
+    }
+    prefetchedHistory.current = { threadKey: listIdentityKey, cursor };
+    void historyControls.onLoadEarlier();
+  });
   const measureTimelineGutter = (viewportElement: HTMLElement) => {
     const viewportWidth = viewportElement.getBoundingClientRect().width;
     const contentWidth =
@@ -1546,10 +1573,29 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef.current = viewport;
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
-    const stopDisclosureNavigation = viewport?.subscribe(() => {
+    const stopDisclosureNavigation = viewport?.subscribe((navigation) => {
       disclosureRevealRef.current = null;
       disclosureTransition.current?.skipTransition();
+      // A wheel or key can ask for more history even when the viewport cannot move.
+      if (
+        (navigation.source === "wheel" || navigation.source === "key") &&
+        navigation.direction === "up" &&
+        scrollNode
+      ) {
+        prefetchEarlierHistory(scrollNode);
+      }
     });
+    let previousTop = scrollNode?.scrollTop ?? 0;
+    let previousHeight = scrollNode?.scrollHeight ?? 0;
+    const handleHistoryScroll = () => {
+      if (!scrollNode) return;
+      const { scrollTop, scrollHeight } = scrollNode;
+      const movedUp = scrollHeight === previousHeight && scrollTop < previousTop;
+      previousTop = scrollTop;
+      previousHeight = scrollHeight;
+      if (movedUp) prefetchEarlierHistory(scrollNode);
+    };
+    scrollNode?.addEventListener("scroll", handleHistoryScroll, { passive: true });
     let contentSizeFrame: number | null = null;
     // LegendList lays rows out from layout effects; the next frame sees them settled.
     let scheduledData: unknown = null;
@@ -1575,6 +1621,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopListeningToContentSize?.();
       stopRememberingRelease?.();
       stopDisclosureNavigation?.();
+      scrollNode?.removeEventListener("scroll", handleHistoryScroll);
       disclosureTransition.current?.skipTransition();
       if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
       if (disclosureRevealFrameRef.current !== null) {

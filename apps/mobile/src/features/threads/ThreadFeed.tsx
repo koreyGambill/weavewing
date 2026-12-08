@@ -322,6 +322,7 @@ function isFreshTimestamp(input: string): boolean {
 
 export interface ThreadFeedHistoryControls {
   readonly hasMoreHistory: boolean;
+  readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
@@ -3645,11 +3646,52 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // user leaving the end; only a scroll away stops end following.
     if (state) onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
+  const prefetchedHistory = useRef<{ threadKey: string; cursor: string } | null>(null);
+  const historyGesture = useRef<{ threadKey: string; y: number; height: number } | null>(null);
+  const trackHistoryGesture = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    historyGesture.current = {
+      threadKey: feedThreadKey,
+      y: nativeEvent.contentOffset.y,
+      height: nativeEvent.contentSize.height,
+    };
+  };
+  const stopHistoryGesture = () => {
+    historyGesture.current = null;
+  };
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const insetTop = usesNativeAutomaticInsets ? anchorTopInset : 0;
     reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
+      contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+
+    const history = props.historyControls;
+    const previous = historyGesture.current;
+    if (previous?.threadKey !== feedThreadKey) return;
+    trackHistoryGesture(event);
+    if (
+      settling ||
+      props.freeze ||
+      !history?.hasMoreHistory ||
+      history.loading ||
+      history.error !== null ||
+      history.historyCursor === null ||
+      contentSize.height !== previous.height ||
+      contentOffset.y >= previous.y ||
+      contentOffset.y + insetTop > layoutMeasurement.height / 2
+    ) {
+      return;
+    }
+    const cursor = history.historyCursor;
+    if (
+      prefetchedHistory.current?.threadKey === feedThreadKey &&
+      prefetchedHistory.current.cursor === cursor
+    ) {
+      return;
+    }
+    prefetchedHistory.current = { threadKey: feedThreadKey, cursor };
+    history.onLoadEarlier();
   };
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -4182,7 +4224,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
-            onScrollBeginDrag={props.onScrollBeginDrag}
+            onScrollBeginDrag={(event) => {
+              trackHistoryGesture(event);
+              props.onScrollBeginDrag?.();
+            }}
+            onScrollEndDrag={stopHistoryGesture}
+            onMomentumScrollBegin={trackHistoryGesture}
+            onMomentumScrollEnd={stopHistoryGesture}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <View style={settling ? { opacity: 0 } : undefined}>

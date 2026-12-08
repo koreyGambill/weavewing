@@ -448,6 +448,7 @@ function ThreadRouteContent(
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
+      historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
       onLoadEarlier: () => {
