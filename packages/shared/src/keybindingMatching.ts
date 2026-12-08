@@ -100,38 +100,39 @@ export function leaderShortcutKey(shortcut: KeybindingShortcut): string {
   return shortcut.leader ? shortcut.key.slice(7) : shortcut.key;
 }
 
+/** Computes the event keys once for all bindings considered by a resolver. */
+export function createKeybindingShortcutMatcher(
+  event: ShortcutEventLike,
+  platform: string,
+  leader = false,
+) {
+  const canMatch =
+    isMacPlatform(platform) ||
+    !event.getModifierState?.("AltGraph") ||
+    /^[a-z0-9]$/i.test(event.key);
+  const keys = !canMatch ? new Set<string>() : resolveEventKeys(event);
+  const typedKey = normalizeEventKey(event.key);
+
+  function matches(shortcut: KeybindingShortcut) {
+    if (!canMatch) return false;
+    if (shortcut.leader) {
+      if (!leader || event.ctrlKey || event.metaKey || event.altKey) return false;
+      // Shift is part of the typed punctuation (%, ") across keyboard layouts.
+      const key = leaderShortcutKey(shortcut);
+      if (key.startsWith("shift+")) return event.shiftKey && typedKey === key.slice(6);
+      return (!event.shiftKey || !/^[a-z0-9 ]$/i.test(key)) && typedKey === key;
+    }
+    return keys.has(shortcut.key) && matchesKeybindingShortcutModifiers(event, shortcut, platform);
+  }
+
+  return { keys, matches };
+}
+
 export function matchesKeybindingShortcut(
   event: ShortcutEventLike,
   shortcut: KeybindingShortcut,
   platform: string,
   leader = false,
 ): boolean {
-  if (shortcut.leader && !leader) return false;
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
-  if (shortcut.leader) {
-    // Shift is part of the typed punctuation (%, ") across keyboard layouts.
-    const key = leaderShortcutKey(shortcut);
-    if (key.startsWith("shift+"))
-      return (
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        event.shiftKey &&
-        normalizeEventKey(event.key) === key.slice(6)
-      );
-    return (
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      (!event.shiftKey || !/^[a-z0-9 ]$/i.test(key)) &&
-      normalizeEventKey(event.key) === key
-    );
-  }
-  if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
-  return resolveEventKeys(event).has(shortcut.key);
+  return createKeybindingShortcutMatcher(event, platform, leader).matches(shortcut);
 }

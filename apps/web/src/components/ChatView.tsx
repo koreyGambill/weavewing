@@ -175,6 +175,8 @@ import {
   assistantCitationFromLocation,
   messageRevealFromLocation,
   messageRevealNavigation,
+  selectChatRevealHref,
+  selectChatRevealKey,
   useSideChatCitationReveal,
 } from "../lib/assistantCitationNavigation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -656,15 +658,10 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
-  const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
-  });
-  const citationLocation = { href: citationHref, key: citationKey };
-  const locationCitation = assistantCitationFromLocation(citationLocation.href);
-  const citationActivation = citationLocation.key ?? citationLocation.href;
+  const revealHref = useLocation({ select: selectChatRevealHref });
+  const revealActivation = useLocation({ select: selectChatRevealKey });
+  const locationCitation = revealHref === null ? null : assistantCitationFromLocation(revealHref);
+  const citationActivation = revealActivation ?? revealHref ?? "";
   const inlineReveal = useLocation({ select: (location) => location.state.openInlineSideChat });
   const revealKey =
     inlineReveal !== undefined &&
@@ -695,7 +692,7 @@ export default function ChatView(props: ChatViewProps) {
     children: inlineOpenChildren,
     setOpen: setLocalInlineChildOpen,
   };
-  const locationReveal = messageRevealFromLocation(citationLocation.href);
+  const locationReveal = revealHref === null ? null : messageRevealFromLocation(revealHref);
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&

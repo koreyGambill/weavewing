@@ -40,6 +40,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
@@ -48,6 +49,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useScratchProject", { spy: true });
@@ -401,6 +403,29 @@ describe("sidebar render isolation", () => {
     );
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
+
+    const unaffectedRows = new Set(threads.slice(-2).map((thread) => thread.id));
+    const unaffectedRenders = () =>
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && unaffectedRows.has(ref.threadId))
+        .length;
+    const beforeSwitch = unaffectedRenders();
+    expect(beforeSwitch).toBeGreaterThan(0);
+    const nextRef = { ...routeThreadRef, threadId: threads[2]!.id };
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: nextRef });
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    expect(unaffectedRenders() - beforeSwitch).toBe(0);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
 
     using _timers = fakeTimers();
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";

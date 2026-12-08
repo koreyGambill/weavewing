@@ -76,7 +76,8 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
       leader: leaderEvents.has(event),
-      context: { ...readFocusContext(event), ...options.context?.() },
+      matchCommand: (candidate) => commands[candidate] !== undefined,
+      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
   return command === null ? undefined : commands[command];

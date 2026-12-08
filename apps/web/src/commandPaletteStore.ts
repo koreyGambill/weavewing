@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { create } from "zustand";
 
 import {
@@ -46,6 +46,24 @@ export function getCommandPaletteReturnFocus(): HTMLElement | boolean {
     return false;
   const { element } = returnFocus;
   return element?.isConnected && !element.matches(":disabled") ? element : true;
+}
+
+let mountedPopups = 0;
+
+/** Tracks the visible popup including its closing animation. */
+export function isCommandPalettePopupMounted(): boolean {
+  return mountedPopups > 0;
+}
+
+/** Counts popup descendants at commit time, so keyboard handlers can read without querying the DOM. */
+export function useCommandPalettePopupMount(): void {
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- shortcut handlers need the popup's mounted state throughout its closing animation
+  useLayoutEffect(() => {
+    mountedPopups += 1;
+    return () => {
+      mountedPopups -= 1;
+    };
+  }, []);
 }
 
 // The palette is only mounted on app-shell routes (not /pair, sign-in or

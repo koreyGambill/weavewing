@@ -12,7 +12,7 @@ import {
 import {
   isMacPlatform,
   leaderShortcutKey,
-  matchesKeybindingShortcut,
+  createKeybindingShortcutMatcher,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
@@ -55,6 +55,12 @@ interface ShortcutMatchOptions {
   leader?: boolean;
   platform?: string;
   context?: Partial<ShortcutMatchContext>;
+}
+
+interface ShortcutResolveOptions extends ShortcutMatchOptions {
+  readContext?: () => Partial<ShortcutMatchContext>;
+  /** Skip resolution if none of the event's possible bindings belongs to the caller. */
+  matchCommand?: (command: KeybindingCommand) => boolean;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
@@ -125,11 +131,11 @@ export function shortcutConflictKey(
   ].join("|");
 }
 
-function shortcutForContext(binding: ResolvedKeybindingRule, context: ShortcutMatchContext) {
+function shortcutForContext(binding: ResolvedKeybindingRule, composerRequiresModifier: boolean) {
   const shortcut = binding.shortcut;
   // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
   if (
-    context.composerRequiresModifier &&
+    composerRequiresModifier &&
     (binding.command === "composer.sendAlternate" ||
       binding.command === "composer.sendBackground") &&
     shortcut.key === "enter" &&
@@ -159,7 +165,7 @@ export function effectiveShortcutsForCommand(
     if (!binding) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
-    const shortcut = shortcutForContext(binding, context);
+    const shortcut = shortcutForContext(binding, context.composerRequiresModifier === true);
     const conflictKey = shortcutConflictKey(shortcut, platform);
     if (claimedShortcuts.has(conflictKey)) {
       continue;
@@ -186,41 +192,76 @@ function matchesCommandShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
-  return resolveShortcutCommand(event, keybindings, options) === command;
+  return (
+    resolveShortcutCommand(event, keybindings, {
+      ...options,
+      matchCommand: (candidate) => candidate === command,
+    }) === command
+  );
+}
+
+const bindingIndex = new WeakMap<ResolvedKeybindingsConfig, Map<string, number[]>>();
+
+function indexesByKey(keybindings: ResolvedKeybindingsConfig) {
+  let index = bindingIndex.get(keybindings);
+  if (index) return index;
+  index = new Map<string, number[]>();
+  for (const [i, binding] of keybindings.entries()) {
+    if (binding.command === "keybindings.leader") continue;
+    const { key } = binding.shortcut;
+    const indexes = index.get(key);
+    if (indexes) indexes.push(i);
+    else index.set(key, [i]);
+  }
+  bindingIndex.set(keybindings, index);
+  return index;
 }
 
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
-  const platform = resolvePlatform(options);
-  const context = resolveContext(options);
-  if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
+  const leader = options?.leader === true;
+  const matcher = createKeybindingShortcutMatcher(event, resolvePlatform(options), leader);
+  if (matcher.keys.size === 0) return null;
+  const index = indexesByKey(keybindings);
+  const typedKey = normalizeEventKey(event.key);
+  const keys = leader ? [`leader ${typedKey}`, `leader shift+${typedKey}`] : matcher.keys;
+  const candidates = Array.from(keys).flatMap((key) => index.get(key) ?? []);
+  candidates.sort((left, right) => right - left);
+
+  const matchingBindings = candidates.flatMap((i) => {
+    const binding = keybindings[i];
+    if (!binding || Boolean(binding.shortcut.leader) !== leader) return [];
+    const modifierShortcut = shortcutForContext(binding, true);
+    if (
+      !matcher.matches(binding.shortcut) &&
+      (modifierShortcut === binding.shortcut || !matcher.matches(modifierShortcut))
+    )
+      return [];
+    return [{ binding, modifierShortcut }];
+  });
+  // A different command may still win a collision with one the caller handles.
+  if (
+    options?.matchCommand &&
+    !matchingBindings.some(({ binding }) => options.matchCommand?.(binding.command))
+  )
+    return null;
+  if (matchingBindings.length === 0) return null;
+  const overrides = { ...options?.context, ...options?.readContext?.() };
+  const context = resolveContext({ ...options, context: overrides });
+  if (overrides.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
-    if (
-      !binding ||
-      binding.command === "keybindings.leader" ||
-      Boolean(binding.shortcut.leader) !== Boolean(options?.leader)
-    )
-      continue;
+  for (const { binding, modifierShortcut } of matchingBindings) {
     if (!matchesWhenClause(binding.whenAst, context)) continue;
     const focus = COMMAND_FOCUS[binding.command];
     if (focus !== undefined && context[focus] !== true) continue;
-    if (
-      !matchesKeybindingShortcut(
-        event,
-        shortcutForContext(binding, context),
-        platform,
-        options?.leader,
-      )
-    )
+    if (!matcher.matches(context.composerRequiresModifier ? modifierShortcut : binding.shortcut))
       continue;
     return binding.command;
   }
@@ -231,7 +272,7 @@ export function resolveChatShortcutCommand(
   event: ShortcutEventLike,
   primaryKeybindings: ResolvedKeybindingsConfig,
   activeKeybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
   const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {

@@ -1256,3 +1256,27 @@ describe("search and palette defaults", () => {
     },
   );
 });
+
+it("reads shortcut context only when a binding the caller handles could win", () => {
+  const bindings = compileResolvedKeybindingsConfig([
+    { key: "mod+b", command: "sidebar.toggle" },
+    { key: "mod+b", command: "thread.pin", when: "editableFocus" },
+  ]);
+  let reads = 0;
+  const options = {
+    platform: "MacIntel",
+    matchCommand: (command: KeybindingCommand) => command === "sidebar.toggle",
+    readContext: () => {
+      reads++;
+      return { editableFocus: true };
+    },
+  };
+  assert.isNull(resolveShortcutCommand(event({ key: "a" }), bindings, options));
+  assert.isNull(resolveShortcutCommand(event({ key: "b" }), bindings, options));
+  assert.strictEqual(reads, 0);
+  assert.strictEqual(
+    resolveShortcutCommand(event({ key: "b", metaKey: true }), bindings, options),
+    "thread.pin",
+  );
+  assert.strictEqual(reads, 1);
+});

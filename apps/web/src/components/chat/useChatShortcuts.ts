@@ -60,6 +60,7 @@ interface ChatShortcutsInput {
  * act on the current render without re-registering on every change.
  */
 export function useChatShortcuts(input: ChatShortcutsInput) {
+  const composerCommands = composerShortcutCommands(input.composerRef, input.branchToolbarRef);
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
   const ownsShortcut = (target: EventTarget | null, command?: KeybindingCommand) => {
@@ -86,23 +87,34 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const inSideChatPane = isInSideChatPane(event.target);
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
-    const shortcutContext = input.getShortcutContext(event.target);
+    let cachedContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
+    const readContext = () => (cachedContext ??= input.getShortcutContext(event.target));
 
-    if (
-      !inSideChatPane &&
-      ownsShortcut(event.target) &&
-      !shortcutContext.terminalFocus &&
-      !shortcutContext.modelPickerOpen &&
-      shouldTypeToFocusComposer(event) &&
-      input.composerRef.current?.insertTextAtEnd(event.key) === true
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+    if (!inSideChatPane && ownsShortcut(event.target) && shouldTypeToFocusComposer(event)) {
+      const context = readContext();
+      if (
+        !context.terminalFocus &&
+        !context.modelPickerOpen &&
+        input.composerRef.current?.insertTextAtEnd(event.key) === true
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
     }
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
-      context: shortcutContext,
+      ...(input.scriptKeybindings.length === 0
+        ? {
+            matchCommand: (candidate) =>
+              inSideChatPane
+                ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
+                : input.commands[candidate] !== undefined ||
+                  composerCommands[candidate] !== undefined ||
+                  input.fallback(candidate) !== undefined,
+          }
+        : {}),
+      readContext,
     });
     if (
       !command ||
@@ -110,10 +122,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))
     )
       return;
-    const run =
-      input.commands[command] ??
-      composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
-      input.fallback(command);
+    const run = input.commands[command] ?? composerCommands[command] ?? input.fallback(command);
     if (!run || run({ event, terminalFocusOwner }) === false) return;
     event.preventDefault();
     event.stopPropagation();
@@ -123,13 +132,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!input.enabled || isCommandPaletteOpen() || isInSideChatPane(event.target)) return false;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       leader: true,
-      context: input.getShortcutContext(event.target),
+      readContext: () => input.getShortcutContext(event.target),
     });
     if (!command || !ownsShortcut(event.target, command)) return false;
-    const run =
-      input.commands[command] ??
-      composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
-      input.fallback(command);
+    const run = input.commands[command] ?? composerCommands[command] ?? input.fallback(command);
     if (!run || run({ event, terminalFocusOwner: getTerminalFocusOwner() }) === false) return false;
     event.preventDefault();
   });
@@ -154,11 +160,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (event.defaultPrevented || isCommandPaletteOpen()) return false;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       leader,
-      context: input.getShortcutContext(event.target),
+      readContext: () => input.getShortcutContext(event.target),
     });
-    const run = command
-      ? composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command]
-      : undefined;
+    const run = command ? composerCommands[command] : undefined;
     if (!run || run({ event, terminalFocusOwner: null }) === false) return false;
     event.preventDefault();
     event.stopPropagation();

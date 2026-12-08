@@ -9,7 +9,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter, type ParsedLocation } from "@tanstack/react-router";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
@@ -86,18 +86,30 @@ export function messageRevealNavigation(
   };
 }
 
+function revealHashIndex(href: string) {
+  const hashIndex = href.indexOf("#");
+  return hashIndex !== -1 &&
+    (href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1) ||
+      href.startsWith(MESSAGE_HASH_PREFIX, hashIndex + 1))
+    ? hashIndex
+    : -1;
+}
+
+/** Select the location only when it asks the chat to reveal a citation or message. */
+export function selectChatRevealHref(location: ParsedLocation) {
+  return revealHashIndex(location.href) === -1 ? null : location.href;
+}
+
+/** Track repeated activations of the same reveal link by their navigation key. */
+export function selectChatRevealKey(location: ParsedLocation) {
+  if (revealHashIndex(location.href) === -1) return null;
+  return location.state.assistantCitationActivation ?? location.state.__TSR_key ?? null;
+}
+
 /** Return paths drop a reveal hash so going back does not reveal its source again. */
 export function withoutAssistantCitationHash(href: string) {
-  const hashIndex = href.indexOf("#");
-  if (
-    hashIndex === -1 ||
-    !(
-      href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1) ||
-      href.startsWith(MESSAGE_HASH_PREFIX, hashIndex + 1)
-    )
-  )
-    return href;
-  return href.slice(0, hashIndex);
+  const hashIndex = revealHashIndex(href);
+  return hashIndex === -1 ? href : href.slice(0, hashIndex);
 }
 
 type SourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;
