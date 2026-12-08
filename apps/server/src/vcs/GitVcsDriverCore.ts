@@ -1,3 +1,4 @@
+import * as NodeFS from "node:fs";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -52,6 +53,7 @@ import {
   explicitBareRepositoryEnv,
   gitConfigEnv,
   unsetInheritedRepositoryEnv,
+  WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WorktreeRemovalOwnership } from "./worktreeRemoval.ts";
@@ -132,6 +134,13 @@ const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
+const FETCHED_OBJECTS_REPACK_INTERVAL = Duration.hours(1);
+// As long as Git itself waits after a failed `gc --auto` (`gc.logExpiry`).
+const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);
+const FETCHED_OBJECTS_REPACK_TIMEOUT = Duration.minutes(5);
+// Git's defaults for `gc.autoPackLimit` and `gc.auto`.
+const FETCHED_OBJECTS_PACK_LIMIT = 50;
+const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
 const REPOSITORY_PATHS_CACHE_CAPACITY = 2_048;
 const REPOSITORY_PATHS_CACHE_TTL = Duration.minutes(10);
@@ -1056,6 +1065,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  const fetchedObjectsRepackNotBefore = new Map<string, number>();
+  const fetchedObjectsRepacks = yield* Semaphore.make(1);
 
   const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
     function* (input) {
@@ -1458,6 +1469,67 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  const deferFetchedObjectsRepack = Effect.fnUntraced(function* (
+    gitCommonDir: string,
+    delay: Duration.Duration,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    fetchedObjectsRepackNotBefore.delete(gitCommonDir);
+    fetchedObjectsRepackNotBefore.set(gitCommonDir, now + Duration.toMillis(delay));
+    if (fetchedObjectsRepackNotBefore.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+      const oldestKey = fetchedObjectsRepackNotBefore.keys().next().value;
+      if (oldestKey !== undefined) fetchedObjectsRepackNotBefore.delete(oldestKey);
+    }
+  });
+
+  // T3's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else packs what
+  // background fetches add. A geometric repack merges loose objects and small packs and leaves
+  // a large pack alone, unlike that maintenance's full rewrite. It corrupted repositories before
+  // Git 2.37 and broke on alternates before 2.41; before 2.53 it fails in a partial clone.
+  const repackFetchedObjects = Effect.fn("GitVcsDriver.repackFetchedObjects")(function* (
+    gitCommonDir: string,
+  ) {
+    const cwd = path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+    const counts = yield* runGitStdout("GitVcsDriver.repackFetchedObjects.count", cwd, [
+      "--git-dir",
+      gitCommonDir,
+      "count-objects",
+      "-v",
+    ]);
+    const packs = Number(/^packs: (\d+)$/m.exec(counts)?.[1] ?? 0);
+    const loose = Number(/^count: (\d+)$/m.exec(counts)?.[1] ?? 0);
+    if (packs <= FETCHED_OBJECTS_PACK_LIMIT && loose <= FETCHED_OBJECTS_LOOSE_LIMIT) return;
+    if (!(yield* gitAtLeast(cwd, 41))) return;
+    yield* runGit(
+      "GitVcsDriver.repackFetchedObjects",
+      cwd,
+      ["--git-dir", gitCommonDir, "repack", "-d", "-l", "-q", "--geometric=2"],
+      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT) },
+    );
+  });
+
+  // Runs apart from the status that schedules it, which only needs the fetched refs. A repack
+  // that fails would fail again on every poll and can leave its unfinished pack behind each
+  // time, so it waits a day.
+  const scheduleFetchedObjectsRepack = Effect.fn("GitVcsDriver.scheduleFetchedObjectsRepack")(
+    function* (gitCommonDir: string) {
+      const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
+      if ((yield* Clock.currentTimeMillis) < notBefore) return;
+      yield* deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_INTERVAL);
+      yield* repackFetchedObjects(gitCommonDir).pipe(
+        fetchedObjectsRepacks.withPermits(1),
+        Effect.catch((error) =>
+          deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN).pipe(
+            Effect.andThen(
+              Effect.logWarning("Could not repack a background Git fetch's objects", error),
+            ),
+          ),
+        ),
+        Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
+      );
+    },
+  );
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -1498,6 +1570,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
           timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
         }).pipe(
+          Effect.tap(() => scheduleFetchedObjectsRepack(gitCommonDir)),
           Effect.asVoid,
           Effect.tap(() =>
             Effect.sync(() => {
@@ -2395,6 +2468,95 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  // Refresh a private copy so status reads can save stale stat data without holding index.lock
+  // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
+  let indexRefreshCopies = 0;
+  const saveIndexRefresh = (cwd: string, indexPath: string) => {
+    const stamp = (file: string) => {
+      const { dev, ino, size, mtimeNs, ctimeNs } = NodeFS.statSync(file, { bigint: true });
+      return { size, mtimeNs, key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}` };
+    };
+    const saveFailed = (cause: unknown) =>
+      new GitCommandError({
+        operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
+        command: "swap refreshed index",
+        cwd,
+        detail: "Failed to save the refreshed index.",
+        cause,
+      });
+    return Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: async () => {
+          const original = stamp(indexPath);
+          const copyPath = `${indexPath}.weave-refresh-${process.pid}-${++indexRefreshCopies}`;
+          await NodeFS.promises.copyFile(indexPath, copyPath, NodeFS.constants.COPYFILE_EXCL);
+          return { copyPath, original };
+        },
+        catch: saveFailed,
+      }),
+      ({ copyPath, original }) =>
+        Effect.gen(function* () {
+          const copied = yield* Effect.try({
+            try: () => {
+              // A newer timestamp can make Git trust racily clean entries. Round down again
+              // to whole seconds if the filesystem rounds the subsecond timestamp up.
+              const mtime = Number(original.mtimeNs / 1000n) / 1e6;
+              NodeFS.utimesSync(copyPath, mtime, mtime);
+              const copied = stamp(copyPath);
+              if (copied.mtimeNs <= original.mtimeNs) return copied;
+              const seconds = Math.floor(mtime);
+              NodeFS.utimesSync(copyPath, seconds, seconds);
+              return stamp(copyPath);
+            },
+            catch: saveFailed,
+          });
+          if (copied.mtimeNs > original.mtimeNs) return;
+          yield* executeGit(
+            "GitVcsDriver.statusDetails.refreshIndex",
+            cwd,
+            [
+              // fsmonitor stays off as in every workspace read; keep leaves the untracked cache alone.
+              "-c",
+              "core.fsmonitor=false",
+              "-c",
+              "core.untrackedCache=keep",
+              // The real index keeps its shared index until the swap, which may not happen.
+              "-c",
+              "splitIndex.sharedIndexExpire=never",
+              "update-index",
+              "-q",
+              "--ignore-submodules",
+              "--refresh",
+            ],
+            { allowNonZeroExit: true, env: { GIT_INDEX_FILE: copyPath } },
+          );
+          const refreshed = yield* Effect.try({ try: () => stamp(copyPath), catch: saveFailed });
+          // A size change can mean Git dropped an extension.
+          if (refreshed.key === copied.key || refreshed.size !== original.size) return;
+          const [refreshedBytes, currentBytes] = yield* Effect.all(
+            [fileSystem.readFile(copyPath), fileSystem.readFile(indexPath)],
+            { concurrency: 2 },
+          );
+          if (Buffer.from(refreshedBytes).equals(currentBytes)) return;
+          yield* Effect.try({
+            try: () => {
+              const lockPath = `${indexPath}.lock`;
+              const lock = NodeFS.openSync(lockPath, "wx");
+              try {
+                NodeFS.closeSync(lock);
+                // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
+                if (stamp(indexPath).key === original.key) NodeFS.renameSync(copyPath, indexPath);
+              } finally {
+                NodeFS.rmSync(lockPath, { force: true });
+              }
+            },
+            catch: saveFailed,
+          });
+        }),
+      ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
+    ).pipe(Effect.ignore({ log: "Debug" }));
+  };
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -2407,6 +2569,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
     const statusArgs = [
+      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
       "status",
       "--porcelain=2",
       "--branch",
@@ -2501,7 +2664,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
-        ["diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       );
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
@@ -2542,6 +2705,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.map((remoteNames) => remoteNames.length > 0),
               Effect.orElseSucceed(() => false),
             ),
+        indexPath
+          ? fileSystem.realPath(cwd).pipe(
+              Effect.flatMap((physicalCwd) =>
+                saveIndexRefresh(cwd, path.resolve(physicalCwd, indexPath)),
+              ),
+              Effect.ignore({ log: "Debug" }),
+            )
+          : Effect.void,
       ],
       { concurrency: "unbounded" },
     );
@@ -3919,6 +4090,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     allowPartial: boolean,
     knownIndexPath: string | undefined,
     isolated: boolean,
+    gitConfigArgs: readonly string[],
   ) {
     const [stagedDeletionsStdout, indexValue] = yield* Effect.all(
       [
@@ -3928,6 +4100,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
               cwd,
               [
+                ...gitConfigArgs,
                 "diff",
                 "--cached",
                 "--no-renames",
@@ -3995,6 +4168,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : yield* fileSystem.makeTempFileScoped({ prefix });
     const env = { GIT_INDEX_FILE: tempIndexPath } satisfies NodeJS.ProcessEnv;
     const tempIndexConfig = [
+      ...gitConfigArgs,
       "-c",
       "core.splitIndex=false",
       "-c",
@@ -4012,9 +4186,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : 0;
         yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
       } else {
-        yield* executeGit("GitVcsDriver.review.emptyIndex", cwd, ["read-tree", "--empty"], {
-          env,
-        });
+        yield* executeGit(
+          "GitVcsDriver.review.emptyIndex",
+          cwd,
+          [...gitConfigArgs, "read-tree", "--empty"],
+          {
+            env,
+          },
+        );
       }
       yield* executeGit(
         "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.expandSplitIndex",
@@ -4062,6 +4241,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     onlyPath: string | undefined,
     allowPartial: boolean,
     knownIndexPath?: string,
+    gitConfigArgs: readonly string[] = [],
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -4071,6 +4251,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.review.listUntracked",
         cwd,
         [
+          ...gitConfigArgs,
           "ls-files",
           "--others",
           "--exclude-standard",
@@ -4113,6 +4294,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowPartial,
       knownIndexPath,
       isolated,
+      gitConfigArgs,
     ).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -4254,6 +4436,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             undefined,
             false,
             options?.indexPath,
+            WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           );
     if ("unavailable" in untracked) {
       const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
@@ -4283,7 +4466,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
         // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-        ["diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,

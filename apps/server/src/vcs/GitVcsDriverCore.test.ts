@@ -3655,6 +3655,105 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.skipIf(Number(gitMajor) === 2 && Number(gitMinor) < 41)(
+      "returns refreshed upstream status while repacking fetched objects",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+          // A fetch of 100 objects or more leaves a pack, as each of these commits does.
+          const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
+            git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+              Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+            ),
+          );
+          const packCount = git(cwd, ["count-objects", "-v"]).pipe(
+            Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
+          );
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const repackStarted = yield* Deferred.make<void>();
+          const releaseRepack = yield* Deferred.make<void>();
+          const repackExits = yield* Queue.unbounded<number>();
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (
+                !ChildProcess.isStandardCommand(command) ||
+                !command.args.includes("--geometric=2")
+              ) {
+                return yield* delegate.spawn(command);
+              }
+              yield* Deferred.succeed(repackStarted, undefined);
+              yield* Deferred.await(releaseRepack);
+              const handle = yield* delegate.spawn(command);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(
+                  Effect.tap((code) => Queue.offer(repackExits, code)),
+                ),
+              });
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          yield* pileUpPacks;
+          yield* git(cwd, ["push", "origin", "HEAD"]);
+          yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+          yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+          const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
+          yield* Deferred.await(repackStarted);
+          assert.equal((yield* Fiber.join(status)).behindCount, 1);
+          yield* Deferred.succeed(releaseRepack, undefined);
+          assert.equal(yield* Queue.take(repackExits), 0);
+          assert.isAtMost(yield* packCount, 2);
+
+          yield* git(cwd, ["fsck", "--strict"]);
+        }),
+    );
+
+    it.effect("saves stale index stats and leaves byte-identical refreshes alone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "tracked.txt", "same content\n");
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked file"]);
+        yield* fileSystem.utimes(path.join(cwd, "tracked.txt"), 1_000_000_000, 1_000_000_000);
+        // diff-files never refreshes, so it lists every entry whose stat data is stale.
+        assert.include(yield* git(cwd, ["diff-files", "--name-only"]), "tracked.txt");
+
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+        assert.strictEqual(status.branchChanges?.insertions, 0);
+        assert.strictEqual(status.branchChanges?.deletions, 0);
+        assert.strictEqual(yield* git(cwd, ["diff-files", "--name-only"]), "");
+
+        const indexPath = path.join(cwd, ".git", "index");
+        // Git rewrites an index with racily clean entries even if the refreshed bytes match.
+        yield* fileSystem.utimes(indexPath, 1_000_000_000, 1_000_000_000);
+        const before = NodeFS.statSync(indexPath, { bigint: true });
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        const after = NodeFS.statSync(indexPath, { bigint: true });
+        assert.strictEqual(after.mtimeNs, before.mtimeNs);
+        assert.strictEqual(after.ino, before.ino);
+        assert.deepStrictEqual(
+          (yield* fileSystem.readDirectory(path.join(cwd, ".git"))).filter((name) =>
+            name.startsWith("index."),
+          ),
+          [],
+        );
+      }),
+    );
+
     it.effect("reviews only the untracked file inside a sparse-index cone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

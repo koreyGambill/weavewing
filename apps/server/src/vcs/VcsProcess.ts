@@ -101,6 +101,14 @@ const gitMetricOperations = new Set([
  * then update every spelling because Node may keep any one.
  * Leave invalid counts untouched so Git reports them.
  */
+/** Passive worktree reads bypass repository-configured index extensions. */
+export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+] as const;
+
 export const gitConfigEnv = (
   env: NodeJS.ProcessEnv,
   key: string,
