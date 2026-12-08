@@ -2103,6 +2103,11 @@ code {
   list-style-type: decimal;
 }
 
+.chat-markdown [data-leading-whitespace] {
+  white-space: pre-wrap;
+  user-select: none;
+}
+
 .chat-markdown li + li {
   margin-top: 0.25rem;
 }

@@ -1,6 +1,6 @@
 import { parseAssistantCitationHref } from "@weave/shared/assistantCitations";
 import { parseComposerContextHref } from "@weave/shared/composerContextReferences";
-import { isWindowsDrivePathHref } from "@weave/shared/markdownLinks";
+import { isWindowsDrivePathHref, parseMarkdownSandboxFileLink } from "@weave/shared/markdownLinks";
 import { parseThreadLinkHref } from "@weave/shared/threadLinks";
 import type { Element, Nodes, Root } from "hast";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
@@ -25,6 +25,7 @@ export function chatMarkdownUrlTransform(href: string): string {
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
+  if (parseMarkdownSandboxFileLink(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
 }

@@ -2,6 +2,7 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@weave/shared/fileLinks";
 import {
   normalizeMarkdownLinkDestination,
+  parseMarkdownSandboxFileLink,
   inlineCodeFilePathCandidate,
 } from "@weave/shared/markdownLinks";
 import { taskListMarkerOffset } from "@weave/shared/markdownTaskList";
@@ -1378,7 +1379,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
         ? source
         : // A drive path keeps backslash escapes in link labels literally.
           `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${normalizedHref})`;
-    const chip = fileLinkChip(fileLinkMeta, copyMarkdown, normalizedHref);
+    const chip = fileLinkChip(
+      fileLinkMeta,
+      copyMarkdown,
+      parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
+    );
     return isMarkdownFileLinkLabel(label, normalizedHref) ? (
       chip
     ) : (
