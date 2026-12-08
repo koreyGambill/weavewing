@@ -5,9 +5,9 @@ import { AsyncResult } from "effect/reactivity";
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 
-function deferred() {
-  let resolve!: (result: AtomCommandResult<void, never>) => void;
-  const promise = new Promise<AtomCommandResult<void, never>>((resolvePromise) => {
+function deferred<E = never>() {
+  let resolve!: (result: AtomCommandResult<void, E>) => void;
+  const promise = new Promise<AtomCommandResult<void, E>>((resolvePromise) => {
     resolve = resolvePromise;
   });
   return { promise, resolve };
@@ -120,7 +120,7 @@ describe("FileSaveCoordinator", () => {
     "retries the newest draft once when the editor closes after an older write settles (succeeded=%s)",
     async (olderSucceeded) => {
       vi.useFakeTimers();
-      const inFlight = Promise.withResolvers<AtomCommandResult<void, Error>>();
+      const inFlight = deferred<Error>();
       const persist = vi
         .fn<(contents: string) => Promise<AtomCommandResult<void, Error>>>()
         .mockReturnValueOnce(inFlight.promise)

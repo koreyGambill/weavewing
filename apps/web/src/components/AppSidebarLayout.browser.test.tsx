@@ -97,7 +97,10 @@ describe("panel animations across a navigation", () => {
     const previous = getClientSettings();
     using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, panelAnimationDurationMs: 200 });
-    const loaded = Promise.withResolvers<null>();
+    let finishLoading!: (value: null) => void;
+    const loaded = new Promise<null>((resolve) => {
+      finishLoading = resolve;
+    });
     const root = createRootRoute({ component: ShellRoute });
     const router = createRouter({
       routeTree: root.addChildren([
@@ -105,7 +108,7 @@ describe("panel animations across a navigation", () => {
         createRoute({
           getParentRoute: () => root,
           path: "/next",
-          loader: () => loaded.promise,
+          loader: () => loaded,
           component: () => <p>Next</p>,
         }),
       ]),
@@ -133,7 +136,7 @@ describe("panel animations across a navigation", () => {
     expect([attribute.seen, context.seen]).toEqual([[], []]);
 
     await act(async () => {
-      loaded.resolve(null);
+      finishLoading(null);
       await navigation;
     });
     await expect.element(screen.getByText("Next")).toBeInTheDocument();

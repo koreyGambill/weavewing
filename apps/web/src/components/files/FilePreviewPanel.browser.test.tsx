@@ -99,7 +99,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     isFile: true,
     refresh: vi.fn(),
   }),
-  getProjectFileContents: () => (state.optimistic ?? state.file)?.contents ?? null,
+  getProjectFileContents: () => (state.optimistic ?? state.file)?.contents,
   getOptimisticProjectFileQueryData: () => state.optimistic,
   getUnsavedProjectFileQueryData: () => null,
   setProjectFileQueryData: (
