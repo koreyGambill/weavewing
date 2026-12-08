@@ -1,3 +1,4 @@
+import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { fakeTimers, render } from "../../../test/render";
 import "~/index.css";
@@ -336,6 +337,21 @@ it("keeps the bitmap through a drag and repaints once at the final size", async 
     } finally {
       observer.disconnect();
     }
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("keeps keyboard focus in the PDF region when retrying a failed load", async () => {
+  const url = URL.createObjectURL(new Blob(["not a real pdf\n"], { type: "application/pdf" }));
+  try {
+    await using screen = await render(<PdfViewer src={url} title="Broken PDF" />);
+    const retry = screen.getByRole("button", { name: "Try again", exact: true });
+    await expect.element(retry).toBeVisible();
+    (retry.element() as HTMLElement).focus();
+    await expect.element(retry).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("region", { name: "Broken PDF" })).toHaveFocus();
   } finally {
     URL.revokeObjectURL(url);
   }

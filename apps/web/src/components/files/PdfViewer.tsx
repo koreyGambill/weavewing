@@ -273,6 +273,13 @@ export default function PdfViewer(props: {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  // Keep a loaded revision stable across renewals. An active retry follows the new URL.
+  const [src, setSrc] = useState(props.src);
+  const [retrying, setRetrying] = useState(false);
+  if (retrying && src !== props.src) {
+    setSrc(props.src);
+    setError(null);
+  }
   const [ratios, setRatios] = useState<readonly number[]>([]);
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
@@ -299,7 +306,7 @@ export default function PdfViewer(props: {
       void task?.destroy();
     }, 30_000);
     void readBoundedDocument(
-      props.src,
+      src,
       controller.signal,
       50 * 1024 * 1024,
       revision > 0 ? "reload" : "default",
@@ -327,6 +334,7 @@ export default function PdfViewer(props: {
                 (_, index) => sizes[index] ?? first.height / first.width,
               ),
         );
+        setRetrying(false);
         setPdf(document);
       })
       .catch((cause: unknown) => {
@@ -340,7 +348,7 @@ export default function PdfViewer(props: {
       clearTimeout(timeout);
       void task?.destroy();
     };
-  }, [props.src, revision, initialPage, savedPosition]);
+  }, [src, revision, initialPage, savedPosition]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Measure the PDF viewport before paint and observe resizes for fit-width sizing and visible-page selection.
   useLayoutEffect(() => {
     const node = scroll.current;
@@ -603,8 +611,10 @@ export default function PdfViewer(props: {
           <FileSurfaceFailure
             message={error}
             onRetry={() => {
+              scroll.current?.focus();
               setError(null);
               setPdf(null);
+              setRetrying(true);
               setRevision((value) => value + 1);
             }}
           />
