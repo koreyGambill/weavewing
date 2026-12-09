@@ -112,7 +112,12 @@ async function mountApp(
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
   await page.viewport(width, 800);
-  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  const resetTools = () => {
+    useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+    useToolSidebarStore.persist.clearStorage();
+  };
+  resetTools();
+  stack.defer(resetTools);
   useThreadContextSidebarStore.setState(useThreadContextSidebarStore.getInitialState());
   await restore?.();
   useRightPanelStore.setState({ byThreadKey: {} });

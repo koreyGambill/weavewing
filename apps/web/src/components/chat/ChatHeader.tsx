@@ -279,7 +279,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel="Thread breadcrumb"
         className={cn(
           "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1",
-          (renamingTitle !== null || relationship === null) && "flex-1",
+          renamingTitle !== null && "flex-1",
         )}
       >
         {activeProject ? (

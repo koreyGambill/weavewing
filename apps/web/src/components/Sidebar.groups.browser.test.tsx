@@ -15,6 +15,7 @@ import { page } from "vite-plus/test/browser";
 
 import { randomUUID } from "~/lib/utils";
 import { readBrowserClientSettings } from "~/clientPersistenceStorage";
+import { useToolSidebarStore } from "~/toolSidebarStore";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -51,6 +52,12 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("drops a thread into a group at the indicator, and a grouped thread still drags onto Pinned", async () => {
+  function resetTools() {
+    useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+    useToolSidebarStore.persist.clearStorage();
+  }
+  resetTools();
+  using _tools = { [Symbol.dispose]: resetTools };
   await page.viewport(1400, 900);
   const [grouped, loose] = [threadWithHistory("grouped", 1), threadWithHistory("loose", 1)];
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
@@ -301,6 +308,8 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
 
   await expect.element(page.getByText("Finish rollout")).toBeVisible();
   await expect.element(otherHeader.getByLabelText("Initiative active")).toBeInTheDocument();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   const chip = page.getByRole("button", { name: "Also here +1", exact: true });
   await expect.element(chip).toBeVisible();
   await chip.click();
