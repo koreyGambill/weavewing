@@ -25,6 +25,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  type RuntimeMode,
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
@@ -52,6 +53,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -208,6 +210,7 @@ const seedParentWithTerminalTask = (input: {
   readonly deliveryState: "pending" | "delivered" | "claimed" | "acknowledged" | "disposed";
   readonly completionWake?: "always" | "settled_only";
   readonly deliveryTaskIds?: ReadonlyArray<NodeId>;
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly parentRunStatus?: "running" | "completed";
   readonly existingProject?: boolean;
   readonly siblingTasks?: ReadonlyArray<{
@@ -242,7 +245,7 @@ const seedParentWithTerminalTask = (input: {
       projectId: input.projectId,
       title: "Delegated completion delivery",
       modelSelection,
-      runtimeMode: "full-access",
+      runtimeMode: input.runtimeMode ?? "full-access",
       interactionMode: "default",
       branch: null,
       worktreePath: null,
@@ -1621,6 +1624,7 @@ const seedRestartCancelledChild = (input: {
   readonly completionWake: "always" | "settled_only";
   readonly completionGroup?: string;
   readonly continuationPending: boolean;
+  readonly runtimeMode?: RuntimeMode;
   readonly runStatus?: "cancelled" | "completed" | "failed" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly title?: string;
@@ -1647,7 +1651,7 @@ const seedRestartCancelledChild = (input: {
             title: input.name,
             providerInstanceId: modelSelection.instanceId,
             modelSelection,
-            runtimeMode: "full-access",
+            runtimeMode: input.runtimeMode ?? "full-access",
             interactionMode: "default",
             branch: null,
             worktreePath: null,
@@ -1739,6 +1743,7 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
   const seedParent = Effect.fn("test.seedDelegateSettlementParent")(function* (
     name: string,
     existingProject?: ProjectId,
+    runtimeMode?: RuntimeMode,
   ) {
     const projectId = existingProject ?? ProjectId.make(`project:${name}`);
     const parentThreadId = ThreadId.make(`thread:${name}`);
@@ -1752,6 +1757,7 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
       rootNodeId,
       taskId: NodeId.make(`task:${name}`),
       parentRunStatus: "completed",
+      runtimeMode,
       existingProject: existingProject !== undefined,
       deliveryState: "acknowledged",
       now,
@@ -2080,6 +2086,48 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
         assert.isNull((yield* orchestrator.getThreadShell(parent.parentThreadId))!.settledAt);
       }),
   );
+  it.effect("applies the caller's mode limit to each delegate after the bulk request commits", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const parent = yield* seedParent("bulk-mode-limit", undefined, "auto");
+      const children = yield* Effect.forEach(["full-access", "auto"] as const, (runtimeMode) =>
+        seedRestartCancelledChild({
+          ...parent,
+          name: `bulk-mode-limit-${runtimeMode}`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          runtimeMode,
+        }),
+      );
+      for (const child of children) {
+        yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+        yield* seedResultDelivery(parent.parentThreadId, child.taskId, "delivered");
+      }
+      yield* threads
+        .settleDelegates({
+          type: "thread.settle-delegates",
+          commandId: CommandId.make("command:bulk-mode-limit"),
+          threadId: parent.parentThreadId,
+          scope: "thread",
+        })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: "auto",
+            interactionMode: "default",
+          }),
+        );
+      yield* worker.drain();
+      assert.isNull((yield* orchestrator.getThreadShell(children[0]!.childThreadId))!.settledAt);
+      assert.equal(
+        (yield* orchestrator.getThreadShell(children[1]!.childThreadId))?.settledOverride,
+        "settled",
+      );
+    }),
+  );
+
   it.effect("leaves an undelivered grandchild open when its failed parent stays open", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

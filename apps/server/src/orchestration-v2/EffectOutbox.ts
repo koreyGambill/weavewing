@@ -7,6 +7,8 @@ import {
   NodeId,
   NonNegativeInt,
   ProviderSessionId,
+  ProviderInteractionMode,
+  RuntimeMode,
   ProjectId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -145,6 +147,13 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.settle"),
     scope: Schema.Literals(["delivery", "parent", "thread", "project"]),
     projectId: Schema.optional(ProjectId),
+    access: Schema.optionalKey(
+      Schema.Struct({
+        runtimeMode: RuntimeMode,
+        interactionMode: ProviderInteractionMode,
+        linkSessionId: Schema.optionalKey(Schema.String),
+      }),
+    ),
   }),
   Schema.Struct({ type: Schema.Literal("message-summary.generate"), messageId: MessageId }),
 ]);

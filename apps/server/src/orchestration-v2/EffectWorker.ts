@@ -726,6 +726,7 @@ export const layerExecutor: Layer.Layer<
                 commandId: effect.commandId,
                 threadId: effect.threadId,
                 scope: effect.request.scope,
+                access: effect.request.access,
                 ...(effect.request.projectId === undefined
                   ? {}
                   : { projectId: effect.request.projectId }),

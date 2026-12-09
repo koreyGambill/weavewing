@@ -93,7 +93,11 @@ import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import {
+  DispatchModeLimit,
+  exceededDispatchModeLimit,
+  type DispatchModeLimitValue,
+} from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -586,6 +590,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly scope: "delivery" | "parent" | "thread" | "project";
     readonly projectId?: ProjectId;
+    readonly access?: Omit<DispatchModeLimitValue, "refused"> | undefined;
   }) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
   readonly settleThread: (input: {
     readonly threadId: ThreadId;
@@ -1520,15 +1525,18 @@ const make = Effect.gen(function* () {
       threadId,
       scope,
       projectId,
+      access,
     }) {
       const settle = (childId: ThreadId) =>
-        orchestrator.dispatch({
-          type: "thread.delegate.settle",
-          commandId: CommandId.make(`${commandId}:settle:${childId}`),
-          threadId: childId,
-          basis: scope === "delivery" || scope === "parent" ? scope : "bulk",
-          ...(projectId === undefined ? {} : { projectId }),
-        });
+        orchestrator
+          .dispatch({
+            type: "thread.delegate.settle",
+            commandId: CommandId.make(`${commandId}:settle:${childId}`),
+            threadId: childId,
+            basis: scope === "delivery" || scope === "parent" ? scope : "bulk",
+            ...(projectId === undefined ? {} : { projectId }),
+          })
+          .pipe(Effect.provideService(DispatchModeLimit, access));
 
       if (scope === "delivery") {
         yield* settle(threadId);

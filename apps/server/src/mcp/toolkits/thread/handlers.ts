@@ -635,7 +635,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   weave_thread_organize: McpToolAccess.either(
-    (input) => input.action === "settle_delegates",
+    (input) => input.action === "settle_delegates" && input.scope === "project",
     McpToolAccess.writesEnvironment((input) =>
       Effect.gen(function* () {
         const { threads, projection } = yield* readThread(input.threadId);
@@ -644,7 +644,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             type: "thread.settle-delegates",
             commandId: yield* newCommandId(),
             threadId: projection.thread.id,
-            scope: input.scope ?? "thread",
+            scope: "project",
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence };
@@ -691,11 +691,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
             break;
           }
-          case "settle_delegates":
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "Bulk settlement requires full access.",
-            });
+          case "settle_delegates": {
+            const { sequence } = yield* threads
+              .settleDelegates({
+                ...common,
+                type: "thread.settle-delegates",
+                scope: "thread",
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence };
+          }
           default:
             command = { ...common, type: `thread.${input.action}` };
         }

@@ -2320,6 +2320,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } as Event;
     });
 
+  const delegateSettlementAccess = Effect.map(DispatchModeLimit, (limit) => {
+    if (limit === undefined) return {};
+    const { runtimeMode, interactionMode, linkSessionId } = limit;
+    return {
+      access: {
+        runtimeMode,
+        interactionMode,
+        ...(linkSessionId === undefined ? {} : { linkSessionId }),
+      },
+    };
+  });
+
   const delegateSettlementEffect = (
     commandId: CommandId,
     threadId: ThreadId,
@@ -6383,9 +6395,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* projectionStore.listAppOwnedChildThreadIds(thread.id).pipe(mapDispatchError(command)))
         .length > 0
     ) {
+      const access = yield* delegateSettlementAccess;
       yield* Ref.update(effects, (existing) => [
         ...existing,
-        delegateSettlementEffect(command.commandId, thread.id, { scope: "parent" }),
+        delegateSettlementEffect(command.commandId, thread.id, { scope: "parent", ...access }),
       ]);
     }
 
@@ -18092,6 +18105,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return false;
 
+    const access = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+    if (
+      access !== undefined &&
+      (exceededDispatchModeLimit(access, thread) !== undefined ||
+        (access.linkSessionId !== undefined &&
+          thread.linkOrigin?.sessionId !== access.linkSessionId))
+    )
+      return false;
+
     const child = yield* projectionStore
       .getThreadRecords(
         thread.id,
@@ -18184,10 +18206,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} is deleted.`,
           });
         }
+        const access = yield* delegateSettlementAccess;
         yield* Ref.update(effects, (existing) => [
           ...existing,
           delegateSettlementEffect(command.commandId, thread.id, {
             scope: command.scope,
+            ...access,
             ...(command.scope === "project" ? { projectId: thread.projectId } : {}),
           }),
         ]);
@@ -18757,7 +18781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
-    if (limit !== undefined) {
+    if (limit !== undefined && command.type !== "thread.delegate.settle") {
       // Fork and merge-back sources are unlocked; validate the modes copied by their dispatch.
       const threadId = commandThreadId(command);
       const shell = yield* projectionStore

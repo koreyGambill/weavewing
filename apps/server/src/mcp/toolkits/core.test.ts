@@ -1111,6 +1111,59 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
   ),
 );
 
+it.effect(
+  "an auto caller can settle its own delegates, while project settlement requires full access",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const organize = (arguments_: Record<string, unknown>, invocation = scope) =>
+        server
+          .callTool({ name: "weave_thread_organize", arguments: arguments_ })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+      const ownThread = yield* organize({ action: "settle_delegates" });
+      expect(ownThread.isError).toBe(false);
+      expect(ownThread.structuredContent).toEqual({ sequence: 11 });
+
+      const project = yield* organize({ action: "settle_delegates", scope: "project" });
+      expect(declaredFailure(project)).toMatchObject({ code: "capability_denied" });
+
+      const fullAccess = yield* organize(
+        { action: "settle_delegates", scope: "project", threadId },
+        clientScope("full-access"),
+      );
+      expect(fullAccess.isError).toBe(false);
+      expect(fullAccess.structuredContent).toEqual({ sequence: 22 });
+    }).pipe(
+      Effect.provide(
+        layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) =>
+                Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
+              getProjectThreadRecords: ({ threadId: id }) =>
+                Effect.succeed(
+                  McpToolAccessTestkit.idleThreadProjection(
+                    McpToolAccessTestkit.liveThreadShell(id),
+                  ),
+                ),
+              settleDelegates: (command) =>
+                Effect.succeed({
+                  sequence: command.scope === "thread" && command.threadId === threadId ? 11 : 22,
+                  storedEvents: [],
+                }),
+            }),
+          ),
+        ),
+      ),
+    ),
+);
+
 it.effect("an MCP pin lands above every existing pin, as a client pin does", () => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   let targetPinnedAt: DateTime.Utc | null = null;
