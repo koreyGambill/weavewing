@@ -344,7 +344,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     expect(legacyItems).toHaveLength(3);
     expect(legacyItems).toContainEqual(
       expect.objectContaining({
-        title: "Approved automation report",
+        title: "Fixture CLI: Approved automation report",
         source: expect.objectContaining({ kind: "automation" }),
       }),
     );

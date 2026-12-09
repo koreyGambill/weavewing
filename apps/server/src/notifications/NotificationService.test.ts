@@ -763,7 +763,7 @@ it.effect("projects outside Alerts for legacy clients and withdraws deleted and 
     assert.strictEqual(first.unreadCount, 1);
     const [outside] = first.items;
     if (!outside) return yield* Effect.die("Expected the outside alert");
-    assert.strictEqual(outside.title, "Script alert");
+    assert.strictEqual(outside.title, "fixture: Script alert");
     assert.strictEqual(outside.source.kind, "automation");
     assert.strictEqual(outside.threadId, null);
     yield* service.update({ ids: [outside.id], action: { type: "read" } });
@@ -773,6 +773,7 @@ it.effect("projects outside Alerts for legacy clients and withdraws deleted and 
       notificationId: outside.id,
     })).posts[0];
     assert.deepStrictEqual(channelPost?.author, author);
+    assert.strictEqual(channelPost?.title, "Script alert");
     assert.isNotNull(channelPost?.acknowledgedAt);
     yield* service.update({
       ids: [outside.id],

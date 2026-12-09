@@ -183,6 +183,14 @@ function channelBody(body: string | null) {
   );
 }
 
+function outsideAlertTitle(label: string, title: string) {
+  const sender = label
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .trim()
+    .slice(0, 48);
+  return `${sender || "MCP client"}: ${title}`.slice(0, 120).toWellFormed();
+}
+
 const sourceKey = (source: NotificationSource) => {
   switch (source.kind) {
     case "report":
@@ -226,7 +234,10 @@ const make = Effect.gen(function* () {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       severity: row.severity,
-      title: row.title,
+      title:
+        source.kind === "report" && row.channel_id === ALERTS_ID
+          ? outsideAlertTitle(source.authorId, row.title)
+          : row.title,
       ...(row.body === null || row.body.trim() === ""
         ? {}
         : {
