@@ -1701,6 +1701,21 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect
     .element(bell.getByText("1 post needs acknowledgment", { exact: true }))
     .toBeInTheDocument();
+  const picker = feed.getByRole("button", { name: "Switch channel" });
+  await expect.element(picker).toHaveAttribute("aria-description", "1 unacknowledged alert");
+  await picker.click();
+  await expect
+    .element(page.getByRole("menuitem", { name: /Alerts 1 unacknowledged alert$/ }))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
+  await expect
+    .element(
+      feed
+        .getByRole("navigation", { name: "Channel list" })
+        .getByRole("button", { name: /Alerts 1 unacknowledged alert$/ }),
+    )
+    .toBeVisible();
   await expect.element(feed.getByText("New", { exact: true })).toBeVisible();
   await expect.element(feed.getByText("Markdown", { exact: true })).toBeVisible();
   expect(feed.getByRole("button", { name: "Show full" }).query()).toBeNull();

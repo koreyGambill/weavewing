@@ -67,6 +67,10 @@ const PAGE_SIZE = 50;
 
 type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
+function alertCountLabel(count: number): string {
+  return `${count} unacknowledged ${count === 1 ? "alert" : "alerts"}`;
+}
+
 function ChannelName({ entry }: { entry: Entry }) {
   const { channel, label } = entry;
   const urgent = channel.unacknowledgedAlerts?.urgent ?? 0;
@@ -86,7 +90,7 @@ function ChannelName({ entry }: { entry: Entry }) {
         >
           {label}
         </TooltipTrigger>
-        <TooltipPopup>{label}</TooltipPopup>
+        <TooltipPopup>{total > 0 ? `${label} · ${alertCountLabel(total)}` : label}</TooltipPopup>
       </Tooltip>
       {total > 0 ? (
         <>
@@ -96,7 +100,7 @@ function ChannelName({ entry }: { entry: Entry }) {
           >
             {total}
           </span>
-          <span className="sr-only">{total} unacknowledged alerts</span>
+          <span className="sr-only">{alertCountLabel(total)}</span>
         </>
       ) : channel.settings.mustAcknowledge && channel.unacknowledgedCount > 0 ? (
         <>
@@ -342,10 +346,21 @@ function ChannelFeed({
       : []),
   ] as const;
 
+  const alertCount =
+    (channel.unacknowledgedAlerts?.urgent ?? 0) + (channel.unacknowledgedAlerts?.important ?? 0);
   const picker = (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] @min-[480px]/side-tool:hidden">
       <Menu>
-        <MenuTrigger render={<Button variant="ghost" size="sm" aria-label="Switch channel" />}>
+        <MenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Switch channel"
+              aria-description={alertCount > 0 ? alertCountLabel(alertCount) : undefined}
+            />
+          }
+        >
           <ChannelName entry={entry} />
         </MenuTrigger>
         <MenuPopup>
