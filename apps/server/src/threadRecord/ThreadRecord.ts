@@ -91,12 +91,12 @@ const make = Effect.gen(function* () {
           SELECT transfer.source_thread_id FROM orchestration_v2_projection_context_transfers AS transfer
           JOIN orchestration_v2_projection_threads AS source ON source.thread_id = transfer.source_thread_id
           WHERE transfer.target_thread_id = target.thread_id AND transfer.type = 'fork'
-            AND source.project_id = target.project_id AND source.deleted_at IS NULL
+            AND source.project_id = target.project_id
           ORDER BY transfer.rowid LIMIT 1
         ) END AS source_thread_id
       FROM orchestration_v2_projection_threads AS target
       LEFT JOIN thread_record_inheritance AS snap ON snap.thread_id = target.thread_id
-      WHERE target.thread_id = ${threadId} AND target.deleted_at IS NULL
+      WHERE target.thread_id = ${threadId} AND (${visited.size > 0 ? 1 : 0} = 1 OR target.deleted_at IS NULL)
     `.pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
     const source = thread.source_thread_id;

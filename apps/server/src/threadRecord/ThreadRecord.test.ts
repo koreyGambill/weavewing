@@ -213,6 +213,27 @@ it.effect("rejects an over-budget write without changing the record", () =>
 );
 
 it.effect(
+  "keeps a fork's confirmed instructions when its source is deleted before the first read",
+  () =>
+    Effect.gen(function* () {
+      const source = ThreadId.make("deleted-source");
+      const fork = ThreadId.make("fork-of-deleted-source");
+      const record = yield* ThreadRecord.ThreadRecord;
+      const sql = yield* SqlClient.SqlClient;
+      yield* createThread(source);
+      yield* record.add({ threadId: source, entry: draft }, "user");
+      yield* TestClock.adjust(1);
+      yield* createThread(fork, source);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '1970-01-01T00:00:00.002Z' WHERE thread_id = ${source}`;
+
+      expect((yield* record.preview(fork)).entries.map(({ entry }) => entry.text)).toEqual([
+        draft.text,
+      ]);
+      expect((yield* Effect.flip(record.read({ threadId: source }))).code).toBe("not_found");
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
   "copies only the confirmed record at the source fork point and gives the child its own edits",
   () =>
     Effect.gen(function* () {
