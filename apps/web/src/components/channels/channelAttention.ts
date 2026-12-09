@@ -6,14 +6,17 @@ export function channelBellAttention(channels: Iterable<Channel>) {
   let warning = 0;
   let unreadPosts = 0;
   for (const channel of channels) {
-    if (!channel.settings.raiseBell || channel.settings.unreadDot === "muted") continue;
+    if (channel.settings.unreadDot === "muted") continue;
     if (channel.kind === "alerts") {
-      critical += channel.unacknowledgedAlerts?.urgent ?? 0;
-      warning += channel.unacknowledgedAlerts?.important ?? 0;
-    } else if (channel.settings.mustAcknowledge) {
+      if (channel.settings.raiseBell) {
+        critical += channel.unacknowledgedAlerts?.urgent ?? 0;
+        warning += channel.unacknowledgedAlerts?.important ?? 0;
+      }
+      continue;
+    }
+    if (channel.settings.unreadDot === "bell-and-list") unreadPosts += channel.unreadCount;
+    if (channel.settings.raiseBell && channel.settings.mustAcknowledge) {
       warning += channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;
-    } else {
-      unreadPosts += channel.unreadCount;
     }
   }
   return { critical, warning, unreadPosts };

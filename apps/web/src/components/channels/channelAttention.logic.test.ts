@@ -31,6 +31,14 @@ it("counts raised feeds and obeys the bell and mute settings for Alerts", () => 
       feed,
       routine,
     ]),
-  ).toEqual({ critical: 0, warning: 4, unreadPosts: 3 });
+  ).toEqual({ critical: 0, warning: 4, unreadPosts: 6 });
   expect(channelBellAttention([alerts])).toEqual({ critical: 2, warning: 1, unreadPosts: 0 });
+  expect(
+    channelBellAttention([
+      {
+        ...routine,
+        settings: { ...routine.settings, raiseBell: false },
+      },
+    ]),
+  ).toEqual({ critical: 0, warning: 0, unreadPosts: 3 });
 });
