@@ -34,6 +34,8 @@ import {
   EnvironmentId,
   EventId,
   GitManagerError,
+  GroupId,
+  ORCHESTRATION_V2_WS_METHODS,
   MessageId,
   ProjectId,
   ThreadId,
@@ -2615,6 +2617,7 @@ const acpThreadId = (sessionId: string) =>
     nativeThreadId: sessionId,
   });
 const acpSessionTags = [
+  ORCHESTRATION_V2_WS_METHODS.launchThread,
   WS_METHODS.serverListAcpRegistrySessions,
   WS_METHODS.serverImportAcpRegistrySession,
   WS_METHODS.serverDeleteAcpRegistrySession,
@@ -2740,6 +2743,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       ran: true,
       nativeId: "owned-session",
     });
+    const launches: ThreadLaunchService.ThreadLaunchInput[] = [];
     const repaired: Array<ThreadId> = [];
     const deleted: Array<string> = [];
     const session = (sessionId: string) => ({
@@ -2810,8 +2814,17 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
               ),
             ),
       }),
-      // Repairing an existing thread must not launch another one.
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        launch: (input) =>
+          projections.getThreadProjection(pending).pipe(
+            Effect.orDie,
+            Effect.tap(() => Effect.sync(() => launches.push(input))),
+            Effect.map((projection) => ({ threadId: pending, projection, resumed: true })),
+          ),
+      }),
+      Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+        enqueueCommand: (command) => command,
+      }),
       Layer.mock(AgentSessionImporter.AgentSessionImporter)({
         importNativeHistory: ({ threadId }) =>
           Effect.sync(() => repaired.push(threadId)).pipe(Effect.as(1)),
@@ -2880,6 +2893,26 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     }).pipe(Effect.exit);
     assert.isTrue(Exit.isFailure(deletion));
     assert.deepEqual(deleted, []);
+    assert.deepEqual(launches, []);
+
+    const groupSource = {
+      groupId: GroupId.make("9bf56e96-c058-46a6-a292-5a2f04da0eef"),
+      parentThreadId: owned,
+    };
+    yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+      commandId: CommandId.make("launch-from-group"),
+      projectId: acpProjectId,
+      title: "Group launch",
+      modelSelection: { instanceId: acpInstanceId, model: "test-model" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      groupSource,
+    });
+    assert.deepEqual(
+      launches.map((input) => input.groupSource),
+      [groupSource],
+    );
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

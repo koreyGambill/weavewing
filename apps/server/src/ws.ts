@@ -2270,9 +2270,6 @@ export const layerWsRpc = (
                     ? threadLaunch.checkWorktreeBase({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        ...(input.groupSource === undefined
-                          ? {}
-                          : { groupSource: input.groupSource }),
                         workspaceStrategy: input.workspaceStrategy,
                       })
                     : Effect.void
@@ -2286,6 +2283,9 @@ export const layerWsRpc = (
                           : { reuseExistingThread: input.reuseExistingThread }),
                         projectId: input.projectId,
                         title: input.title,
+                        ...(input.groupSource === undefined
+                          ? {}
+                          : { groupSource: input.groupSource }),
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),
