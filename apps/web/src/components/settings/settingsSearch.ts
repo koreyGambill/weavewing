@@ -748,7 +748,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",
-    searchTerms: ["notification toast popup completion input approval failure"],
+    searchTerms: ["notification toast popup completion input approval failure feed alert channel"],
   },
   {
     id: "language",
