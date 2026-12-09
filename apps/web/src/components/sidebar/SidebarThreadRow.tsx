@@ -1358,8 +1358,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <SidebarComputerLocalityIcon onThisComputer={props.onThisComputer} label={localityLabel} />
   );
   // The 2px padding, cancelled by the margin, keeps focus outlines inside the clip.
-  const clippedIndicators = (children: ReactNode) => (
-    <span className="-m-0.5 flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-0.5">
+  const clippedIndicators = (children: ReactNode, className?: string) => (
+    <span
+      className={cn(
+        "-m-0.5 flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-0.5",
+        className,
+      )}
+    >
       {children}
     </span>
   );
@@ -1526,8 +1531,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const familyIndent = `min(${Math.min(props.familyDepth ?? 0, 4) * 12}px, max(0px, 100% - ${ROW_MIN_WIDTH}px))`;
 
   if (variant !== "card") {
-    const multiline = detailsLine !== null || labelsLine !== null;
     const dense = variant === "dense";
+    const multiline = !dense && (detailsLine !== null || labelsLine !== null);
     const hasPositionGutter = props.showPositionGutter === true || props.positionLabel !== null;
     return (
       <li
@@ -1560,9 +1565,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   rowSurfaceClassName,
                   multiline || wrapTitle
                     ? "flex flex-col justify-center px-2.5 py-1.5 @max-[15rem]/thread-list:px-1.5 @max-[15rem]/thread-list:py-1"
-                    : "flex h-9 items-center gap-2.5 px-2.5 @max-[15rem]/thread-list:h-8 @max-[15rem]/thread-list:gap-1.5 @max-[15rem]/thread-list:px-1.5",
-                  // Reserves space for jump
-                  // numbers in the same gutter so numbered and unnumbered rows line up.
+                    : "flex h-9 items-center gap-1.5 px-2.5 @max-[15rem]/thread-list:h-8 @max-[15rem]/thread-list:px-1.5",
+                  // Reserve the same gutter for numbered and unnumbered rows.
                   hasPositionGutter && "ps-6 @max-[15rem]/thread-list:ps-4",
                 )}
                 onClick={handleClick}
@@ -1614,16 +1618,21 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : null}
               {draftIndicator}
               {title}
-              {rowVisibility.project !== "hidden" &&
-              projectDisplayName &&
-              (scratchFolder !== null || variant === "dense") ? (
-                <span className="max-w-1/4 shrink truncate text-secondary-label text-xs">
-                  {projectDisplayName}
-                </span>
-              ) : null}
-              {titleItems.length > 0 ? clippedIndicators(titleItems) : null}
-              {titleAutomation}
-              {pinIndicator}
+              {clippedIndicators(
+                <>
+                  {rowVisibility.project !== "hidden" &&
+                  projectDisplayName &&
+                  (scratchFolder !== null || dense) ? (
+                    <span className="min-w-0 shrink truncate text-secondary-label text-xs">
+                      {projectDisplayName}
+                    </span>
+                  ) : null}
+                  {titleItems}
+                  {titleAutomation}
+                  {pinIndicator}
+                </>,
+                dense ? "max-w-[18%] empty:hidden @max-[19rem]/thread-list:max-w-[14%]" : undefined,
+              )}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   Regenerating title
@@ -1745,8 +1754,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {/* Last on the line, so the locality marker never moves as the status changes. */}
               {titleLocality}
             </div>
-            {detailsLine}
-            {labelsLine}
+            {dense ? null : detailsLine}
+            {dense ? null : labelsLine}
           </TooltipTrigger>
           {detailsTooltip}
         </Tooltip>
