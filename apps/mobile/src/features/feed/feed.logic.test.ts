@@ -1,0 +1,78 @@
+import { Channel } from "@weave/contracts";
+import { Schema } from "effect";
+import { describe, expect, it } from "vite-plus/test";
+import { parseMarkdownDocument } from "../../lib/markdownDocument";
+import {
+  feedAttention,
+  feedMarkdown,
+  feedWebUrl,
+  isMissingChannelSubscription,
+} from "./feed.logic";
+
+const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
+
+describe("Feed post boundaries", () => {
+  it.each([
+    "file:///etc/passwd",
+    "/etc/passwd",
+    "content://documents/report",
+    "javascript:alert(1)",
+    "data:text/html,test",
+    "//example.test",
+  ])("rejects opening %s", (url) => expect(feedWebUrl(url)).toBeNull());
+
+  it.each(["http://example.test/report", "https://example.test/report"])("opens %s", (url) =>
+    expect(feedWebUrl(url)).toBe(url),
+  );
+
+  it.each([
+    'Before <img src="https://example.test/track"> after',
+    '<video src="file:///private/report"/>',
+    "![track](https://example.test/track)",
+    "![private](file:///private/report)",
+    "![track][image]\n\n[image]: https://example.test/track",
+    String.raw`\\![track](https://example.test/track)`,
+  ])("prevents active content in %s", (body) => {
+    const document = parseMarkdownDocument(feedMarkdown(body));
+    expect(JSON.stringify(document)).not.toMatch(/"type":"(?:html|image|imageReference)"/);
+  });
+
+  it("uses the legacy inbox only when the subscription method is missing", () => {
+    expect(isMissingChannelSubscription("Error: Unknown request tag: channels.subscribe")).toBe(
+      true,
+    );
+    expect(isMissingChannelSubscription("Permission denied for channels.subscribe")).toBe(false);
+    expect(isMissingChannelSubscription("Unknown request tag: channels.posts")).toBe(false);
+  });
+});
+
+it("keeps urgent and important counts distinct and excludes muted or quiet channels", () => {
+  const base = {
+    id: channelId,
+    slug: "reports",
+    name: "Reports",
+    kind: "feed",
+    settings: {
+      unreadDot: "bell-and-list",
+      notify: "never",
+      historyDays: 30,
+      raiseBell: true,
+      mustAcknowledge: true,
+    },
+    unreadHasIssues: false,
+    unreadCount: 12,
+    unacknowledgedCount: 9,
+    latestPostAt: null,
+  } satisfies Channel;
+  expect(
+    feedAttention([
+      { ...base, kind: "alerts", unacknowledgedAlerts: { urgent: 2, important: 3 } },
+      { ...base, unacknowledgedAttentionCount: 0 },
+      { ...base, unacknowledgedAttentionCount: 4 },
+      base,
+      { ...base, settings: { ...base.settings, unreadDot: "muted" } },
+      { ...base, settings: { ...base.settings, raiseBell: false } },
+      { ...base, settings: { ...base.settings, mustAcknowledge: false } },
+    ]),
+  ).toEqual({ urgent: 2, important: 16, unread: 12 });
+});

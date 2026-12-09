@@ -1,0 +1,344 @@
+import { LegendList } from "@legendapp/list/react-native";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  ThreadId,
+  type Channel,
+  type ChannelDispatchInput,
+  type ChannelPost,
+  type ChannelPostsInput,
+  type EnvironmentId,
+} from "@weave/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useContext, useEffect, useRef, useState } from "react";
+import { Alert, View } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
+import { Button } from "../../components/ui/Button";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useNowMinuteMs } from "../../lib/clock";
+import { feedPosts } from "../../state/feed";
+import type { InboxThreadTarget } from "../inbox/inbox.logic";
+import { FeedPostBody } from "./FeedPostBody";
+import { openFeedLink } from "./openFeedLink";
+import { feedWebUrl } from "./feed.logic";
+import { updateFeed } from "./updateFeed";
+
+const filters = [
+  { value: "all", label: "All" },
+  { value: "unacknowledged", label: "Unacknowledged" },
+  { value: "flagged", label: "Flagged" },
+] as const;
+
+type Filter = (typeof filters)[number]["value"];
+type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
+
+interface TimelineProps {
+  channel: Channel;
+  environmentId: EnvironmentId;
+  canManage: boolean;
+  onThread: (target: InboxThreadTarget) => void;
+}
+
+const pagesAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const { environmentId, input, pageCount } = JSON.parse(key) as {
+      environmentId: EnvironmentId;
+      input: ChannelPostsInput;
+      pageCount: number;
+    };
+    const pages = [];
+    let before: number | undefined;
+    for (let index = 0; index < pageCount; index++) {
+      const atom = feedPosts({
+        environmentId,
+        input: { ...input, ...(before === undefined ? {} : { before }) },
+      });
+      const result = get(atom);
+      pages.push({ atom, result });
+      const cursor = AsyncResult.getOrElse(result, () => null)?.nextCursor;
+      if (cursor == null) break;
+      before = cursor;
+    }
+    return pages;
+  }),
+);
+
+export function FeedTimeline(props: TimelineProps) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const [readThrough] = useState(props.channel.readThroughPostId);
+  return (
+    <>
+      <View className="px-4">
+        <SegmentedControl role="tab" options={filters} selected={filter} onSelect={setFilter} />
+      </View>
+      <TimelineList key={filter} {...props} filter={filter} readThrough={readThrough} />
+    </>
+  );
+}
+
+function TimelineList({
+  channel,
+  environmentId,
+  canManage,
+  onThread,
+  filter,
+  readThrough,
+}: TimelineProps & {
+  filter: Filter;
+  readThrough: number | null | undefined;
+}) {
+  const [pageCount, setPageCount] = useState(1);
+  const registry = useContext(RegistryContext);
+  const revision = channel.postsRevision ?? channel.latestPostAt;
+  const lastRevision = useRef(revision);
+  const [atBottom, setAtBottom] = useState(true);
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  const now = useNowMinuteMs();
+  const pages = useAtomValue(
+    pagesAtom(
+      JSON.stringify({
+        environmentId,
+        input: { channelId: channel.id, ...(filter === "all" ? {} : { [filter]: true }) },
+        pageCount,
+      }),
+    ),
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- invalidate mounted RPC pages after a server revision changes
+  useEffect(() => {
+    if (lastRevision.current === revision) return;
+    lastRevision.current = revision;
+    for (const { atom } of pages) registry.refresh(atom);
+  }, [pages, registry, revision]);
+  const posts = pages.flatMap(
+    ({ result }) => AsyncResult.getOrElse(result, () => null)?.posts ?? [],
+  );
+  const cursor = AsyncResult.getOrElse(pages[pages.length - 1]!.result, () => null)?.nextCursor;
+  const newest = posts[0]?.id;
+  const unread =
+    filter === "all" &&
+    atBottom &&
+    canManage &&
+    newest !== undefined &&
+    newest > (channel.readThroughPostId ?? 0)
+      ? newest
+      : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- persist the read position while the newest post is visible
+  useEffect(() => {
+    if (unread !== null)
+      void updateFeed(environmentId, {
+        type: "channel.mark-read",
+        channelId: channel.id,
+        postId: unread,
+      });
+  }, [environmentId, channel.id, unread]);
+  const day = (post: ChannelPost) => new Date(post.createdAt).toLocaleDateString();
+  const firstUnread =
+    filter === "all" &&
+    readThrough !== undefined &&
+    (cursor === null || posts.some((post) => post.id <= (readThrough ?? 0)))
+      ? posts.findLast((post) => post.id > (readThrough ?? 0))?.id
+      : undefined;
+  const loadOlder = () => {
+    if (cursor != null && pages.length === pageCount) setPageCount(pageCount + 1);
+  };
+  return (
+    <LegendList
+      renderScrollComponent={NativeScrollView}
+      initialScrollAtEnd
+      maintainScrollAtEnd
+      alignItemsAtEnd
+      estimatedItemSize={150}
+      contentInsetAdjustmentBehavior="automatic"
+      style={{ flex: 1 }}
+      contentContainerClassName="gap-3 px-4 py-3"
+      maintainVisibleContentPosition
+      data={[...posts].reverse()}
+      extraData={{ expanded, firstUnread, canManage, now }}
+      keyExtractor={(post) => String(post.id)}
+      onStartReached={loadOlder}
+      onStartReachedThreshold={0.3}
+      onScroll={({ nativeEvent }) =>
+        setAtBottom(
+          nativeEvent.contentSize.height -
+            nativeEvent.layoutMeasurement.height -
+            nativeEvent.contentOffset.y <=
+            24,
+        )
+      }
+      scrollEventThrottle={100}
+      ListHeaderComponent={
+        pages.length > 1 && AsyncResult.isFailure(pages[pages.length - 1]!.result) ? (
+          <Button
+            label="Retry older posts"
+            onPress={() => registry.refresh(pages[pages.length - 1]!.atom)}
+          />
+        ) : undefined
+      }
+      ListEmptyComponent={
+        <Text className="text-foreground-secondary">
+          {pages.some(({ result }) => AsyncResult.isFailure(result))
+            ? "Could not load posts."
+            : pages.some(({ result }) => AsyncResult.isInitial(result))
+              ? "Loading posts…"
+              : filter === "flagged"
+                ? "No flagged posts."
+                : filter === "unacknowledged"
+                  ? "No posts to acknowledge."
+                  : "No posts yet."}
+        </Text>
+      }
+      renderItem={({ item: post, index }) => {
+        const older = posts[posts.length - index];
+        const action = (value: PostAction) =>
+          void updateFeed(environmentId, {
+            type: "channel.post-action",
+            channelId: channel.id,
+            postId: post.id,
+            action: value,
+          });
+        const long = post.body.length > 800 || post.body.split("\n").length > 12;
+        const full = expanded.has(post.id);
+        const toggle = () =>
+          setExpanded((previous) => {
+            const next = new Set(previous);
+            if (next.has(post.id)) next.delete(post.id);
+            else next.add(post.id);
+            return next;
+          });
+        const url = feedWebUrl(post.link);
+        const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
+        return (
+          <View className="gap-2">
+            {!older || day(older) !== day(post) ? (
+              <Text className="text-center text-foreground-secondary">{day(post)}</Text>
+            ) : null}
+            {post.id === firstUnread ? (
+              <Text className="border-b border-primary text-center text-primary-text">New</Text>
+            ) : null}
+            <View className="gap-2 rounded-xl bg-secondary p-3">
+              <Text className="text-sm text-foreground-secondary">
+                {[
+                  post.author.id,
+                  new Date(post.createdAt).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  }),
+                  { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
+                  post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
+                  post.alert?.dismissedAt ? "Dismissed" : null,
+                  post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now
+                    ? "Snoozed"
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+              <Text selectable className="font-weave-medium">
+                {post.title}
+              </Text>
+              {post.body ? (
+                <FeedPostBody
+                  body={
+                    long && !full
+                      ? post.body.split("\n").slice(0, 12).join("\n").slice(0, 800)
+                      : post.body
+                  }
+                />
+              ) : null}
+              {long ? (
+                <Button
+                  label={full ? "Show less" : "Show full"}
+                  size="compact"
+                  tone="text"
+                  onPress={toggle}
+                />
+              ) : null}
+              <View className="flex-row flex-wrap gap-1">
+                <Button
+                  label="Copy"
+                  size="compact"
+                  tone="text"
+                  onPress={() => copyTextWithHaptic(`${post.title}\n${post.body}`)}
+                />
+                {url ? (
+                  <Button
+                    label={post.linkLabel ?? "Open link"}
+                    size="compact"
+                    tone="text"
+                    onPress={() => openFeedLink(url)}
+                  />
+                ) : null}
+                {openThread ? (
+                  <Button
+                    label="Open thread"
+                    size="compact"
+                    tone="text"
+                    onPress={() => onThread({ environmentId, threadId: openThread })}
+                  />
+                ) : null}
+                {canManage ? <PostActions post={post} now={now} action={action} /> : null}
+              </View>
+            </View>
+          </View>
+        );
+      }}
+    />
+  );
+}
+
+function PostActions({
+  post,
+  now,
+  action,
+}: {
+  post: ChannelPost;
+  now: number;
+  action: (value: PostAction) => void;
+}) {
+  const items: { label: string; value: PostAction }[] = [
+    {
+      label: post.acknowledgedAt ? "Undo acknowledge" : "Acknowledge",
+      value: { type: post.acknowledgedAt ? "unacknowledge" : "acknowledge" },
+    },
+    {
+      label: post.flagged ? "Undo flag" : "Flag",
+      value: { type: post.flagged ? "unflag" : "flag" },
+    },
+  ];
+  if (post.alert) {
+    items.push({
+      label: post.alert.dismissedAt ? "Restore" : "Dismiss",
+      value: { type: post.alert.dismissedAt ? "restore" : "dismiss" },
+    });
+    const snoozed = post.alert.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now;
+    items.push(
+      snoozed
+        ? { label: "Unsnooze", value: { type: "unsnooze" } }
+        : {
+            label: "Snooze for one hour",
+            value: { type: "snooze", until: new Date(now + 3_600_000).toISOString() },
+          },
+    );
+  }
+  const actions = [
+    ...items.map(({ label, value }) => ({ label, run: () => action(value) })),
+    {
+      label: "Delete post",
+      run: () =>
+        Alert.alert("Delete post?", undefined, [
+          { text: "Cancel", style: "cancel" },
+          { text: "Delete", style: "destructive", onPress: () => action({ type: "delete" }) },
+        ]),
+    },
+  ];
+  return (
+    <Menu
+      actions={actions.map(({ label }, index) => ({ id: String(index), title: label }))}
+      onPressAction={({ nativeEvent }) => actions[Number(nativeEvent.event)]?.run()}
+    >
+      <Text className="min-h-10 px-4 py-2 text-primary-text">Actions</Text>
+    </Menu>
+  );
+}

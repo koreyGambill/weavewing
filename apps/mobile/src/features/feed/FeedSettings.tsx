@@ -1,0 +1,184 @@
+import type { Channel, EnvironmentId } from "@weave/contracts";
+import { useState } from "react";
+import { Alert, ScrollView, TextInput, View } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { updateFeed } from "./updateFeed";
+
+const dotOptions = [
+  { value: "bell-and-list", label: "Bell and list" },
+  { value: "list-only", label: "List only" },
+  { value: "muted", label: "Muted" },
+] as const;
+const notifyOptions = [
+  { value: "never", label: "Never" },
+  { value: "every-post", label: "Every post" },
+  { value: "failures-and-warnings", label: "Issues" },
+] as const;
+
+export function FeedSettings({
+  environmentId,
+  channel,
+  onDone,
+  onDelete,
+}: {
+  environmentId: EnvironmentId;
+  channel: Channel | undefined;
+  onDone: () => void;
+  onDelete: () => void;
+}) {
+  const [name, setName] = useState(channel?.name ?? "");
+  const [settings, setSettings] = useState<Channel["settings"] | undefined>(channel?.settings);
+  const [history, setHistory] = useState(String(channel?.settings.historyDays ?? ""));
+  const [rate, setRate] = useState(String(channel?.settings.postsPerHour ?? ""));
+  const [guidance, setGuidance] = useState(channel?.settings.guidance ?? "");
+  const [saving, setSaving] = useState(false);
+  const valid =
+    name.trim().length > 0 &&
+    (!settings ||
+      (validInteger(history, 3650) &&
+        (validInteger(rate, 600) ||
+          (!rate.trim() && channel?.settings.postsPerHour === undefined))));
+  const save = async () => {
+    setSaving(true);
+    if (channel && settings) {
+      const { guidance: _guidance, postsPerHour: _rate, ...remaining } = settings;
+      const ok = await updateFeed(environmentId, {
+        type: "channel.set-settings",
+        channelId: channel.id,
+        settings: {
+          ...remaining,
+          historyDays: Number(history),
+          ...(rate.trim() ? { postsPerHour: Number(rate) } : {}),
+          ...(guidance.trim() ? { guidance: guidance.trim() } : {}),
+        },
+      });
+      if (
+        !ok ||
+        (channel.kind !== "alerts" &&
+          name.trim() !== channel.name &&
+          !(await updateFeed(environmentId, {
+            type: "channel.rename",
+            channelId: channel.id,
+            name: name.trim(),
+          })))
+      ) {
+        setSaving(false);
+        return;
+      }
+    } else if (!(await updateFeed(environmentId, { type: "channel.create", name: name.trim() }))) {
+      setSaving(false);
+      return;
+    }
+    onDone();
+  };
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-3 px-4 pb-8">
+      {channel?.kind !== "alerts" ? (
+        <Field label="Channel name" value={name} onChangeText={setName} maxLength={128} />
+      ) : null}
+      {settings ? (
+        <>
+          <Button
+            label={settings.mustAcknowledge ? "Must acknowledge · On" : "Must acknowledge · Off"}
+            onPress={() => setSettings({ ...settings, mustAcknowledge: !settings.mustAcknowledge })}
+          />
+          <Button
+            label={settings.raiseBell ? "Raise the bell · On" : "Raise the bell · Off"}
+            onPress={() => setSettings({ ...settings, raiseBell: !settings.raiseBell })}
+          />
+          <Text>Unread dot</Text>
+          <SegmentedControl
+            role="tab"
+            selected={settings.unreadDot}
+            options={dotOptions}
+            onSelect={(unreadDot) => setSettings({ ...settings, unreadDot })}
+          />
+          <Text>Notify</Text>
+          <SegmentedControl
+            role="tab"
+            selected={settings.notify}
+            options={notifyOptions}
+            onSelect={(notify) => setSettings({ ...settings, notify })}
+          />
+          <Field label="History (1–3650 days)" value={history} onChangeText={setHistory} numeric />
+          <Field label="Posts per hour (1–600)" value={rate} onChangeText={setRate} numeric />
+          <Field
+            label="Guidance for agents"
+            value={guidance}
+            onChangeText={(value) =>
+              setGuidance(value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " "))
+            }
+            maxLength={280}
+          />
+        </>
+      ) : null}
+      <Button
+        label={channel ? "Save" : "Create channel"}
+        tone="primary"
+        disabled={!valid}
+        loading={saving}
+        onPress={() => void save()}
+      />
+      {channel?.kind === "feed" ? (
+        <Button
+          label="Delete channel"
+          tone="danger"
+          disabled={saving}
+          onPress={() =>
+            Alert.alert("Delete channel?", "This removes its posts.", [
+              { text: "Cancel", style: "cancel" },
+              {
+                text: "Delete",
+                style: "destructive",
+                onPress: () => {
+                  setSaving(true);
+                  void updateFeed(environmentId, {
+                    type: "channel.delete",
+                    channelId: channel.id,
+                  }).then((ok) => {
+                    if (ok) onDelete();
+                    else setSaving(false);
+                  });
+                },
+              },
+            ])
+          }
+        />
+      ) : null}
+    </ScrollView>
+  );
+}
+
+function validInteger(value: string, maximum: number) {
+  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= maximum;
+}
+
+function Field({
+  label,
+  value,
+  onChangeText,
+  maxLength,
+  numeric,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  maxLength?: number;
+  numeric?: boolean;
+}) {
+  return (
+    <View className="gap-1">
+      <Text>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChangeText}
+        maxLength={maxLength}
+        keyboardType={numeric ? "number-pad" : "default"}
+        className="min-h-12 rounded-lg bg-secondary px-3 text-foreground"
+      />
+    </View>
+  );
+}

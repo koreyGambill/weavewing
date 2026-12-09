@@ -3,38 +3,48 @@ import { useState } from "react";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
-import { inboxBadgeText, inboxButtonLabel, inboxSignal } from "./inbox.logic";
+import { inboxBadgeText, inboxSignal, type InboxThreadTarget } from "./inbox.logic";
+import { FeedSheet, feedEntries } from "../feed/FeedSheet";
+import { feedAttention } from "../feed/feed.logic";
 import { InboxSheet } from "./InboxSheet";
 import { useInboxEnvironments } from "./useInboxEnvironments";
 
 /**
- * The thread list header's Inbox entry: the button's label and unread badge across every
+ * The thread list header's Feed entry: the button's label and unread badge across every
  * connected environment, and the sheet it opens, which the caller mounts beside the button.
  */
 export function useInboxHeader() {
   const environments = useInboxEnvironments();
   const selectDetail = useSelectWorkspaceDetail();
-  const [open, setOpen] = useState(false);
-  const signal = inboxSignal(environments);
+  const [screen, setScreen] = useState<"feed" | "legacy" | null>(null);
+  const legacy = environments.filter((environment) => environment.legacy);
+  const attention = feedAttention(feedEntries(environments).map(({ channel }) => channel));
+  const count =
+    (attention.urgent + attention.important || attention.unread) + inboxSignal(legacy).unread;
+  const close = (thread: InboxThreadTarget | null) => {
+    setScreen(null);
+    if (thread === null) return;
+    const { messageId, ...params } = thread;
+    if (messageId !== undefined)
+      requestThreadMessageJump(scopedThreadKey(params.environmentId, params.threadId), messageId);
+    selectDetail({ name: "Thread", params });
+  };
   return {
-    accessibilityLabel: inboxButtonLabel(signal),
-    badge: inboxBadgeText(signal.unread),
-    open: () => setOpen(true),
-    sheet: open ? (
-      <InboxSheet
-        environments={environments}
-        onClose={(thread) => {
-          setOpen(false);
-          if (thread === null) return;
-          const { messageId, ...params } = thread;
-          if (messageId !== undefined)
-            requestThreadMessageJump(
-              scopedThreadKey(params.environmentId, params.threadId),
-              messageId,
-            );
-          selectDetail({ name: "Thread", params });
-        }}
-      />
-    ) : null,
+    accessibilityLabel: count
+      ? `Feed, ${count} unread, ${attention.urgent} urgent, ${attention.important} important`
+      : "Feed",
+    badge: inboxBadgeText(count),
+    open: () =>
+      setScreen(legacy.length > 0 && legacy.length === environments.length ? "legacy" : "feed"),
+    sheet:
+      screen === "feed" ? (
+        <FeedSheet
+          environments={environments}
+          onClose={close}
+          onLegacy={() => setScreen("legacy")}
+        />
+      ) : screen === "legacy" ? (
+        <InboxSheet environments={legacy} onClose={close} />
+      ) : null,
   };
 }
