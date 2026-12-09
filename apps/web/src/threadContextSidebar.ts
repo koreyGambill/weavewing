@@ -76,7 +76,7 @@ interface RelatedShell {
   readonly lineage: {
     readonly parentThreadId?: string | null;
     readonly relationshipToParent?: "fork" | "subagent" | null;
-    readonly sideChat?: boolean;
+    readonly sideChat?: boolean | undefined;
   };
 }
 
