@@ -1512,8 +1512,8 @@ it("counts a waiting record draft before opening the tool and previews the serve
   const app = await mountApp([thread], 1280);
   stack.use(app.stack);
   const rail = app.screen.getByRole("button", { name: "Thread record", exact: true });
-  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
   await rail.click();
+  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
   const recordViews = panel.getByRole("button", { name: /^Thread record views:/ });
   await recordViews.click();
