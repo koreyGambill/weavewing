@@ -111,17 +111,14 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       dispatch: ({ commands }) => {
         mutations(commands);
         let members = [...snapshot.memberships];
-        let groups = [...snapshot.groups];
+        const groups = [...snapshot.groups];
         for (const command of commands) {
           if (command.type === "group.create") {
-            groups = [
-              ...groups,
-              {
-                ...group(command.groupId, command.name),
-                kind: command.kind ?? "group",
-                status: command.kind === "initiative" ? "active" : null,
-              },
-            ];
+            groups.push({
+              ...group(command.groupId, command.name),
+              kind: command.kind ?? "group",
+              status: command.kind === "initiative" ? "active" : null,
+            });
             continue;
           }
           if (
