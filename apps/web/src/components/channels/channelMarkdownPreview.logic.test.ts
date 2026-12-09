@@ -193,3 +193,8 @@ it.each([
 ])("ends the excerpt before a list-item fence whose prefix holds a tab", (body) => {
   expect(channelMarkdownPreview(body)).toBe("");
 });
+
+it("counts a display-math opener with text after a table as one of its rows", () => {
+  const body = "| A | B |\n| - | - |\n| 1 | 2 |\n$$ x\n| 3 | 4 |\n| 5 | 6 |\n| 7 | 8 |\n";
+  expect(channelMarkdownPreview(body)).toBe("| A | B |\n| - | - |\n| 1 | 2 |\n$$ x\n| 3 | 4 |\n");
+});

@@ -10,8 +10,9 @@ const INDENTED_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const QUOTE = /^(?: {0,3}>[ \t]?)*/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
+// A math opener interrupts a table only when nothing follows it; `$$ x` is another row.
 const BLOCK_START =
-  /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|\$\$)/;
+  /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|\$\$+[ \t]*$)/;
 const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const MATH_FENCE = /^ {0,3}(\$\$+)[ \t]*$/;
 const REFERENCE_TITLE = /^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*(?:<[^>]+>|\S+)[ \t]+(["'(])/;
