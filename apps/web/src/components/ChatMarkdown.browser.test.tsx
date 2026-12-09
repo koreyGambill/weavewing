@@ -825,6 +825,18 @@ describe("ChatMarkdown skill chips", () => {
   });
 });
 
+it("labels a details toggle with its own summary", async () => {
+  setup();
+  await using screen = await renderText(
+    "<details><summary>Custom Title</summary>\n\nHidden body\n\n</details>",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Custom Title" }));
+  await expect.element(screen.getByText("Hidden body")).toBeVisible();
+  expect(
+    screen.container.querySelector("[data-markdown-details-content]")?.textContent?.trim(),
+  ).toBe("Hidden body");
+});
+
 describe("ChatMarkdown headings", () => {
   it("keeps insight streaming, reference links, and heading anchors in one message", async () => {
     setup();
