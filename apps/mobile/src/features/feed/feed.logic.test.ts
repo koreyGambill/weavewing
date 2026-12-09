@@ -28,6 +28,7 @@ describe("Feed post boundaries", () => {
   it.each([
     'Before <img src="https://example.test/track"> after',
     '<video src="file:///private/report"/>',
+    "<div>\n![track](https://example.test/track)\n</div>",
     "![track](https://example.test/track)",
     "![private](file:///private/report)",
     "![track][image]\n\n[image]: https://example.test/track",

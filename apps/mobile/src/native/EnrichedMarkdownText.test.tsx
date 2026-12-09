@@ -1,0 +1,79 @@
+import { act, useEffect, type ComponentProps, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import type { EnrichedMarkdownText } from "react-native-enriched-markdown";
+import { expect, it, vi } from "vite-plus/test";
+import { MobileEnrichedMarkdownText } from "./EnrichedMarkdownText";
+import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
+
+const bridge = vi.hoisted(() => ({
+  current: undefined as ComponentProps<typeof EnrichedMarkdownText> | undefined,
+}));
+
+vi.mock("react-native-enriched-markdown", () => ({
+  EnrichedMarkdownText(props: ComponentProps<typeof EnrichedMarkdownText>) {
+    bridge.current = props;
+    useEffect(() => {
+      props.onLinksChange?.([
+        { url: "/etc/passwd" } as Parameters<NonNullable<typeof props.onLinksChange>>[0][number],
+      ]);
+    }, []);
+    return null;
+  },
+}));
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  StyleSheet: { hairlineWidth: 1 },
+  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Image: { resolveAssetSource: () => ({ uri: "test-icon" }) },
+  useWindowDimensions: () => ({ fontScale: 1 }),
+}));
+vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark", mathRenderingEnabled: false }),
+}));
+vi.mock("../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("./HighlightedCodeBlock", () => ({ HighlightedCodeBlock: () => null }));
+vi.mock("./MermaidCodeBlock", () => ({ MermaidCodeBlock: () => null }));
+vi.mock("../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../components/ui/Dialog", () => ({}));
+vi.mock("../lib/copyTextWithHaptic", () => ({}));
+
+const textStyle: NativeMarkdownTextStyle = {
+  color: "#fff",
+  strongColor: "#fff",
+  mutedColor: "#fff",
+  linkColor: "#fff",
+  inlineCodeColor: "#fff",
+  codeColor: "#fff",
+  codeBackgroundColor: "#000",
+  codeBlockBackgroundColor: "#000",
+  fileTextColor: "#fff",
+  quoteMarkerColor: "#fff",
+  dividerColor: "#fff",
+  fontSize: 16,
+  lineHeight: 24,
+  fontFamily: "System",
+  boldFontFamily: "System",
+  headingFontFamily: "System",
+};
+
+it("passes neither file chips nor an image URL through the untrusted native boundary", async () => {
+  const root = createRoot(document.createElement("div"));
+  const image = { url: "https://example.test/tracker" } as Parameters<
+    NonNullable<ComponentProps<typeof EnrichedMarkdownText>["resolveImageSource"]>
+  >[0];
+  await act(async () =>
+    root.render(
+      <MobileEnrichedMarkdownText
+        untrusted
+        textStyle={textStyle}
+        markdown="[secret](/etc/passwd)"
+      />,
+    ),
+  );
+  expect(bridge.current?.markdown).toBe("[secret](/etc/passwd)");
+  expect(bridge.current?.markdownStyle?.linkVariants).toBeUndefined();
+  expect(bridge.current?.linkPillContent).toBeUndefined();
+  const source = await bridge.current?.resolveImageSource?.(image);
+  expect(source).toEqual({ uri: "" });
+  await act(async () => root.unmount());
+});

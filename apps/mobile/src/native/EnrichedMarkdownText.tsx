@@ -372,16 +372,18 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [baseMarkdownStyle, linkVariants, untrusted],
   );
   const renderers = {
-    image: renderImage
-      ? (block: MarkdownImageBlock) => {
-          const element = renderImage({
-            href: block.url,
-            alt: block.altText || null,
-            title: block.title || null,
-          });
-          return isValidElement(element) ? element : undefined;
-        }
-      : undefined,
+    image: untrusted
+      ? () => <View />
+      : renderImage
+        ? (block: MarkdownImageBlock) => {
+            const element = renderImage({
+              href: block.url,
+              alt: block.altText || null,
+              title: block.title || null,
+            });
+            return isValidElement(element) ? element : undefined;
+          }
+        : undefined,
     code: untrusted
       ? undefined
       : (block: MarkdownCodeBlock) =>
@@ -393,7 +395,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
             themeAppearance,
           ),
   };
-  const resolveNativeImageSource = useRetryingImageSource(resolveImageSource);
+  const resolveNativeImageSource = useRetryingImageSource(
+    untrusted ? undefined : resolveImageSource,
+  );
   const renderMarkdown = (openAndroidMenu?: () => void) => {
     const onLinkLongPress =
       Platform.OS === "android" && props.fileContextMenu

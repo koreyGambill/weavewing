@@ -62,7 +62,7 @@ export function neutralizeUntrustedMarkdown(markdown: string): string {
           end: end.offset,
           content:
             node.type === "html"
-              ? node.value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+              ? node.value.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`)
               : "Image blocked",
         });
       }
