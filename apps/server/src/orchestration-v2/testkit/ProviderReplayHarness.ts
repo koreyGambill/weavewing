@@ -359,8 +359,11 @@ export function layerWithRegistry<Error>(
     layerEffectOutboxProvided,
     TurnItemPositionStore.layer,
   ).pipe(Layer.provide(layerDatabase));
-  const layerEventSinkProvided = EventSink.layerFromStores.pipe(
-    Layer.provide(Layer.mergeAll(layerStores, layerDatabase)),
+  const layerEnvironmentIdentity = Layer.succeed(ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
+  });
+  const layerEventSinkProvided = EventSink.layerFromEnvironmentStores.pipe(
+    Layer.provide(Layer.mergeAll(layerStores, layerDatabase, layerEnvironmentIdentity)),
   );
   const layerRuntime = RuntimePolicy.layerEnforcingCeiling.pipe(
     Layer.provide(Layer.merge(layerRuntimeBase, layerServerSettings)),
@@ -397,9 +400,6 @@ export function layerWithRegistry<Error>(
   const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
     Layer.provide(Layer.mergeAll(layerCheckpointStore, IdAllocator.layer, layerStores)),
   );
-  const layerEnvironmentIdentity = Layer.succeed(ServerEnvironmentIdentity, {
-    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
-  });
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
     Layer.provide(Layer.merge(IdAllocator.layer, layerEnvironmentIdentity)),
   );

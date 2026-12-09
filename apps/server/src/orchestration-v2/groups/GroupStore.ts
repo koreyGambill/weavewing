@@ -126,11 +126,12 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
     SELECT json_group_array(json_object(
       'goal', json(goal.payload_json),
       'memberships', json((
-        SELECT json_group_array(json(membership.payload_json))
+        SELECT json_group_array(json(membership.payload_json)
+          ORDER BY json_extract(membership.payload_json, '$.order'), membership.membership_id)
         FROM orchestration_group_membership_projection AS membership
         WHERE membership.group_id = goal.group_id
       ))
-    )) AS goals
+    ) ORDER BY json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
     FROM orchestration_group_projection AS initiative
     JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
     WHERE initiative.kind = 'initiative'
@@ -316,6 +317,7 @@ export type GroupCreationMembership = { readonly environmentId: EnvironmentId } 
 export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChanges")(function* (
   sql: SqlClient.SqlClient,
   event: OrchestrationV2DomainEvent,
+  environmentId: EnvironmentId,
   creation?: GroupCreationMembership,
 ) {
   if (event.type !== "thread.created" && event.type !== "thread.deleted") return false;
@@ -331,7 +333,8 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
   if (memberOf === null && creation === undefined) return false;
   if (creation === undefined) {
     const rows = yield* sql`
-      SELECT 1 FROM orchestration_group_membership_projection WHERE thread_id = ${memberOf} LIMIT 1
+      SELECT 1 FROM orchestration_group_membership_projection
+      WHERE thread_id = ${memberOf} AND thread_environment_id = ${environmentId} LIMIT 1
     `;
     if (rows.length === 0) return false;
   }
@@ -358,7 +361,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       if (
         goals.has(membership.groupId) ||
         membership.thread.threadId !== parentId ||
-        (source !== undefined && membership.thread.environmentId !== source.environmentId)
+        membership.thread.environmentId !== environmentId
       )
         continue;
       decision.addMember(
@@ -396,9 +399,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       );
     }
   } else {
-    for (const membership of before.memberships) {
-      if (membership.thread.threadId === event.threadId) decision.removeThread(membership.thread);
-    }
+    decision.removeThread({ environmentId, threadId: event.threadId });
   }
   const sequence = yield* recordGroupChange(sql, {
     type: created ? "memberships.inherited" : "memberships.thread-deleted",

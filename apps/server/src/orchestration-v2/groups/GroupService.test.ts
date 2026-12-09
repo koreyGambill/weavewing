@@ -5,6 +5,8 @@ import {
   EnvironmentId,
   EventId,
   GroupId,
+  GroupMembership,
+  GroupMembershipId,
   GroupTrackerLinkId,
   MessageId,
   ProjectId,
@@ -21,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -803,5 +806,64 @@ it.effect("publishes only new group sequences", () =>
     assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), []);
     yield* createThread(memberThread, projectId, { groupId: first });
     assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), [undefined]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("thread lifecycle changes leave other environments' memberships alone", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    const groups = yield* Groups.GroupService;
+    yield* groups.dispatch({
+      commandId: CommandId.make("foreign-membership-group"),
+      commands: [createGroup(first)],
+    });
+    const foreignEnvironment = EnvironmentId.make("other-environment");
+    const id = GroupMembershipId.make("41a5fe71-b603-40cd-b856-ec366335b7ad");
+    const now = yield* DateTime.now;
+    const member = {
+      id,
+      groupId: first,
+      thread: { environmentId: foreignEnvironment, threadId: parentThread },
+      relation: "member",
+      order: 0,
+      addedBy: { kind: "user" },
+      createdAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+    } satisfies GroupMembership;
+    const sql = yield* SqlClient.SqlClient;
+    const payload = yield* Schema.encodeEffect(Schema.fromJsonString(GroupMembership))(member);
+    yield* sql`INSERT INTO orchestration_group_membership_projection
+      (membership_id, group_id, thread_id, thread_environment_id, payload_json)
+      VALUES (${id}, ${first}, ${parentThread}, ${foreignEnvironment}, ${payload})`;
+    const engine = yield* OrchestratorV2;
+    const parent = (yield* engine.getThreadRecords(parentThread, [])).thread;
+    const sink = yield* EventSinkV2;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("scoped-native-child"),
+          type: "thread.created",
+          threadId: memberThread,
+          occurredAt: now,
+          payload: {
+            ...parent,
+            id: memberThread,
+            lineage: {
+              parentThreadId: parentThread,
+              rootThreadId: parentThread,
+              relationshipToParent: "subagent",
+            },
+          },
+        },
+      ],
+    });
+    assert.deepEqual((yield* groups.list()).memberships, [member]);
+    yield* engine.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("scoped-parent-delete"),
+      threadId: parentThread,
+    });
+    assert.deepEqual((yield* groups.list()).memberships, [member]);
   }).pipe(Effect.provide(layer)),
 );

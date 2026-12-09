@@ -44,6 +44,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { recordThreadGroupChanges, type GroupCreationMembership } from "./groups/GroupStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -323,6 +324,10 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
+    const environmentId = Option.isSome(identity)
+      ? yield* identity.value.getEnvironmentId
+      : undefined;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
     const eventStore = yield* EventStore.EventStoreV2;
@@ -530,10 +535,15 @@ const layerBase: Layer.Layer<
           if (event.type === "context-transfer.created" && event.payload.type === "fork") {
             yield* threadRecord.snapshotFork(event.payload);
           }
-          if (event.type === "thread.created" || event.type === "thread.deleted") {
+          const localEnvironmentId = environmentId ?? groupSource?.environmentId;
+          if (
+            localEnvironmentId !== undefined &&
+            (event.type === "thread.created" || event.type === "thread.deleted")
+          ) {
             const changed = yield* recordThreadGroupChanges(
               sql,
               event,
+              localEnvironmentId,
               event.type === "thread.created" ? groupSource : undefined,
             );
             groupChanged ||= changed;
@@ -1453,6 +1463,15 @@ const layerBase: Layer.Layer<
 
 /** Share the worker's outbox instance: enqueue wakeups are in-memory. */
 export const layerFromStores = layerBase;
+
+/** Production sinks bind membership updates to the server's environment. */
+export const layerFromEnvironmentStores = Layer.unwrap(
+  ServerEnvironmentIdentity.pipe(
+    Effect.map((identity) =>
+      layerBase.pipe(Layer.provide(Layer.succeed(ServerEnvironmentIdentity, identity))),
+    ),
+  ),
+);
 
 export const layer: Layer.Layer<
   EventSinkV2,
