@@ -1,14 +1,25 @@
-import { Channel, EnvironmentId, type ChannelPost } from "@weave/contracts";
+import { Channel, EnvironmentId, type ChannelPost, type ChannelPostsPage } from "@weave/contracts";
+import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import { Schema } from "effect";
-import { AsyncResult } from "effect/reactivity";
-import { act, Fragment, type ReactNode } from "react";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { SelectableMarkdownTextProps } from "../../native/SelectableMarkdownText.types";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
+
+const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  server.clear();
+  vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 const channel = Schema.decodeSync(Channel)({
   id: "ebfe481b-1075-488b-a572-4b88a8a15c22",
@@ -63,7 +74,12 @@ const alertPost: ChannelPost = {
 };
 
 vi.mock("react-native", () => ({
-  Alert: { alert: vi.fn() },
+  Alert: {
+    alert: vi.fn(
+      (_title, _description, buttons?: readonly { text: string; onPress?: () => void }[]) =>
+        buttons?.find((button) => button.text === "Delete")?.onPress?.(),
+    ),
+  },
   Linking: { openURL: vi.fn() },
   Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -74,13 +90,36 @@ vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
     data,
     renderItem,
+    onScroll,
   }: {
     data: readonly ChannelPost[];
     renderItem: (row: { item: ChannelPost; index: number }) => ReactNode;
+    onScroll: (event: {
+      nativeEvent: {
+        contentSize: { height: number };
+        layoutMeasurement: { height: number };
+        contentOffset: { y: number };
+      };
+    }) => void;
   }) => (
     <section>
+      <button
+        onClick={() =>
+          onScroll({
+            nativeEvent: {
+              contentSize: { height: 1000 },
+              layoutMeasurement: { height: 100 },
+              contentOffset: { y: 0 },
+            },
+          })
+        }
+      >
+        Scroll to history
+      </button>
       {data.map((item, index) => (
-        <Fragment key={item.id}>{renderItem({ item, index })}</Fragment>
+        <div key={item.id} data-post={item.id}>
+          {renderItem({ item, index })}
+        </div>
       ))}
     </section>
   ),
@@ -120,14 +159,23 @@ vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }))
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
-  return {
-    feedPosts: ({ input }: { input: { channelId: Channel["id"] } }) =>
-      Atom.make(() =>
-        AsyncResult.success({
-          posts: [input.channelId === alertChannel.id ? alertPost : post],
+  const queries = Atom.family((key: string) =>
+    Atom.make(() => {
+      const { channelId, before } = JSON.parse(key) as {
+        channelId: Channel["id"];
+        before?: number;
+      };
+      return AsyncResult.success(
+        server.get(before) ?? {
+          posts: before === undefined ? [channelId === alertChannel.id ? alertPost : post] : [],
           nextCursor: null,
-        }),
-      ),
+        },
+      );
+    }),
+  );
+  return {
+    feedPosts: ({ input }: { input: { channelId: Channel["id"]; before?: number } }) =>
+      queries(JSON.stringify(input)),
   };
 });
 vi.mock("../../native/SelectableMarkdownText", () => ({
@@ -138,7 +186,7 @@ vi.mock("../../native/SelectableMarkdownText", () => ({
     expect(props.fileEmbedLabel).toBeUndefined();
     expect(props.fileContextMenu).toBeUndefined();
     expect(props.renderImage).toBeUndefined();
-    return <div data-markdown={props.markdown} />;
+    return <div data-markdown={props.markdown} data-selectable={props.selectable} />;
   },
 }));
 
@@ -209,7 +257,11 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   expect(container.textContent).toContain("Review the latest report.");
   expect(container.textContent).toContain("Flagged");
   expect(container.textContent).toContain("Show full");
-  expect(container.querySelector("[data-markdown]")?.getAttribute("data-markdown")).toBe(post.body);
+  const preview = container.querySelector("[data-markdown]");
+  const markdown = preview?.getAttribute("data-markdown");
+  expect(markdown?.length).toBeLessThan(post.body.length);
+  expect(markdown?.endsWith("\n```")).toBe(true);
+  expect(preview?.getAttribute("data-selectable")).toBe("false");
   expect(container.textContent).toContain("Needs acknowledgment");
   expect(container.textContent).not.toContain("Settings");
   expect(container.textContent).not.toContain("Actions");
@@ -258,4 +310,98 @@ it("offers the existing snooze durations before dispatching the selected one", a
     action: { type: "snooze", until: expect.any(String) },
   });
   await act(async () => root.unmount());
+});
+
+it("refreshes bridged posts after flagging and deletion during a gap and drops them when history shrinks", async () => {
+  const registry = AtomRegistry.make();
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const environmentId = EnvironmentId.make("test-environment");
+  const page = (ids: readonly number[], nextCursor: number | null): ChannelPostsPage => ({
+    posts: ids.map((id) => ({ ...post, id, flagged: false })),
+    nextCursor,
+  });
+  const render = (postsRevision: number) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
+            environmentId={environmentId}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string, postId?: number) => {
+    const scope = postId === undefined ? element : element.querySelector(`[data-post="${postId}"]`);
+    return [...(scope?.querySelectorAll("button") ?? [])].find(
+      (item) => item.textContent === label,
+    );
+  };
+  const click = async (label: string, postId?: number) => {
+    const target = button(label, postId);
+    expect(target).toBeDefined();
+    await act(async () => target?.click());
+  };
+  const row = (id: number) => element.querySelector(`[data-post="${id}"]`);
+  vi.mocked(updateFeed).mockImplementation(async (_environment, input) => {
+    if (input.type !== "channel.post-action") return false;
+    for (const [before, current] of server) {
+      const posts =
+        input.action.type === "delete"
+          ? current.posts.filter(({ id }) => id !== input.postId)
+          : current.posts.map((entry) =>
+              entry.id === input.postId ? { ...entry, flagged: true } : entry,
+            );
+      server.set(before, { ...current, posts });
+    }
+    return true;
+  });
+  server.set(undefined, page([8, 7, 6], 6));
+  await render(1);
+  await click("Scroll to history");
+  server.set(undefined, page([9, 8, 7], 7));
+  server.set(9, page([8, 7, 6], 6));
+  await render(2);
+  expect(row(6)).not.toBeNull();
+  await click("Flag", 6);
+  expect(row(6)?.textContent).toContain("Flagged");
+  server.set(undefined, page([20, 19, 18], 18));
+  server.set(10, page([9, 8, 7], 7));
+  await render(3);
+  expect(button("New posts, back to latest")).toBeDefined();
+  await click("Delete post", 8);
+  expect(row(8)).toBeNull();
+  expect(row(6)?.textContent).toContain("Flagged");
+  server.set(undefined, page([20], null));
+  await render(4);
+  expect(element.querySelectorAll("[data-post]")).toHaveLength(1);
+  expect(row(20)).not.toBeNull();
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("shows unread alerts from legacy connections beside the Feed channels", () => {
+  const environmentId = EnvironmentId.make("legacy-environment");
+  const html = renderToStaticMarkup(
+    <FeedSheet
+      environments={[
+        {
+          environmentId,
+          label: "Example",
+          channels: AsyncResult.initial(),
+          legacy: true,
+          canManage: false,
+          inbox: { ...EMPTY_NOTIFICATION_INBOX, unreadCount: 2 },
+          failed: false,
+          canUpdate: false,
+        },
+      ]}
+      onClose={() => {}}
+      onLegacy={() => {}}
+    />,
+  );
+  expect(html).toContain("Alerts from older servers · 2 unread");
 });

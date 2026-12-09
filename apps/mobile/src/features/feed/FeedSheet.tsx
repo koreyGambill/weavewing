@@ -13,6 +13,8 @@ import { FeedSettings } from "./FeedSettings";
 
 import { feedChannelCount } from "./feedLabels";
 
+import { inboxSignal } from "../inbox/inbox.logic";
+
 type Environment = ReturnType<typeof useInboxEnvironments>[number];
 
 export function feedEntries(environments: readonly Environment[]) {
@@ -60,6 +62,8 @@ export function FeedSheet(props: {
     settings &&
     environment?.canManage &&
     (channel !== undefined || selection?.channelId === undefined);
+  const legacyHosts = props.environments.filter((item) => item.legacy);
+  const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
     if (!settings || !channel) setSelection(null);
     setSettings(false);
@@ -130,8 +134,15 @@ export function FeedSheet(props: {
               }
             />
           ))}
-          {props.environments.some((item) => item.legacy) ? (
-            <Button label="Alerts from older servers" onPress={() => leave(props.onLegacy)} />
+          {legacyHosts.length > 0 ? (
+            <Button
+              label={
+                legacyUnread > 0
+                  ? `Alerts from older servers · ${legacyUnread} unread`
+                  : "Alerts from older servers"
+              }
+              onPress={() => leave(props.onLegacy)}
+            />
           ) : null}
           {props.environments.some((item) => AsyncResult.isInitial(item.channels)) ? (
             <Text>Loading channels…</Text>
