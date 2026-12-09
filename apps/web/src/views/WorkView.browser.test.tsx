@@ -30,7 +30,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 // The Pull requests tab's code never finishes loading.
-vi.mock(import("~/components/pullRequest/PullRequestsPage"), () => {
+vi.mock("~/components/pullRequest/PullRequestsPage", () => {
   const never = new Promise<never>(() => {});
   return { PullRequestsPage: () => null, PullRequestsTool: () => use(never) };
 });
