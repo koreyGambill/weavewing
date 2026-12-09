@@ -2134,46 +2134,64 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
         assert.isNull((yield* orchestrator.getThreadShell(parent.parentThreadId))!.settledAt);
       }),
   );
-  it.effect("applies the caller's mode limit to each delegate after the bulk request commits", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threads = yield* ThreadManagementService.ThreadManagementService;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const parent = yield* seedParent("bulk-mode-limit", undefined, "auto");
-      const children = yield* Effect.forEach(["full-access", "auto"] as const, (runtimeMode) =>
-        seedRestartCancelledChild({
+  it.effect.each(["thread", "parent"] as const)(
+    "applies the caller's mode limit to children and grandchildren during %s settlement",
+    (scope) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const parent = yield* seedParent(`settle-mode-limit-${scope}`, undefined, "auto");
+        const [blocked, permitted] = yield* Effect.forEach(
+          ["full-access", "auto"] as const,
+          (runtimeMode) =>
+            seedRestartCancelledChild({
+              ...parent,
+              name: `settle-mode-limit-${scope}-${runtimeMode}`,
+              completionWake: "always",
+              continuationPending: false,
+              runStatus: "completed",
+              runtimeMode,
+            }),
+        );
+        const grandchild = yield* seedRestartCancelledChild({
           ...parent,
-          name: `bulk-mode-limit-${runtimeMode}`,
+          parentThreadId: permitted.childThreadId,
+          parentRunId: permitted.childRunId,
+          name: `settle-mode-limit-${scope}-grandchild`,
           completionWake: "always",
           continuationPending: false,
           runStatus: "completed",
-          runtimeMode,
-        }),
-      );
-      for (const child of children) {
-        yield* orchestrator.recoverDelegatedTask(child.childThreadId);
-        yield* seedResultDelivery(parent.parentThreadId, child.taskId, "delivered");
-      }
-      yield* threads
-        .settleDelegates({
-          type: "thread.settle-delegates",
-          commandId: CommandId.make("command:bulk-mode-limit"),
+          runtimeMode: "full-access",
+        });
+        yield* orchestrator.recoverDelegatedTask(grandchild.childThreadId);
+        yield* seedResultDelivery(permitted.childThreadId, grandchild.taskId, "delivered");
+        for (const child of [blocked, permitted]) {
+          yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+          yield* seedResultDelivery(parent.parentThreadId, child.taskId, "delivered");
+        }
+        const common = {
+          commandId: CommandId.make(`command:settle-mode-limit-${scope}`),
           threadId: parent.parentThreadId,
-          scope: "thread",
-        })
-        .pipe(
+        };
+        const request =
+          scope === "parent"
+            ? orchestrator.dispatch({ ...common, type: "thread.settle" })
+            : threads.settleDelegates({ ...common, type: "thread.settle-delegates", scope });
+        yield* request.pipe(
           Effect.provideService(DispatchModeLimit, {
             runtimeMode: "auto",
             interactionMode: "default",
           }),
         );
-      yield* worker.drain();
-      assert.isNull((yield* orchestrator.getThreadShell(children[0]!.childThreadId))!.settledAt);
-      assert.equal(
-        (yield* orchestrator.getThreadShell(children[1]!.childThreadId))?.settledOverride,
-        "settled",
-      );
-    }),
+        yield* worker.drain();
+        assert.isNull((yield* orchestrator.getThreadShell(blocked.childThreadId))!.settledAt);
+        assert.isNull((yield* orchestrator.getThreadShell(grandchild.childThreadId))!.settledAt);
+        assert.equal(
+          (yield* orchestrator.getThreadShell(permitted.childThreadId))?.settledOverride,
+          "settled",
+        );
+      }),
   );
 
   it.effect("applies the caller's link fence to each delegate after the bulk request commits", () =>
