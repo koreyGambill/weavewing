@@ -18253,6 +18253,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         if (
           thread.lineage.relationshipToParent === "subagent" &&
+          !isProviderNativeSubagentThread(thread) &&
           !(yield* canSettleDelegate({
             ...command,
             type: "thread.delegate.settle",

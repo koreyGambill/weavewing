@@ -1789,6 +1789,51 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
     });
   });
 
+  it.effect("automatically settles a provider-native subagent after its parent settles", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = yield* seedParent("settle-native-parent");
+      const { thread } = yield* orchestrator.getThreadRecords(parent.parentThreadId, []);
+      const threadId = ThreadId.make("thread:settle-native-child");
+      yield* sink.write({
+        events: [
+          {
+            type: "thread.created",
+            id: EventId.make("event:settle-native-child"),
+            threadId,
+            occurredAt: parent.now,
+            payload: {
+              ...thread,
+              id: threadId,
+              createdBy: "agent",
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parent.parentThreadId,
+                relationshipToParent: "subagent",
+                rootThreadId: parent.parentThreadId,
+              },
+              forkedFrom: { type: "node", nodeId: NodeId.make("node:settle-native-child") },
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("command:settle-native-parent"),
+        threadId: parent.parentThreadId,
+      });
+      const snapshot = (yield* orchestrator.getThreadShell(threadId))!;
+      yield* orchestrator.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("command:settle-native-child"),
+        threadId,
+        snapshotAt: snapshot.updatedAt,
+      });
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.settledOverride, "settled");
+    }),
+  );
+
   it.effect.each(["acknowledged", "delivered"] as const)(
     "settles a delegate when its result is %s and retains its child link on the parent",
     (delivery) =>
