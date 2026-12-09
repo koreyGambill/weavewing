@@ -169,11 +169,15 @@ export function PullRequestsColumn({
   const list = (
     <div
       ref={scrollRef}
-      className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+      className={cn(
+        "topbar-scroll-fade min-h-0 flex-1 overflow-y-auto",
+        // A narrow host lines the list up with its tabs, so only the scrollbar's edge keeps a gutter.
+        embedded ? "[scrollbar-gutter:stable]" : "scrollbar-gutter-both",
+      )}
     >
       <WorkspacePageContainer
         width="expanded"
-        className={cn("min-h-full gap-4", embedded && "gap-3 px-2.5 pt-2")}
+        className={cn("min-h-full gap-4", embedded && "gap-3 px-2.5 pt-2 sm:px-2.5")}
       >
         <div className="flex flex-col gap-3">
           {embedded ? (
@@ -288,13 +292,7 @@ export function PullRequestsColumn({
         </WorkspacePageHeader>
       )}
       {onWorkTab ? (
-        <WorkTabs
-          tab="work-map:pull-requests"
-          thread={null}
-          fill={false}
-          listClassName="mx-auto w-full max-w-6xl px-5 pt-3 sm:px-6"
-          onSelect={onWorkTab}
-        >
+        <WorkTabs tab="work-map:pull-requests" thread={null} fill={false} onSelect={onWorkTab}>
           {list}
         </WorkTabs>
       ) : (

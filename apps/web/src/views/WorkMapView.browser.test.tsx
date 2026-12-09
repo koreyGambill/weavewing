@@ -252,6 +252,13 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   expect(context.measureText(input.placeholder).width).toBeLessThanOrEqual(
     input.clientWidth - parseFloat(font.paddingLeft) - parseFloat(font.paddingRight),
   );
+  // The list keeps the tabs' inset, as Map and Activity do.
+  const searchGroup = input.closest<HTMLElement>('[data-slot="input-group"]')!;
+  expect(
+    Math.abs(
+      searchGroup.getBoundingClientRect().left - tabs.element().getBoundingClientRect().left,
+    ),
+  ).toBeLessThanOrEqual(2);
   for (const [query, title] of [
     ["work map", "Work"],
     ["Activity", "Activity"],
@@ -282,6 +289,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect
     .element(page.getByRole("tabpanel", { name: "Pull requests" }))
     .toContainElement(page.getByRole("searchbox", { name: "Search pull requests" }).element());
+  const pageStrip = pageTabs.element().getBoundingClientRect();
   await userEvent.click(pageTabs.getByRole("tab", { name: "Activity" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/work-map"));
   const workTabs = page.getByRole("tablist", { name: "Work tabs" });
@@ -290,6 +298,10 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     .toHaveAttribute("aria-selected", "true");
   // Crossing from the Pull requests page leaves focus on the tab, not the new page's heading.
   await expect.element(workTabs.getByRole("tab", { name: "Activity" })).toHaveFocus();
+  // Both pages put the tabs in the same place, so they hold still between them.
+  const workStrip = workTabs.element().getBoundingClientRect();
+  expect(Math.abs(workStrip.left - pageStrip.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(workStrip.top - pageStrip.top)).toBeLessThanOrEqual(1);
   const workHeading = page.getByRole("heading", { name: "Work", level: 1 }).element();
   // Switching tabs keeps the page mounted, so focus stays on the tab.
   await userEvent.click(workTabs.getByRole("tab", { name: "Map" }));
