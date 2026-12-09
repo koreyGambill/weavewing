@@ -1685,6 +1685,9 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   );
   await userEvent.click(bell);
   await expect.element(screen.getByText("New", { exact: true })).toBeVisible();
+  const formattedPreview = screen.getByText("Markdown", { exact: true });
+  await expect.element(formattedPreview).toBeVisible();
+  expect(formattedPreview.element().tagName).toBe("STRONG");
   await screen.getByRole("button", { name: "Show full" }).click();
   await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
   const feed = screen.getByRole("region", { name: "Feed" });

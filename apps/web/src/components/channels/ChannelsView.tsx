@@ -809,24 +809,28 @@ const PostMessage = memo(function PostMessage({
         </div>
       ) : null}
       {post.body ? (
-        collapsed ? (
-          <>
-            <p className="line-clamp-3 whitespace-pre-wrap text-sm text-muted-foreground">
-              {post.body.slice(0, 600)}
-            </p>
+        <>
+          <div
+            className={
+              collapsed
+                ? "relative max-h-21 overflow-hidden after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-background"
+                : undefined
+            }
+          >
+            <ChatMarkdown
+              text={post.body}
+              cwd={undefined}
+              environmentId={environmentId}
+              parseRawHtml={false}
+              untrustedContent
+            />
+          </div>
+          {collapsed ? (
             <Button size="xs" variant="ghost" onClick={() => setCollapsed(false)}>
               Show full
             </Button>
-          </>
-        ) : (
-          <ChatMarkdown
-            text={post.body}
-            cwd={undefined}
-            environmentId={environmentId}
-            parseRawHtml={false}
-            untrustedContent
-          />
-        )
+          ) : null}
+        </>
       ) : null}
       {link ? (
         <a
