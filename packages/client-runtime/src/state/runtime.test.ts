@@ -1342,6 +1342,7 @@ describe("environment query lifecycle", () => {
   it.effect.each([true, false])("loads thread link metadata with server support %s", (supported) =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project");
+      const subagentParent = { threadId: ThreadId.make("parent") };
       const tag = supported
         ? ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata
         : ORCHESTRATION_V2_WS_METHODS.getThreadTitles;
@@ -1350,7 +1351,11 @@ describe("environment query lifecycle", () => {
           initialConfig: Effect.succeed({ threadLinkMetadata: supported }),
           client: {
             [tag]: () =>
-              Effect.succeed(supported ? { fork: { title: "Fork", projectId } } : { fork: "Fork" }),
+              Effect.succeed(
+                supported
+                  ? { fork: { title: "Fork", projectId, subagentParent } }
+                  : { fork: "Fork" },
+              ),
           },
         } as unknown as RpcSession.RpcSession,
       });
@@ -1363,7 +1368,9 @@ describe("environment query lifecycle", () => {
       });
       const registry = yield* mountEnvironmentQuery(atom);
       expect(yield* readEnvironmentQuery(registry, atom)).toEqual({
-        fork: { title: "Fork", projectId: supported ? projectId : null },
+        fork: supported
+          ? { title: "Fork", projectId, subagentParent }
+          : { title: "Fork", projectId: null },
       });
     }),
   );
