@@ -5,11 +5,13 @@ const EXTENDED_LINES = 12;
 const TABLE_ROWS = 3;
 const MIN_CODE_LINES = 3;
 const FENCE = /^((?: {0,3}>[ \t]?)* {0,3})(`{3,}|~{3,})(.*)$/;
+const LIST_FENCE = /^((?: {0,3}>[ \t]?)*[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)(`{3,}|~{3,})(.*)$/;
+const INDENTED_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const QUOTE = /^(?: {0,3}>[ \t]?)*/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const BLOCK_START =
-  /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/;
+  /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|\$\$)/;
 const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const MATH_FENCE = /^ {0,3}(\$\$+)[ \t]*$/;
 const REFERENCE_TITLE = /^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*(?:<[^>]+>|\S+)[ \t]+(["'(])/;
@@ -83,9 +85,7 @@ function fenceBoundary(
   let safe: Boundary | null = null;
   for (let next = index + 1; next < lines.length; next++) {
     const line = lines[next]!;
-    if (quoteDepth(line.text) < depth) {
-      return safe ? { index: safe.index, suffix: "" } : null;
-    }
+    if (quoteDepth(line.text) < depth) return { index: next - 1, suffix: "" };
     const close = FENCE.exec(line.text);
     if (
       close &&
@@ -94,9 +94,7 @@ function fenceBoundary(
       close[2]!.length >= marker.length &&
       !close[3]!.trim()
     ) {
-      return next - index > MIN_CODE_LINES && extendedFit(line, next)
-        ? { index: next, suffix: "" }
-        : safe;
+      return extendedFit(line, next) ? { index: next, suffix: "" } : safe;
     }
     if (next - index > MIN_CODE_LINES && !normalFit(line, next)) break;
     const suffix = (line.terminated ? "" : "\n") + indent + marker;
@@ -104,6 +102,31 @@ function fenceBoundary(
     if (next - index >= MIN_CODE_LINES) safe = { index: next, suffix };
   }
   return safe;
+}
+
+/** Finds the closing line of a fence opened on a list-item line, inside the ordinary budget. */
+function listFenceEnd(
+  lines: readonly Line[],
+  index: number,
+  indent: number,
+  marker: string,
+): number | null {
+  for (let next = index + 1; next < lines.length; next++) {
+    const line = lines[next]!;
+    if (!line.text.trim()) continue;
+    const close = INDENTED_FENCE.exec(line.text);
+    const spaces = /^ */.exec(line.text)![0].length;
+    if (spaces < indent) return null;
+    if (
+      close &&
+      spaces - indent <= 3 &&
+      close[2]![0] === marker[0] &&
+      close[2]!.length >= marker.length
+    ) {
+      return normalFit(line, next) ? next : null;
+    }
+  }
+  return null;
 }
 
 function inlineBoundaries() {
@@ -132,11 +155,13 @@ function inlineBoundaries() {
       const reference = !isOpen() ? REFERENCE_TITLE.exec(line) : null;
       const text = reference ? line.slice(reference[0].length) : line;
       if (reference) referenceTitle = reference[1] === "(" ? ")" : reference[1]!;
-      for (const match of text.matchAll(
-        /\\.|`+|<!--|-->|<\/?[A-Za-z][A-Za-z0-9-]*(?=[\t />]|$)|\]\(|[[\]()<>"']/g,
-      )) {
+      const tokens = /\\.|`+|<!--|-->|<\/?[A-Za-z][A-Za-z0-9-]*(?=[\t />]|$)|\]\(|[[\]()<>"']/g;
+      for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
         const token = match[0];
-        if (referenceTitle) {
+        if (token[0] === "\\" && (code || html)) {
+          // Backslashes are literal in code spans and raw HTML, so rescan the escaped character.
+          tokens.lastIndex = match.index + 1;
+        } else if (referenceTitle) {
           if (token === referenceTitle) referenceTitle = null;
         } else if (code) {
           if (token[0] === "`" && token.length === code) code = 0;
@@ -205,6 +230,17 @@ export function channelMarkdownPreview(body: string): string {
       break;
     }
     if (!inline.isOpen() && !math) {
+      const listFence = LIST_FENCE.exec(line.text);
+      if (listFence && (listFence[2]![0] === "~" || !listFence[3]!.includes("`"))) {
+        const end = listFenceEnd(lines, index, listFence[1]!.length, listFence[2]!);
+        if (end === null) break;
+        index = end;
+        safeEnd = lines[index]!.end;
+        suffix = "";
+        introduction = false;
+        continuedParagraph = false;
+        continue;
+      }
       const marker = FENCE.exec(line.text);
       const fence = marker && (marker[2]![0] === "~" || !marker[3]!.includes("`"));
       const table = tableStarts(lines, index);
@@ -233,7 +269,10 @@ export function channelMarkdownPreview(body: string): string {
       math = mathMarker;
       continue;
     } else {
-      if (!inline.isOpen() && line.text.trim()) {
+      const continuesInline = inline.isOpen();
+      inline.consume(line.text);
+      if (inline.isOpen()) continue;
+      if (!continuesInline && line.text.trim()) {
         const setext = SETEXT.test(lines[index + 1]?.text ?? "");
         if (HEADING.test(line.text) || setext || line.text.trimEnd().endsWith(":")) {
           introduction = true;
@@ -241,8 +280,6 @@ export function channelMarkdownPreview(body: string): string {
           continue;
         }
       }
-      inline.consume(line.text);
-      if (inline.isOpen()) continue;
       if (!line.text.trim()) {
         continuedParagraph = false;
         if (introduction || !normalFit(line, index)) continue;

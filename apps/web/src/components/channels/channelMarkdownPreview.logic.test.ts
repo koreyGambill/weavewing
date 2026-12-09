@@ -97,13 +97,36 @@ it.each([
     "reference definition title",
     '[r]: https://example.com "title\n[evil](https://evil.example)\n3\n4\n5\n6\n7\n8\nend"',
   ],
+  [
+    "code span opened on a colon line",
+    "Note: `inert:\n[evil](https://evil.example)\n3\n4\n5\n6\n7\n8\nclose`",
+  ],
+  ["link opened on a colon line", "[Read the:\nreport](\n" + "x".repeat(1200) + ")"],
+  [
+    "HTML comment opened on a heading",
+    "## Title <!--\n[evil](https://evil.example)\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n-->",
+  ],
+  [
+    "code span after a backslash-ended span",
+    "`foo \\` `still open\n[evil](https://evil.example)\n3\n4\n5\n6\n7\n8\nclose`",
+  ],
+  [
+    "HTML attribute after a backslash-ended attribute",
+    'Intro <a title="x\\"> <b title=">\n[evil](https://evil.example)\n3\n4\n5\n6\n7\n8\n">',
+  ],
+  ["list-item fence", "- ~~~js\n  a\n  b\n  c\n  d\n  e\n  f\n  g\n  h\n  ~~~\n"],
+  ["list-item fence with a blank line", "- ~~~js\n  a\n  b\n\n  d\n  e\n  f\n  g\n  h\n  ~~~\n"],
+  [
+    "list-item fence around a backtick fence",
+    "- ~~~md\n  ```js\n  a\n  b\n  c\n  d\n  e\n  f\n  g\n  ```\n  ~~~\n",
+  ],
 ])("keeps an open %s outside the excerpt", (_name, body) => {
   expect(channelMarkdownPreview(body)).toBe("");
 });
 
 it("recognizes a valid closing fence with different leading spaces", () => {
   const body = "```\ncode\n   ```\n4\n5\n6\n7\n8\n9";
-  expect(channelMarkdownPreview(body)).toBe("");
+  expect(channelMarkdownPreview(body)).toBe("```\ncode\n   ```\n4\n5\n6\n7\n8\n");
   const threeLines = "```\na\nb\nc\n   ```\n";
   expect(channelMarkdownPreview(threeLines + "6\n7\n8\n9")).toBe(threeLines + "6\n7\n8\n");
 });
@@ -123,4 +146,34 @@ it("resets unclosed inline state at a paragraph break", () => {
 it("closes an extended code excerpt on a new line at end of input", () => {
   const body = ["```text", "Compile", "Package", "x".repeat(620)].join("\n");
   expect(channelMarkdownPreview(body)).toBe(body + "\n```");
+});
+
+it.each([
+  [
+    "a one-line fence",
+    "```sh\necho ok\n```\n\nLine 5\nLine 6\nLine 7\nLine 8\nLine 9\n",
+    "```sh\necho ok\n```\n\nLine 5\nLine 6\nLine 7\nLine 8\n",
+  ],
+  [
+    "a two-line fence after an introduction",
+    "Intro:\n\n```sh\na\nb\n```\n\nLine 7\nLine 8\nLine 9\n",
+    "Intro:\n\n```sh\na\nb\n```\n\nLine 7\n",
+  ],
+  [
+    "a two-line quoted fence closed by the quote's end",
+    "> ```\n> a\n> b\nOutside\n5\n6\n7\n8\n9\n",
+    "> ```\n> a\n> b\nOutside\n5\n6\n7\n8\n",
+  ],
+  [
+    "a closed list-item fence",
+    "- ~~~js\n  a\n  ~~~\n\n5\n6\n7\n8\n9\n",
+    "- ~~~js\n  a\n  ~~~\n\n5\n6\n7\n8\n",
+  ],
+  [
+    "a table followed by display math",
+    "| A | B |\n| - | - |\n| 1 | 2 |\n$$\n[evil](https://evil.example)\n6\n7\n8\n9\n$$",
+    "| A | B |\n| - | - |\n| 1 | 2 |\n",
+  ],
+])("keeps %s whole", (_name, body, expected) => {
+  expect(channelMarkdownPreview(body)).toBe(expected);
 });
