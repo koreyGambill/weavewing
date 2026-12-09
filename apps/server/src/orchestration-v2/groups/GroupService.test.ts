@@ -745,3 +745,32 @@ it.effect("reuses a membership slot vacated by a move in the same batch", () =>
     assert.notEqual(memberships.find(({ groupId }) => groupId === first)?.id, original.id);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("limits tracker links across commands", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const groups = yield* Groups.GroupService;
+    const links = Array.from({ length: 51 }, (_, index): GroupCommand => ({
+      type: "group.add-tracker-link",
+      groupId: first,
+      link: {
+        id: GroupTrackerLinkId.make(`00000000-0000-4000-8000-${String(index).padStart(12, "0")}`),
+        tracker: "linear",
+        target: "ticket",
+        key: `ACME-${index}`,
+      },
+    }));
+    yield* groups.dispatch({
+      commandId: CommandId.make("fill-tracker-links"),
+      commands: [createGroup(first), ...links.slice(0, 50)],
+    });
+    const refused = yield* Effect.flip(
+      groups.dispatch({
+        commandId: CommandId.make("excess-tracker-link"),
+        commands: links.slice(50),
+      }),
+    );
+    assert.equal(refused.reason, "tracker-link-limit");
+    assert.lengthOf((yield* groups.list()).groups[0]!.trackerLinks, 50);
+  }).pipe(Effect.provide(layer)),
+);

@@ -1,5 +1,6 @@
 import {
   GroupError,
+  MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
   type Group,
   type GroupCommand,
@@ -288,6 +289,9 @@ export class GroupDecision {
         if (current.briefRef !== command.briefRef) update({ briefRef: command.briefRef });
         break;
       case "group.add-tracker-link":
+        if (current.trackerLinks.length >= MAX_GROUP_TRACKER_LINKS) {
+          return new GroupError({ reason: "tracker-link-limit" });
+        }
         if (
           [...this.groups.values()].some((group) =>
             group.trackerLinks.some((link) => link.id === command.link.id),

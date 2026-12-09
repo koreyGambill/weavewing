@@ -28,12 +28,29 @@ export const GroupTrackerLinkId = Schema.String.check(Schema.isUUID()).pipe(
 );
 export type GroupTrackerLinkId = typeof GroupTrackerLinkId.Type;
 
+export const GroupName = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+export const MAX_GROUP_TRACKER_LINKS = 50;
+const TrackerLinkText = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+const TrackerLinkUrl = TrackerLinkText.check(
+  Schema.makeFilter(
+    (value) => {
+      try {
+        const url = new URL(value);
+        return (url.protocol === "http:" || url.protocol === "https:") && url.host !== "";
+      } catch {
+        return false;
+      }
+    },
+    { expected: "an HTTP or HTTPS URL" },
+  ),
+);
+
 const TrackerLinkFields = {
-  tracker: TrimmedNonEmptyString,
+  tracker: TrackerLinkText,
   target: Schema.Literals(["group", "project", "ticket"]),
-  key: TrimmedNonEmptyString,
-  url: Schema.optionalKey(TrimmedNonEmptyString),
-  title: Schema.optionalKey(TrimmedNonEmptyString),
+  key: TrackerLinkText,
+  url: Schema.optionalKey(TrackerLinkUrl),
+  title: Schema.optionalKey(TrackerLinkText),
 };
 
 /** An uninterpreted reference to a tracker record. */
@@ -51,7 +68,7 @@ export type GroupTrackerLink = typeof GroupTrackerLink.Type;
 /** Group metadata. A null parent places the group at the root of its home project. */
 export const Group = Schema.Struct({
   id: GroupId,
-  name: TrimmedNonEmptyString,
+  name: GroupName,
   parentId: Schema.NullOr(GroupId),
   homeProject: ScopedProjectRef,
   kind: GroupKind,
@@ -62,7 +79,7 @@ export const Group = Schema.Struct({
   statusChangedAt: Schema.NullOr(IsoDateTime),
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),
-  trackerLinks: Schema.Array(GroupTrackerLink),
+  trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -114,7 +131,7 @@ export const GroupCommand = Schema.Union([
     ...GroupTarget,
     /** A goal defaults to its initiative's home project. */
     homeProjectId: Schema.optionalKey(ProjectId),
-    name: TrimmedNonEmptyString,
+    name: GroupName,
     parentId: Schema.optionalKey(Schema.NullOr(GroupId)),
     kind: Schema.optionalKey(GroupKind),
     ...OptionalPosition,
@@ -122,7 +139,7 @@ export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("group.rename"),
     ...GroupTarget,
-    name: TrimmedNonEmptyString,
+    name: GroupName,
   }),
   Schema.Struct({ type: Schema.Literal("group.set-notes"), ...GroupTarget, notes: GroupNotes }),
   Schema.Struct({ type: Schema.Literal("group.set-kind"), ...GroupTarget, kind: GroupKind }),
@@ -187,7 +204,7 @@ export type GroupCommand = typeof GroupCommand.Type;
 /** Execute the supplied operations in order and commit the batch as a unit. */
 export const GroupDispatchInput = Schema.Struct({
   commandId: CommandId,
-  commands: Schema.Array(GroupCommand).check(Schema.isNonEmpty()),
+  commands: Schema.Array(GroupCommand).check(Schema.isNonEmpty(), Schema.isMaxLength(500)),
 });
 export type GroupDispatchInput = typeof GroupDispatchInput.Type;
 
@@ -197,11 +214,17 @@ export const GroupImportInput = Schema.Struct({
   groups: Schema.Array(
     Schema.Struct({
       groupId: GroupId,
-      name: TrimmedNonEmptyString,
-      threadIds: Schema.Array(ThreadId),
+      name: GroupName,
+      threadIds: Schema.Array(ThreadId).check(Schema.isMaxLength(1_000)),
       /** Used if the group has no surviving threads in an existing project. */
       fallbackProjectId: Schema.optionalKey(ProjectId),
     }),
+  ).check(
+    Schema.isMaxLength(200),
+    Schema.makeFilter(
+      (groups) => groups.reduce((total, group) => total + group.threadIds.length, 0) <= 5_000,
+      { expected: "at most 5,000 imported memberships in total" },
+    ),
   ),
 });
 export type GroupImportInput = typeof GroupImportInput.Type;
@@ -268,6 +291,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "thread-not-found",
     "group-exists",
     "link-exists",
+    "tracker-link-limit",
     "membership-not-found",
     "lead-must-be-member",
     "lead-must-be-top-level",
@@ -293,6 +317,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The thread no longer exists in this environment.";
       case "group-exists":
         return "A group already has this id.";
+      case "tracker-link-limit":
+        return `A group can have up to ${MAX_GROUP_TRACKER_LINKS} tracker links.`;
       case "link-exists":
         return "A tracker link already has this id.";
       case "membership-not-found":
