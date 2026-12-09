@@ -110,6 +110,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { NotificationService } from "../../notifications/NotificationService.ts";
+import { readChannelGuidance } from "../../provider/ChannelGuidance.ts";
 import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
@@ -866,6 +868,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly channelGuidance?: string;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -932,7 +935,18 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const additionalContext =
       weaveContext === undefined && Object.keys(appContext).length === 0
         ? undefined
-        : { ...weaveContext, ...appContext };
+        : {
+            ...weaveContext,
+            ...appContext,
+            ...(input.hasWeaveMcp === true && input.channelGuidance
+              ? {
+                  weave_channel_guidance: {
+                    kind: "application" as const,
+                    value: input.channelGuidance,
+                  },
+                }
+              : {}),
+          };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2115,6 +2129,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const notifications = Option.getOrUndefined(yield* Effect.serviceOption(NotificationService));
   const threadRecord = Option.getOrUndefined(
     yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
   );
@@ -8079,6 +8094,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasWeaveMcp: mcpSession !== undefined,
+              channelGuidance:
+                mcpSession === undefined ? "" : yield* readChannelGuidance(notifications),
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               questionToolsAvailable: mcpSession?.capabilities?.has("questions") ?? false,

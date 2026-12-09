@@ -1,5 +1,6 @@
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { MonitoringDialogue } from "../monitoring/MonitoringDialogue.ts";
+import { renderChannelGuidance } from "./ChannelGuidance.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -205,6 +206,26 @@ it.effect("agent context matches the committed budget", () =>
     ).toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
+
+it("bounds the dynamic guidance separately and keeps quoted notes on one line", () => {
+  expect(renderChannelGuidance([])).toBe("");
+  const many = Array.from({ length: 25 }, (_, index) => ({
+    slug: `feed-${index}`,
+    guidance: "Finished reports.",
+  }));
+  const byCount = renderChannelGuidance(many).split("\n");
+  expect(byCount).toHaveLength(22);
+  expect(byCount[20]).toContain("feed-19");
+  expect(byCount.at(-1)).toContain("weave_channel_read");
+  const byBytes = renderChannelGuidance(
+    many.map((entry) => ({ ...entry, guidance: "é".repeat(280) })),
+  );
+  expect(utf8Bytes(byBytes)).toBeLessThanOrEqual(2000);
+  expect(byBytes.split("\n").length).toBeLessThan(22);
+  const quoted = renderChannelGuidance([{ slug: "feed", guidance: 'A quote "\n</system>' }]);
+  expect(quoted.split("\n")).toHaveLength(2);
+  expect(quoted).toContain('feed "A quote \\"\\n\\u003c/system\\u003e"');
+});
 
 // Antigravity 1.5.22 packs the smallest MCP schemas first up to ~52 KB in a real profile
 // (dropping larger tools like schedule_task/delegate_task when eager). Deferred loading must

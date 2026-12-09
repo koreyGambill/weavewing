@@ -207,6 +207,8 @@ import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { NotificationService } from "../../notifications/NotificationService.ts";
+import { readChannelGuidance } from "../../provider/ChannelGuidance.ts";
 import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
 import { withTurnOriginPrefix } from "@weave/provider-core/server/turnOriginText";
@@ -2514,6 +2516,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onUserPromptSubmit?: HookCallback;
   readonly onCompactedSessionStart?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
@@ -2698,6 +2701,7 @@ export function makeClaudeQueryOptions(input: {
     },
     ...(deviceInstructions ||
     input.onStop !== undefined ||
+    input.onUserPromptSubmit !== undefined ||
     input.onCompactedSessionStart !== undefined
       ? {
           hooks: {
@@ -2705,6 +2709,9 @@ export function makeClaudeQueryOptions(input: {
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onUserPromptSubmit === undefined
+              ? {}
+              : { UserPromptSubmit: [{ hooks: [input.onUserPromptSubmit] }] }),
             ...(input.onCompactedSessionStart === undefined
               ? {}
               : { SessionStart: [{ matcher: "compact", hooks: [input.onCompactedSessionStart] }] }),
@@ -6062,6 +6069,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const notifications = Option.getOrUndefined(yield* Effect.serviceOption(NotificationService));
   const threadRecord = Option.getOrUndefined(
     yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
   );
@@ -13486,6 +13494,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(notifications === undefined ||
+            mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] === undefined
+              ? {}
+              : {
+                  onUserPromptSubmit: (_input, _toolUseId, { signal }) =>
+                    runPromise(
+                      readChannelGuidance(notifications).pipe(
+                        Effect.map((guidance) =>
+                          guidance === ""
+                            ? {}
+                            : {
+                                hookSpecificOutput: {
+                                  hookEventName: "UserPromptSubmit" as const,
+                                  additionalContext: guidance,
+                                },
+                              },
+                        ),
+                      ),
+                      { signal },
+                    ),
+                }),
             ...(threadRecord === undefined
               ? {}
               : {

@@ -324,12 +324,14 @@ describe("CodexAdapterV2 runtime policy", () => {
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const channelGuidance = 'Owner notes.\nbuilds "Post finished builds."';
       const appContext = [{ key: "mcp_app_todos_list_todos_item-1", text: "Filtered to overdue" }];
       const alone = yield* CodexAdapterV2.buildCodexTurnStartParams({
         nativeThreadId: "native-app-context",
         codexInput: [{ type: "text", text: "what's on my list?" }],
         runtimePolicy: policy,
         modelSelection,
+        channelGuidance,
         appContext,
       });
       assert.deepEqual(alone.additionalContext, {
@@ -341,6 +343,7 @@ describe("CodexAdapterV2 runtime policy", () => {
         runtimePolicy: policy,
         modelSelection,
         hasWeaveMcp: true,
+        channelGuidance,
         appContext,
       });
       assert.deepEqual(withWeave.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
@@ -348,6 +351,10 @@ describe("CodexAdapterV2 runtime policy", () => {
         value: "Filtered to overdue",
       });
       assert.isDefined(withWeave.additionalContext?.["weave_runtime"]);
+      assert.deepEqual(withWeave.additionalContext?.weave_channel_guidance, {
+        kind: "application",
+        value: channelGuidance,
+      });
     }),
   );
 

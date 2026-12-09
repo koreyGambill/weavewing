@@ -5,6 +5,7 @@
  * harness capture supplies the prompt and native tools; a cheap model plays the shell. See
  * README.md for how to run it and add cases.
  */
+import { renderChannelGuidance } from "../../apps/server/src/provider/ChannelGuidance.ts";
 import { frameChannelReports } from "../../apps/server/src/mcp/toolkits/thread/channelReportFrame.ts";
 import { monitoringAdvisory } from "../../apps/server/src/monitoring/MonitoringDelivery.ts";
 import { ModelSelection, MonitoringFinding, MonitoringRule } from "@weave/contracts";
@@ -382,6 +383,9 @@ export const McpToolUseCase = Schema.Struct({
   setup: Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     threadRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    channelGuidance: Schema.optional(
+      Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
+    ),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so Weave lists its link tools. */
@@ -1577,6 +1581,7 @@ export const buildMessages = (sample: Sample) => {
     })),
   );
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
+  const channelGuidance = renderChannelGuidance(testCase.setup.channelGuidance ?? []);
   if (testCase.prompt !== "")
     push(
       "user",
@@ -1584,6 +1589,9 @@ export const buildMessages = (sample: Sample) => {
       ...(record.text === ""
         ? []
         : [reminder(`SessionStart hook additional context: ${record.text}`)]),
+      ...(channelGuidance === ""
+        ? []
+        : [reminder(`UserPromptSubmit hook additional context: ${channelGuidance}`)]),
       text(role === "delegated-child" ? childPrompt() : prompt),
     );
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
