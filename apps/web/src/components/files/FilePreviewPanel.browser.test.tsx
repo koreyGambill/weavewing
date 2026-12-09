@@ -142,7 +142,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { getTileGroups } from "~/threadTileLayout";
-import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
+import { pasteTextToFocusComposer, shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -652,9 +652,11 @@ it.each([
   { canWrite: false, maximized: false },
   { canWrite: true, maximized: true },
   { canWrite: false, maximized: true },
+  { canWrite: true, maximized: false, closeButton: true },
+  { canWrite: false, maximized: false, closeButton: true },
 ])(
-  "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized",
-  async ({ canWrite, maximized }) => {
+  "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton)",
+  async ({ canWrite, maximized, closeButton }) => {
     using _settings = setup();
     state.canWrite = canWrite;
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
@@ -689,7 +691,11 @@ it.each([
           header={null}
           runningTerminalIds={[]}
           onCloseTileSurfaces={noop}
-          conversation={<textarea aria-label="Chat composer" />}
+          conversation={
+            <div {...workspaceAreaProps("composer", 2)}>
+              <textarea aria-label="Chat composer" />
+            </div>
+          }
           panels={{
             surfaces: panel.surfaces,
             activeSurfaceId: panel.activeSurfaceId,
@@ -733,6 +739,8 @@ it.each([
         />
       </div>,
     );
+    const focus = createWorkspaceFocusController(document);
+    using _focus = { [Symbol.dispose]: focus.dispose };
     const composer = screen.container.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Chat composer"]',
     )!;
@@ -755,17 +763,32 @@ it.each([
     const search = deepActiveElement() as HTMLInputElement;
     await userEvent.keyboard("heading");
     expect(search.value).toBe("heading");
-    await userEvent.keyboard("{Escape}");
+    if (closeButton) {
+      await userEvent.click(
+        screen.getByRole("button", { name: canWrite ? "Close" : "Close file find", exact: true }),
+      );
+    } else {
+      await userEvent.keyboard("{Escape}");
+    }
     await vi.waitFor(() => expect(search.isConnected).toBe(false));
+    await vi.waitFor(() => expect(tile.contains(document.activeElement)).toBe(true));
+    const focusAfterClose = document.activeElement;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "pasted text");
+    const paste = new ClipboardEvent("paste", { bubbles: true, composed: true, clipboardData });
+    const redirectPaste = vi.fn((event: ClipboardEvent) => pasteTextToFocusComposer(event));
+    window.addEventListener("paste", redirectPaste, { once: true });
+    deepActiveElement()!.dispatchEvent(paste);
+    expect(redirectPaste).toHaveReturnedWith(null);
     await userEvent.keyboard("x");
     expect(composer.value).toBe("");
     expect(tile.contains(document.activeElement)).toBe(true);
     expect(layout().focusedGroupId).toBe(fileGroup.id);
     expect(layout().maximizedGroupId).toBe(maximized ? fileGroup.id : null);
-    expect(
-      canWrite
-        ? deepActiveElement()?.matches("[data-content]")
-        : document.activeElement === fileView,
-    ).toBe(true);
+    if (maximized) {
+      await userEvent.keyboard("{Escape}");
+      expect(layout().maximizedGroupId).toBeNull();
+    }
+    if (!closeButton || !canWrite) expect(focusAfterClose).toBe(fileView);
   },
 );

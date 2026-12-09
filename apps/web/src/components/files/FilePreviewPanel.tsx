@@ -1494,6 +1494,11 @@ export default function FilePreviewPanel({
     !(tableDelimiter && renderTable);
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  const fileFindScopeRef = useRef<HTMLDivElement>(null);
+  const closeSourceFind = () => {
+    fileFindScopeRef.current?.focus({ preventScroll: true });
+    setFileFindPath(null);
+  };
   const pendingFind = useRef<{ path: string; mode: "find" | "replace" } | null>(null);
   const sourceSearchRef = useRef<{ openSearch: (options: { mode: "find" }) => void } | null>(null);
   const requestFileFind = (mode: "find" | "replace" = "find") => {
@@ -1766,6 +1771,7 @@ export default function FilePreviewPanel({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      ref={fileFindScopeRef}
       data-file-find-scope=""
       tabIndex={canFindFile ? -1 : undefined}
       data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
@@ -1780,8 +1786,8 @@ export default function FilePreviewPanel({
                 node instanceof HTMLInputElement && node.matches("[data-search], [data-replace]"),
             )
         ) {
-          // The editor search widget removes its input before this event bubbles.
-          fileEditorRef.current?.focus({ preventScroll: true });
+          // Restore focus outside the editor so a second Escape can reach the tile.
+          event.currentTarget.focus({ preventScroll: true });
         }
       }}
       onKeyDownCapture={(event) => {
@@ -1795,8 +1801,7 @@ export default function FilePreviewPanel({
         if (event.key === "Escape" && sourceForFind && sourceSearchRef.current) {
           event.preventDefault();
           event.stopPropagation();
-          event.currentTarget.focus({ preventScroll: true });
-          setFileFindPath(null);
+          closeSourceFind();
           return;
         }
         const mode = resolveSearchShortcut(event.nativeEvent);
@@ -2145,7 +2150,7 @@ export default function FilePreviewPanel({
                 theme={resolvedTheme}
                 wordWrap={wordWrap}
                 searchRef={sourceSearchRef}
-                onClose={() => setFileFindPath(null)}
+                onClose={closeSourceFind}
               />
             ) : renderMermaid ? (
               <Suspense fallback={<FileSurfaceLoading />}>
