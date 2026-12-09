@@ -14,7 +14,7 @@ const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|
 const MATH_FENCE = /^ {0,3}(\$\$+)[ \t]*$/;
 const REFERENCE_TITLE = /^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*(?:<[^>]+>|\S+)[ \t]+(["'(])/;
 
-type Line = { text: string; end: number };
+type Line = { text: string; end: number; terminated: boolean };
 type Boundary = { index: number; suffix: string };
 
 function completeLines(body: string): Line[] {
@@ -23,7 +23,7 @@ function completeLines(body: string): Line[] {
   for (const match of prefix.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
     const end = match.index + match[0].length;
     if (match[0] === "" || (!match[2] && end < body.length)) break;
-    lines.push({ text: match[1]!, end });
+    lines.push({ text: match[1]!, end, terminated: Boolean(match[2]) });
     if (lines.length > EXTENDED_LINES) break;
   }
   return lines;
@@ -99,7 +99,7 @@ function fenceBoundary(
         : safe;
     }
     if (next - index > MIN_CODE_LINES && !normalFit(line, next)) break;
-    const suffix = indent + marker;
+    const suffix = (line.terminated ? "" : "\n") + indent + marker;
     if (!extendedFit(line, next + 1) || line.end + suffix.length > EXTENDED_CHARACTERS) break;
     if (next - index >= MIN_CODE_LINES) safe = { index: next, suffix };
   }

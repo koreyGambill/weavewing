@@ -119,3 +119,8 @@ it("resets unclosed inline state at a paragraph break", () => {
     "Unmatched ` in a paragraph.\n\nA separate paragraph.\n",
   );
 });
+
+it("closes an extended code excerpt on a new line at end of input", () => {
+  const body = ["```text", "Compile", "Package", "x".repeat(620)].join("\n");
+  expect(channelMarkdownPreview(body)).toBe(body + "\n```");
+});
