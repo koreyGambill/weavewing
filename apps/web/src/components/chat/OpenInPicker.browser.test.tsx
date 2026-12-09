@@ -286,6 +286,7 @@ describe("remote editor links", () => {
     await renderPicker();
 
     expect(primaryButton().disabled).toBe(true);
+    expect(primaryButton().querySelector("svg")).not.toBeNull();
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
     await click(byLabel("Choose editor"));
     await vi.waitFor(() =>
@@ -331,23 +332,35 @@ describe("open in editor announcement", () => {
   });
 });
 
-it("remembers Vim after opening it and uses it for the favorite-editor shortcut", async () => {
-  await using fixture = await setup();
-  const { renderPicker, byLabel, menuItems, click, pressOpenFavorite } = fixture;
-  const onOpenInVim = vi.fn().mockResolvedValue(true);
-  state.allowed.add(selected);
-  await renderPicker(editors, false, { onOpenInVim });
-  await click(byLabel("Choose editor"));
-  const vimItem = await vi.waitFor(() => {
-    const item = menuItems().find((element) => element.textContent?.includes("Open in Vim"));
-    expect(item).toBeDefined();
-    return item!;
-  });
-  using _timers = fakeTimers();
-  await click(vimItem);
-  expect(onOpenInVim).toHaveBeenCalledTimes(1);
-  expect(byLabel("Open in Vim").disabled).toBe(false);
-  expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
-  expect(onOpenInVim).toHaveBeenCalledTimes(2);
-  await act(async () => vi.runAllTimers());
-});
+it.each(["local-exec", "remote-unavailable"] as const)(
+  "opens Vim when graphical editors are unavailable via %s",
+  async (mode) => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, menuItems, click, pressOpenFavorite } = fixture;
+    const onOpenInVim = vi.fn().mockResolvedValue(true);
+    state.remote = { mode };
+    await renderPicker(editors, false, { onOpenInVim });
+    await click(byLabel("Choose editor"));
+    const vimItem = await vi.waitFor(() => {
+      const item = menuItems().find((element) => element.textContent?.includes("Open in Vim"));
+      expect(item).toBeDefined();
+      return item!;
+    });
+    if (mode === "remote-unavailable") {
+      expect(
+        menuItems()
+          .find((item) => item.textContent === "No SSH route to Test host")
+          ?.getAttribute("aria-disabled"),
+      ).toBe("true");
+    }
+    using _timers = fakeTimers();
+    await click(vimItem);
+    expect(onOpenInVim).toHaveBeenCalledTimes(1);
+    expect(byLabel("Open in Vim").disabled).toBe(false);
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
+    expect(onOpenInVim).toHaveBeenCalledTimes(2);
+    await act(async () => vi.runAllTimers());
+    for (const region of document.querySelectorAll('body > [aria-live="polite"]'))
+      region.textContent = "";
+  },
+);

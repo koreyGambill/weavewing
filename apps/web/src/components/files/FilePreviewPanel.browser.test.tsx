@@ -71,10 +71,12 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
 vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
 }));
-vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
+vi.mock(import("./FileBreadcrumbs"), () => ({
+  FileBreadcrumbs: ({ relativePath }) => <div data-testid="folder-breadcrumb">{relativePath}</div>,
+}));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: () => (
-    <div role="tree">
+  default: ({ cwd }) => (
+    <div role="tree" aria-label={cwd}>
       <button type="button" role="treeitem" data-item-path="src/">
         src
       </button>
@@ -152,11 +154,16 @@ function markdownPreview(truncated: boolean, contents = "- [ ] Keep the rest of 
   return filePreview("tasks.md");
 }
 
-function filePreview(relativePath: string | null, workspaceMutationId: string | null = null) {
+function filePreview(
+  relativePath: string | null,
+  workspaceMutationId: string | null = null,
+  filesRoot?: string,
+) {
   return (
     <FilePreviewPanel
       environmentId={environmentId}
       cwd="/workspace"
+      filesRoot={filesRoot}
       projectName="Project"
       relativePath={relativePath}
       threadRef={threadRef}
@@ -200,6 +207,14 @@ it("offers Vim as the primary folder action without graphical editors", async ()
   await using screen = await render(filePreview(null));
   await expect.element(screen.getByRole("tree")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Open in Vim" })).toBeEnabled();
+});
+
+it("shows the browsed root in the breadcrumbs of a re-rooted folder tab", async () => {
+  using _settings = setup();
+  const root = "/workspace/packages";
+  await using screen = await render(filePreview(null, null, root));
+  await expect.element(screen.getByRole("tree", { name: root })).toBeVisible();
+  await expect.element(screen.getByTestId("folder-breadcrumb")).toHaveTextContent(root);
 });
 
 describe("source file focus", () => {

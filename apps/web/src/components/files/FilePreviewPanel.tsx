@@ -1331,7 +1331,7 @@ export default function FilePreviewPanel({
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
-  const breadcrumbPath = attachment !== undefined ? null : (relativePath ?? "");
+  const breadcrumbPath = attachment !== undefined ? null : (relativePath ?? filesRoot ?? "");
   // Reset crumbs when a host trail reaches the workspace root and no longer passes through the current path.
   const breadcrumbTrail =
     breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
@@ -1583,8 +1583,8 @@ export default function FilePreviewPanel({
     onNavigateFolder(path, retainedBreadcrumbTrail(breadcrumbTrail ?? undefined, path), !isFolder);
   };
   const absolutePath =
-    breadcrumbPath === ""
-      ? (filesRoot ?? cwd)
+    relativePath === null && attachment === undefined
+      ? treeRoot
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
@@ -1608,7 +1608,9 @@ export default function FilePreviewPanel({
   const [vimStartFolder] = useVimStartFolder();
   const windows = serverConfig?.environment.platform.os === "windows";
   const vimDirectory =
-    absolutePath === null ? null : resolveVimDirectory(absolutePath, cwd, isFolder, vimStartFolder);
+    absolutePath === null
+      ? null
+      : resolveVimDirectory(absolutePath, filesRoot ?? cwd, isFolder, vimStartFolder);
   const vimCommand =
     absolutePath && vimDirectory && !attachment && canOperateTerminal
       ? fileVimCommand(vimDirectory, isFolder ? null : absolutePath, windows)
@@ -1827,13 +1829,14 @@ export default function FilePreviewPanel({
               enableShortcut={openInShortcutEnabled}
               openInCwd={absolutePath}
               openInCwdIsFile={!isFolder && file.isFile}
+              openInCwdIsFolder={isFolder}
               compact
               revealFileManager={revealsInFileManager}
               {...(vimCommand ? { onOpenInVim: openInVim } : {})}
             />
           ) : headerActions.openIn ? (
             <FileSurfaceAction
-              label="Open file in preferred editor"
+              label={isFolder ? "Open folder in preferred editor" : "Open file in preferred editor"}
               disabledReason={headerActions.openIn.disabledReason}
               onPress={() => undefined}
             >

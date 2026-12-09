@@ -215,6 +215,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors,
   openInCwd,
   openInCwdIsFile = false,
+  openInCwdIsFolder = false,
   presentation = "toolbar",
   compact = false,
   enableShortcut = true,
@@ -227,6 +228,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
+  openInCwdIsFolder?: boolean;
   presentation?: "toolbar" | "menu";
   compact?: boolean;
   enableShortcut?: boolean;
@@ -242,7 +244,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
-  const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
+  const menuDisabled = isHostEditorDenied && !onOpenInVim;
+  const [menuOpen, setMenuOpen] = useComposerMenuState(menuDisabled);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? "this machine";
@@ -302,7 +305,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options: OpenInOption[] = resolveOpenInOptions(navigator.platform, effectiveEditors);
+  const hostOptions = resolveOpenInOptions(navigator.platform, effectiveEditors);
+  const options: OpenInOption[] = canOpenEditor ? [...hostOptions] : [];
   if (onOpenInVim)
     options.unshift({
       label: "Vim",
@@ -318,49 +322,53 @@ export const OpenInPicker = memo(function OpenInPicker({
   const unavailableReason =
     remote.mode === "remote-unavailable"
       ? `No SSH route to ${environmentLabel}`
-      : remote.mode === "remote-links" && options.length === 0
+      : remote.mode === "remote-links" && hostOptions.length === 0
         ? `Open from a computer to edit on ${environmentLabel}`
-        : null;
+        : isHostEditorDenied
+          ? "This connection cannot open graphical editors"
+          : null;
+  const primaryDisabledReason = !openInCwd
+    ? "No path to open"
+    : preferredEditor && canOpen(preferredEditor)
+      ? null
+      : (unavailableReason ?? "No installed editors found");
 
   const editorItems = (
     <>
-      {unavailableReason !== null && !onOpenInVim ? (
+      {unavailableReason !== null ? (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
           {unavailableReason}
         </MenuItem>
-      ) : (
-        <>
-          {options.length === 0 && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-              No installed editors found
-            </MenuItem>
+      ) : null}
+      {options.length === 0 && unavailableReason === null && (
+        <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+          No installed editors found
+        </MenuItem>
+      )}
+      {options.map(({ label, Icon, value, kind }) => (
+        <MenuItem
+          density={presentation === "menu" ? "touch" : "default"}
+          disabled={!canOpen(value)}
+          key={value}
+          onClick={() => {
+            if (presentation === "menu" || value === "vim") {
+              void openInEditor(value, true);
+            } else {
+              setPreferredEditor(value);
+            }
+          }}
+        >
+          <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
+          <MenuItemLabel>{value === "vim" ? "Open in Vim" : label}</MenuItemLabel>
+          {value === preferredEditor && openFavoriteEditorShortcutLabel && (
+            <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
           )}
-          {options.map(({ label, Icon, value, kind }) => (
-            <MenuItem
-              density={presentation === "menu" ? "touch" : "default"}
-              disabled={!canOpen(value)}
-              key={value}
-              onClick={() => {
-                if (presentation === "menu" || value === "vim") {
-                  void openInEditor(value, true);
-                } else {
-                  setPreferredEditor(value);
-                }
-              }}
-            >
-              <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
-              <MenuItemLabel>{value === "vim" ? "Open in Vim" : label}</MenuItemLabel>
-              {value === preferredEditor && openFavoriteEditorShortcutLabel && (
-                <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
-              )}
-            </MenuItem>
-          ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-              Opens over SSH. Needs your key on {environmentLabel}
-            </MenuItem>
-          )}
-        </>
+        </MenuItem>
+      ))}
+      {remote.mode === "remote-links" && !remoteHintSeen && (
+        <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+          Opens over SSH. Needs your key on {environmentLabel}
+        </MenuItem>
       )}
     </>
   );
@@ -382,7 +390,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuItem>
         )}
         <MenuSub>
-          <MenuSubTrigger density="touch" disabled={isHostEditorDenied && !onOpenInVim}>
+          <MenuSubTrigger density="touch" disabled={menuDisabled}>
             <SquareArrowOutUpRightIcon className="size-4" />
             <MenuItemLabel>Open in…</MenuItemLabel>
           </MenuSubTrigger>
@@ -395,7 +403,9 @@ export const OpenInPicker = memo(function OpenInPicker({
   const primaryControlLabel = compact
     ? preferredEditor === "vim"
       ? "Open in Vim"
-      : "Open file in preferred editor"
+      : openInCwdIsFolder
+        ? "Open folder in preferred editor"
+        : "Open file in preferred editor"
     : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
@@ -406,7 +416,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       variant={isPanel ? "ghost" : "outline"}
       part="primary"
       panel={isPanel}
-      disabled={!preferredEditor || !canOpen(preferredEditor)}
+      disabled={primaryDisabledReason !== null}
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
         if (!preferredEditor) return;
@@ -424,9 +434,12 @@ export const OpenInPicker = memo(function OpenInPicker({
             getOpenInIconClass(primaryOption.kind),
           )}
         />
-      ) : isPanel ? (
-        <SquareArrowOutUpRightIcon aria-hidden="true" className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-      ) : null}
+      ) : (
+        <SquareArrowOutUpRightIcon
+          aria-hidden="true"
+          className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5"}
+        />
+      )}
       <span
         className={cn(
           compact
@@ -440,6 +453,23 @@ export const OpenInPicker = memo(function OpenInPicker({
     </ThreadDetailsControl>
   );
 
+  const menuControl = (
+    <ThreadDetailsControl
+      aria-label="Choose editor"
+      data-toolbar-control=""
+      size={isPanel ? "sm" : "icon-xs"}
+      variant={isPanel ? "ghost" : "outline"}
+      part="secondary"
+      panel={isPanel}
+      disabled={menuDisabled}
+    >
+      <ChevronDownIcon
+        aria-hidden="true"
+        className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
+      />
+    </ThreadDetailsControl>
+  );
+
   return (
     <ActionGroup
       aria-label="Open in editor"
@@ -449,8 +479,12 @@ export const OpenInPicker = memo(function OpenInPicker({
         : {})}
     >
       <Tooltip>
-        <TooltipTrigger render={primaryControl} />
-        <TooltipPopup side="top">{primaryControlLabel}</TooltipPopup>
+        {primaryDisabledReason ? (
+          <TooltipTrigger render={<span tabIndex={0} />}>{primaryControl}</TooltipTrigger>
+        ) : (
+          <TooltipTrigger render={primaryControl} />
+        )}
+        <TooltipPopup side="top">{primaryDisabledReason ?? primaryControlLabel}</TooltipPopup>
       </Tooltip>
       {isPanel ? (
         <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
@@ -459,29 +493,14 @@ export const OpenInPicker = memo(function OpenInPicker({
       )}
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <Tooltip>
-          <TooltipTrigger
-            render={
-              <MenuTrigger
-                disabled={isHostEditorDenied && !onOpenInVim}
-                render={
-                  <ThreadDetailsControl
-                    aria-label="Choose editor"
-                    data-toolbar-control=""
-                    size={isPanel ? "sm" : "icon-xs"}
-                    variant={isPanel ? "ghost" : "outline"}
-                    part="secondary"
-                    panel={isPanel}
-                  />
-                }
-              />
-            }
-          >
-            <ChevronDownIcon
-              aria-hidden="true"
-              className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
-            />
-          </TooltipTrigger>
-          <TooltipPopup side="top">Choose editor</TooltipPopup>
+          {menuDisabled ? (
+            <TooltipTrigger render={<span tabIndex={0} />}>{menuControl}</TooltipTrigger>
+          ) : (
+            <TooltipTrigger render={<MenuTrigger render={menuControl} />} />
+          )}
+          <TooltipPopup side="top">
+            {menuDisabled ? unavailableReason : "Choose editor"}
+          </TooltipPopup>
         </Tooltip>
         <MenuPopup
           align="end"
