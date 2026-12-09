@@ -589,6 +589,7 @@ export function ThreadTileWorkspace(props: {
     anchor?: { readonly getBoundingClientRect: () => DOMRect };
   } | null>(null);
   const skipActionsFinalFocusRef = useRef(false);
+  const overflowTabFocus = useRef<HTMLElement | null>(null);
   const [renamingTab, setRenamingTab] = useState<{ groupId: string; tabId: string } | null>(null);
   const [closeConfirm, setCloseConfirm] = useState<{
     groupId: string;
@@ -2159,11 +2160,31 @@ export function ThreadTileWorkspace(props: {
                               variant="ghost"
                               aria-label={`Scroll tabs ${direction}`}
                               title={`Scroll tabs ${direction}`}
-                              onClick={() => scrollTabs(direction)}
+                              tabIndex={-1}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={(event) => {
+                                if (
+                                  event.currentTarget.parentElement?.contains(
+                                    document.activeElement,
+                                  )
+                                ) {
+                                  event.currentTarget
+                                    .closest(".workspace-tile-titlebar")
+                                    ?.querySelector<HTMLElement>(
+                                      '[role="tab"][aria-selected="true"]',
+                                    )
+                                    ?.focus({ preventScroll: true });
+                                }
+                                scrollTabs(direction);
+                              }}
                             >
                               {direction === "left" ? <ChevronLeft /> : <ChevronRight />}
                             </Button>
-                            <Menu>
+                            <Menu
+                              onOpenChange={(open) => {
+                                if (open) overflowTabFocus.current = null;
+                              }}
+                            >
                               <MenuTrigger
                                 render={
                                   <Button
@@ -2175,7 +2196,12 @@ export function ThreadTileWorkspace(props: {
                               >
                                 +{count}
                               </MenuTrigger>
-                              <MenuPopup>{tabMenuItems(group, group.tabs, revealTab)}</MenuPopup>
+                              <MenuPopup finalFocus={() => overflowTabFocus.current ?? true}>
+                                {tabMenuItems(group, group.tabs, (tabId) => {
+                                  overflowTabFocus.current = revealTab(tabId);
+                                  overflowTabFocus.current?.focus({ preventScroll: true });
+                                })}
+                              </MenuPopup>
                             </Menu>
                           </>
                         )}
@@ -3440,7 +3466,7 @@ function FittedTileBar(props: {
     viewportRef: (element: HTMLDivElement | null) => void,
     counts: ReturnType<typeof countHiddenTileTabs>,
     scrollTabs: (direction: "left" | "right") => void,
-    revealTab: (tabId: string) => void,
+    revealTab: (tabId: string) => HTMLElement | null,
   ) => ReactNode;
 }) {
   const [area, setArea] = useState<HTMLDivElement | null>(null);
@@ -3617,7 +3643,11 @@ function FittedTileBar(props: {
       viewport.scrollBy((direction === "left" ? -1 : 1) * viewport.clientWidth, 0);
     },
     (tabId) => {
-      if (viewport && fit.scroll) revealTileTab(viewport, tabId);
+      if (!viewport || !fit.scroll) return null;
+      revealTileTab(viewport, tabId);
+      return viewport.querySelector<HTMLElement>(
+        `[role="tab"][data-tab-id="${CSS.escape(tabId)}"]`,
+      );
     },
   );
 }

@@ -1419,6 +1419,7 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
     newTab.getBoundingClientRect().left,
   );
   await expect.element(left).not.toBeInTheDocument();
+  await expect.element(right).toHaveAttribute("tabindex", "-1");
   await right.click();
   await expect.element(left).toBeVisible();
 
@@ -1430,6 +1431,14 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
     newTabId("extra-7"),
   );
   await expect.element(right).not.toBeInTheDocument();
+  const active = tile().querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+  expect(document.activeElement).toBe(active);
+  const viewport = track.parentElement!;
+  viewport.scrollBy(-viewport.clientWidth / 2, 0);
+  await expect.element(right).toBeVisible();
+  await right.click();
+  await expect.element(right).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(active);
 });
 
 it("reveals a tab opened while the strip is already scrolling", async () => {
