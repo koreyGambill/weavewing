@@ -312,7 +312,8 @@ export function createWorkspaceFocusController(doc: Document) {
       ? undefined
       : path.find(
           (element): element is HTMLElement =>
-            element instanceof HTMLElement && element.hasAttribute("data-tile-content"),
+            element instanceof HTMLElement &&
+            element.matches("[data-tile-content], [data-tile-group]"),
         );
     const label = lost.getAttribute("aria-label");
     requestAnimationFrame(() => {
@@ -324,9 +325,23 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const usable = (element: HTMLElement) =>
         isWorkspaceElementVisible(element) && !element.matches(":disabled");
-      const visibleTile = tile && isWorkspaceElementVisible(tile) ? tile : undefined;
+      // A tile's area chooser sits in its group, beside the content that replaces it.
+      const group = tile?.dataset.tileGroup;
+      const visibleTile =
+        group === undefined
+          ? tile && isWorkspaceElementVisible(tile)
+            ? tile
+            : undefined
+          : Array.from(
+              doc.querySelectorAll<HTMLElement>(
+                `[data-tile-content][data-tile-hover-id="${CSS.escape(group)}"]`,
+              ),
+            ).find(isWorkspaceElementVisible);
+      // A group's tab bar controls remount outside its content.
       const remounted = Array.from(
-        (visibleTile ?? doc).querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        (group === undefined ? (visibleTile ?? doc) : doc).querySelectorAll<HTMLElement>(
+          FOCUSABLE_SELECTOR,
+        ),
       ).find(
         (element) =>
           element.tagName === lost.tagName &&

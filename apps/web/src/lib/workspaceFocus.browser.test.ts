@@ -334,6 +334,21 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
+  it("recovers into a tile's new content after its area chooser unmounts", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const group = fixture.append(
+      '<section data-tile-group="g2" tabindex="-1"><div data-tile-chooser="g2" tabindex="-1">Choose an area</div></section>',
+    );
+    const browser = fixture.append(
+      '<section data-tile-content="preview:1" data-tile-hover-id="g2" tabindex="-1" hidden>Browser</section>',
+    );
+    group.querySelector<HTMLElement>("[data-tile-chooser]")!.focus();
+    group.querySelector("[data-tile-chooser]")!.remove();
+    browser.hidden = false;
+    await vi.waitFor(() => expect(document.activeElement).toBe(browser));
+  });
+
   it("keeps focus on a control that remounts inside a file tile", async () => {
     using fixture = setup();
     fixture.area("composer", 2);
