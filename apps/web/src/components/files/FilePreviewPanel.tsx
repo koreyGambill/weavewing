@@ -1769,6 +1769,21 @@ export default function FilePreviewPanel({
       data-file-find-scope=""
       tabIndex={canFindFile ? -1 : undefined}
       data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
+      onKeyDown={(event) => {
+        if (
+          event.key === "Escape" &&
+          event.defaultPrevented &&
+          event.nativeEvent
+            .composedPath()
+            .some(
+              (node) =>
+                node instanceof HTMLInputElement && node.matches("[data-search], [data-replace]"),
+            )
+        ) {
+          // The editor search widget removes its input before this event bubbles.
+          fileEditorRef.current?.focus({ preventScroll: true });
+        }
+      }}
       onKeyDownCapture={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return;
         const path = event.nativeEvent.composedPath();
@@ -1780,6 +1795,7 @@ export default function FilePreviewPanel({
         if (event.key === "Escape" && sourceForFind && sourceSearchRef.current) {
           event.preventDefault();
           event.stopPropagation();
+          event.currentTarget.focus({ preventScroll: true });
           setFileFindPath(null);
           return;
         }
