@@ -172,7 +172,8 @@ Calendar, Throughput and Work also open as full pages beside the thread list. Wo
 **Pull requests** tab opens full size on the Pull requests page at `/pull-requests`.
 **Maximize side panel** expands any view below the title bar. Calendar also has an
 **Open as page** button, and the command palette offers **Open Calendar as a page** and
-**Pull requests**. On the Calendar page, **Open in side panel** moves the view back
+**Open Pull requests as a page**. The palette's **Work**, **Activity** and **Pull requests**
+entries open those tabs in the side panel. On the Calendar page, **Open in side panel** moves the view back
 into the panel and returns you to where you were.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as

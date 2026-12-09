@@ -2027,6 +2027,20 @@ function OpenCommandPaletteDialog(props: {
       title: "Pull requests",
       icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
       run: async () => {
+        useToolSidebarStore.getState().dispatch({
+          type: "show",
+          view: "work-map",
+          section: "work-map:pull-requests",
+        });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:pull-requests-page",
+      title: "Open Pull requests as a page",
+      searchTerms: ["pull requests", "prs", "page", "full", "expand"],
+      icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
+      run: async () => {
         await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
       },
     });

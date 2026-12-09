@@ -263,19 +263,22 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     ["work map", "Work"],
     ["Activity", "Activity"],
     ["Pull requests", "Pull requests"],
+    ["Pull requests page", "Open Pull requests as a page"],
   ] as const) {
     await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
     await page.getByRole("combobox").fill(query);
     await userEvent.click(page.getByRole("option", { name: title, exact: true }));
     if (title === "Work") {
       await expect.element(side.getByRole("heading", { name: "Work", exact: true })).toBeVisible();
-    } else if (title === "Activity") {
+    } else if (title === "Activity" || title === "Pull requests") {
+      // Like Map and Activity, the Pull requests entry opens its tab in the side panel.
       await expect
-        .element(tabs.getByRole("tab", { name: "Activity" }))
+        .element(tabs.getByRole("tab", { name: title, exact: true }))
         .toHaveAttribute("aria-selected", "true");
+      expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
     }
   }
-  expect(router.state.location.pathname).toBe("/pull-requests");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
   const pageHeading = page.getByRole("heading", { name: "Pull requests", level: 1 });
   await expect.element(pageHeading).toBeVisible();
   const pageTabs = page.getByRole("tablist", { name: "Work tabs" });
