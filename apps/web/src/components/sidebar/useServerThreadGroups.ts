@@ -14,6 +14,7 @@ import {
   GroupImportInput,
   type EnvironmentId,
   type GroupCommand,
+  type Group,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -41,6 +42,30 @@ const importInFlight = new Set<EnvironmentId>();
 
 function threadKey(thread: EnvironmentThreadShell) {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+}
+
+export function isSidebarGroupVisible(
+  group: Pick<Group, "kind" | "status">,
+  initiativesEnabled: boolean,
+) {
+  return group.kind !== "goal" && (!initiativesEnabled || group.status !== "done");
+}
+
+export function visibleSidebarGroupTree(records: readonly Group[], initiativesEnabled: boolean) {
+  const visible = records
+    .filter((group) => isSidebarGroupVisible(group, initiativesEnabled))
+    .toSorted((left, right) => left.order - right.order);
+  const ids = new Set(visible.map((group) => group.id));
+  const children = new Map<Group["parentId"], Group[]>();
+  for (const group of visible) {
+    const parentId = group.parentId && ids.has(group.parentId) ? group.parentId : null;
+    const siblings = children.get(parentId) ?? [];
+    siblings.push(parentId === group.parentId ? group : { ...group, parentId });
+    children.set(parentId, siblings);
+  }
+  const branch = (parentId: Group["parentId"]): Group[] =>
+    (children.get(parentId) ?? []).flatMap((group) => [group, ...branch(group.id)]);
+  return branch(null);
 }
 
 export function useServerThreadGroups(
@@ -122,14 +147,7 @@ export function useServerThreadGroups(
   }, [importable, legacy.groups, projects, projections, runImport, setPresentation]);
 
   const records = Array.from(projections.values()).flatMap((projection) => projection.groups);
-  const visibleRecords = records
-    .filter((group) => group.kind !== "goal" && (!initiativesEnabled || group.status !== "done"))
-    .toSorted((left, right) => left.order - right.order);
-  const ordered = visibleRecords.flatMap((group) =>
-    group.parentId === null
-      ? [group, ...visibleRecords.filter((child) => child.parentId === group.id)]
-      : [],
-  );
+  const ordered = visibleSidebarGroupTree(records, initiativesEnabled);
   const groups = ordered.map((group) => ({
     id: group.id,
     name: group.name,
@@ -237,5 +255,5 @@ export function useServerThreadGroups(
     });
   }
 
-  return { value, update, projections, writable, send };
+  return { value, update, projections, writable, send, visibleRecords: ordered };
 }

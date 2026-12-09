@@ -152,7 +152,7 @@ import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { initiativeGoals } from "./initiative/goals";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
-import { useServerThreadGroups } from "./sidebar/useServerThreadGroups";
+import { isSidebarGroupVisible, useServerThreadGroups } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { PROJECT_FOLDER_ROW_HINT, useSidebarGrouping } from "../hooks/useSidebarGrouping";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1696,6 +1696,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (projection) => projection.groups,
   );
   const groupRecordsById = new Map<string, Group>(groupRecords.map((group) => [group.id, group]));
+  const visibleGroupRecordsById = new Map<string, Group>(
+    serverGroups.visibleRecords.map((group) => [group.id, group]),
+  );
   const shellsByKey = new Map(threads.map((thread) => [threadShellKey(thread), thread]));
   const projectsByGroup = new Map(
     groupRecords
@@ -1714,6 +1717,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectsByGroup.get(membership.groupId)?.add(projectKey);
       const parentId = groupRecordsById.get(membership.groupId)?.parentId;
       if (parentId) projectsByGroup.get(parentId)?.add(projectKey);
+    }
+  }
+  for (const group of serverGroups.visibleRecords.toReversed()) {
+    if (!group.parentId) continue;
+    for (const project of projectsByGroup.get(group.id) ?? []) {
+      projectsByGroup.get(group.parentId)?.add(project);
     }
   }
   const groupProjectKeys = new Set(
@@ -2093,7 +2102,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? groupRecords.filter(
                 (candidate) =>
                   candidate.id !== record.id &&
-                  candidate.kind !== "goal" &&
+                  isSidebarGroupVisible(candidate, initiativesEnabled) &&
                   candidate.parentId === null &&
                   candidate.homeProject.environmentId === record.homeProject.environmentId &&
                   candidate.homeProject.projectId === record.homeProject.projectId,
@@ -2106,7 +2115,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   group.parentId === record.parentId &&
                   group.homeProject.projectId === record.homeProject.projectId &&
                   group.homeProject.environmentId === record.homeProject.environmentId &&
-                  group.kind !== "goal",
+                  isSidebarGroupVisible(group, initiativesEnabled),
               )
               .toSorted((left, right) => left.order - right.order)
           : [];
@@ -3845,7 +3854,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
             .map((member) => member.groupId),
         );
-        const additions = availableGroups.filter((group) => !membershipIds.has(group.id));
+        const additions = availableGroups.filter(
+          (group) =>
+            isSidebarGroupVisible(group, initiativesEnabled) && !membershipIds.has(group.id),
+        );
         const removals = availableGroups.filter((group) => membershipIds.has(group.id));
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -5200,16 +5212,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           continue;
                         }
                         if (threadGroupSections !== null && item.marker === "active-placeholder") {
+                          const collapsedGroups = new Set<string>();
                           for (const group of threadGroupSections) {
                             const groupKey = group.groupId ?? "ungrouped";
-                            const record = groupRecordsById.get(groupKey);
-                            if (
-                              record?.parentId &&
-                              threadGroups.groups.some(
-                                (parent) => parent.id === record.parentId && parent.collapsed,
-                              )
-                            )
-                              continue;
+                            const record = visibleGroupRecordsById.get(groupKey);
+                            const hidden =
+                              record?.parentId != null && collapsedGroups.has(record.parentId);
+                            if (hidden || group.collapsed) collapsedGroups.add(groupKey);
+                            if (hidden) continue;
                             items.push(
                               group.headerless ? (
                                 // Marks where Ungrouped starts for drops; its margin matches a group
@@ -5335,11 +5345,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             const projectThreads = new Map(
                               folder.threads.map((thread) => [threadShellKey(thread), thread]),
                             );
-                            const folderGroups = groupRecords
-                              .filter((group) => group.kind !== "goal")
-                              .toSorted((left, right) => left.order - right.order);
+                            const folderGroups = serverGroups.visibleRecords;
                             const groupedKeys = new Set<string>();
-                            const renderGroup = (group: Group, nested: boolean) => {
+                            const renderGroup = (group: Group, ancestorCollapsed: boolean) => {
                               const localGroup = threadGroups.groups.find(
                                 (entry) => entry.id === group.id,
                               );
@@ -5350,6 +5358,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 groupedKeys.add(key);
                                 return [thread];
                               });
+                              const children = folderGroups.filter(
+                                (entry) => entry.parentId === group.id,
+                              );
+                              if (ancestorCollapsed) {
+                                for (const child of children) renderGroup(child, true);
+                                return;
+                              }
                               const key = `${folder.group.projectKey}:${group.id}`;
                               const collapsed = localGroup.collapsed || folder.collapsed;
                               const groupRow = sidebarThreadGroupRowId(key);
@@ -5372,7 +5387,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onContextMenu={handleThreadGroupContextMenu}
                                   onCommitRename={commitThreadGroupRename}
                                   onCancelRename={cancelThreadGroupRename}
-                                  nested={nested}
+                                  nested={group.parentId !== null}
                                   navigationRowId={groupRow}
                                   navigationParent={parentRow}
                                   spanningProjects={
@@ -5407,36 +5422,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               items.push(
                                 <SidebarThreadGroupEnd key={`${key}:end`} groupId={group.id} />,
                               );
+                              for (const child of children) renderGroup(child, collapsed);
                             };
                             if (!folder.collapsed) {
                               for (const group of folderGroups.filter(
                                 (entry) => entry.parentId === null,
                               )) {
-                                const children = folderGroups.filter(
-                                  (entry) => entry.parentId === group.id,
-                                );
                                 const groupProjects = projectsByGroup.get(group.id);
                                 if (
-                                  !folder.group.memberProjectRefs.some((ref) =>
+                                  folder.group.memberProjectRefs.some((ref) =>
                                     groupProjects?.has(`${ref.environmentId}:${ref.projectId}`),
                                   )
                                 )
-                                  continue;
-                                renderGroup(group, false);
-                                if (
-                                  !threadGroups.groups.find((entry) => entry.id === group.id)
-                                    ?.collapsed
-                                ) {
-                                  for (const child of children) renderGroup(child, true);
-                                } else {
-                                  for (const child of children) {
-                                    for (const key of threadGroups.groups.find(
-                                      (entry) => entry.id === child.id,
-                                    )?.threadKeys ?? []) {
-                                      if (projectThreads.has(key)) groupedKeys.add(key);
-                                    }
-                                  }
-                                }
+                                  renderGroup(group, false);
                               }
                             }
                             for (const thread of folder.threads) {

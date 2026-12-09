@@ -152,6 +152,7 @@ import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { CommandId } from "@weave/contracts";
+import { isSidebarGroupVisible } from "./sidebar/useServerThreadGroups";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import {
   groupEnvironment,
@@ -1479,14 +1480,15 @@ function OpenCommandPaletteDialog(props: {
         .map((member) => member.groupId),
     );
     const choices =
-      projection?.groups.filter((group) => group.kind !== "goal" && !memberships.has(group.id)) ??
-      [];
+      projection?.groups.filter(
+        (group) => isSidebarGroupVisible(group, initiativesEnabled) && !memberships.has(group.id),
+      ) ?? [];
     if (choices.length > 0) {
       actionItems.push({
         kind: "submenu",
         value: "action:add-thread-to-group",
         title: "Add thread to group",
-        searchTerms: ["group", "initiative", "membership"],
+        searchTerms: ["group", "membership", ...(initiativesEnabled ? ["initiative"] : [])],
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
         groups: [
