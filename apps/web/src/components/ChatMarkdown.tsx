@@ -1707,11 +1707,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   table: function MarkdownTableRenderer({ node: _node, ...props }) {
     const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);
-    return readOnlyExcerpt ? (
-      <table {...props} className={cn(props.className, "table-fixed")} />
-    ) : (
-      <MarkdownTable {...props} />
-    );
+    return readOnlyExcerpt ? <table {...props} /> : <MarkdownTable {...props} />;
   },
   details: function MarkdownDetailsRenderer({ node: _node, children, open: detailsOpen, dir }) {
     const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);

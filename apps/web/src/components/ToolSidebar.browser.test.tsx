@@ -2975,13 +2975,13 @@ it("shows Feed table rows and code lines in excerpts without their controls", as
   const table = [
     "The nightly report stayed within budget.",
     "",
-    "| Service | Cost | Change |",
-    "| --- | ---: | ---: |",
-    "| Compute | $20 | +2% |",
-    "| Storage | $15 | +1% |",
-    "| Network | $10 | +3% |",
-    "| Database | $5 | -3% |",
-    "| Other | $2 | +1% |",
+    "| Service | Cost | Change | Owner |",
+    "| --- | ---: | ---: | --- |",
+    "| EC2 | $1,526.10 | +2% | platform |",
+    "| S3 | $293.88 | -1% | storage |",
+    "| CloudFront | $84.07 | +3% | edge |",
+    "| Lambda | $12.40 | -3% | platform |",
+    "| Other | $2.00 | +1% | shared |",
     "",
     "The next report arrives tomorrow.",
   ].join("\n");
@@ -3024,10 +3024,17 @@ it("shows Feed table rows and code lines in excerpts without their controls", as
   const reportExcerpt = report.element().querySelector<HTMLElement>("[inert]")!;
   const bodyRows = [...reportExcerpt.querySelectorAll("tbody tr")];
   expect(bodyRows.map((row) => row.querySelector("td")?.textContent)).toEqual([
-    "Compute",
-    "Storage",
-    "Network",
+    "EC2",
+    "S3",
+    "CloudFront",
   ]);
+  // A cell wrapped inside its one token has a line box per fragment.
+  const lineBoxes = [...reportExcerpt.querySelectorAll("th, td")].map((cell) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return [cell.textContent, range.getClientRects().length];
+  });
+  expect(lineBoxes).toEqual(lineBoxes.map(([text]) => [text, 1]));
   expect(bodyRows[2]!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
     reportExcerpt.getBoundingClientRect().bottom,
   );
