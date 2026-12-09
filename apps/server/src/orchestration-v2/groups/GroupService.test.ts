@@ -674,3 +674,33 @@ it.effect(
       );
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("reuses a membership slot vacated by a move in the same batch", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    const groups = yield* Groups.GroupService;
+    yield* groups.dispatch({
+      commandId: CommandId.make("seed-move-slots"),
+      commands: [
+        createGroup(first),
+        createGroup(second),
+        createGroup(third),
+        { type: "membership.add", groupId: first, threadId: parentThread },
+      ],
+    });
+    const original = (yield* groups.list(parentThread)).memberships[0]!;
+    yield* groups.dispatch({
+      commandId: CommandId.make("reuse-move-slot"),
+      commands: [
+        { type: "membership.move", groupId: first, toGroupId: second, threadId: parentThread },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "membership.move", groupId: second, toGroupId: third, threadId: parentThread },
+      ],
+    });
+    const { memberships } = yield* groups.list(parentThread);
+    assert.deepEqual(memberships.map(({ groupId }) => groupId).sort(), [first, third]);
+    assert.equal(memberships.find(({ groupId }) => groupId === third)?.id, original.id);
+    assert.notEqual(memberships.find(({ groupId }) => groupId === first)?.id, original.id);
+  }).pipe(Effect.provide(layer)),
+);

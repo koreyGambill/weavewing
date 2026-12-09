@@ -213,9 +213,14 @@ const applyChange = Effect.fn("GroupStore.applyChange")(function* (
   sql: SqlClient.SqlClient,
   change: GroupChange,
 ) {
-  if (change.deletedMembershipIds.length > 0) {
+  // Moves and inserts can reuse a slot vacated elsewhere in the same batch.
+  const replacedMembershipIds = [
+    ...change.deletedMembershipIds,
+    ...change.memberships.map(({ id }) => id),
+  ];
+  if (replacedMembershipIds.length > 0) {
     yield* sql`DELETE FROM orchestration_group_membership_projection WHERE membership_id IN (
-      SELECT value FROM json_each(${yield* encodeIds(change.deletedMembershipIds)})
+      SELECT value FROM json_each(${yield* encodeIds(replacedMembershipIds)})
     )`;
   }
   if (change.deletedGroupIds.length > 0) {
@@ -237,7 +242,6 @@ const applyChange = Effect.fn("GroupStore.applyChange")(function* (
       VALUES
         (${member.id}, ${member.groupId}, ${member.thread.threadId}, ${member.thread.environmentId},
          ${yield* encodeMembership(member)})
-      ON CONFLICT(membership_id) DO UPDATE SET group_id = excluded.group_id, payload_json = excluded.payload_json
     `;
   }
 });
