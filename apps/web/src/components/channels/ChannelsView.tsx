@@ -10,7 +10,12 @@ import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isWebUrl } from "../../browser/webUrl";
 import { useAtomValue } from "@effect/atom-react";
-import { ThreadId, type ChannelDispatchInput, type ChannelPost } from "@weave/contracts";
+import {
+  ThreadId,
+  type ChannelDispatchInput,
+  type ChannelPost,
+  type ChannelPostInput,
+} from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { readLocalApi } from "../../localApi";
 import { useNavigate } from "@tanstack/react-router";
@@ -212,6 +217,8 @@ function ChannelFeed({
   const canWrite = useAtomValue(channelDispatch.permissionAtom(environmentId));
   const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
   const publish = useAtomCommand(channelPost, { reportFailure: false });
+  const [publishedIds, setPublishedIds] = useState<ReadonlySet<number>>(() => new Set());
+  const [posting, setPosting] = useState(false);
   const canPost = useAtomValue(channelPost.permissionAtom(environmentId));
   const [writeDialog, setWriteDialog] = useState<"create" | "post" | null>(null);
   const utc = useSideToolPreferences((state) => state.utc);
@@ -301,6 +308,24 @@ function ChannelFeed({
         });
       }
     }
+    return result;
+  };
+
+  const submitPost = async (
+    title: string,
+    body: string,
+    importance: ChannelPostInput["importance"],
+  ) => {
+    setPosting(true);
+    const result = await publish({
+      environmentId,
+      input: { name: channel.name, title, body, ...(importance ? { importance } : {}) },
+    });
+    if (result._tag === "Success") {
+      const id = result.value.id;
+      setPublishedIds((current) => new Set([...current, id]));
+    }
+    setPosting(false);
     return result;
   };
 
@@ -526,6 +551,8 @@ function ChannelFeed({
                     utc={utc}
                     search={search}
                     readThrough={readThrough}
+                    publishedIds={publishedIds}
+                    showNew={!posting}
                     hasOlder={hasOlder || isLoading}
                     canWrite={canWrite}
                     mutate={mutate}
@@ -553,12 +580,7 @@ function ChannelFeed({
           alerts={channel.kind === "alerts"}
           close={() => setWriteDialog(null)}
           submit={(title, body, importance) =>
-            writeDialog === "create"
-              ? submitChannel(title)
-              : publish({
-                  environmentId,
-                  input: { name: channel.name, title, body, ...(importance ? { importance } : {}) },
-                })
+            writeDialog === "create" ? submitChannel(title) : submitPost(title, body, importance)
           }
         />
       ) : null}
@@ -582,11 +604,15 @@ function PostList({
   posts,
   readThrough,
   hasOlder = false,
+  publishedIds,
+  showNew = true,
   ...props
 }: PostListProps & {
   posts: readonly ChannelPost[];
   readThrough?: number | null;
   hasOlder?: boolean;
+  publishedIds?: ReadonlySet<number>;
+  showNew?: boolean;
 }) {
   const query = props.search.trim().toLowerCase();
   const now = minuteTickMs(useNowMinute());
@@ -611,8 +637,10 @@ function PostList({
     ),
   );
   const newId =
-    readThrough !== undefined && (!hasOlder || posts.some((post) => post.id <= (readThrough ?? 0)))
-      ? visible.find((post) => post.id > (readThrough ?? 0))?.id
+    showNew &&
+    readThrough !== undefined &&
+    (!hasOlder || posts.some((post) => post.id <= (readThrough ?? 0)))
+      ? visible.find((post) => post.id > (readThrough ?? 0) && !publishedIds?.has(post.id))?.id
       : undefined;
   return visible.map((post, index) => (
     <div key={post.id} data-channel-post={post.id} className="min-w-0">

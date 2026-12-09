@@ -2775,3 +2775,64 @@ it("finds Open Feed when the palette searches for channels", async () => {
   await userEvent.fill(page.getByPlaceholder("Search commands..."), ">channels");
   await expect.element(page.getByRole("option", { name: /Open Feed/ })).toBeVisible();
 });
+
+it("skips the New line for a just-published post from this Feed", async () => {
+  const channel: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000021" as Channel["id"],
+    name: "Release reports",
+    slug: "release-reports",
+    kind: "feed",
+    unreadCount: 0,
+    unacknowledgedCount: 0,
+    readThroughPostId: null,
+    postsRevision: 1,
+  };
+  let posts: ChannelPost[] = [];
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.sync(() => ({ posts, nextCursor: null })),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  using _publish = answerRpc(WS_METHODS.channelsPost, (input: ChannelPostInput) =>
+    Effect.promise(async () => {
+      const post: ChannelPost = {
+        id: 1,
+        channelId: channel.id,
+        title: input.title,
+        body: input.body ?? "",
+        outcome: "none",
+        author: { kind: "user", id: "local-user" },
+        createdAt: channelTimestamp,
+        flagged: false,
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+      };
+      posts = [post];
+      await list.emit([{ ...channel, postsRevision: 2 }]);
+      return post;
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("own-feed-post", 1)], 1280);
+  await using _app = stack;
+  await list.emit([channel]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${channel.id}`));
+  await screen.getByRole("button", { name: "New post", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New post" });
+  await dialog.getByRole("textbox", { name: "Title" }).fill("My published report");
+  await dialog.getByRole("button", { name: "Publish post" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for My published report" }))
+    .toBeVisible();
+  await expect.element(dialog).not.toBeInTheDocument();
+  const line = screen.getByText("New", { exact: true });
+  expect(line.query()).toBeNull();
+
+  posts = [
+    { ...posts[0]!, id: 2, title: "Agent report", author: { kind: "agent", id: "build" } },
+    ...posts,
+  ];
+  await list.emit([{ ...channel, postsRevision: 3 }]);
+  await expect.element(line).toBeVisible();
+  expect(line.element().parentElement?.getAttribute("data-channel-post")).toBe("2");
+});
