@@ -3149,7 +3149,7 @@ export function ThreadTileWorkspace(props: {
                       (highlighted && (resizing ? draggedEdges.shift : hoveredEdges?.shift))
                       ? "opacity-100"
                       : highlighted
-                        ? "opacity-40"
+                        ? cn("opacity-40", !resizing && "dark:opacity-65")
                         : "opacity-0 group-focus-visible/divider:opacity-40",
                   )}
                 />
