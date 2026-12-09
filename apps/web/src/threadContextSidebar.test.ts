@@ -377,14 +377,14 @@ describe("thread views store", () => {
     vi.stubGlobal("HTMLElement", Object);
     const store = useThreadContextSidebarStore.getState();
     store.toggleSection("details:environments");
-    store.toggleSection("activity:runs");
+    store.toggleSection("details:inspect");
     expect(useThreadContextSidebarStore.getState().collapsedSections).toEqual([
       "details:environments",
-      "activity:runs",
+      "details:inspect",
     ]);
     store.show("details", { section: "details:environments" });
     expect(useThreadContextSidebarStore.getState()).toMatchObject({
-      collapsedSections: ["activity:runs"],
+      collapsedSections: ["details:inspect"],
     });
     const panel = useToolSidebarStore.getState();
     panel.consumeRevealSection("details:inspect");
@@ -429,8 +429,9 @@ describe("thread views store", () => {
     expect(migrate?.(rail, 2)).toEqual({ todoScope: "all" });
     expect(useToolSidebarStore.getState()).toMatchObject({
       open: true,
-      view: "activity",
-      threadView: "activity",
+      view: "work-map",
+      workTab: "work-map:activity",
+      threadView: "details",
     });
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     expect(migrate?.({ view: "links", lastTool: "links" }, 1)).toEqual({});

@@ -19,8 +19,12 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { observeResize } from "../lib/observeResize";
-import { VIEW_IDS } from "../components/ToolSidebar.logic";
-import { cancelSideAreaHandoff, requestSideAreaHandoff } from "../toolSidebarStore";
+import { VIEW_IDS, type WorkTab } from "../components/ToolSidebar.logic";
+import {
+  cancelSideAreaHandoff,
+  requestSideAreaHandoff,
+  useToolSidebarStore,
+} from "../toolSidebarStore";
 import { resolveHostedViewLayout, resolveViewPage } from "./viewPage.logic";
 import {
   VIEW_DEFINITIONS,
@@ -43,6 +47,7 @@ function navigateToViewPage(
   navigate: ReturnType<typeof useNavigate>,
   definition: ViewDefinition,
   replace = false,
+  tab?: WorkTab,
 ) {
   switch (definition.page) {
     case "/pull-requests":
@@ -55,6 +60,7 @@ function navigateToViewPage(
       return navigate({
         to: "/view/$viewId",
         params: { viewId: definition.id },
+        ...(tab ? { search: { tab } } : {}),
         replace,
       });
     case undefined:
@@ -65,7 +71,13 @@ function navigateToViewPage(
 /** Opens a global view's page; a view without one stays where it is. */
 export function useOpenViewPage() {
   const navigate = useNavigate();
-  return (definition: ViewDefinition) => navigateToViewPage(navigate, definition);
+  return (definition: ViewDefinition) =>
+    navigateToViewPage(
+      navigate,
+      definition,
+      false,
+      definition.id === "work-map" ? useToolSidebarStore.getState().workTab : undefined,
+    );
 }
 
 /**
@@ -138,7 +150,13 @@ function useGoBack() {
 }
 
 /** The full page for a global view, or a way back when the id names no such view. */
-export function ViewPageHost({ viewId }: { viewId: string }) {
+export function ViewPageHost({
+  viewId,
+  workTab,
+}: {
+  viewId: string;
+  workTab?: WorkTab | undefined;
+}) {
   const resolution = resolveViewPage(viewId, VIEW_DEFINITIONS);
   const navigate = useNavigate();
   const [focusHeading] = useState(() => (node: HTMLHeadingElement | null) => {
@@ -156,7 +174,11 @@ export function ViewPageHost({ viewId }: { viewId: string }) {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         {resolution.kind === "page" ? (
-          <ViewPageBody definition={resolution.definition} focusHeading={focusHeading} />
+          <ViewPageBody
+            definition={resolution.definition}
+            focusHeading={focusHeading}
+            workTab={workTab}
+          />
         ) : (
           <ViewPageNotFound
             title={resolution.kind === "thread-view" ? resolution.definition.title : null}
@@ -189,12 +211,15 @@ function ViewPageHeading({
 function ViewPageBody({
   definition,
   focusHeading,
+  workTab,
 }: {
   definition: ViewDefinition;
+  workTab?: WorkTab | undefined;
   focusHeading: (node: HTMLHeadingElement | null) => void;
 }) {
   const goBack = useGoBack();
   const router = useRouter();
+  const navigate = useNavigate();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   const [measure] = useState(() => (node: HTMLDivElement | null) => {
@@ -220,6 +245,7 @@ function ViewPageBody({
       definition.id,
       { pathname, key: state.__TSR_key, index: state.__TSR_index },
       back.toIndex,
+      workTab,
     );
     // A navigation that resolves without leaving the page drops the handoff.
     const stop = router.subscribe("onResolved", () => {
@@ -258,6 +284,14 @@ function ViewPageBody({
         {width > 0
           ? definition.render({
               target: GLOBAL_TARGET,
+              ...(definition.id === "work-map"
+                ? {
+                    workTab: workTab ?? "work-map:map",
+                    onWorkTabChange: (tab: WorkTab) => {
+                      void navigateToViewPage(navigate, definition, true, tab);
+                    },
+                  }
+                : {}),
               layout,
               host: "page",
               width,

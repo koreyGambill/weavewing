@@ -1,3 +1,4 @@
+import { WorkView } from "../../views/WorkView";
 import { heldPullRequestListEntriesAtom } from "@weave/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -180,12 +181,26 @@ function usePendingListEntries(
 export function PullRequestsPage() {
   const search = useSearch({ from: "/_chat/pull-requests" });
   const navigate = useNavigate({ from: "/pull-requests" });
+  const openWork = useNavigate();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <PullRequestsWorkspace
-        search={search}
-        replaceSearch={(update) => void navigate({ search: update, replace: true })}
-        panelRef={PULL_REQUESTS_PANEL_REF}
+      <WorkView
+        host="page"
+        width={720}
+        target={{ threadRef: null, draft: null }}
+        workTab="work-map:pull-requests"
+        onWorkTabChange={(tab) => {
+          if (tab !== "work-map:pull-requests") {
+            void openWork({ to: "/view/$viewId", params: { viewId: "work-map" }, search: { tab } });
+          }
+        }}
+        pullRequests={
+          <PullRequestsWorkspace
+            search={search}
+            replaceSearch={(update) => void navigate({ search: update, replace: true })}
+            panelRef={PULL_REQUESTS_PANEL_REF}
+          />
+        }
       />
     </SidebarInset>
   );

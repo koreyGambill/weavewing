@@ -74,9 +74,14 @@ let handoff: {
  * history entry `from` to entry `toIndex`: that route change does not close the side area, and
  * focus stays in it. Any other route change ignores the handoff.
  */
-export function requestSideAreaHandoff(view: ViewId, from: SideAreaRoute, toIndex: number) {
+export function requestSideAreaHandoff(
+  view: ViewId,
+  from: SideAreaRoute,
+  toIndex: number,
+  section?: ViewSectionId,
+) {
   handoff = { from, toIndex };
-  useToolSidebarStore.getState().dispatch({ type: "show", view });
+  useToolSidebarStore.getState().dispatch({ type: "show", view, ...(section ? { section } : {}) });
 }
 
 /** Drops a pending handoff unless `route` is the entry it goes to. */
@@ -178,6 +183,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         threadView,
         threadSection,
         revealSection,
+        workTab,
       }) => ({
         open,
         stripVisible,
@@ -188,6 +194,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         hidden,
         toolOrder,
         locked,
+        workTab,
         threadView: storedViewId(threadView, threadSection),
       }),
       // Before version 1 no handoff had happened; the shape is read by `restoreSideArea`.

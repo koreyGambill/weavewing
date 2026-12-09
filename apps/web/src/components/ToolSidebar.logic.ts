@@ -8,14 +8,12 @@ const THREAD_VIEW_IDS = [
   "thread-record",
   "artifacts",
   "links",
-  "activity",
   "details",
 ] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
   "inbox",
-  "pull-requests",
   "calendar",
   "throughput",
   "work-map",
@@ -67,13 +65,11 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   "thread-record": "Thread record",
   artifacts: "Artifacts",
   links: "Links",
-  activity: "Activity",
   details: "Details",
   inbox: "Feed",
-  "pull-requests": "Pull requests",
   calendar: "Calendar",
   throughput: "Throughput",
-  "work-map": "Work map",
+  "work-map": "Work",
   usage: "Usage",
   settings: "Settings",
   "shortcut-reference": "Shortcut reference",
@@ -114,6 +110,7 @@ const PersistedSideArea = Schema.Struct({
   threadView: Schema.optionalKey(Schema.String),
   stripVisible: Schema.optionalKey(Schema.Boolean),
   stripExpanded: Schema.optionalKey(Schema.Boolean),
+  workTab: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Unknown),
   toolOrder: Schema.optionalKey(Schema.Unknown),
 });
@@ -144,6 +141,7 @@ export interface SideAreaState {
   readonly threadView: ThreadViewId;
   /** A destination the last thread view shortcut should reopen. */
   readonly threadSection: ViewSectionId | null;
+  readonly workTab: WorkTab;
   /** A section waiting to scroll into view. */
   readonly revealSection: ViewSectionId | null;
   /** A thread a view was opened for while navigating to it; arriving there keeps it open. */
@@ -164,6 +162,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   floating: false,
   threadView: "details",
   threadSection: null,
+  workTab: "work-map:map",
   revealSection: null,
   arrival: null,
 };
@@ -175,6 +174,7 @@ export interface SideAreaContext {
 }
 
 export type SideAreaAction =
+  | { type: "selectWorkTab"; tab: WorkTab }
   | { type: "toggle" }
   | { type: "toggleStrip" }
   | { type: "toggleStripLabels" }
@@ -242,7 +242,12 @@ export function restoreSideArea(value: unknown): SideAreaState {
     if (shown === null && current.value.view !== "quick-help") return INITIAL_SIDE_AREA;
     const view = shown?.view ?? INITIAL_SIDE_AREA.view;
     const remembered = migrateViewTarget(current.value.threadView);
-    const last = remembered && isThreadViewId(remembered.view) ? remembered : shown;
+    const last =
+      remembered && isThreadViewId(remembered.view)
+        ? remembered
+        : remembered?.view === "work-map"
+          ? null
+          : shown;
     return {
       open: open && shown !== null,
       stripVisible: current.value.stripVisible ?? INITIAL_SIDE_AREA.stripVisible,
@@ -254,11 +259,16 @@ export function restoreSideArea(value: unknown): SideAreaState {
       maximized: false,
       floating: false,
       arrival: null,
-      hidden: restoreHiddenViews(current.value.hidden),
+      hidden:
+        current.value.workTab === undefined
+          ? restoreWorkHidden(current.value.hidden)
+          : restoreHiddenViews(current.value.hidden),
+      workTab:
+        workTab(shown?.section) ?? workTab(current.value.workTab) ?? INITIAL_SIDE_AREA.workTab,
       toolOrder: restoreToolOrder(current.value.toolOrder),
       revealSection: shown?.section ?? null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
-      threadSection: last?.section ?? null,
+      threadSection: last && isThreadViewId(last.view) ? (last.section ?? null) : null,
     };
   }
   const legacy = decodeLegacyToolSidebar(value);
@@ -280,7 +290,10 @@ const RETIRED_VIEWS: Partial<
 > = {
   todos: { view: "checklist" },
   related: { view: "links", section: "links:threads" },
-  timeline: { view: "activity", section: "activity:runs" },
+  activity: { view: "work-map", section: "work-map:activity" },
+  timeline: { view: "work-map", section: "work-map:activity" },
+  "activity:runs": { view: "work-map", section: "work-map:activity" },
+  "pull-requests": { view: "work-map", section: "work-map:pull-requests" },
   environments: { view: "details", section: "details:environments" },
   inspect: { view: "details", section: "details:inspect" },
   // The retired right panel's views.
@@ -296,12 +309,19 @@ const RETIRED_VIEWS: Partial<
   waiting: { view: "inbox" },
 };
 
+export const WORK_TABS = ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const;
+export type WorkTab = (typeof WORK_TABS)[number];
+
+export function workTab(value: unknown): WorkTab | undefined {
+  return WORK_TABS.find((tab) => tab === value);
+}
+
 /** A section of a merged view, named `<view>:<section>`. */
 export type ViewSectionId =
   | "checklist:answers"
   | "links:links"
   | "links:threads"
-  | "activity:runs"
+  | WorkTab
   | "details:thread"
   | "details:environments"
   | "details:inspect";
@@ -316,14 +336,17 @@ export function migrateViewTarget(
 ): { readonly view: ViewId; readonly section?: ViewSectionId } | null {
   if (typeof value !== "string") return null;
   const retired = Object.hasOwn(RETIRED_VIEWS, value) ? RETIRED_VIEWS[value] : undefined;
-  return retired ?? (isViewId(value) ? { view: value } : null);
+  const tab = workTab(value);
+  return (
+    retired ?? (tab ? { view: "work-map", section: tab } : isViewId(value) ? { view: value } : null)
+  );
 }
 
 /**
- * The id to store for a view, so a build from before the five merged views reads it: Checklist
- * and Activity keep the ids of the views they replaced, and `migrateViewTarget` maps them back.
+ * The id to store for a view. Where a view uses a legacy id, `migrateViewTarget` maps it back.
  */
 export function storedViewId(view: ViewId, section: ViewSectionId | null = null): string {
+  if (view === "work-map") return workTab(section) ?? view;
   if (section) {
     const legacy = Object.entries(RETIRED_VIEWS).find(
       ([, target]) => target?.view === view && target.section === section,
@@ -333,8 +356,6 @@ export function storedViewId(view: ViewId, section: ViewSectionId | null = null)
   switch (view) {
     case "checklist":
       return "todos";
-    case "activity":
-      return "timeline";
     default:
       return view;
   }
@@ -373,6 +394,19 @@ function restoreHiddenViews(value: unknown): ReadonlyArray<ViewId> {
     : hidden;
 }
 
+function wasWorkHidden(ids: ReadonlySet<unknown>): boolean {
+  return (
+    ids.has("work-map") && ids.has("pull-requests") && (ids.has("activity") || ids.has("timeline"))
+  );
+}
+
+function restoreWorkHidden(value: unknown): ReadonlyArray<ViewId> {
+  if (!Array.isArray(value)) return [];
+  return restoreHiddenViews(
+    wasWorkHidden(new Set(value)) ? value : value.filter((id) => id !== "work-map"),
+  );
+}
+
 function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
   if (!Array.isArray(value)) return [];
   const old = new Set(value);
@@ -381,9 +415,6 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
   if (!(old.has("links") || old.has("marks") || old.has("ticket")) || !old.has("related")) {
     mapped.delete("links");
   }
-  if (!old.has("timeline")) {
-    mapped.delete("activity");
-  }
   if (
     !old.has("details") ||
     !old.has("environments") ||
@@ -391,6 +422,7 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
   ) {
     mapped.delete("details");
   }
+  if (!wasWorkHidden(old)) mapped.delete("work-map");
   return restoreHiddenViews([...mapped]);
 }
 
@@ -408,11 +440,16 @@ export interface RetiredRailSelection {
  */
 export function adoptRetiredRail(state: SideAreaState, rail: RetiredRailSelection): SideAreaState {
   const shown = migrateViewTarget(rail.view);
-  const last = shown && isThreadViewId(shown.view) ? shown : migrateViewTarget(rail.lastTool);
+  const last =
+    shown && (isThreadViewId(shown.view) || shown.section === "work-map:activity")
+      ? shown
+      : migrateViewTarget(rail.lastTool);
   const remembered =
     last && isThreadViewId(last.view)
       ? { threadView: last.view, threadSection: last.section ?? null }
-      : {};
+      : last?.section === "work-map:activity"
+        ? { threadView: INITIAL_SIDE_AREA.threadView, threadSection: null }
+        : {};
   const hidden = migrateRailHidden(rail.hidden);
   if (shown === null || state.open) return { ...state, ...remembered, hidden };
   return {
@@ -422,6 +459,7 @@ export function adoptRetiredRail(state: SideAreaState, rail: RetiredRailSelectio
     open: true,
     view: shown.view,
     revealSection: shown.section ?? null,
+    workTab: workTab(shown.section) ?? state.workTab,
   };
 }
 
@@ -447,12 +485,15 @@ function withView(
     view,
     floating: state.view === view && state.floating,
     revealSection: section,
+    workTab: view === "work-map" ? (workTab(section) ?? state.workTab) : state.workTab,
     ...(isThreadViewId(view) ? { threadView: view, threadSection: section } : {}),
   };
 }
 
 export function transitionSideArea(state: SideAreaState, action: SideAreaAction): SideAreaState {
   switch (action.type) {
+    case "selectWorkTab":
+      return { ...state, workTab: action.tab, revealSection: null };
     case "toggleStrip":
       return {
         ...state,

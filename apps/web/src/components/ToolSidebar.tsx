@@ -530,7 +530,7 @@ function SideArea({
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
-  const viewThread = definition.scope === "thread" ? threadRef : null;
+  const viewThread = definition.scope === "thread" || view === "work-map" ? threadRef : null;
   const canPromote =
     canPromoteToTile(definition) &&
     tileOwner !== null &&

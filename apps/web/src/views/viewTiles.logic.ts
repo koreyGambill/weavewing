@@ -5,8 +5,11 @@ import * as Schema from "effect/Schema";
 import {
   isGlobalViewId,
   migrateViewId,
+  migrateViewTarget,
   storedViewId,
+  workTab,
   type ViewId,
+  type WorkTab,
 } from "../components/ToolSidebar.logic";
 import type { RightPanelSurface } from "../rightPanelStore";
 
@@ -20,15 +23,31 @@ export function viewSurface(
   viewId: ViewId,
   owner: ScopedThreadRef,
   thread: ScopedThreadRef | null,
+  tab?: WorkTab,
 ): ViewSurface {
-  const id: ViewSurface["id"] = `view:${storedViewId(viewId)}`;
+  const key =
+    tab === "work-map:activity"
+      ? "timeline"
+      : tab === "work-map:pull-requests"
+        ? "pull-requests"
+        : storedViewId(viewId);
+  const id: ViewSurface["id"] = `view:${key}`;
+  const selection = tab ? { workTab: tab } : {};
   const other =
-    !isGlobalViewId(viewId) && thread !== null && scopedThreadKey(thread) !== scopedThreadKey(owner)
+    (viewId === "work-map" || !isGlobalViewId(viewId)) &&
+    thread !== null &&
+    scopedThreadKey(thread) !== scopedThreadKey(owner)
       ? thread
       : null;
   return other
-    ? { id: `${id}:${scopedThreadKey(other)}`, kind: "view", viewId, threadRef: other }
-    : { id, kind: "view", viewId };
+    ? {
+        id: `${id}:${scopedThreadKey(other)}`,
+        kind: "view",
+        viewId,
+        threadRef: other,
+        ...selection,
+      }
+    : { id, kind: "view", viewId, ...selection };
 }
 
 /** The thread a view tab shows: the one it was locked to, else its tile's; none for global views. */
@@ -36,7 +55,7 @@ export function viewTileThread(
   surface: ViewSurface,
   owner: ScopedThreadRef,
 ): ScopedThreadRef | null {
-  if (isGlobalViewId(surface.viewId)) return null;
+  if (surface.viewId !== "work-map" && isGlobalViewId(surface.viewId)) return null;
   return surface.threadRef ?? owner;
 }
 
@@ -44,6 +63,7 @@ const StoredViewSurface = Schema.Struct({
   id: Schema.String,
   kind: Schema.Literal("view"),
   viewId: Schema.String,
+  workTab: Schema.optionalKey(Schema.String),
   threadRef: Schema.optionalKey(ScopedThreadRef),
 });
 const decodeStoredViewSurface = Schema.decodeUnknownOption(StoredViewSurface);
@@ -58,14 +78,25 @@ export function restoreViewSurface(value: unknown): ViewSurface | null {
   const decoded = decodeStoredViewSurface(value);
   if (decoded._tag === "None") return null;
   const { id, viewId: stored, threadRef } = decoded.value;
-  const viewId = normalizeStoredViewId(stored);
-  if (viewId === null || (threadRef && isGlobalViewId(viewId))) return null;
+  const view = migrateViewTarget(stored);
+  if (!view || (threadRef && isGlobalViewId(view.view) && view.view !== "work-map")) return null;
   const target = threadRef ? `:${scopedThreadKey(threadRef)}` : "";
-  const tabId: ViewSurface["id"] = `view:${storedViewId(viewId)}${target}`;
-  if (id !== `view:${stored}${target}` && id !== tabId) return null;
-  return threadRef
-    ? { id: tabId, kind: "view", viewId, threadRef }
-    : { id: tabId, kind: "view", viewId };
+  const canonical = `view:${storedViewId(view.view)}${target}`;
+  const legacyTab = view.view === "work-map" && workTab(view.section);
+  const tabId = normalizeStoredViewTabId(id);
+  if (!isViewArea(tabId)) return null;
+  const isRetiredWorkTile =
+    view.view === "work-map" &&
+    (tabId === `view:timeline${target}` || tabId === `view:pull-requests${target}`);
+  if (tabId !== canonical && !isRetiredWorkTile) return null;
+  const selectedTab = workTab(decoded.value.workTab) ?? (legacyTab || undefined);
+  return {
+    id: tabId,
+    kind: "view",
+    viewId: view.view,
+    ...(threadRef ? { threadRef } : {}),
+    ...(view.view === "work-map" && selectedTab ? { workTab: selectedTab } : {}),
+  };
 }
 
 /** The stored form uses IDs a build before the view merge can reopen. */
@@ -86,9 +117,17 @@ export function viewIdFromArea(area: string): ViewId | null {
 /** Uses the same persisted id for a view tab, its placeholder and its saved area. */
 export function normalizeStoredViewTabId(tabId: string): string {
   if (!isViewArea(tabId)) return tabId;
+  if (tabId === "view:activity:runs") return "view:timeline";
   const [id = "", ...target] = tabId.slice("view:".length).split(":");
   const view = normalizeStoredViewId(id);
-  return view === null ? tabId : ["view", storedViewId(view), ...target].join(":");
+  if (view === null) return tabId;
+  const tileId =
+    id === "activity" || id === "timeline"
+      ? "timeline"
+      : id === "pull-requests"
+        ? id
+        : storedViewId(view);
+  return ["view", tileId, ...target].join(":");
 }
 
 /** "Activity" for the tile's own thread, "Activity · Other thread" for a view locked elsewhere. */

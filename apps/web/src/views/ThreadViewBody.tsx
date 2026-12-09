@@ -2,7 +2,6 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
 import { ThreadRecordView } from "../components/threadRecord/ThreadRecordView";
-import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import {
   ThreadArtifacts,
   ThreadDetailsSlot,
@@ -109,8 +108,6 @@ function ThreadViewContent({
           followsPanelReveal={host === "panel"}
         />
       );
-    case "activity":
-      return <ThreadTimelineView threadRef={threadRef} />;
     case "details":
       return (
         <ViewSectionGroup

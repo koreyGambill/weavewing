@@ -319,7 +319,7 @@ it("finds a delegated role and the model used in each run after the thread switc
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "activity" });
+    panel.dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   const panel = page.getByRole("complementary", { name: "Side panel" });

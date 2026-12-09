@@ -603,17 +603,14 @@ it("closes a page view's panel on the first Escape after a thread view was maxim
   await expect.element(panel).not.toBeInTheDocument();
 });
 
-it.each(["Pull requests", "Usage"])(
-  "opens %s in the same side panel from the tools rail",
-  async (name) => {
-    const { stack, screen } = await mountApp([threadWithHistory("picker", 1)], 1280);
-    await using _app = stack;
-    const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-    await userEvent.click(toolbar.getByRole("button", { name, exact: true }));
-    const panel = screen.getByRole("complementary", { name: "Side panel" });
-    await expect.element(panel.getByRole("heading", { name, exact: true })).toBeVisible();
-  },
-);
+it.each(["Work", "Usage"])("opens %s in the same side panel from the tools rail", async (name) => {
+  const { stack, screen } = await mountApp([threadWithHistory("picker", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  await userEvent.click(toolbar.getByRole("button", { name, exact: true }));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name, exact: true })).toBeVisible();
+});
 
 it("opens Shortcut reference with the keyboard from the named slash button", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("shortcuts-footer", 1)], 1280);
@@ -771,7 +768,7 @@ it.each([false, true])(
     if (existingPanel) {
       await act(() => {
         const panel = useToolSidebarStore.getState();
-        panel.dispatch({ type: "show", view: "activity" });
+        panel.dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
         panel.dispatch({ type: "pin" });
       });
     }
@@ -1025,14 +1022,14 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await expect
     .element(toolbar.getByRole("button", { name: "Side panel settings" }))
     .toHaveAttribute("aria-pressed", "true");
-  const pullRequests = tools.getByRole("switch", { name: "Pull requests", exact: true });
-  await pullRequests.click();
-  await expect.element(pullRequests).not.toBeChecked();
+  const work = tools.getByRole("switch", { name: "Work", exact: true });
+  await work.click();
+  await expect.element(work).not.toBeChecked();
   await expect
-    .element(toolbar.getByRole("button", { name: "Pull requests", exact: true }))
+    .element(toolbar.getByRole("button", { name: "Work", exact: true }))
     .not.toBeInTheDocument();
-  await pullRequests.click();
-  await expect.element(pullRequests).toBeChecked();
+  await work.click();
+  await expect.element(work).toBeChecked();
 
   const handle = tools.getByRole("button", { name: "Reorder Checklist" });
   handle.element().focus();
@@ -1117,14 +1114,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    for (const view of [
-      "checklist",
-      "questions",
-      "thread-record",
-      "artifacts",
-      "links",
-      "activity",
-    ] as const) {
+    for (const view of ["checklist", "questions", "thread-record", "artifacts", "links"] as const) {
       panel.dispatch({ type: "setHidden", view, hidden: true });
     }
     openInbox();

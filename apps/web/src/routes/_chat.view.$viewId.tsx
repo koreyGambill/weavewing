@@ -1,12 +1,36 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+import { readPullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
+import { workTab, type WorkTab } from "../components/ToolSidebar.logic";
 import { ViewPageHost } from "../views/ViewPageHost";
 
 function ViewPageRoute() {
   const { viewId } = Route.useParams();
-  return <ViewPageHost key={viewId} viewId={viewId} />;
+  const { tab } = Route.useSearch();
+  return <ViewPageHost key={`${viewId}:${tab ?? ""}`} viewId={viewId} workTab={tab} />;
 }
 
 export const Route = createFileRoute("/_chat/view/$viewId")({
+  validateSearch: (search: Record<string, unknown>): { tab?: WorkTab } => {
+    const tab = workTab(search.tab);
+    return tab ? { tab } : {};
+  },
+  beforeLoad: ({ params }) => {
+    if (params.viewId === "activity" || params.viewId === "timeline") {
+      throw redirect({
+        to: "/view/$viewId",
+        params: { viewId: "work-map" },
+        search: { tab: "work-map:activity" },
+        replace: true,
+      });
+    }
+    if (params.viewId === "pull-requests") {
+      throw redirect({
+        to: "/pull-requests",
+        search: readPullRequestListPreferences(),
+        replace: true,
+      });
+    }
+  },
   component: ViewPageRoute,
 });

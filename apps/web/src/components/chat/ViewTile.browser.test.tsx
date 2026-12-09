@@ -159,13 +159,13 @@ it("offers tile controls for global panel views without carrying over the thread
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(screen.getByRole("button", { name: "Side panel settings" }));
-  await expect.element(panel.getByRole("switch", { name: "Inbox" })).toBeVisible();
-  await expect.element(panel.getByRole("switch", { name: "Pull requests" })).toBeVisible();
-  expect(canPromoteToTile(viewDefinition("pull-requests"))).toBe(true);
+  await expect.element(panel.getByRole("switch", { name: "Feed", exact: true })).toBeVisible();
+  await expect.element(panel.getByRole("switch", { name: "Work", exact: true })).toBeVisible();
+  expect(canPromoteToTile(viewDefinition("work-map"))).toBe(true);
   await userEvent.keyboard("{Escape}");
 
   for (const [view, title] of [
-    ["inbox", "Inbox"],
+    ["inbox", "Feed"],
     ["calendar", "Calendar"],
   ] as const) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view }));
@@ -227,10 +227,11 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
     const store = useRightPanelStore.getState();
     store.openView(refOf(thread), "checklist", null, "tile-2");
     store.openView(refOf(thread), "artifacts", null, "tile-2");
-    store.openView(refOf(thread), "activity", null, "tile-2");
+    store.openView(refOf(thread), "work-map", null, "tile-2");
+    store.selectWorkTab(refOf(thread), "view:work-map", "work-map:activity");
   });
   await using _app = stack;
-  const relatedTab = screen.getByRole("tab", { name: "Activity", exact: true });
+  const relatedTab = screen.getByRole("tab", { name: "Work", exact: true });
   await expect.element(relatedTab).toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByRole("region", { name: "Activity" })).toBeVisible();
   expect(todos.started).toEqual([]);
@@ -248,7 +249,8 @@ it("shows a view in a narrow tile compact, with Open full size maximizing the ti
   const thread = here;
   const { stack, screen } = await mountApp(THREADS, () => {
     const store = useRightPanelStore.getState();
-    store.openView(refOf(thread), "activity", null, "tile-2");
+    store.openView(refOf(thread), "work-map", null, "tile-2");
+    store.selectWorkTab(refOf(thread), "view:work-map", "work-map:activity");
   });
   await using _app = stack;
   const split = selectThreadTileLayout(
@@ -277,10 +279,14 @@ it("drops the side panel's view on a tile edge to split it, and cancels a drop e
   const thread = here;
   const { stack, screen } = await mountApp(THREADS);
   await using _app = stack;
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" }));
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" }),
+  );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel).toBeVisible();
-  const grip = document.querySelector<HTMLElement>('[data-strip-view="activity"]')!;
+  const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
   expect(grip).not.toBeNull();
 
   // Dropping on the thread list changes nothing.
@@ -298,12 +304,12 @@ it("drops the side panel's view on a tile edge to split it, and cancels a drop e
   });
   await vi.waitFor(() =>
     expect(groupsOf(thread).map((group) => group.tabs)).toEqual([
-      ["view:timeline"],
+      ["view:work-map"],
       [CONVERSATION_TAB_ID],
     ]),
   );
   await expect.element(panel).not.toBeInTheDocument();
-  await vi.waitFor(() => expect(focusedTile()).toBe("view:timeline"));
+  await vi.waitFor(() => expect(focusedTile()).toBe("view:work-map"));
 });
 
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {
@@ -321,10 +327,14 @@ it("offers no split of a tile too narrow to divide when a view is dragged onto i
       .getState()
       .applyTileAction(refOf(thread), { type: "resize", splitId: split.id, ratio: 0.02 }),
   );
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" }));
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" }),
+  );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel).toBeVisible();
-  const grip = document.querySelector<HTMLElement>('[data-strip-view="activity"]')!;
+  const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
   const chat = screen.getByRole("region", { name: "Tile: Main chat", exact: true });
   const box = chat.element().getBoundingClientRect();
   await userEvent.dragAndDrop(grip, chat, {

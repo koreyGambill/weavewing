@@ -33,7 +33,7 @@ import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
-import type { ViewId } from "./components/ToolSidebar.logic";
+import type { ViewId, WorkTab } from "./components/ToolSidebar.logic";
 import {
   normalizeStoredViewTabId,
   persistViewSurface,
@@ -133,7 +133,13 @@ export type RightPanelSurface =
     }
   | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
   /** A side panel view; `threadRef` is set only when it shows a thread other than its tile's. */
-  | { id: `view:${string}`; kind: "view"; viewId: ViewId; threadRef?: ScopedThreadRef };
+  | {
+      id: `view:${string}`;
+      kind: "view";
+      viewId: ViewId;
+      threadRef?: ScopedThreadRef;
+      workTab?: WorkTab;
+    };
 
 const RIGHT_PANEL_STORAGE_KEY = "weave:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
@@ -205,11 +211,13 @@ interface RightPanelStoreState {
     destination?: LinkTileDestination,
   ) => void;
   /** Opens a view as a tab in `ref`'s tiles, showing `thread`; `destination` places a new tab. */
+  selectWorkTab: (ref: ScopedThreadRef, id: string, tab: WorkTab) => void;
   openView: (
     ref: ScopedThreadRef,
     viewId: ViewId,
     thread: ScopedThreadRef | null,
     destination?: LinkTileDestination,
+    workTab?: WorkTab,
   ) => void;
   openRelatedThread: (
     host: ScopedThreadRef,
@@ -1120,10 +1128,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return placeLinkedSurface(current, next, surface.id, destination);
           }),
         ),
-      openView: (ref, viewId, thread, destination) =>
+      selectWorkTab: (ref, id, workTab) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.kind === "view" && surface.viewId === "work-map" && surface.id === id
+                ? { ...surface, workTab }
+                : surface,
+            ),
+          })),
+        ),
+      openView: (ref, viewId, thread, destination, workTab) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = viewSurface(viewId, ref, thread);
+            const surface = viewSurface(viewId, ref, thread, workTab);
             const next = upsertSurface(current, surface, true, !destination);
             return placeLinkedSurface(current, next, surface.id, destination);
           }),

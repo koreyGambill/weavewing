@@ -1,5 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  AuthStandardClientScopes,
+  AuthOrchestrationReadScope,
   ProjectId,
   ThreadId,
   WS_METHODS,
@@ -14,6 +16,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
 import "~/index.css";
+import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useToolSidebarStore } from "~/toolSidebarStore";
@@ -42,6 +45,7 @@ const isoAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString
 
 it("renders deterministic Work map pieces with signals, PR links, and manual refresh", async () => {
   const lead = threadWithHistory("lead-thread", 1);
+  const unrelated = threadWithHistory("unrelated-thread", 1);
   const snapshot: WorkMapEnvironmentSnapshot = {
     generatedAt: NOW,
     xwingAvailable: true,
@@ -129,21 +133,31 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   const calls = vi.fn(() => Effect.succeed(snapshot));
   await page.viewport(1280, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
-  using _environment = installFakeEnvironment([lead]);
+  using _environment = installFakeEnvironment([lead, unrelated]);
   using _workMap = answerRpc(WS_METHODS.workMapSnapshot, calls);
+  using _pullRequests = answerRpc(WS_METHODS.pullRequestsList, () =>
+    Effect.succeed({
+      viewers: {},
+      providers: [],
+      entries: [],
+      errors: [],
+      truncated: false,
+      nextCursors: {},
+    }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
 
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${unrelated.id}`] }),
   );
   await router.load();
   // AppRoot brings its own router.
   await using _screen = await render(<AppRoot router={router} />, { router: false });
 
-  await expect.element(page.getByText(`Answer 0 for ${lead.id}.`)).toBeVisible();
+  await expect.element(page.getByText(`Answer 0 for ${unrelated.id}.`)).toBeVisible();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
 
   await expect.element(page.getByRole("region", { name: "Work map", exact: true })).toBeVisible();
@@ -156,4 +170,93 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   const before = calls.mock.calls.length;
   await userEvent.click(page.getByRole("button", { name: "Refresh work map" }));
   await vi.waitFor(() => expect(calls.mock.calls.length).toBeGreaterThan(before));
+
+  const tabs = page.getByRole("group", { name: "Work tabs" });
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  await expect.element(tabs.getByRole("button", { name: "Pull requests 0" })).toBeEnabled();
+  expect(side.element().getBoundingClientRect().width).toBe(300);
+  expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
+  await expect
+    .element(tabs.getByRole("button", { name: "Map" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(tabs.getByRole("button", { name: /^Pull requests/ })).toBeEnabled();
+  await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
+  await expect.element(side.getByLabelText("Work summary")).not.toBeInTheDocument();
+  await userEvent.click(tabs.getByRole("button", { name: "Map" }));
+  await userEvent.click(page.getByRole("link", { name: "Runs", exact: true }));
+  await expect
+    .element(tabs.getByRole("button", { name: "Activity" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(side.getByLabelText("Work summary")).toHaveTextContent("Ready to land");
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+  await expect.element(side.getByLabelText("Work summary")).toHaveTextContent("passed");
+  await expect
+    .element(side.getByLabelText("Work summary").getByRole("link", { name: "#42" }))
+    .toBeVisible();
+  await userEvent.click(tabs.getByRole("button", { name: /^Pull requests/ }));
+  await expect
+    .element(tabs.getByRole("button", { name: /^Pull requests/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  for (const [query, title] of [
+    ["work map", "Work"],
+    ["Activity", "Activity"],
+    ["Pull requests", "Pull requests"],
+  ] as const) {
+    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
+    await page.getByRole("combobox").fill(query);
+    await userEvent.click(page.getByRole("option", { name: title, exact: true }));
+    if (title === "Work") {
+      await expect.element(side.getByRole("heading", { name: "Work", exact: true })).toBeVisible();
+    } else if (title === "Activity") {
+      await expect
+        .element(tabs.getByRole("button", { name: "Activity" }))
+        .toHaveAttribute("aria-pressed", "true");
+    }
+  }
+  await expect
+    .element(
+      page
+        .getByRole("group", { name: "Work tabs" })
+        .getByRole("button", { name: /^Pull requests/ }),
+    )
+    .toHaveAttribute("aria-pressed", "true");
+  expect(router.state.location.pathname).toBe("/pull-requests");
+  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "activity" } }));
+  expect(router.state.location.pathname).toBe("/view/work-map");
+  await expect
+    .element(
+      page.getByRole("group", { name: "Work tabs" }).getByRole("button", { name: "Activity" }),
+    )
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("keeps Pull requests available when the connection cannot read orchestration", async () => {
+  const thread = threadWithHistory("restricted-work", 1);
+  await page.viewport(1280, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  using _environment = installFakeEnvironment([thread], {
+    scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+  });
+  const deniedRead = vi.fn(() => Effect.die("Unexpected work map read"));
+  using _map = answerRpc(WS_METHODS.workMapSnapshot, deniedRead);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({
+      initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`],
+    }),
+  );
+  await router.load();
+  // AppRoot brings its own router.
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
+  const tabs = page.getByRole("group", { name: "Work tabs" });
+  await expect.element(tabs.getByRole("button", { name: "Map" })).toBeDisabled();
+  await expect.element(tabs.getByRole("button", { name: "Activity" })).toBeDisabled();
+  await expect
+    .element(tabs.getByRole("button", { name: /^Pull requests/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(deniedRead).not.toHaveBeenCalled();
 });

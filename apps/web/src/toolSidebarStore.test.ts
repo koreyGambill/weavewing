@@ -81,7 +81,7 @@ describe("upgrading from the left rail", () => {
     [
       "an unreadable side panel",
       { [RAIL_KEY]: rail("inbox", "timeline"), [SIDE_KEY]: "{not json" },
-      { open: true, view: "inbox", width: 300, threadView: "activity" },
+      { open: true, view: "inbox", width: 300, threadView: "details" },
     ],
   ])("carries the rail's selection over with %s", async (_case, entries, panel) => {
     const storage = memoryStorage(entries);
@@ -108,16 +108,19 @@ describe("upgrading from the left rail", () => {
     expect(second.panel).toMatchObject({ open: false, view: "artifacts", threadView: "artifacts" });
   });
 
-  it("stores Checklist and Activity under the ids older builds know and reads them back", async () => {
+  it("remembers the Work tab and reads back the older Checklist id", async () => {
     const storage = memoryStorage({});
     await load(storage);
     vi.stubGlobal("document", { activeElement: null });
     vi.stubGlobal("HTMLElement", Object);
-    useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" });
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
     useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" });
     expect(read(storage.values.get(SIDE_KEY))?.state).toMatchObject({
       view: "calendar",
-      threadView: "timeline",
+      threadView: "details",
+      workTab: "work-map:activity",
     });
     useToolSidebarStore.getState().dispatch({ type: "show", view: "checklist" });
     vi.unstubAllGlobals();
@@ -150,9 +153,9 @@ it.each([
   [["links"], []],
   [["related"], []],
   [["links", "related"], ["links"]],
-  [["timeline"], ["activity"]],
+  [["timeline"], []],
   [["evidence"], []],
-  [["timeline", "evidence"], ["activity"]],
+  [["timeline", "evidence"], []],
   [["environments", "inspect"], []],
   [["details", "inspect"], []],
   [["details", "environments"], []],
@@ -164,7 +167,7 @@ it.each([
   ],
   [
     ["todos", "artifacts", "links", "related", "timeline", "details", "environments", "inspect"],
-    ["checklist", "artifacts", "links", "activity", "details"],
+    ["checklist", "artifacts", "links", "details"],
   ],
   [
     [
@@ -180,7 +183,7 @@ it.each([
     ],
     // The old rail predates Questions, so it stays visible as the thread view here, and the
     // migration keeps Checklist hidden instead of forcing it back to hold the last thread view.
-    ["checklist", "artifacts", "links", "activity", "details"],
+    ["checklist", "artifacts", "links", "details"],
   ],
 ])("migrates and reloads picker visibility from the old rail list %j", async (hidden, expected) => {
   const storage = memoryStorage({

@@ -8,7 +8,7 @@ import {
   type WorkMapThreadRef,
 } from "@weave/client-runtime/work-map";
 import { scopeThreadShell } from "@weave/client-runtime/state/models";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@weave/contracts";
+import { type ScopedThreadRef, type EnvironmentId } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { BoxesIcon, ExternalLinkIcon, GitBranchIcon, PinIcon, RefreshCwIcon } from "lucide-react";
 import { useContext } from "react";
@@ -20,8 +20,9 @@ import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { environmentsAtom, useEnvironments } from "../state/environments";
 import { DeferEnvironmentQueries } from "../state/query";
-import { useEnvironmentsWithScope } from "../state/session";
+import { useEnvironmentsPermittedBy } from "../state/session";
 import { environmentSnapshotAtom } from "../state/shell";
+import { useToolSidebarStore } from "../toolSidebarStore";
 import { workMapSnapshot } from "../state/workMap";
 
 const WORK_MAP_REFRESH_MS = 30_000;
@@ -108,6 +109,42 @@ function ThreadLink({
   );
 }
 
+export function WorkActivitySummary({ thread }: { readonly thread: ScopedThreadRef }) {
+  const { map } = useAtomValue(mergedWorkMapAtom(environmentIdsKey([thread.environmentId])));
+  const pieces = map.pieces.filter((entry) => entry.environmentId === thread.environmentId);
+  const piece =
+    pieces.find((entry) =>
+      entry.participants.some((participant) => participant.threadId === thread.threadId),
+    ) ?? pieces.find((entry) => entry.laneLeadRef.threadId === thread.threadId);
+  if (!piece) return null;
+  return (
+    <div
+      aria-label="Work summary"
+      className="mx-2.5 my-2 shrink-0 space-y-1 rounded-md border bg-card p-2.5 text-xs"
+    >
+      <p className="font-medium">{piece.title}</p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge size="sm" variant="outline">
+          {STAGE_LABELS[piece.stage]}
+        </Badge>
+        {piece.gate ? (
+          <span>
+            {piece.gate.command} ·{" "}
+            {piece.gate.fresh || piece.gate.status !== "passed" ? piece.gate.status : "stale"}
+          </span>
+        ) : null}
+        {piece.pullRequests
+          .filter((pr) => /^https?:\/\//iu.test(pr.url))
+          .map((pr) => (
+            <a key={pr.url} className="underline" href={pr.url} target="_blank" rel="noreferrer">
+              {pr.number === undefined ? (pr.title ?? pr.url) : `#${pr.number}`}
+            </a>
+          ))}
+      </div>
+    </div>
+  );
+}
+
 function stateBadgeVariant(
   state: WorkMapMergedPiece["state"],
 ): "default" | "secondary" | "outline" | "destructive" | "warning" | "success" {
@@ -148,6 +185,30 @@ function PieceCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 font-medium">
           <ThreadLink title={piece.title} thread={piece.primaryThreadRef} />
+          <Link
+            className="ms-2 text-muted-foreground underline"
+            to="/$environmentId/$threadId"
+            params={piece.laneLeadRef}
+            onClick={(event) => {
+              if (
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              useToolSidebarStore.getState().dispatch({
+                type: "show",
+                view: "work-map",
+                section: "work-map:activity",
+                thread: piece.laneLeadRef,
+                arriving: true,
+              });
+            }}
+          >
+            Runs
+          </Link>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {piece.pinned ? (
@@ -299,7 +360,7 @@ export function WorkMapView({ width }: { readonly width: number }) {
   const registry = useContext(RegistryContext);
   const deferred = useContext(DeferEnvironmentQueries);
   const { environments } = useEnvironments();
-  const readable = useEnvironmentsWithScope(environments, AuthOrchestrationReadScope);
+  const readable = useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom);
   const readableEnvIds = environments
     .filter((env) => env.connection.phase === "connected" && readable.has(env.environmentId))
     .map((env) => env.environmentId);

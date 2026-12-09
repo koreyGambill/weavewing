@@ -19,8 +19,8 @@ import {
   type TileArea,
   type TileNode,
 } from "./threadTileLayout";
-import { storedViewId, VIEW_TITLES } from "./components/ToolSidebar.logic";
-import { isViewArea, viewIdFromArea } from "./views/viewTiles.logic";
+import { VIEW_TITLES } from "./components/ToolSidebar.logic";
+import { isViewArea, normalizeStoredViewTabId, viewIdFromArea } from "./views/viewTiles.logic";
 
 export const TILE_LAYOUT_AREA_LABELS = {
   device: "Device",
@@ -138,9 +138,11 @@ export function buildTileLayoutFromSaved(
       let area = savedArea;
       if (isViewArea(savedArea)) {
         const view = viewIdFromArea(savedArea);
-        if (view === null || placedViews.has(view)) return [];
-        placedViews.add(view);
-        area = `view:${storedViewId(view)}`;
+        if (view === null) return [];
+        const normalized = normalizeStoredViewTabId(savedArea);
+        if (!isViewArea(normalized) || placedViews.has(normalized)) return [];
+        placedViews.add(normalized);
+        area = normalized;
       }
       const index = unused.findIndex((tabId) => tabArea(tabId) === area);
       if (index >= 0) return unused.splice(index, 1);

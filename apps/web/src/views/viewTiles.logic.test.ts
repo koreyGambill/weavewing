@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   normalizeStoredViewTabId,
   restoreViewSurface,
+  persistViewSurface,
   viewIdFromArea,
   viewSurface,
   viewTabTitle,
@@ -46,7 +47,7 @@ describe("view tiles", () => {
     expect(viewIdFromArea("notes")).toBeNull();
     expect(viewIdFromArea("view:retired")).toBeNull();
     expect(viewIdFromArea("view:related")).toBe("links");
-    expect(viewIdFromArea("view:activity")).toBe("activity");
+    expect(viewIdFromArea("view:activity")).toBe("work-map");
     expect(normalizeStoredViewTabId("view:activity:env:other")).toBe("view:timeline:env:other");
   });
 
@@ -56,4 +57,33 @@ describe("view tiles", () => {
     expect(restored).toEqual(viewSurface("checklist", owner, owner));
     expect(restoreViewSurface(restored)).toEqual(restored);
   });
+});
+
+it.each([
+  ["activity", "view:timeline", "work-map:activity"],
+  ["pull-requests", "view:pull-requests", "work-map:pull-requests"],
+])("round-trips a migrated %s tile and its tab selection", (viewId, id, workTab) => {
+  const restored = restoreViewSurface({ id: `view:${viewId}`, kind: "view", viewId });
+  expect(restored).toEqual({ id, kind: "view", viewId: "work-map", workTab });
+  if (!restored) throw new Error("Missing migrated tile");
+  const switched = { ...restored, workTab: "work-map:map" as const };
+  expect(restoreViewSurface(persistViewSurface(switched))).toEqual(switched);
+});
+
+it("keeps a migrated Activity tile locked to its original thread", () => {
+  const restored = restoreViewSurface({
+    id: "view:activity:env:other",
+    kind: "view",
+    viewId: "activity",
+    threadRef: other,
+  });
+  expect(restored).toEqual({
+    id: "view:timeline:env:other",
+    kind: "view",
+    viewId: "work-map",
+    threadRef: other,
+    workTab: "work-map:activity",
+  });
+  if (!restored) throw new Error("Missing migrated Activity tile");
+  expect(viewTileThread(restored, owner)).toEqual(other);
 });

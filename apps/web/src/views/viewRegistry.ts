@@ -5,7 +5,6 @@ import type { DraftId } from "../composerDraftStore";
 import type { LucideIcon } from "lucide-react";
 import { createElement, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 
-import { environmentSummaries } from "../state/presentation";
 import {
   VIEW_IDS,
   VIEW_TITLES,
@@ -15,11 +14,11 @@ import {
 } from "../components/ToolSidebar.logic";
 import { ChannelsMark, ChannelsView } from "../components/channels/ChannelsView";
 import { throughputSummary } from "../state/throughput";
-import { workMapSnapshot } from "../state/workMap";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
-import { WorkMapView } from "./WorkMapView";
+import { WorkView } from "./WorkView";
+import type { WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
@@ -46,10 +45,6 @@ const ToolSettingsView = lazy(async () => ({
 const ShortcutReference = lazy(async () => ({
   default: (await import("../components/sidebar/ShortcutReferenceDialog")).ShortcutReference,
 }));
-const PullRequestsTool = lazy(async () => ({
-  default: (await import("../components/pullRequest/PullRequestsPage")).PullRequestsTool,
-}));
-
 /** A draft that has no thread yet; Inspect previews its starting context. */
 export interface ViewDraft {
   readonly draftId: DraftId;
@@ -111,6 +106,8 @@ export interface ViewDefinition {
     readonly host: ViewHost;
     readonly width: number;
     readonly slots: ViewSlots;
+    readonly workTab?: WorkTab;
+    readonly onWorkTabChange?: (tab: WorkTab) => void;
   }) => ReactNode;
 }
 
@@ -165,10 +162,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "What this thread points to: its ticket and pull requests, web links and files from the conversation, then the threads it delegated to, forked, messaged or heard from.",
     LinksCount,
   ),
-  activity: threadView(
-    "activity",
-    "What happened here: when this thread and its delegates ran, on one clock, and the landings agents recorded for it, newest first.",
-  ),
   details: threadView(
     "details",
     "What the thread is and runs on: workspace, branch, scripts and automations, the Xwing environments it uses, and what the agent loaded and spent.",
@@ -218,13 +211,12 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES["work-map"],
     icon: VIEW_ICONS["work-map"],
     about:
-      "Every piece of work in flight across connected environments, derived deterministically from Xwing environments, Git state, commands, and active or finished delegates.",
+      "Track work in flight across environments, see when this thread and its delegates ran, and check pull request reviews and checks.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
     page: "/view/$viewId",
-    permission: (environmentId) => workMapSnapshot.permissionAtom(environmentId),
-    render: ({ width }) => createElement(WorkMapView, { width }),
+    render: (props) => createElement(WorkView, props),
   },
   settings: {
     id: "settings",
@@ -265,17 +257,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     hosts: ["panel", "tile"],
     minWidthPx: 0,
     render: () => createElement(Suspense, { fallback: null }, createElement(ShortcutReference)),
-  },
-  "pull-requests": {
-    id: "pull-requests",
-    title: "Pull requests",
-    icon: VIEW_ICONS["pull-requests"],
-    about: "Pull requests across your projects, with their checks and reviews, and a detail tile.",
-    scope: "global",
-    minWidthPx: 280,
-    page: "/pull-requests",
-    permission: () => environmentSummaries.pullRequestsSupportedAtom,
-    render: () => createElement(Suspense, { fallback: null }, createElement(PullRequestsTool)),
   },
 };
 

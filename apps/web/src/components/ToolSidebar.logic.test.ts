@@ -156,12 +156,12 @@ describe("side area", () => {
     const initial = INITIAL_SIDE_AREA;
     expect(initial).toMatchObject({ open: false, stripVisible: true });
     const links = { type: "pressStripView", view: "links" } as const;
-    const activity = { type: "pressStripView", view: "activity" } as const;
+    const work = { type: "pressStripView", view: "work-map" } as const;
     const opened = run(initial, links);
     expect(opened).toMatchObject({ open: true, view: "links", stripVisible: true });
     expect(run(opened, links)).toMatchObject({ open: false, stripVisible: true });
-    const switched = run(opened, activity);
-    expect(switched).toMatchObject({ open: true, view: "activity", stripVisible: true });
+    const switched = run(opened, work);
+    expect(switched).toMatchObject({ open: true, view: "work-map", stripVisible: true });
     const maximized = run(switched, { type: "maximize" });
     expect(maximized.maximized).toBe(true);
     expect(run(maximized, { type: "maximize" }).maximized).toBe(false);
@@ -193,10 +193,8 @@ describe("side area", () => {
       "thread-record",
       "artifacts",
       "links",
-      "activity",
       "details",
       "inbox",
-      "pull-requests",
       "calendar",
       "throughput",
       "work-map",
@@ -354,10 +352,11 @@ describe("side area", () => {
       hidden: [],
       revealSection: null,
       arrival: null,
+      workTab: "work-map:map",
     });
     expect(restoreSideArea({ ...stored, view: "usage", threadView: "timeline" })).toMatchObject({
       view: "usage",
-      threadView: "activity",
+      threadView: "details",
     });
     // The removed Status view reopens on the inbox instead of resetting the panel.
     expect(restoreSideArea({ ...stored, view: "status" })).toMatchObject({
@@ -430,7 +429,9 @@ describe("side area", () => {
     ["artifacts", { view: "artifacts" }],
     ["links", { view: "links" }],
     ["related", { view: "links", section: "links:threads" }],
-    ["timeline", { view: "activity", section: "activity:runs" }],
+    ["timeline", { view: "work-map", section: "work-map:activity" }],
+    ["activity:runs", { view: "work-map", section: "work-map:activity" }],
+    ["pull-requests", { view: "work-map", section: "work-map:pull-requests" }],
     ["details", { view: "details" }],
     ["environments", { view: "details", section: "details:environments" }],
     ["inspect", { view: "details", section: "details:inspect" }],
@@ -440,7 +441,7 @@ describe("side area", () => {
     ["calendar", { view: "calendar" }],
     ["status", { view: "inbox" }],
     ["checklist", { view: "checklist" }],
-    ["activity", { view: "activity" }],
+    ["activity", { view: "work-map", section: "work-map:activity" }],
     ["marks", { view: "links", section: "links:links" }],
     ["ticket", { view: "links", section: "links:links" }],
     ["context", { view: "details", section: "details:inspect" }],
@@ -461,7 +462,7 @@ describe("side area", () => {
     ],
     [
       { view: "inbox", lastTool: "timeline" },
-      { open: true, view: "inbox", threadView: "activity", threadSection: "activity:runs" },
+      { open: true, view: "inbox", threadView: "details", threadSection: null },
     ],
     [
       { view: "related", lastTool: "related" },
@@ -526,4 +527,41 @@ describe("side area", () => {
       }),
     ).toEqual({ kind: "loading" });
   });
+});
+
+it.each([
+  ["activity", "work-map:activity"],
+  ["pull-requests", "work-map:pull-requests"],
+] as const)("restores a pinned %s panel on its Work tab", (view, tab) => {
+  const panel = restoreSideArea({
+    open: true,
+    view,
+    width: 300,
+    pinned: true,
+    locked: null,
+    threadView: "activity",
+    toolOrder: ["calendar", view, "usage", "work-map"],
+    hidden: ["work-map", "pull-requests"],
+  });
+  expect(panel).toMatchObject({
+    open: true,
+    pinned: true,
+    view: "work-map",
+    workTab: tab,
+    hidden: [],
+  });
+  expect(panel.toolOrder.slice(0, 4)).toEqual(["inbox", "calendar", "work-map", "usage"]);
+  expect(run(panel, { type: "toggleThreadViews", collapsedSections: [] }).view).toBe("details");
+  const switched = run(panel, { type: "selectWorkTab", tab: "work-map:map" });
+  expect(restoreSideArea(switched).workTab).toBe("work-map:map");
+  expect(
+    restoreSideArea({
+      open: false,
+      view,
+      width: 300,
+      pinned: false,
+      locked: null,
+      hidden: ["work-map", "pull-requests", "activity"],
+    }).hidden,
+  ).toEqual(["work-map"]);
 });

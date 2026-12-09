@@ -186,7 +186,8 @@ import { WorkspaceStripControls } from "../WorkspaceTitlebar";
 import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
 import { useViewDragStore } from "../../views/viewDragStore";
-import { isViewArea, viewIdFromArea, viewSurface } from "../../views/viewTiles.logic";
+import { migrateViewTarget, workTab } from "../ToolSidebar.logic";
+import { isViewArea, viewSurface } from "../../views/viewTiles.logic";
 import { useSavedTileLayouts } from "./useSavedTileLayouts";
 
 const TAB_DRAG_TYPE = "application/x-weavewing-tab";
@@ -1275,11 +1276,14 @@ export function ThreadTileWorkspace(props: {
       const [enabled, run] = areaRuns[TILE_LAYOUT_AREA_LABELS[area]];
       return [enabled, () => run?.()];
     }
-    const viewId = viewIdFromArea(area);
+    const target = migrateViewTarget(area.slice("view:".length));
     return [
       true,
-      viewId
-        ? () => useRightPanelStore.getState().openView(props.threadRef, viewId, null)
+      target
+        ? () =>
+            useRightPanelStore
+              .getState()
+              .openView(props.threadRef, target.view, null, undefined, workTab(target.section))
         : () => apply({ type: "close-tab", tabId }),
     ];
   };

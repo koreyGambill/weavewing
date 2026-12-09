@@ -23,7 +23,7 @@ function view(overrides: Partial<ViewDefinition> & Pick<ViewDefinition, "id">): 
 
 const calendar = view({ id: "calendar", page: "/view/$viewId" });
 const pullRequests = view({
-  id: "pull-requests",
+  id: "work-map",
   page: "/pull-requests",
   minWidthPx: 720,
   hosts: [],
@@ -39,7 +39,7 @@ describe("view pages", () => {
       kind: "page",
       definition: calendar,
     });
-    expect(resolveViewPage("pull-requests", definitions)).toEqual({
+    expect(resolveViewPage("work-map", definitions)).toEqual({
       kind: "own-route",
       definition: pullRequests,
     });

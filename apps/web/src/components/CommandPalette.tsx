@@ -2016,7 +2016,7 @@ function OpenCommandPaletteDialog(props: {
         "merge",
         "branch",
       ],
-      title: "Open pull requests",
+      title: "Pull requests",
       icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
@@ -2035,6 +2035,34 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  const work = viewDefinition("work-map");
+  actionItems.push({
+    kind: "action",
+    value: "action:work",
+    title: "Work",
+    searchTerms: ["work map", "stages", "gates"],
+    icon: <work.icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" });
+    },
+  });
+  if (canReadThreadRecord) {
+    actionItems.push({
+      kind: "action",
+      value: "action:work-activity",
+      title: "Activity",
+      searchTerms: ["runs", "timeline", "work"],
+      icon: <work.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useToolSidebarStore.getState().dispatch({
+          type: "show",
+          view: "work-map",
+          section: "work-map:activity",
+        });
+      },
+    });
+  }
 
   for (const definition of viewPagePaletteDefinitions(VIEW_DEFINITIONS)) {
     if (unavailableViews.includes(definition.id)) continue;

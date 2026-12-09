@@ -129,6 +129,9 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             host: "tile",
             width,
             slots: { actions, setDetails },
+            ...(surface.workTab ? { workTab: surface.workTab } : {}),
+            onWorkTabChange: (tab) =>
+              useRightPanelStore.getState().selectWorkTab(owner, surface.id, tab),
           })}
         </DeferEnvironmentQueries>
       )}

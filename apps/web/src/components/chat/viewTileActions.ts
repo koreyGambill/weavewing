@@ -62,7 +62,12 @@ export function promoteViewToTile(
   motion?: PromotionMotion,
 ) {
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2");
-  finishPromotion(viewSurface(viewId, owner, thread).id, motion);
+  const surfaceId = viewSurface(viewId, owner, thread).id;
+  if (viewId === "work-map")
+    useRightPanelStore
+      .getState()
+      .selectWorkTab(owner, surfaceId, useToolSidebarStore.getState().workTab);
+  finishPromotion(surfaceId, motion);
 }
 
 /**
@@ -76,6 +81,10 @@ export function placeDroppedView(
 ) {
   const surfaceId = viewSurface(drag.viewId, owner, drag.thread).id;
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread);
+  if (drag.viewId === "work-map")
+    useRightPanelStore
+      .getState()
+      .selectWorkTab(owner, surfaceId, useToolSidebarStore.getState().workTab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);
@@ -87,7 +96,11 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
   if (viewTileThread(surface, owner) !== null) {
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
-  side.dispatch({ type: "show", view: surface.viewId });
+  side.dispatch({
+    type: "show",
+    view: surface.viewId,
+    ...(surface.workTab ? { section: surface.workTab } : {}),
+  });
   useRightPanelStore.getState().closeSurface(owner, surface.id);
   focusSideArea();
 }

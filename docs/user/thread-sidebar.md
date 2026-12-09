@@ -115,11 +115,10 @@ The thread's five views open in the side panel on the right:
 - **Artifacts**: documents agents publish, with their questions.
 - **Links**: the ticket, pull requests, web links, files and the threads this
   one delegated to, forked, messaged or heard from.
-- **Activity**: when the thread and its delegates ran.
 - **Details**: workspace, branch, scripts and automations, then its environments, then
   context and token use with file reads.
 
-Inbox, Calendar, Throughput and Work map span threads and open in
+Inbox, Calendar, Throughput and Work span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -169,12 +168,11 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
-Calendar, Throughput, Work map and Pull requests also open as full pages beside the thread list.
+Calendar, Throughput and Work also open as full pages beside the thread list. The Pull requests tab has its own page at `/pull-requests`.
 **Maximize side panel** expands any view below the title bar. Calendar also has an
 **Open as page** button, and the command palette offers **Open Calendar as a page** and
-**Open pull requests**. On the Calendar page, **Open in side panel** moves the view back
-into the panel and returns you to where you were. Pull requests opens only on its own
-page.
+**Pull requests**. On the Calendar page, **Open in side panel** moves the view back
+into the panel and returns you to where you were.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
 an unanswered question or an unread alert.
@@ -272,9 +270,9 @@ access level does not. On such a connection Throughput is left out of the strip,
 view menu and the command palette, a restored panel opens Details instead, and a
 restored tile says the view is not available.
 
-### Work map
+### Work
 
-**Work map** tracks every piece of work in flight across connected environments by its
+The **Map** tab in **Work** tracks every piece of work in flight across connected environments by its
 Xwing environment, repository, and branch (with a fallback to native Git worktrees and
 feature branches when Xwing is not installed). Stages (**Briefed**, **Implementing**,
 **In review**, **Fixing**, **Ready to land**, **Batch and verify**, and **Landed**) are
@@ -335,6 +333,8 @@ restarts. When it is due, the inbox on every connected app shows it without the 
 opening it in the mobile app returns to the message. Removing the bookmark removes its reminder. This is unrelated to
 **Follow-up behavior** in Settings, which decides what a message sent while an
 agent is busy does.
+
+The **Activity** tab in **Work** follows the thread beside the panel. When the thread has a piece on the map, the tab also shows its stage, gate status, and pull requests. Select **Runs** on a map card to open Activity on its lead thread.
 
 **Activity** shows when the thread, its delegates and side chats ran on a shared
 clock. Search by thread name, role or model to see where a long task spent its time
