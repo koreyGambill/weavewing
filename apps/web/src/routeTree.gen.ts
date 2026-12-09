@@ -52,6 +52,7 @@ import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.setti
 import { Route as ChatSettingsAgentContextRouteImport } from './routes/_chat.settings.agent-context'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
+import { Route as ChatInitiativesGroupIdRouteImport } from './routes/_chat.initiatives.$groupId'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 
@@ -275,6 +276,11 @@ const ChatSettingsAboutRoute = ChatSettingsAboutRouteImport.update({
   path: '/about',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatInitiativesGroupIdRoute = ChatInitiativesGroupIdRouteImport.update({
+  id: '/initiatives/$groupId',
+  path: '/initiatives/$groupId',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatDraftDraftIdRoute = ChatDraftDraftIdRouteImport.update({
   id: '/draft/$draftId',
   path: '/draft/$draftId',
@@ -299,6 +305,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
+  '/initiatives/$groupId': typeof ChatInitiativesGroupIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/agent-context': typeof ChatSettingsAgentContextRoute
@@ -345,6 +352,7 @@ export interface FileRoutesByTo {
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
+  '/initiatives/$groupId': typeof ChatInitiativesGroupIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/agent-context': typeof ChatSettingsAgentContextRoute
@@ -393,6 +401,7 @@ export interface FileRoutesById {
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
+  '/_chat/initiatives/$groupId': typeof ChatInitiativesGroupIdRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
   '/_chat/settings/agent-context': typeof ChatSettingsAgentContextRoute
@@ -441,6 +450,7 @@ export interface FileRouteTypes {
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
+    | '/initiatives/$groupId'
     | '/settings/about'
     | '/settings/access'
     | '/settings/agent-context'
@@ -487,6 +497,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
+    | '/initiatives/$groupId'
     | '/settings/about'
     | '/settings/access'
     | '/settings/agent-context'
@@ -534,6 +545,7 @@ export interface FileRouteTypes {
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
     | '/_chat/draft/$draftId'
+    | '/_chat/initiatives/$groupId'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
     | '/_chat/settings/agent-context'
@@ -881,6 +893,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAboutRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/initiatives/$groupId': {
+      id: '/_chat/initiatives/$groupId'
+      path: '/initiatives/$groupId'
+      fullPath: '/initiatives/$groupId'
+      preLoaderRoute: typeof ChatInitiativesGroupIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/draft/$draftId': {
       id: '/_chat/draft/$draftId'
       path: '/draft/$draftId'
@@ -978,6 +997,7 @@ interface ChatRouteChildren {
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
+  ChatInitiativesGroupIdRoute: typeof ChatInitiativesGroupIdRoute
   ChatViewViewIdRoute: typeof ChatViewViewIdRoute
 }
 
@@ -989,6 +1009,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
+  ChatInitiativesGroupIdRoute: ChatInitiativesGroupIdRoute,
   ChatViewViewIdRoute: ChatViewViewIdRoute,
 }
 

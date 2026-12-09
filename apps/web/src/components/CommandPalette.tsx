@@ -1,3 +1,5 @@
+import { useCanEditGoals, useGroupProjection } from "./initiative/state";
+import { sameThread } from "./initiative/goals";
 import {
   canHandoffThreadAtom,
   cannotHandoffThreadAtom,
@@ -651,6 +653,28 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
+  const initiativeEnvironmentId = activeThread?.environmentId ?? null;
+  const initiativeProjection = useGroupProjection(initiativeEnvironmentId).data;
+  const canEditGoals = useCanEditGoals(initiativeEnvironmentId);
+  const leadInitiative =
+    activeThread &&
+    initiativeProjection?.groups.find(
+      (group) =>
+        group.kind === "initiative" &&
+        sameThread(group.leadThread, scopeThreadRef(activeThread.environmentId, activeThread.id)),
+    );
+  const activeInitiative =
+    leadInitiative ??
+    (activeThread &&
+      initiativeProjection?.groups.find(
+        (group) =>
+          group.kind === "initiative" &&
+          initiativeProjection.memberships.some(
+            (link) =>
+              link.groupId === group.id &&
+              sameThread(link.thread, scopeThreadRef(activeThread.environmentId, activeThread.id)),
+          ),
+      ));
   const canChangeActiveThreadFolder = useAtomValue(
     changeThreadFolder.permissionAtom(activeThread?.environmentId ?? preferredEnvironmentId),
   );
@@ -1723,6 +1747,29 @@ function OpenCommandPaletteDialog(props: {
         await openForgeLink(action.url);
       },
     });
+  }
+
+  if (activeInitiative && initiativeEnvironmentId) {
+    for (const add of [false, true]) {
+      if (add && (!leadInitiative || !canEditGoals)) continue;
+      actionItems.push({
+        kind: "action",
+        value: add ? "action:add-goal" : "action:open-initiative",
+        title: add ? "Add goal" : "Open initiative",
+        searchTerms: [activeInitiative.name, "initiative", "goal"],
+        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({
+            to: "/initiatives/$groupId",
+            params: { groupId: activeInitiative.id },
+            search: {
+              initiativeEnvironment: initiativeEnvironmentId,
+              ...(add ? { addGoal: true } : {}),
+            },
+          });
+        },
+      });
+    }
   }
 
   if (activeThread !== null) {

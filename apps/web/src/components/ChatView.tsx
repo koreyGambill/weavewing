@@ -330,6 +330,7 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
+import { GoalsStrip } from "./initiative/GoalsStrip";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ComposerWhereLine } from "./chat/ComposerWhereLine";
@@ -3732,7 +3733,7 @@ export default function ChatView(props: ChatViewProps) {
     >
       {tiledWorkspace ? null : conversationHeader}
 
-      <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1 [container-type:size]">
         <ThreadFindCanvas
           findOptions={{
             skills: timelineSkills,
@@ -4160,6 +4161,9 @@ export default function ChatView(props: ChatViewProps) {
                               }
                             />
                           ) : null}
+                          {composerMounted && isServerThread && (
+                            <GoalsStrip environmentId={environmentId} threadId={threadId} />
+                          )}
                           {!composerMounted ? null : (
                             <ChatComposer
                               footerLeadingControls={
