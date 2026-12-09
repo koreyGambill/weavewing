@@ -749,7 +749,7 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("keeps report sources off the legacy stream and withdraws hidden legacy alerts", () =>
+it.effect("projects outside Alerts for legacy clients and withdraws deleted and muted items", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
     const author = { kind: "system", id: "fixture" } as const;
@@ -757,12 +757,37 @@ it.effect("keeps report sources off the legacy stream and withdraws hidden legac
       { name: "Alerts", title: "Script alert", importance: "urgent" },
       author,
     );
-    const old = yield* service.raise(raiseInput(agent("thread"), "Agent alert"));
+    yield* service.postChannel({ name: "Feed", title: "Ordinary report" }, author);
     const events = yield* subscribe;
-    assert.deepStrictEqual(
-      (yield* Queue.take(events)).items.map((item) => item.id),
-      [old.notification.id],
+    const first = yield* Queue.take(events);
+    assert.strictEqual(first.unreadCount, 1);
+    const [outside] = first.items;
+    if (!outside) return yield* Effect.die("Expected the outside alert");
+    assert.strictEqual(outside.title, "Script alert");
+    assert.strictEqual(outside.source.kind, "automation");
+    assert.strictEqual(outside.threadId, null);
+    yield* service.update({ ids: [outside.id], action: { type: "read" } });
+    yield* Queue.take(events);
+    const channelPost = (yield* service.pageChannel({
+      channelId: report.channelId,
+      notificationId: outside.id,
+    })).posts[0];
+    assert.deepStrictEqual(channelPost?.author, author);
+    assert.isNotNull(channelPost?.acknowledgedAt);
+    yield* service.update({
+      ids: [outside.id],
+      action: { type: "snooze", until: "1970-01-01T01:00:00.000Z" },
+    });
+    yield* Queue.take(events);
+    assert.strictEqual(
+      (yield* service.pageChannel({ channelId: report.channelId, postId: report.id })).posts[0]
+        ?.alert?.snoozedUntil,
+      "1970-01-01T01:00:00.000Z",
     );
+    yield* service.update({ ids: [outside.id], action: { type: "dismiss" } });
+    yield* Queue.take(events);
+    const old = yield* service.raise(raiseInput(agent("thread"), "Agent alert"));
+    yield* Queue.take(events);
     const [legacyPost] = (yield* service.pageChannel({
       channelId: report.channelId,
       notificationId: old.notification.id,
@@ -779,7 +804,10 @@ it.effect("keeps report sources off the legacy stream and withdraws hidden legac
     );
     const refreshed = yield* Queue.take(events);
     assert.strictEqual(refreshed.type, "snapshot");
-    assert.deepStrictEqual(refreshed.items, []);
+    assert.deepStrictEqual(
+      refreshed.items.map((item) => item.id),
+      [outside.id],
+    );
     const revived = yield* service.raise(raiseInput(agent("other"), "Another alert"));
     assert.deepStrictEqual(
       (yield* Queue.take(events)).items.map((item) => item.id),

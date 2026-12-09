@@ -19,7 +19,7 @@ import {
   type NotificationUpdateInput,
   type NotificationUpdateResult,
   ProjectId,
-  type ScheduledTaskId,
+  ScheduledTaskId,
   ThreadId,
 } from "@weave/contracts";
 import * as Clock from "effect/Clock";
@@ -228,7 +228,14 @@ const make = Effect.gen(function* () {
         : {
             body: source.kind === "report" ? row.body.trim().slice(0, 4000) : row.body,
           }),
-      source,
+      source:
+        source.kind === "report" && row.channel_id === ALERTS_ID
+          ? {
+              kind: "automation",
+              scheduledTaskId: ScheduledTaskId.make("channel:alerts"),
+              runId: row.id,
+            }
+          : source,
       threadId: row.thread_id,
       projectId: row.project_id,
       readAt: row.read_at,
@@ -285,7 +292,10 @@ const make = Effect.gen(function* () {
     SELECT id FROM channels WHERE raise_bell = 1 AND unread_dot <> 'muted'
   )`;
   const legacy = sql`CASE WHEN json_valid(source_json) THEN
-    json_extract(source_json, '$.kind') END IN ('agent', 'automation', 'review', 'bookmark')`;
+    CASE json_extract(source_json, '$.kind')
+      WHEN 'report' THEN channel_id = ${ALERTS_ID}
+      ELSE json_extract(source_json, '$.kind') IN ('agent', 'automation', 'review', 'bookmark')
+    END ELSE 0 END`;
   const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered} AND ${notifies} AND ${legacy}
       ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
 
@@ -890,7 +900,13 @@ const make = Effect.gen(function* () {
           return yield* toPost(row);
         }),
       );
-      yield* publishChannelSnapshot();
+      if (post.alert === undefined || post.notificationSuppressed === true) {
+        yield* publishChannelSnapshot();
+      } else {
+        const rows = yield* sql<Row>`SELECT * FROM notifications
+          WHERE channel_id = ${post.channelId} AND channel_sequence = ${post.id}`;
+        yield* publish(yield* toNotifications(rows), true);
+      }
       if ((post.alert?.repeatCount ?? 0) > 0) yield* scheduleWake;
       return post;
     },
