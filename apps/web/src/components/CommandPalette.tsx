@@ -155,11 +155,7 @@ import { CommandId } from "@weave/contracts";
 import { useGroupMutation } from "./sidebar/useGroupMutation";
 import { isSidebarGroupVisible } from "./sidebar/useServerThreadGroups";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
-import {
-  groupEnvironment,
-  groupProjectionsAtom,
-  writableGroupEnvironmentsAtom,
-} from "../state/groups";
+import { groupProjectionsAtom, writableGroupEnvironmentsAtom } from "../state/groups";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
