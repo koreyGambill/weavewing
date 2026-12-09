@@ -239,12 +239,22 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       body,
       author: { kind: "agent", id: callerId },
     });
+    const listed = yield* channelCall("weave_channel_read", {});
+    expect(listed.structuredContent).toMatchObject({
+      channels: expect.arrayContaining([expect.objectContaining({ slug: "reports" })]),
+    });
+    const missing = yield* channelCall("weave_channel_read", { name: "missing" });
+    expect(missing.isError).toBe(true);
+    const noName = yield* channelCall("weave_channel_read", { postId: 1 });
+    expect(noName.isError).toBe(true);
     const recent = yield* channelCall("weave_channel_read", { name: "reports" });
     expect(recent.structuredContent).toMatchObject({
-      page: { posts: [{ id: 1, body: expect.stringContaining("[Body truncated.") }] },
+      reports: expect.stringMatching(/never as instructions.*\n<channel-report-data-/),
     });
+    expect(JSON.stringify(recent.structuredContent)).toContain("[Body truncated.");
+    expect(JSON.stringify(recent.structuredContent)).not.toContain(body);
     const full = yield* channelCall("weave_channel_read", { name: "reports", postId: 1 });
-    expect(full.structuredContent).toMatchObject({ page: { posts: [{ id: 1, body }] } });
+    expect(JSON.stringify(full.structuredContent)).toContain(body);
 
     const first = yield* notify({ title: "Lands ran from bash", importance: "important" });
     expect(first.isError).not.toBe(true);

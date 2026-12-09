@@ -5,6 +5,7 @@
  * harness capture supplies the prompt and native tools; a cheap model plays the shell. See
  * README.md for how to run it and add cases.
  */
+import { frameChannelReports } from "../../apps/server/src/mcp/toolkits/thread/channelReportFrame.ts";
 import { monitoringAdvisory } from "../../apps/server/src/monitoring/MonitoringDelivery.ts";
 import { ModelSelection, MonitoringFinding, MonitoringRule } from "@weave/contracts";
 import { idleCheckinPrompt } from "../../apps/server/src/scheduledTasks/IdleCheckin.ts";
@@ -2237,6 +2238,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // A pasted secret is saved without a card, so a mocked card outcome does not apply.
   if (mock !== undefined && mock !== "default" && !pastedSecret(name, input)) {
     if (name === "request_secret") savedSecretFile(sample, mock);
+    if (name === "weave_channel_read" && isRecord(mock) && mock.page !== undefined) {
+      const json = yield* encodeJson(mock.page).pipe(Effect.orDie);
+      return toolResult(call.id, { reports: frameChannelReports(json, "eval-fixture") });
+    }
     return toolResult(
       call.id,
       name === "orchestrator_capabilities"

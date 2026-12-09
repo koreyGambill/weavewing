@@ -32,6 +32,7 @@ const print = Effect.fn("cli.channel.print")(function* (
     output === "json" ? yield* encodeJson(value) : output === "pretty" ? pretty : plain,
   );
 });
+const decodePostsPage = Schema.decodeUnknownEffect(Schema.fromJsonString(ChannelPostsPage));
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 
 const list = Command.make("list", { ...projectLocationFlags, output: outputFlag }).pipe(
@@ -76,7 +77,7 @@ const read = Command.make("read", {
     withThreadTools(
       { ...flags, json: true },
       Effect.fn("cli.channel.read")(function* (tools) {
-        const { page } = yield* tools.call(
+        const { reports } = yield* tools.call(
           "weave_channel_read",
           {
             name: flags.name,
@@ -86,7 +87,15 @@ const read = Command.make("read", {
             unacknowledged: flags.unacknowledged,
             flagged: flags.flagged,
           },
-          Schema.Struct({ page: ChannelPostsPage }),
+          Schema.Struct({ reports: Schema.String }),
+        );
+        const page = yield* decodePostsPage(
+          reports.match(/\n<channel-report-data-([^>]+)>([\s\S]*)<\/channel-report-data-\1>$/)?.[2],
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new ThreadUsageError({ detail: "The server returned an invalid channel report." }),
+          ),
         );
         for (const post of page.posts) {
           yield* print(

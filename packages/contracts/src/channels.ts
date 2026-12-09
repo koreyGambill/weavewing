@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { TrackerLinkUrl } from "./groups.ts";
 
 const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID()).pipe(
@@ -25,6 +25,13 @@ const ChannelAuthor = Schema.Struct({
 });
 const Timestamp = Schema.String.check(Schema.isMaxLength(32));
 export const MAX_CHANNEL_BODY_BYTES = 16 * 1024;
+const SnoozeTimestamp = IsoDateTime.check(
+  Schema.isMaxLength(32),
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
+  Schema.makeFilter((value) => Number.isFinite(Date.parse(value)), {
+    expected: "a valid ISO date and time",
+  }),
+);
 const bodyEncoder = new TextEncoder();
 const ChannelBody = Schema.String.check(
   Schema.isMaxLength(MAX_CHANNEL_BODY_BYTES),
@@ -148,7 +155,7 @@ export const ChannelDispatchInput = Schema.Union([
           "unsnooze",
         ]),
       }),
-      Schema.Struct({ type: Schema.Literal("snooze"), until: Timestamp }),
+      Schema.Struct({ type: Schema.Literal("snooze"), until: SnoozeTimestamp }),
     ]),
   }),
   Schema.Struct({

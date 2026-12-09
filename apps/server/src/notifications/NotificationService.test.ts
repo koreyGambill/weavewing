@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ChannelDispatchInput,
   MonitoringFindingId,
   NotificationId,
   ScheduledTaskId,
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -26,6 +28,7 @@ import * as Service from "./NotificationService.ts";
 const testLayer = Service.layer.pipe(
   Layer.provideMerge(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
 );
+const isChannelDispatch = Schema.is(ChannelDispatchInput);
 const agent = (thread: string): NotificationSource => ({
   kind: "agent",
   threadId: ThreadId.make(thread),
@@ -721,6 +724,7 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     const [post] = (yield* service.pageChannel({ channelId })).posts;
     if (!post) return yield* Effect.die("Expected an alert");
     const target = { type: "channel.post-action", channelId, postId: post.id } as const;
+    assert.isFalse(isChannelDispatch({ ...target, action: { type: "snooze", until: "tomorrow" } }));
     for (const [action, count] of [
       [{ type: "snooze", until: "1970-01-01T01:00:00.000Z" }, 0],
       [{ type: "unsnooze" }, 1],

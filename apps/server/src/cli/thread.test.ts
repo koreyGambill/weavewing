@@ -19,6 +19,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
+import { frameChannelReports } from "../mcp/toolkits/thread/channelReportFrame.ts";
 import { channelCommand } from "./channel.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import {
@@ -599,7 +600,12 @@ it.live("channel post, list and read use the authenticated local MCP connection"
                 ? post
                 : rpc.params.arguments.name === undefined
                   ? { channels: [channel] }
-                  : { page: { posts: [post], nextCursor: null } };
+                  : {
+                      reports: frameChannelReports(
+                        JSON.stringify({ posts: [post], nextCursor: null }),
+                        "fixture",
+                      ),
+                    };
             result = { structuredContent };
           }
           response.writeHead(200, { "content-type": "application/json" });

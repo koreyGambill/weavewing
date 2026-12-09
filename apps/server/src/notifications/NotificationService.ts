@@ -84,6 +84,10 @@ export class NotificationService extends Context.Service<
     readonly pageChannel: (
       input: ChannelPostsInput,
     ) => Effect.Effect<ChannelPostsPage, ChannelError>;
+    readonly pageChannelByName: (
+      name: string,
+      input: Omit<ChannelPostsInput, "channelId">,
+    ) => Effect.Effect<ChannelPostsPage, ChannelError>;
     readonly postChannel: (
       input: ChannelPostInput,
       author: ChannelPost["author"],
@@ -718,6 +722,26 @@ const make = Effect.gen(function* () {
     };
   }, Effect.mapError(channelStorageError));
 
+  const findChannelByName = Effect.fn("NotificationService.findChannelByName")(function* (
+    name: string,
+  ) {
+    const slug = slugForChannelName(name);
+    const [row] = yield* sql<Pick<Channel, "id" | "slug">>`
+      SELECT id, slug FROM channels
+      WHERE name = ${name} COLLATE NOCASE OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
+      ORDER BY (name = ${name} COLLATE NOCASE) DESC, (slug = ${slug}) DESC LIMIT 1`;
+    return row;
+  });
+
+  const pageChannelByName = Effect.fn("NotificationService.pageChannelByName")(function* (
+    name: string,
+    input: Omit<ChannelPostsInput, "channelId">,
+  ) {
+    const channel = yield* findChannelByName(name).pipe(Effect.mapError(channelStorageError));
+    if (!channel) return yield* new ChannelError({ reason: "channel-not-found" });
+    return yield* pageChannel({ ...input, channelId: channel.id });
+  });
+
   const requireChannelCapacity = Effect.fn("NotificationService.requireChannelCapacity")(
     function* () {
       const [row] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM channels`;
@@ -755,10 +779,7 @@ const make = Effect.gen(function* () {
       const authorJson = yield* encodeSource(source);
       const post = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const [existing] = yield* sql<{ id: string; slug: string }>`
-            SELECT id, slug FROM channels
-            WHERE name = ${input.name} COLLATE NOCASE OR slug = ${slug}
-            ORDER BY (name = ${input.name} COLLATE NOCASE) DESC LIMIT 1`;
+          const existing = yield* findChannelByName(input.name);
           const isAlert = (existing?.slug ?? slug) === "alerts";
           if (
             isAlert !== (input.importance !== undefined) ||
@@ -826,6 +847,9 @@ const make = Effect.gen(function* () {
       if (input.type === "channel.create") {
         const slug = slugForChannelName(input.name);
         if (slug === "alerts") return yield* new ChannelError({ reason: "channel-name-reserved" });
+        if (yield* findChannelByName(input.name)) {
+          return yield* new ChannelError({ reason: "channel-name-taken" });
+        }
         yield* requireChannelCapacity();
         const id = yield* random.uuidV4();
         const settings = input.settings;
@@ -852,12 +876,14 @@ const make = Effect.gen(function* () {
           yield* sql`DELETE FROM channels WHERE id = ${input.channelId}`;
           break;
         case "channel.rename": {
-          const updated = yield* sql`UPDATE channels SET name = ${input.name}
-            WHERE id = ${input.channelId} AND NOT EXISTS (
-              SELECT 1 FROM channels WHERE id <> ${input.channelId}
-                AND (name = ${input.name} COLLATE NOCASE OR slug = lower(${input.name}))
-            ) RETURNING id`;
-          if (updated.length === 0) return yield* new ChannelError({ reason: "invalid-input" });
+          if (alerts || slugForChannelName(input.name) === "alerts") {
+            return yield* new ChannelError({ reason: "channel-name-reserved" });
+          }
+          const existing = yield* findChannelByName(input.name);
+          if (existing !== undefined && existing.id !== input.channelId) {
+            return yield* new ChannelError({ reason: "channel-name-taken" });
+          }
+          yield* sql`UPDATE channels SET name = ${input.name} WHERE id = ${input.channelId}`;
           break;
         }
         case "channel.set-settings": {
@@ -943,6 +969,7 @@ const make = Effect.gen(function* () {
   return NotificationService.of({
     listChannels,
     pageChannel,
+    pageChannelByName,
     postChannel,
     dispatchChannel,
     subscribeChannels: () =>

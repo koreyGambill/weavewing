@@ -4,6 +4,7 @@ import * as NotificationService from "../../../notifications/NotificationService
 import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
+  ChannelPostsPage,
   type CommandId,
   type EnvironmentId,
   type RuntimeRequestId,
@@ -14,6 +15,8 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2LinkOrigin,
 } from "@weave/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { modelSelectionCommandType } from "@weave/shared/model";
@@ -37,6 +40,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
 
@@ -182,6 +186,8 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
     ).pipe(Effect.andThen(handle(params))),
   );
 
+const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
+
 const channelFailure = (error: ChannelError) =>
   new OrchestratorMcpFailure({
     code: error.reason === "storage" ? "orchestration_error" : "invalid_request",
@@ -259,40 +265,40 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   weave_channel_read: McpToolAccess.reads(({ name, ...input }) =>
     Effect.gen(function* () {
       const notifications = yield* NotificationService.NotificationService;
-      const channels = yield* notifications.listChannels().pipe(Effect.mapError(unavailable));
-      if (name === undefined) return { channels };
-      const normalizedName = name.toLowerCase();
-      const channel =
-        channels.find((channel) => channel.name.toLowerCase() === normalizedName) ??
-        channels.find((channel) => channel.slug === normalizedName);
-      if (channel === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "No channel has that name.",
-        });
+      if (name === undefined) {
+        if (Object.keys(input).length > 0) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Give a channel name to page posts or apply filters.",
+          });
+        }
+        return {
+          channels: yield* notifications.listChannels().pipe(Effect.mapError(channelFailure)),
+        };
       }
       const page = yield* notifications
-        .pageChannel({
+        .pageChannelByName(name, {
           ...input,
-          channelId: channel.id,
           limit: input.postId === undefined ? (input.limit ?? 10) : 1,
         })
-        .pipe(Effect.mapError(unavailable));
-      return {
-        page: {
-          ...page,
-          posts: page.posts.map((post) =>
-            input.postId !== undefined || post.body.length <= 1000
-              ? post
-              : {
-                  ...post,
-                  body:
-                    post.body.slice(0, 1000) +
-                    "\n[Body truncated. Read this post by ID for the full report.]",
-                },
-          ),
-        },
-      };
+        .pipe(Effect.mapError(channelFailure));
+      const json = yield* encodeChannelPage({
+        ...page,
+        posts: page.posts.map((post) => {
+          if (input.postId !== undefined || post.body.length <= 1000) return post;
+          const characters = Array.from(post.body);
+          return characters.length <= 1000
+            ? post
+            : {
+                ...post,
+                body:
+                  characters.slice(0, 1000).join("") +
+                  "\n[Body truncated. Read this post by ID for the full report.]",
+              };
+        }),
+      }).pipe(Effect.mapError(unavailable));
+      const random = yield* SecureRandom.SecureRandom;
+      return { reports: frameChannelReports(json, yield* random.uuidV4()) };
     }),
   ),
   weave_notify: McpToolAccess.actsAsCaller(({ threadId, importance, ...input }) =>
