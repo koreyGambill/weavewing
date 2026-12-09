@@ -248,7 +248,7 @@ it("offers the existing snooze durations before dispatching the selected one", a
   expect(updateFeed).not.toHaveBeenCalled();
   expect(button("In 1 hour")).toBeDefined();
   expect(button("Tomorrow")).toBeDefined();
-  const week = button("In 1 week");
+  const week = button("In 7 days");
   expect(week).toBeDefined();
   await act(async () => week?.click());
   expect(updateFeed).toHaveBeenCalledWith(environmentId, {

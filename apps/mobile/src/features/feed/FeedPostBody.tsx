@@ -1,12 +1,13 @@
+import { View } from "react-native";
 import {
   SelectableMarkdownText,
   useReportMarkdownStyle,
 } from "../../native/SelectableMarkdownText";
 import { openFeedLink } from "./openFeedLink";
 
-export function FeedPostBody({ body }: { body: string }) {
+export function FeedPostBody({ body, collapsed }: { body: string; collapsed?: boolean }) {
   const textStyle = useReportMarkdownStyle();
-  return (
+  const markdown = (
     <SelectableMarkdownText
       untrusted
       markdown={body}
@@ -14,4 +15,5 @@ export function FeedPostBody({ body }: { body: string }) {
       textStyle={textStyle}
     />
   );
+  return collapsed ? <View className="max-h-52 overflow-hidden">{markdown}</View> : markdown;
 }

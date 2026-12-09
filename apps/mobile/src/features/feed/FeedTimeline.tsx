@@ -9,6 +9,7 @@ import {
   type ChannelPostsInput,
   type EnvironmentId,
 } from "@weave/contracts";
+import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
@@ -19,7 +20,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useNowMinuteMs } from "../../lib/clock";
 import { feedPosts } from "../../state/feed";
-import type { InboxThreadTarget } from "../inbox/inbox.logic";
+import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { openFeedLink } from "./openFeedLink";
 import { feedWebUrl, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
@@ -69,7 +70,12 @@ export function FeedTimeline(props: TimelineProps) {
   const [readThrough] = useState(props.channel.readThroughPostId);
   return (
     <>
-      <View className="px-4">
+      <View className="gap-2 px-4">
+        {props.channel.settings.guidance ? (
+          <Text className="text-sm text-foreground-secondary">
+            {props.channel.settings.guidance}
+          </Text>
+        ) : null}
         {props.channel.kind === "alerts" ? (
           <Menu
             actions={alertFilters.map(({ value, label }) => ({
@@ -279,6 +285,12 @@ function TimelineList({
                     }),
                     { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
                     post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
+                    post.flagged ? "Flagged" : null,
+                    post.acknowledgedAt
+                      ? "Acknowledged"
+                      : channel.kind === "alerts" || channel.settings.mustAcknowledge
+                        ? "Needs acknowledgment"
+                        : null,
                     post.alert?.dismissedAt ? "Dismissed" : null,
                     post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now
                       ? "Snoozed"
@@ -290,15 +302,7 @@ function TimelineList({
                 <Text selectable className="font-weave-medium">
                   {post.title}
                 </Text>
-                {post.body ? (
-                  <FeedPostBody
-                    body={
-                      long && !full
-                        ? post.body.split("\n").slice(0, 12).join("\n").slice(0, 800)
-                        : post.body
-                    }
-                  />
-                ) : null}
+                {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
                 {long ? (
                   <Button
                     label={full ? "Show less" : "Show full"}
@@ -350,6 +354,7 @@ function PostActions({
   now: number;
   action: (value: PostAction) => void;
 }) {
+  const [choosingSnooze, setChoosingSnooze] = useState(false);
   const items: { label: string; value: PostAction }[] = [
     {
       label: post.acknowledgedAt ? "Undo acknowledge" : "Acknowledge",
@@ -365,18 +370,17 @@ function PostActions({
       label: post.alert.dismissedAt ? "Restore" : "Dismiss",
       value: { type: post.alert.dismissedAt ? "restore" : "dismiss" },
     });
-    const snoozed = post.alert.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now;
-    items.push(
-      snoozed
-        ? { label: "Unsnooze", value: { type: "unsnooze" } }
-        : {
-            label: "Snooze for one hour",
-            value: { type: "snooze", until: new Date(now + 3_600_000).toISOString() },
-          },
-    );
   }
+  const snoozed = post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now;
   const actions = [
     ...items.map(({ label, value }) => ({ label, run: () => action(value) })),
+    ...(post.alert
+      ? [
+          snoozed
+            ? { label: "Unsnooze", run: () => action({ type: "unsnooze" }) }
+            : { label: "Snooze", run: () => setChoosingSnooze(true) },
+        ]
+      : []),
     {
       label: "Delete post",
       run: () =>
@@ -386,6 +390,36 @@ function PostActions({
         ]),
     },
   ];
+  if (choosingSnooze) {
+    const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
+    return (
+      <View className="flex-row flex-wrap gap-1">
+        {presets.map((preset) => (
+          <Button
+            key={preset.id}
+            label={preset.label}
+            size="compact"
+            onPress={() => {
+              const picked = pickSnoozePreset({
+                shown: presets,
+                id: preset.id,
+                now: new Date(),
+                presets: INBOX_SNOOZE_PRESETS,
+              });
+              if (picked) action({ type: "snooze", until: picked.snoozedUntil });
+              setChoosingSnooze(false);
+            }}
+          />
+        ))}
+        <Button
+          label="Cancel snooze"
+          size="compact"
+          tone="text"
+          onPress={() => setChoosingSnooze(false)}
+        />
+      </View>
+    );
+  }
   return (
     <Menu
       actions={actions.map(({ label }, index) => ({ id: String(index), title: label }))}
