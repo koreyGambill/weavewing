@@ -2128,6 +2128,55 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
     }),
   );
 
+  it.effect("settles nested delegates with one parent walk", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const grandparent = yield* seedParent("single-settle-walk");
+      const parent = yield* seedRestartCancelledChild({
+        ...grandparent,
+        name: "single-settle-walk-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+      });
+      const child = yield* seedRestartCancelledChild({
+        ...grandparent,
+        parentThreadId: parent.childThreadId,
+        parentRunId: parent.childRunId,
+        name: "single-settle-walk-grandchild",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+      });
+      yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+      yield* seedResultDelivery(parent.childThreadId, child.taskId, "delivered");
+      yield* orchestrator.recoverDelegatedTask(parent.childThreadId);
+      const commandId = CommandId.make("command:single-settle-walk");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId,
+        threadId: grandparent.parentThreadId,
+      });
+      yield* worker.drain();
+      assert.equal(
+        (yield* orchestrator.getThreadShell(parent.childThreadId))?.settledOverride,
+        "settled",
+      );
+      assert.equal(
+        (yield* orchestrator.getThreadShell(child.childThreadId))?.settledOverride,
+        "settled",
+      );
+      const childEffects = yield* outbox.listByCommandId(
+        CommandId.make(`${commandId}:settle:${parent.childThreadId}`),
+      );
+      assert.isFalse(
+        childEffects.some((effect) => effect.request.type === "delegated-tasks.settle"),
+      );
+    }),
+  );
+
   it.effect("leaves an undelivered grandchild open when its failed parent stays open", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

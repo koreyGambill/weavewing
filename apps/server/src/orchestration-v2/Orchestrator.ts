@@ -5041,6 +5041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    cascadeDelegateSettlement = true,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -6391,6 +6392,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
     if (
+      cascadeDelegateSettlement &&
       command.type === "thread.settle" &&
       (yield* projectionStore.listAppOwnedChildThreadIds(thread.id).pipe(mapDispatchError(command)))
         .length > 0
@@ -18223,6 +18225,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             { type: "thread.settle", commandId: command.commandId, threadId: command.threadId },
             events,
             effects,
+            // A bulk or parent walk already visits descendants.
+            command.basis === "delivery",
           );
         }
         break;
@@ -19109,9 +19113,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   }, withCommandMetrics);
 
-  // Follow-up intake and Stop serialize on the parent before taking the child lock.
+  // Follow-up intake and settlement serialize on the parent before taking the child lock.
   const withSubagentParentLock = <A, E, R>(threadId: ThreadId, dispatch: Effect.Effect<A, E, R>) =>
     appOwnedSubagentParentThreadId(threadId).pipe(
+      Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(undefined) }),
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       Effect.flatMap((parentThreadId) =>
         parentThreadId === undefined ? dispatch : threadDispatch.withLock(parentThreadId, dispatch),
@@ -19199,16 +19204,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : dispatch,
       );
     // Answering a message-mode question can also start a follow-up.
-    if (command.type === "thread.delegate.settle" || command.type === "thread.auto-settle") {
-      const thread = yield* projectionStore
-        .getThreadShell(command.threadId)
-        .pipe(mapDispatchError(command));
-      const parent = thread?.lineage.parentThreadId;
-      if (thread?.lineage.relationshipToParent === "subagent" && parent != null) {
-        return yield* threadDispatch.withLock(parent, dispatch);
-      }
-    }
-    return yield* command.type === "runtime-request.respond"
+    return yield* command.type === "runtime-request.respond" ||
+    command.type === "thread.delegate.settle" ||
+    command.type === "thread.auto-settle"
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;
   });
