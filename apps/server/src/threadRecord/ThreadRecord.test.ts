@@ -268,6 +268,28 @@ it.effect("returns the original addition on a retry and rejects reuse for differ
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps space for confirmed instructions while the proposal budget is full", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-proposal-budget");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    yield* record.add({ threadId, entry: { ...draft, text: "漢".repeat(1_400) } }, "agent");
+    for (let index = 0; index < 5; index++) {
+      yield* record.add({ threadId, entry: { ...draft, text: `Draft ${index}` } }, "agent");
+    }
+    expect((yield* Effect.flip(record.add({ threadId, entry: draft }, "agent"))).code).toBe(
+      "limit",
+    );
+    const confirmed = yield* record.add(
+      { threadId, entry: { ...draft, text: "漢".repeat(1_400) } },
+      "user",
+    );
+    expect((yield* record.preview(threadId)).entries.map(({ entry }) => entry.id)).toEqual([
+      confirmed.id,
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "keeps a fork's confirmed instructions when its source is deleted before the first read",
   () =>

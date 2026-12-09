@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   THREAD_RECORD_MAX_ENTRIES,
+  THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
   ThreadRecordEntry,
   ThreadRecordDraft,
@@ -172,10 +173,14 @@ const make = Effect.gen(function* () {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
     if (entry.state !== "retired") {
-      const entries = (yield* open(entry.threadId, nowMs)).filter(({ id }) => id !== entry.id);
+      const entries = (yield* open(entry.threadId, nowMs)).filter(
+        ({ id, state }) => id !== entry.id && state === entry.state,
+      );
       entries.push(entry);
+      const entryLimit =
+        entry.state === "proposed" ? THREAD_RECORD_MAX_PROPOSALS : THREAD_RECORD_MAX_ENTRIES;
       if (
-        entries.length > THREAD_RECORD_MAX_ENTRIES ||
+        entries.length > entryLimit ||
         renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS
       ) {
         return yield* new ThreadRecordError({ code: "limit" });

@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, MessageId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const THREAD_RECORD_MAX_ENTRIES = 24;
+export const THREAD_RECORD_MAX_PROPOSALS = 6;
 export const THREAD_RECORD_MAX_TOKENS = 2_000;
 
 const EntryId = Schema.String.check(Schema.isUUID());
@@ -106,7 +107,7 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       case "permission":
         return "The user manages confirmed entries. Agents can edit or retire proposed entries.";
       case "limit":
-        return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} current entries and ${THREAD_RECORD_MAX_TOKENS} estimated tokens. Shorten or retire entries before adding more.`;
+        return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries and ${THREAD_RECORD_MAX_PROPOSALS} proposals, with ${THREAD_RECORD_MAX_TOKENS} estimated tokens for each group. Shorten or retire entries before adding more.`;
       case "invalid":
         return "Enter a valid expiration timestamp in the future.";
       case "storage":
