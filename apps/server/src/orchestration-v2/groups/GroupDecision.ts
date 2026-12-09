@@ -152,15 +152,6 @@ export class GroupDecision {
     },
   ): GroupError | undefined {
     const current = this.groups.get(command.groupId);
-    if (
-      context.actor.kind === "thread" &&
-      (command.type === "group.rename" ||
-        command.type === "group.set-status" ||
-        command.type === "group.set-notes") &&
-      current?.kind !== "goal"
-    ) {
-      return new GroupError({ reason: "goal-required" });
-    }
     if (command.type === "group.create") {
       if (current !== undefined) return new GroupError({ reason: "group-exists" });
       const parentId = command.parentId ?? null;
@@ -202,6 +193,15 @@ export class GroupDecision {
       return;
     }
     if (current === undefined) return new GroupError({ reason: "group-not-found" });
+    if (
+      context.actor.kind === "thread" &&
+      (command.type === "group.rename" ||
+        command.type === "group.set-status" ||
+        command.type === "group.set-notes") &&
+      current.kind !== "goal"
+    ) {
+      return new GroupError({ reason: "goal-required" });
+    }
 
     const update = (patch: Partial<Group>) => {
       this.groups.set(current.id, { ...current, ...patch, updatedAt: this.now });

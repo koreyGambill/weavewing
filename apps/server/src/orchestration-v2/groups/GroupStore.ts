@@ -130,7 +130,8 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
         FROM orchestration_group_membership_projection AS membership
         WHERE membership.group_id = goal.group_id
       ))
-    ) ORDER BY json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
+    ) ORDER BY json_extract(initiative.payload_json, '$.order'), initiative.group_id,
+      json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
     FROM orchestration_group_projection AS initiative
     JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
     WHERE initiative.kind = 'initiative'

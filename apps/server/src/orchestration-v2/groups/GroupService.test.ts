@@ -637,9 +637,21 @@ it.effect(
           [delegate, "member"],
         ],
       );
+      const otherGoal = GroupId.make("00000000-0000-4000-8000-000000000008");
       yield* service.dispatch({
         commandId: CommandId.make("open-goal-order"),
         commands: [
+          { type: "group.set-kind", groupId: second, kind: "initiative" },
+          { type: "group.set-lead", groupId: second, threadId: parentThread },
+          { type: "group.move", groupId: second, parentId: null, order: 0 },
+          {
+            type: "group.create",
+            groupId: otherGoal,
+            parentId: second,
+            kind: "goal",
+            name: "Earlier initiative goal",
+          },
+
           {
             type: "group.create",
             groupId: fourth,
@@ -654,10 +666,10 @@ it.effect(
       const ordered = yield* service.openGoals(parentThread);
       assert.deepEqual(
         ordered.map(({ goal }) => goal.id),
-        [fourth, goalId],
+        [otherGoal, fourth, goalId],
       );
       assert.deepEqual(
-        ordered[1]?.memberships.map(({ thread }) => thread.threadId),
+        ordered[2]?.memberships.map(({ thread }) => thread.threadId),
         [delegate, parentThread],
       );
       assert.deepEqual(yield* service.openGoals(delegate), []);
@@ -799,6 +811,20 @@ it.effect(
       });
       const promoted = (yield* groups.list()).groups.find(({ id }) => id === goalId);
       assert.deepInclude(promoted, { parentId: null, kind: "group", status: null });
+      yield* groups.dispatch({
+        commandId: CommandId.make("delete-promoted-goal"),
+        commands: [{ type: "group.delete", groupId: goalId }],
+      });
+      const deleted = yield* Effect.flip(
+        groups.dispatch(
+          {
+            commandId: CommandId.make("edit-deleted-goal"),
+            commands: [{ type: "group.rename", groupId: goalId, name: "Deleted goal" }],
+          },
+          owner,
+        ),
+      );
+      assert.equal(deleted.reason, "group-not-found");
       yield* (yield* OrchestratorV2).dispatch({
         type: "thread.delete",
         commandId: CommandId.make("remove-initiative-lead"),
