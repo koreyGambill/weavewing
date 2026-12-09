@@ -165,6 +165,7 @@ export function ChannelSettings({
               const next = {
                 ...attention,
                 historyDays: Number(historyDays),
+                mustAcknowledge: channel.kind === "alerts" || settings.mustAcknowledge,
                 ...(trimmed ? { guidance: trimmed } : {}),
                 ...(configuredPostsPerHour !== undefined || limit !== defaultPostsPerHour
                   ? { postsPerHour: limit }
@@ -244,8 +245,10 @@ export function ChannelSettings({
             ).map(([key, label]) => (
               <label key={key} className="flex items-center gap-2">
                 <Checkbox
-                  checked={settings[key]}
-                  disabled={saving}
+                  checked={
+                    key === "mustAcknowledge" && channel.kind === "alerts" ? true : settings[key]
+                  }
+                  disabled={saving || (key === "mustAcknowledge" && channel.kind === "alerts")}
                   onCheckedChange={(checked) => setSettings({ ...settings, [key]: checked })}
                 />
                 {label}

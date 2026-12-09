@@ -2213,7 +2213,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
   });
 });
 
-it("validates and saves the Alerts posting limit and acknowledgment setting", async () => {
+it("validates the Alerts posting limit and keeps acknowledgment required", async () => {
   using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),
@@ -2239,13 +2239,15 @@ it("validates and saves the Alerts posting limit and acknowledgment setting", as
     );
   }
   await limit.fill("42");
-  await dialog.getByRole("checkbox", { name: "Must acknowledge" }).click();
+  const acknowledgment = dialog.getByRole("checkbox", { name: "Must acknowledge" });
+  await expect.element(acknowledgment).toBeChecked();
+  await expect.element(acknowledgment).toBeDisabled();
   await submit.click();
   await expect.element(dialog).not.toBeInTheDocument();
   expect(save).toHaveBeenCalledWith({
     type: "channel.set-settings",
     channelId: alertChannel.id,
-    settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: false },
+    settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: true },
   });
 });
 
