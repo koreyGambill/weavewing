@@ -141,12 +141,6 @@ export function inboxSignal(environments: ReadonlyArray<InboxEnvironment>): {
   };
 }
 
-/** The header button's spoken label; a failing stream's zero proves nothing, so it says so. */
-export function inboxButtonLabel(signal: ReturnType<typeof inboxSignal>): string {
-  if (signal.unread > 0) return `Inbox, ${signal.unread} unread`;
-  return signal.failed ? "Inbox, could not load" : "Inbox";
-}
-
 /** The header badge's text, capped so it stays one short capsule. */
 export function inboxBadgeText(unread: number): string | null {
   if (unread <= 0) return null;

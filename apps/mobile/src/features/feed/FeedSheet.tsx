@@ -11,6 +11,8 @@ import type { useInboxEnvironments } from "../inbox/useInboxEnvironments";
 import { FeedTimeline } from "./FeedTimeline";
 import { FeedSettings } from "./FeedSettings";
 
+import { feedChannelCount } from "./feedLabels";
+
 type Environment = ReturnType<typeof useInboxEnvironments>[number];
 
 export function feedEntries(environments: readonly Environment[]) {
@@ -116,12 +118,7 @@ export function FeedSheet(props: {
               label={[
                 item.name,
                 props.environments.length > 1 ? host.label : null,
-                item.settings.unreadDot !== "muted" && item.unreadCount
-                  ? `${item.unreadCount} unread`
-                  : null,
-                item.settings.unreadDot !== "muted" && item.unacknowledgedCount
-                  ? `${item.unacknowledgedCount} to acknowledge`
-                  : null,
+                feedChannelCount(item),
               ]
                 .filter(Boolean)
                 .join(" · ")}

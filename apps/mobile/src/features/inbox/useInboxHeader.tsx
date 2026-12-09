@@ -6,6 +6,7 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { inboxBadgeText, inboxSignal, type InboxThreadTarget } from "./inbox.logic";
 import { FeedSheet, feedEntries } from "../feed/FeedSheet";
 import { feedAttention } from "../feed/feed.logic";
+import { feedBellLabel } from "../feed/feedLabels";
 import { InboxSheet } from "./InboxSheet";
 import { useInboxEnvironments } from "./useInboxEnvironments";
 
@@ -19,8 +20,8 @@ export function useInboxHeader() {
   const [screen, setScreen] = useState<"feed" | "legacy" | null>(null);
   const legacy = environments.filter((environment) => environment.legacy);
   const attention = feedAttention(feedEntries(environments).map(({ channel }) => channel));
-  const count =
-    (attention.urgent + attention.important || attention.unread) + inboxSignal(legacy).unread;
+  const legacyUnread = inboxSignal(legacy).unread;
+  const count = (attention.urgent + attention.important || attention.unread) + legacyUnread;
   const close = (thread: InboxThreadTarget | null) => {
     setScreen(null);
     if (thread === null) return;
@@ -30,9 +31,7 @@ export function useInboxHeader() {
     selectDetail({ name: "Thread", params });
   };
   return {
-    accessibilityLabel: count
-      ? `Feed, ${count} unread, ${attention.urgent} urgent, ${attention.important} important`
-      : "Feed",
+    accessibilityLabel: feedBellLabel(attention, legacyUnread),
     badge: inboxBadgeText(count),
     open: () =>
       setScreen(legacy.length > 0 && legacy.length === environments.length ? "legacy" : "feed"),

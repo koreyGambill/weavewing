@@ -16,7 +16,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   inboxActionError,
   inboxBadgeText,
-  inboxButtonLabel,
   inboxEmptyCopy,
   inboxFailureMessage,
   inboxItemActions,
@@ -193,14 +192,6 @@ describe("inboxSignal", () => {
       loading: false,
       failed: true,
     });
-  });
-
-  it("speaks the count, and a failing stream instead of a false zero", () => {
-    expect(inboxButtonLabel({ unread: 4, loading: false, failed: false })).toBe("Inbox, 4 unread");
-    expect(inboxButtonLabel({ unread: 0, loading: false, failed: false })).toBe("Inbox");
-    expect(inboxButtonLabel({ unread: 0, loading: false, failed: true })).toBe(
-      "Inbox, could not load",
-    );
   });
 
   it("badges a positive count and caps it", () => {
