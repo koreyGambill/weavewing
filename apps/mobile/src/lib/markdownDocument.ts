@@ -51,6 +51,29 @@ function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
   return parts.join("");
 }
 
+export function neutralizeUntrustedMarkdown(markdown: string): string {
+  const edits: MarkdownEdit[] = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "html" || node.type === "image" || node.type === "imageReference") {
+      const { start, end } = node.position ?? {};
+      if (start?.offset !== undefined && end?.offset !== undefined) {
+        edits.push({
+          start: start.offset,
+          end: end.offset,
+          content:
+            node.type === "html"
+              ? node.value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+              : "Image blocked",
+        });
+      }
+      return;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(markdown));
+  return applyMarkdownEdits(markdown, edits);
+}
+
 function decodeCodePoint(codePoint: number, entity: string): string {
   if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
     return entity;

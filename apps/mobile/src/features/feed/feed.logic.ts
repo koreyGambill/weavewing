@@ -33,13 +33,6 @@ export function feedWebUrl(value: string | undefined) {
   }
 }
 
-export function feedMarkdown(body: string) {
-  return body.replace(
-    /(\\*)(<|!(?=\[))/g,
-    (_, escapes: string, token: string) => escapes + (escapes.length % 2 === 0 ? "\\" : "") + token,
-  );
-}
-
 export type FeedFilter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
 export function postMatchesFeedFilter(post: ChannelPost, filter: FeedFilter, now: number) {

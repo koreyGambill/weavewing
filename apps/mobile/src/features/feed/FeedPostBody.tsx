@@ -2,7 +2,6 @@ import {
   SelectableMarkdownText,
   useReportMarkdownStyle,
 } from "../../native/SelectableMarkdownText";
-import { feedMarkdown } from "./feed.logic";
 import { openFeedLink } from "./openFeedLink";
 
 export function FeedPostBody({ body }: { body: string }) {
@@ -10,7 +9,7 @@ export function FeedPostBody({ body }: { body: string }) {
   return (
     <SelectableMarkdownText
       untrusted
-      markdown={feedMarkdown(body)}
+      markdown={body}
       onLinkPress={openFeedLink}
       textStyle={textStyle}
     />

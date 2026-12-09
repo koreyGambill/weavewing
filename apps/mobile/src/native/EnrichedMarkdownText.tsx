@@ -10,6 +10,7 @@ import {
   markdownForNativeParsing,
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
+  neutralizeUntrustedMarkdown,
 } from "../lib/markdownDocument";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -39,6 +40,9 @@ import {
   enrichedModelReference,
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
+
+// An empty override keeps the native placeholder and suppresses the original request.
+const blockImageSource = () => ({ uri: "" });
 
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
@@ -223,7 +227,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { markdown, fileHrefs } = useMemo(() => {
     if (untrusted) {
       return {
-        markdown: markdownWithTableBreaks(markdownForNativeParsing(props.markdown)),
+        markdown: markdownWithTableBreaks(neutralizeUntrustedMarkdown(props.markdown)),
         fileHrefs: new Set<string>(),
       };
     }
@@ -265,7 +269,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
-  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
+  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(
+    untrusted ? [] : linkUrls,
+    props,
+    fileHrefs,
+  );
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
   const [activeMenu, setActiveMenu] = useState<{
     url: string;
@@ -360,8 +368,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(
-    () => ({ ...baseMarkdownStyle, linkVariants }),
-    [baseMarkdownStyle, linkVariants],
+    () => (untrusted ? baseMarkdownStyle : { ...baseMarkdownStyle, linkVariants }),
+    [baseMarkdownStyle, linkVariants, untrusted],
   );
   const renderers = {
     image: renderImage
@@ -418,7 +426,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           writingDirection={props.writingDirection}
           onLinksChange={onLinksChange}
           renderers={renderers}
-          resolveImageSource={resolveNativeImageSource}
+          resolveImageSource={untrusted ? blockImageSource : resolveNativeImageSource}
           onImagePress={
             props.onImagePress || props.onLinkPress
               ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
@@ -446,7 +454,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           }
           onLinkLongPress={onLinkLongPress}
           linkContextMenuItems={linkContextMenuItems}
-          linkPillContent={linkPillContent}
+          linkPillContent={untrusted ? undefined : linkPillContent}
         />
       </View>
     );

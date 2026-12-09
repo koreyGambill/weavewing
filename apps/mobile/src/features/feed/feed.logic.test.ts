@@ -1,10 +1,9 @@
 import { Channel, type ChannelPost } from "@weave/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
-import { parseMarkdownDocument } from "../../lib/markdownDocument";
+import { neutralizeUntrustedMarkdown, parseMarkdownDocument } from "../../lib/markdownDocument";
 import {
   feedAttention,
-  feedMarkdown,
   feedWebUrl,
   isMissingChannelSubscription,
   postMatchesFeedFilter,
@@ -34,8 +33,21 @@ describe("Feed post boundaries", () => {
     "![track][image]\n\n[image]: https://example.test/track",
     String.raw`\\![track](https://example.test/track)`,
   ])("prevents active content in %s", (body) => {
-    const document = parseMarkdownDocument(feedMarkdown(body));
+    const document = parseMarkdownDocument(neutralizeUntrustedMarkdown(body));
     expect(JSON.stringify(document)).not.toMatch(/"type":"(?:html|image|imageReference)"/);
+  });
+
+  it("preserves inline code, fenced code and angle-bracket autolinks", () => {
+    const markdown = [
+      "`Array<string>` and `!items[0]`",
+      "",
+      "```ts",
+      "const values: Array<string> = !items[0];",
+      "```",
+      "",
+      "<https://example.test/report>",
+    ].join("\n");
+    expect(neutralizeUntrustedMarkdown(markdown)).toBe(markdown);
   });
 
   it("uses the legacy inbox only when the subscription method is missing", () => {
