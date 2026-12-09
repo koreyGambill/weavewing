@@ -4,6 +4,7 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
+  type OrchestrationV2ContextTransfer,
   ThreadRecordEntry,
   ThreadRecordDraft,
   ThreadRecordError,
@@ -46,6 +47,13 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
     /** The model-facing text as of now, with each entry's contribution to its estimated cost. */
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
+    /** Copy confirmed entries in the transaction that commits a fork. */
+    readonly snapshotFork: (
+      transfer: Pick<
+        OrchestrationV2ContextTransfer,
+        "sourceThreadId" | "targetThreadId" | "createdAt"
+      >,
+    ) => Effect.Effect<void, ThreadRecordError>;
   }
 >()("weave/threadRecord/ThreadRecord") {}
 
@@ -87,67 +95,12 @@ const make = Effect.gen(function* () {
     `;
   }, Effect.mapError(storage));
 
-  const requireThread = Effect.fn("ThreadRecord.requireThread")(function* (
-    threadId: ThreadId,
-    visited: ReadonlySet<ThreadId> = new Set(),
-  ): Effect.fn.Return<void, ThreadRecordError> {
-    const [thread] = yield* sql<{ created_at: string; source_thread_id: ThreadId | null }>`
-      SELECT target.created_at,
-        CASE WHEN snap.thread_id IS NULL
-          AND json_extract(target.payload_json, '$.lineage.sideChat') IS NOT 1
-          AND json_extract(target.payload_json, '$.lineage.contextArchive') IS NULL
-        THEN (
-          SELECT transfer.source_thread_id FROM orchestration_v2_projection_context_transfers AS transfer
-          JOIN orchestration_v2_projection_threads AS source ON source.thread_id = transfer.source_thread_id
-          WHERE transfer.target_thread_id = target.thread_id AND transfer.type = 'fork'
-            AND source.project_id = target.project_id
-          ORDER BY transfer.rowid LIMIT 1
-        ) END AS source_thread_id
-      FROM orchestration_v2_projection_threads AS target
-      LEFT JOIN thread_record_inheritance AS snap ON snap.thread_id = target.thread_id
-      WHERE target.thread_id = ${threadId} AND (${visited.size > 0 ? 1 : 0} = 1 OR target.deleted_at IS NULL)
+  const requireThread = Effect.fn("ThreadRecord.requireThread")(function* (threadId: ThreadId) {
+    const [thread] = yield* sql`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId} AND deleted_at IS NULL
     `.pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
-    const source = thread.source_thread_id;
-    if (source === null || source === threadId || visited.has(source)) return;
-    const forkAt = Date.parse(thread.created_at);
-    yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const inserted = yield* sql`
-        INSERT OR IGNORE INTO thread_record_inheritance (thread_id) VALUES (${threadId})
-        RETURNING thread_id
-      `.pipe(Effect.mapError(storage));
-          if (inserted.length === 0) return;
-          yield* requireThread(source, new Set([...visited, threadId]));
-          // A later edit to the source must never change what the fork inherited at creation.
-          const revisions = yield* sql<{ payload_json: string }>`
-        SELECT payload_json FROM (
-          SELECT payload_json, position, expires_at_ms,
-            row_number() OVER (PARTITION BY entry_id ORDER BY sequence DESC) AS rank
-          FROM thread_record_revisions
-          WHERE thread_id = ${source} AND recorded_at_ms <= ${forkAt}
-        ) WHERE rank = 1 AND (expires_at_ms IS NULL OR expires_at_ms > ${forkAt})
-          AND json_extract(payload_json, '$.state') = 'active'
-        ORDER BY position
-      `.pipe(Effect.mapError(storage));
-          for (const [index, row] of revisions.entries()) {
-            const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
-            yield* insertRevision(
-              {
-                ...entry,
-                id: NodeCrypto.randomUUID(),
-                position: index + 1,
-                revision: 1,
-                threadId,
-                inheritedFrom: entry.inheritedFrom ?? { threadId: entry.threadId, id: entry.id },
-              },
-              forkAt,
-            );
-          }
-        }),
-      )
-      .pipe(Effect.catchTags({ SqlError: storage }));
   });
 
   const open = Effect.fn("ThreadRecord.open")(function* (threadId: ThreadId, nowMs: number) {
@@ -231,6 +184,48 @@ const make = Effect.gen(function* () {
   );
 
   return ThreadRecord.of({
+    snapshotFork: Effect.fn("ThreadRecord.snapshotFork")(function* ({
+      sourceThreadId,
+      targetThreadId,
+      createdAt,
+    }) {
+      if (sourceThreadId === targetThreadId) return;
+      const inserted = yield* sql`
+        INSERT OR IGNORE INTO thread_record_inheritance (thread_id)
+        SELECT target.thread_id FROM orchestration_v2_projection_threads AS target
+        JOIN orchestration_v2_projection_threads AS source ON source.thread_id = ${sourceThreadId}
+        WHERE target.thread_id = ${targetThreadId} AND source.project_id = target.project_id
+          AND json_extract(target.payload_json, '$.lineage.sideChat') IS NOT 1
+          AND json_extract(target.payload_json, '$.lineage.contextArchive') IS NULL
+        RETURNING thread_id
+      `.pipe(Effect.mapError(storage));
+      if (inserted.length === 0) return;
+      const forkAt = DateTime.toEpochMillis(createdAt);
+      const revisions = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM (
+          SELECT payload_json, position, expires_at_ms,
+            row_number() OVER (PARTITION BY entry_id ORDER BY sequence DESC) AS rank
+          FROM thread_record_revisions
+          WHERE thread_id = ${sourceThreadId} AND recorded_at_ms <= ${forkAt}
+        ) WHERE rank = 1 AND (expires_at_ms IS NULL OR expires_at_ms > ${forkAt})
+          AND json_extract(payload_json, '$.state') = 'active'
+        ORDER BY position
+      `.pipe(Effect.mapError(storage));
+      for (const [index, row] of revisions.entries()) {
+        const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+        yield* insertRevision(
+          {
+            ...entry,
+            id: NodeCrypto.randomUUID(),
+            position: index + 1,
+            revision: 1,
+            threadId: targetThreadId,
+            inheritedFrom: entry.inheritedFrom ?? { threadId: entry.threadId, id: entry.id },
+          },
+          forkAt,
+        );
+      }
+    }),
     read: Effect.fn("ThreadRecord.read")(function* ({ threadId, history, after = 0 }) {
       yield* requireThread(threadId);
       const cursor = history === true ? sql`sequence` : sql`position`;

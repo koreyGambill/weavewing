@@ -61,7 +61,8 @@ const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
   source?: ThreadId,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const now = DateTime.formatIso(yield* DateTime.now);
+  const createdAt = yield* DateTime.now;
+  const now = DateTime.formatIso(createdAt);
   yield* sql`
     INSERT INTO orchestration_v2_projection_threads
       (thread_id, project_id, title, default_provider, provider_instance_id,
@@ -69,11 +70,11 @@ const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
     VALUES (${threadId}, 'project', 'Thread', 'codex', 'codex', 'auto', 'default', ${now}, ${now}, '{}')
   `;
   if (source !== undefined) {
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_context_transfers
-        (context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at, payload_json)
-      VALUES (${threadId}, ${source}, ${threadId}, 'fork', 'resolved_native', ${now}, '{}')
-    `;
+    yield* (yield* ThreadRecord.ThreadRecord).snapshotFork({
+      sourceThreadId: source,
+      targetThreadId: threadId,
+      createdAt,
+    });
   }
 });
 
@@ -301,8 +302,8 @@ it.effect(
       yield* createThread(source);
       yield* record.add({ threadId: source, entry: draft }, "user");
       yield* TestClock.adjust(1);
-      yield* createThread(fork, source);
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '1970-01-01T00:00:00.002Z' WHERE thread_id = ${source}`;
+      yield* createThread(fork, source);
 
       expect((yield* record.preview(fork)).entries.map(({ entry }) => entry.text)).toEqual([
         draft.text,

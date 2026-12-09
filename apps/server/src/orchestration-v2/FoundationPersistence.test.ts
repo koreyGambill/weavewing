@@ -1665,6 +1665,79 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(ThreadRecord.layer)),
   );
 
+  it.effect("commits the inherited record with the fork so the first read is read-only", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const sourceThreadId = ThreadId.make("thread:record-parent");
+      const targetThreadId = ThreadId.make("thread:record-fork");
+      const source = makeThread(sourceThreadId, now);
+      const target = { ...makeThread(targetThreadId, now), projectId: source.projectId };
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* sink.write({
+        events: [threadCreatedEvent({ id: "record-source", thread: source, now })],
+      });
+      const entry = yield* record.add(
+        {
+          threadId: sourceThreadId,
+          entry: {
+            kind: "decision",
+            label: "Release",
+            appliesTo: "This release",
+            text: "Run the smoke test.",
+          },
+        },
+        "user",
+      );
+      yield* sink.write({
+        events: [
+          threadCreatedEvent({ id: "record-fork", thread: target, now }),
+          {
+            id: EventId.make("record-fork-transfer"),
+            type: "context-transfer.created",
+            threadId: targetThreadId,
+            occurredAt: now,
+            payload: {
+              id: ContextTransferId.make("record-fork-transfer"),
+              type: "fork",
+              sourceThreadId,
+              targetThreadId,
+              sourcePoint: { threadId: sourceThreadId },
+              basePoint: null,
+              sourceProviderInstanceId: providerInstanceId,
+              targetProviderInstanceId: providerInstanceId,
+              targetRunId: null,
+              status: "pending",
+              resolution: null,
+              createdBy: "user",
+              error: null,
+              createdAt: now,
+              updatedAt: now,
+              consumedAt: null,
+            },
+          },
+        ],
+      });
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM thread_record_revisions WHERE thread_id = ${targetThreadId}`,
+        1,
+      );
+      const page = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`PRAGMA query_only = ON`;
+          return yield* record
+            .read({ threadId: targetThreadId })
+            .pipe(Effect.ensuring(sql`PRAGMA query_only = OFF`.pipe(Effect.orDie)));
+        }),
+      );
+      assert.deepEqual(
+        page.entries.map(({ inheritedFrom }) => inheritedFrom),
+        [{ threadId: sourceThreadId, id: entry.id }],
+      );
+    }).pipe(Effect.provide(ThreadRecord.layer)),
+  );
+
   it.effect("verifies and rebuilds projections with cross-thread subagent relations", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
