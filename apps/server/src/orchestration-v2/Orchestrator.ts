@@ -19116,7 +19116,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Follow-up intake and settlement serialize on the parent before taking the child lock.
   const withSubagentParentLock = <A, E, R>(threadId: ThreadId, dispatch: Effect.Effect<A, E, R>) =>
     appOwnedSubagentParentThreadId(threadId).pipe(
-      Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(undefined) }),
+      Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       Effect.flatMap((parentThreadId) =>
         parentThreadId === undefined ? dispatch : threadDispatch.withLock(parentThreadId, dispatch),
