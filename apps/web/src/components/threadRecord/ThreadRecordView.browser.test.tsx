@@ -161,3 +161,142 @@ it("counts the rows in Entries, including drafts, and updates the count when fil
     .element(panel.getByRole("button", { name: "Thread record views: Entries 0" }))
     .toBeVisible();
 });
+
+it("creates an entry with local time, edits its UTC expiration, and clears it", async () => {
+  const { thread, draft } = recordThread("record-editor");
+  let entry: ThreadRecordEntry | undefined;
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
+    Effect.sync(() => ({
+      entries: view === "current" && entry ? [entry] : [],
+      next: null,
+      pendingCount: 0,
+    })),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _add = answerRpc(WS_METHODS.threadRecordAdd, (input: ThreadRecordAddInput) =>
+    Effect.sync(() => {
+      entry = {
+        ...draft,
+        ...input.entry,
+        threadId: input.threadId,
+        author: "user",
+        state: "active",
+      };
+      return entry;
+    }),
+  );
+  using _revise = answerRpc(WS_METHODS.threadRecordRevise, (input: ThreadRecordReviseInput) =>
+    Effect.sync(() => {
+      entry = {
+        ...draft,
+        ...input.entry,
+        revision: input.expectedRevision + 1,
+        author: "user",
+        state: "active",
+      };
+      return entry;
+    }),
+  );
+
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  const preferences = useSideToolPreferences.getState();
+  stack.defer(() => preferences.setUtc(preferences.utc));
+  await act(() => preferences.setUtc(false));
+
+  await rail.click();
+  await panel.getByRole("button", { name: "Thread record actions" }).click();
+  await page.getByRole("menuitem", { name: "Add", exact: true }).click();
+  await panel.getByLabelText("Label", { exact: true }).fill("Review before release");
+  await panel.getByLabelText("Entry text", { exact: true }).fill("Check the receipts.");
+  await panel.getByLabelText("Applies to", { exact: true }).fill("Release work");
+  const localUntil = "2030-06-12T12:34";
+  await panel.getByLabelText("Until (local time)", { exact: true }).fill(localUntil);
+  const save = panel.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  const row = panel.getByRole("row", { name: /Review before release/ });
+  await expect.element(row).toBeVisible();
+  expect(entry).toMatchObject({
+    threadId: thread.id,
+    kind: "instruction",
+    label: "Review before release",
+    text: "Check the receipts.",
+    appliesTo: "Release work",
+    until: new Date(localUntil).toISOString(),
+  });
+
+  await act(() => preferences.setUtc(true));
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  const until = panel.getByLabelText("Until (UTC)", { exact: true });
+  await until.fill("2030-06-13T15:09");
+  await save.click();
+  await expect.element(save).not.toBeInTheDocument();
+  expect(entry?.until).toBe("2030-06-13T15:09:00.000Z");
+
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await until.fill("");
+  await save.click();
+  await expect.element(row.getByText("Standing", { exact: true })).toBeVisible();
+  expect(entry).not.toHaveProperty("until");
+});
+
+it("retires a confirmed entry and rejects a proposed entry into Retired", async () => {
+  const { thread, draft } = recordThread("record-retire");
+  const active: ThreadRecordEntry = {
+    ...draft,
+    id: "c8b28deb-1afe-4e9b-8847-64b159a96ae3",
+    position: 2,
+    label: "Release receipts",
+    author: "user",
+    state: "active",
+    revision: 3,
+  };
+  let entries = [draft, active];
+  const writes: ThreadRecordRetireInput[] = [];
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
+    Effect.sync(() => ({
+      entries:
+        view === "pending-count"
+          ? []
+          : entries.filter((entry) =>
+              view === "retired" ? entry.state === "retired" : entry.state !== "retired",
+            ),
+      next: null,
+      pendingCount: entries.filter((entry) => entry.state === "proposed").length,
+    })),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, (input: ThreadRecordRetireInput) =>
+    Effect.sync(() => {
+      writes.push(input);
+      entries = entries.map((entry) =>
+        entry.id === input.id
+          ? { ...entry, revision: entry.revision + 1, state: "retired" }
+          : entry,
+      );
+      return entries.find((entry) => entry.id === input.id)!;
+    }),
+  );
+
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  await rail.click();
+  const activeRow = panel.getByRole("row", { name: /Release receipts/ });
+  const draftRow = panel.getByRole("row", { name: /Release reports/ });
+  await activeRow.getByRole("button", { name: "Retire", exact: true }).click();
+  await expect.element(activeRow).not.toBeInTheDocument();
+  await draftRow.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect.element(draftRow).not.toBeInTheDocument();
+  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
+  expect(writes).toEqual(
+    [active, draft].map(({ id, revision }) => ({
+      threadId: thread.id,
+      id,
+      expectedRevision: revision,
+    })),
+  );
+  await panel.getByRole("combobox", { name: "Filter record entries" }).click();
+  await page.getByRole("option", { name: "Retired" }).click();
+  await expect.element(activeRow).toBeVisible();
+  await expect.element(draftRow).toBeVisible();
+});
