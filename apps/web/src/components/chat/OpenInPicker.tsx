@@ -365,7 +365,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           )}
         </MenuItem>
       ))}
-      {remote.mode === "remote-links" && !remoteHintSeen && (
+      {remote.mode === "remote-links" && unavailableReason === null && !remoteHintSeen && (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
           Opens over SSH. Needs your key on {environmentLabel}
         </MenuItem>

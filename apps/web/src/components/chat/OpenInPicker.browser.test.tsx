@@ -237,6 +237,7 @@ describe("remote editor links", () => {
   it("dispatches Leader to the thread fallback and prefers a visible file picker", async () => {
     await using fixture = await setup(leaderKeybindings);
     state.allowed.add(selected);
+    state.run.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("No editor"))));
     const pressLeader = () =>
       act(() => {
         for (const [type, key, ctrlKey] of [
