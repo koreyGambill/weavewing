@@ -399,16 +399,10 @@ export const ChatHeader = memo(function ChatHeader({
         ) : null}
         {renamingTitle === null && activeThreadLinkOrigin ? (
           <Tooltip>
-            <TooltipTrigger
-              render={
-                <Badge
-                  variant="info"
-                  size="sm"
-                  className="max-w-32 @max-[24rem]/thread-header:max-w-14"
-                />
-              }
-            >
-              <span className="truncate">From {activeThreadLinkOrigin}</span>
+            <TooltipTrigger render={<Badge variant="info" size="sm" />}>
+              <span className="max-w-32 truncate @max-[24rem]/thread-header:max-w-14">
+                From {activeThreadLinkOrigin}
+              </span>
             </TooltipTrigger>
             <TooltipPopup side="top">
               Started by an agent on {activeThreadLinkOrigin} through a linked environment.

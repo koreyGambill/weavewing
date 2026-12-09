@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({
   title: "",
@@ -149,6 +149,43 @@ it.each([
     expect(kind === "fork" ? bringBack : open).toHaveBeenCalledTimes(kind === "fork" ? 1 : 2);
   },
 );
+
+it("leaves room for the title in a narrow subagent header with an origin badge", async () => {
+  persisted.activeThread = null;
+  const title = "Investigate the workflow";
+  const timestamp = "2026-01-01T00:00:00Z";
+  const container = document.createElement("div");
+  container.style.width = "408px";
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _restore = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(408, 800);
+  await using screen = await render(
+    header(title, {
+      compact: false,
+      activeProject: {
+        environmentId: EnvironmentId.make("environment"),
+        id: ProjectId.make("project"),
+        title: "Test project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+      activeThreadDelegateRole: "implementation",
+      activeThreadLinkOrigin: "Remote environment",
+      relationship: { kind: "subagent", title: "Parent thread", open: vi.fn() },
+    }),
+    { container },
+  );
+
+  const action = screen.getByRole("button", { name: "Back to parent" });
+  await expect.element(action).toBeVisible();
+  expect(getComputedStyle(action.getByText("Back to parent").element()).display).toBe("none");
+  expect(screen.getByText(title, { exact: true }).element().clientWidth).toBeGreaterThan(0);
+});
 
 it.each(["blur", "Enter"] as const)(
   "preserves a concurrent title update when an untouched rename ends with %s",

@@ -103,7 +103,7 @@ export function ThreadRelationshipAction({
         }
       >
         <Icon aria-hidden="true" />
-        <span className="@max-[22rem]/thread-header:hidden">{label}</span>
+        <span className="@max-[28rem]/thread-header:hidden">{label}</span>
       </TooltipTrigger>
       <TooltipPopup side="top">{label}</TooltipPopup>
     </Tooltip>

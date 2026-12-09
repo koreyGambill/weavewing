@@ -28,9 +28,11 @@ const badgeVariants = cva(
         "error-outline": "border-destructive/50 text-destructive-foreground",
         info: "bg-info/8 text-info-foreground dark:bg-info/16",
         // Solid background, so the text keeps its contrast on tinted or highlighted rows.
-        "info-outline": "border-info/40 bg-background text-info-foreground",
+        "info-outline":
+          "border-info/40 bg-background text-info-foreground [button&,a&]:hover:bg-info/12",
         "success-outline": "border-success/40 bg-background text-success-foreground",
-        "warning-outline": "border-warning/50 bg-background text-warning-foreground",
+        "warning-outline":
+          "border-warning/50 bg-background text-warning-foreground [button&,a&]:hover:bg-warning/12",
         outline:
           "border-input bg-background text-foreground dark:bg-input/32 [button&,a&]:hover:bg-accent/50 dark:[button&,a&]:hover:bg-input/48",
         secondary: "bg-secondary text-secondary-foreground [button&,a&]:hover:bg-secondary/90",
