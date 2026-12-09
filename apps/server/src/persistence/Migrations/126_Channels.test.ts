@@ -18,7 +18,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) 
         'existing', ${at}, ${at}, 'critical', 'Test alert', '{"kind":"agent","threadId":"thread"}',
         'thread', ${at}, ${at}, ${at}, ${verification}, 'dedupe', 3
       )`;
-      yield* runMigrations({ toMigrationInclusive: 126 });
+      yield* runMigrations();
       assert.deepStrictEqual(
         yield* sql`SELECT channels.slug, channel_sequence, thread_id, read_at, dismissed_at,
           snoozed_until, verification_json, dedupe_key, repeat_count
@@ -42,6 +42,11 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) 
       assert.deepStrictEqual(
         yield* sql`SELECT channel_sequence FROM notifications WHERE id = 'next'`,
         [{ channel_sequence: 2 }],
+      );
+      const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT 1 FROM notifications
+        WHERE channel_id = 'fixture' AND read_at IS NULL AND dismissed_at IS NULL LIMIT 1 OFFSET 999`;
+      assert.isTrue(
+        plan.some(({ detail }) => detail.includes("idx_notifications_channel_unacknowledged")),
       );
       yield* sql`INSERT INTO channels (id, slug, name) VALUES ('fixture', 'fixture', 'Fixture')`;
       yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
