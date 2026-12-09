@@ -30,6 +30,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { entryDraft, ThreadRecordEditor } from "./ThreadRecordEditor";
 import { RecordBudget, RecordPreview } from "./ThreadRecordPreview";
 import {
+  pendingRecordAtom,
   threadRecordAdd,
   threadRecordPreview,
   threadRecordRead,
@@ -50,6 +51,7 @@ const headings = {
 export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  useEnvironmentQuery(canRead ? pendingRecordAtom(environmentId, threadId) : null);
   const canAdd = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const canRevise = useAtomValue(threadRecordRevise.permissionAtom(environmentId));
   const canRetire = useAtomValue(threadRecordRetire.permissionAtom(environmentId));

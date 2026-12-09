@@ -1,14 +1,8 @@
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
-import { DeferEnvironmentQueries, useEnvironmentQuerySelector } from "../../state/query";
+import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentScope } from "../../state/session";
 import { ViewCount, type ViewCountProps } from "../../views/ViewCount";
-import { pendingRecordAtom } from "./threadRecordState";
-import { AsyncResult } from "effect/reactivity";
-import type { ThreadRecordPage } from "@weave/contracts";
-
-function readCount(result: AsyncResult.AsyncResult<ThreadRecordPage, unknown>) {
-  return AsyncResult.getOrElse(result, () => null)?.pendingCount ?? 0;
-}
+import { cachedPendingRecordCount } from "./threadRecordState";
 
 function PendingDrafts({
   threadRef,
@@ -17,10 +11,7 @@ function PendingDrafts({
   threadRef: ScopedThreadRef;
   mark: ViewCountProps["mark"];
 }) {
-  const count = useEnvironmentQuerySelector(
-    pendingRecordAtom(threadRef.environmentId, threadRef.threadId),
-    readCount,
-  );
+  const count = useAtomValue(cachedPendingRecordCount(threadRef.environmentId, threadRef.threadId));
   return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
 }
 
@@ -29,9 +20,5 @@ export function ThreadRecordCount({ target, mark }: ViewCountProps) {
   const { threadRef } = target;
   const canRead = useEnvironmentScope(threadRef?.environmentId ?? null, AuthOrchestrationReadScope);
   if (!threadRef || !canRead) return null;
-  return (
-    <DeferEnvironmentQueries value={false}>
-      <PendingDrafts threadRef={threadRef} mark={mark} />
-    </DeferEnvironmentQueries>
-  );
+  return <PendingDrafts threadRef={threadRef} mark={mark} />;
 }
