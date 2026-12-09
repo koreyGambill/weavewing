@@ -107,6 +107,8 @@ export interface ViewDefinition {
     readonly slots: ViewSlots;
     readonly workTab?: WorkTab;
     readonly onWorkTabChange?: (tab: WorkTab) => void;
+    /** Returns from a page to where it was opened, with the view in the side panel. */
+    readonly onOpenInSidePanel?: () => void;
   }) => ReactNode;
 }
 

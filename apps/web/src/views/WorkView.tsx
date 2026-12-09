@@ -5,6 +5,14 @@ import { lazy, Suspense, type ReactNode } from "react";
 
 import { PullRequestListGhost } from "../components/pullRequest/PullRequestGhosts";
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
+import { Button } from "../components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "../components/ui/empty";
 import { WORK_TABS, workTab, type WorkTab } from "../components/ToolSidebar.logic";
 import { navigateAndFocus } from "../lib/workspaceFocus";
 import { cn } from "../lib/utils";
@@ -135,12 +143,14 @@ export function WorkView({
   host,
   workTab: selectedTab,
   onWorkTabChange,
+  onOpenInSidePanel,
 }: {
   target: ViewTarget;
   width: number;
   host: ViewHost;
   workTab?: WorkTab;
   onWorkTabChange?: (tab: WorkTab) => void;
+  onOpenInSidePanel?: () => void;
 }) {
   const panelTab = useToolSidebarStore((state) => state.workTab);
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? WORK_TABS[0]);
@@ -164,6 +174,7 @@ export function WorkView({
           <WorkActivity
             key={thread ? `${thread.environmentId}:${thread.threadId}` : null}
             thread={thread}
+            onOpenInSidePanel={onOpenInSidePanel}
           />
         ) : null}
         {tab === "work-map:pull-requests" ? (
@@ -181,13 +192,36 @@ export function WorkView({
   );
 }
 
-function WorkActivity({ thread }: { thread: ScopedThreadRef | null }) {
+function WorkActivity({
+  thread,
+  onOpenInSidePanel,
+}: {
+  thread: ScopedThreadRef | null;
+  onOpenInSidePanel: (() => void) | undefined;
+}) {
   const canReadMap = useAtomValue(workMapSnapshot.permissionAtom(thread?.environmentId ?? null));
-  return thread ? (
-    <section aria-label="Activity" className="flex min-h-0 flex-1 flex-col overflow-auto">
-      {canReadMap ? <WorkActivitySummary thread={thread} /> : null}
-      <ThreadTimelineView threadRef={thread} />
-    </section>
+  if (thread)
+    return (
+      <section aria-label="Activity" className="flex min-h-0 flex-1 flex-col overflow-auto">
+        {canReadMap ? <WorkActivitySummary thread={thread} /> : null}
+        <ThreadTimelineView threadRef={thread} />
+      </section>
+    );
+  // A page shows no thread, so it offers the way back to the one it was opened from.
+  return onOpenInSidePanel ? (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>Activity follows a thread</EmptyTitle>
+        <EmptyDescription>
+          Return to the thread to see its activity beside it in the side panel.
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button size="sm" variant="outline" onClick={onOpenInSidePanel}>
+          Return to thread
+        </Button>
+      </EmptyContent>
+    </Empty>
   ) : (
     <p className="p-3 text-sm text-muted-foreground">Open a thread to see its activity.</p>
   );
