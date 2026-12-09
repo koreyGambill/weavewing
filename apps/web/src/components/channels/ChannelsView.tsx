@@ -30,6 +30,7 @@ import {
   channelPosts,
   channelsAtom,
 } from "../../state/channels";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -44,7 +45,6 @@ import {
   SideToolTime,
   SideToolUtcToggle,
   formatSideToolDay,
-  useSideToolCopy,
   useSideToolPreferences,
 } from "../SideToolFrame";
 import { Button } from "../ui/button";
@@ -762,7 +762,12 @@ const PostMessage = memo(function PostMessage({
   const showPreview = collapsed && longPost;
   const [deleting, setDeleting] = useState(false);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
-  const copy = useSideToolCopy();
+  const { copyToClipboard } = useCopyToClipboard({
+    target: "post",
+    onCopy: () => toastManager.add({ type: "success", title: "Copied post" }),
+    onError: (error) =>
+      toastManager.add({ type: "error", title: "Could not copy", description: error.message }),
+  });
   const navigate = useNavigate();
   const utc = useSideToolPreferences((state) => state.utc);
   const thread = post.alert?.threadId;
@@ -822,7 +827,7 @@ const PostMessage = memo(function PostMessage({
                 {showPreview ? "Show full" : "Collapse"}
               </MenuItem>
             ) : null}
-            <MenuItem onClick={() => void copy.copy(`${post.title}\n\n${post.body}`)}>
+            <MenuItem onClick={() => copyToClipboard(`${post.title}\n\n${post.body}`)}>
               Copy
             </MenuItem>
             {thread ? (

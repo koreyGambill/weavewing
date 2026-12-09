@@ -175,3 +175,13 @@ it("offers the Unacknowledged filter only on channels that require acknowledgmen
   await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
   await expect.element(page.getByRole("menuitemradio", { name: "Unacknowledged" })).toBeVisible();
 });
+
+it("confirms a copied post with a toast", async () => {
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const mounted = await mountFeed([feed], [post(1, { title: "Nightly backup", body: "All good" })]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Actions for Nightly backup" }).click();
+  await page.getByRole("menuitem", { name: "Copy" }).click();
+  await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("Nightly backup\n\nAll good"));
+  await expect.element(page.getByText("Copied post")).toBeVisible();
+});
