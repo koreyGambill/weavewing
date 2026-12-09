@@ -1695,6 +1695,8 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   expect(formattedPreview.element().tagName).toBe("STRONG");
   await screen.getByRole("button", { name: "Show full" }).click();
   await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Collapse", exact: true }).click();
+  await screen.getByRole("button", { name: "Show full" }).click();
   const feed = screen.getByRole("region", { name: "Feed" });
   for (const width of [300, 560]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));

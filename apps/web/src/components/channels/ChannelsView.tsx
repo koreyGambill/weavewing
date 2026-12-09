@@ -737,9 +737,8 @@ const PostMessage = memo(function PostMessage({
   mutate,
 }: Pick<PostListProps, "entry" | "canWrite" | "mutate"> & { post: ChannelPost; snoozed: boolean }) {
   const { channel, environmentId } = entry;
-  const [collapsed, setCollapsed] = useState(
-    () => post.body.length > 600 || post.body.split("\n").length > 8,
-  );
+  const longPost = post.body.length > 600 || post.body.split("\n").length > 8;
+  const [collapsed, setCollapsed] = useState(longPost);
   const [deleting, setDeleting] = useState(false);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
   const copy = useSideToolCopy();
@@ -911,9 +910,9 @@ const PostMessage = memo(function PostMessage({
               untrustedContent
             />
           </div>
-          {collapsed ? (
-            <Button size="xs" variant="ghost" onClick={() => setCollapsed(false)}>
-              Show full
+          {collapsed || longPost ? (
+            <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
+              {collapsed ? "Show full" : "Collapse"}
             </Button>
           ) : null}
         </>
