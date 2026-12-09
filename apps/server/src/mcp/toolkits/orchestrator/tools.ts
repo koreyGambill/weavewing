@@ -286,7 +286,7 @@ const GroupListTool = Tool.make("weave_group_list", {
 
 const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
   description:
-    "Goal edits and watches. Use add with relation 'watches' to follow a thread or 'member' for a helper. Use remove or set_relation to change a link. Omit threadId for this thread. Use create_goal with a fresh UUID groupId, initiativeId, name, and optional notes and trackerLink. Use rename, set_notes, or set_status to edit a goal. Set status to done, dropped, or null. Use set_lead or clear_lead to change an initiative lead.",
+    "Goal edits and watches. Give an initiative a handful of outcomes a person would recognize. Put related fixes, checks, and handoff in the same goal across tickets, branches, and lanes. Use create_goal with a fresh UUID groupId, initiativeId, name, and notes. Refresh the short plain-language notes with set_notes as work changes. Several member threads can help with a goal owned by the initiative lead. Use add with relation 'watches' to follow an independent thread or 'member' for a helper. Use remove or set_relation to change a link. Omit threadId for this thread. Use rename or set_status on goals. Set status to done, dropped, or null. Use set_lead or clear_lead to change an initiative lead.",
   parameters: OrchestratorMcpThreadGroupUpdateInput,
   success: GroupCommandResult,
   failure: OrchestratorMcpFailure,

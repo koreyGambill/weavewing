@@ -670,16 +670,26 @@ const ThreadGroupUpdateFields = {
   threadId: Schema.optionalKey(ThreadId),
 };
 
+const GoalName = GroupName.annotate({
+  description: "The outcome the related work delivers together.",
+});
+const GoalNotes = GroupNotes.annotate({
+  description: "Brief plain-language status. Omit ticket keys and branch names.",
+});
+const GoalThreadRelation = GroupMembershipRelation.annotate({
+  description: "A member helps. Watches follows a thread working independently of the goal.",
+});
+
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...ThreadGroupUpdateFields,
     action: Schema.Literal("add"),
-    relation: Schema.optionalKey(GroupMembershipRelation),
+    relation: Schema.optionalKey(GoalThreadRelation),
   }),
   Schema.Struct({
     ...ThreadGroupUpdateFields,
     action: Schema.Literal("set_relation"),
-    relation: GroupMembershipRelation,
+    relation: GoalThreadRelation,
   }),
   Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("remove") }),
   Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("set_lead") }),
@@ -688,16 +698,16 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("create_goal"),
     initiativeId: GroupId,
-    name: GroupName,
-    notes: Schema.optionalKey(GroupNotes),
+    name: GoalName,
+    notes: Schema.optionalKey(GoalNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
   }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("rename"),
-    name: GroupName,
+    name: GoalName,
   }),
-  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GroupNotes }),
+  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GoalNotes }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("set_status"),
