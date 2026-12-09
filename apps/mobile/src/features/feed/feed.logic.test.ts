@@ -1,4 +1,4 @@
-import { Channel } from "@weave/contracts";
+import { Channel, type ChannelPost } from "@weave/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
@@ -7,6 +7,7 @@ import {
   feedMarkdown,
   feedWebUrl,
   isMissingChannelSubscription,
+  postMatchesFeedFilter,
 } from "./feed.logic";
 
 const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
@@ -75,4 +76,35 @@ it("keeps urgent and important counts distinct and excludes muted or quiet chann
       { ...base, settings: { ...base.settings, mustAcknowledge: false } },
     ]),
   ).toEqual({ urgent: 2, important: 16, unread: 12 });
+});
+
+it("moves snoozed and dismissed alerts out of the active timeline", () => {
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  const awake: ChannelPost = {
+    id: 1,
+    channelId,
+    author: { kind: "system", id: "workflow" },
+    title: "Report",
+    body: "",
+    outcome: "warn",
+    createdAt: "2026-12-01T00:00:00Z",
+    flagged: false,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    alert: {
+      importance: "important",
+      threadId: null,
+      dismissedAt: null,
+      snoozedUntil: null,
+      repeatCount: 0,
+    },
+  };
+  const snoozed = { ...awake, alert: { ...awake.alert!, snoozedUntil: "2026-12-01T01:00:00Z" } };
+  const dismissed = { ...awake, alert: { ...awake.alert!, dismissedAt: awake.createdAt } };
+  expect(postMatchesFeedFilter(awake, "all", now)).toBe(true);
+  expect(postMatchesFeedFilter(snoozed, "all", now)).toBe(false);
+  expect(postMatchesFeedFilter(snoozed, "snoozed", now)).toBe(true);
+  expect(postMatchesFeedFilter(snoozed, "all", now + 3_600_000)).toBe(true);
+  expect(postMatchesFeedFilter(dismissed, "flagged", now)).toBe(false);
+  expect(postMatchesFeedFilter(dismissed, "dismissed", now)).toBe(true);
 });

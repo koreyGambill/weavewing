@@ -1,4 +1,4 @@
-import type { Channel } from "@weave/contracts";
+import type { Channel, ChannelPost } from "@weave/contracts";
 
 export function feedAttention(channels: Iterable<Channel>) {
   let urgent = 0;
@@ -38,4 +38,15 @@ export function feedMarkdown(body: string) {
     /(\\*)(<|!(?=\[))/g,
     (_, escapes: string, token: string) => escapes + (escapes.length % 2 === 0 ? "\\" : "") + token,
   );
+}
+
+export type FeedFilter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
+
+export function postMatchesFeedFilter(post: ChannelPost, filter: FeedFilter, now: number) {
+  if (!post.alert) return true;
+  if (post.alert.dismissedAt) return filter === "dismissed";
+  if (post.alert.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now) {
+    return filter === "snoozed";
+  }
+  return filter !== "dismissed" && filter !== "snoozed";
 }

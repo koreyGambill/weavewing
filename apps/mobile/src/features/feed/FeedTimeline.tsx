@@ -22,7 +22,7 @@ import { feedPosts } from "../../state/feed";
 import type { InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { openFeedLink } from "./openFeedLink";
-import { feedWebUrl } from "./feed.logic";
+import { feedWebUrl, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 
 const filters = [
@@ -31,7 +31,11 @@ const filters = [
   { value: "flagged", label: "Flagged" },
 ] as const;
 
-type Filter = (typeof filters)[number]["value"];
+const alertFilters = [
+  ...filters,
+  { value: "snoozed", label: "Snoozed" },
+  { value: "dismissed", label: "Dismissed" },
+] as const;
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 
 interface TimelineProps {
@@ -66,12 +70,31 @@ const pagesAtom = Atom.family((key: string) =>
 );
 
 export function FeedTimeline(props: TimelineProps) {
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<FeedFilter>("all");
   const [readThrough] = useState(props.channel.readThroughPostId);
   return (
     <>
       <View className="px-4">
-        <SegmentedControl role="tab" options={filters} selected={filter} onSelect={setFilter} />
+        {props.channel.kind === "alerts" ? (
+          <Menu
+            actions={alertFilters.map(({ value, label }) => ({
+              id: value,
+              title: label,
+              state: value === filter ? "on" : "off",
+            }))}
+            onPressAction={({ nativeEvent }) => {
+              const selected = alertFilters.find(({ value }) => value === nativeEvent.event);
+              if (selected) setFilter(selected.value);
+            }}
+            className="self-start"
+          >
+            <Text className="min-h-11 py-2 text-primary-text">
+              {alertFilters.find(({ value }) => value === filter)?.label} posts
+            </Text>
+          </Menu>
+        ) : (
+          <SegmentedControl role="tab" options={filters} selected={filter} onSelect={setFilter} />
+        )}
       </View>
       <TimelineList key={filter} {...props} filter={filter} readThrough={readThrough} />
     </>
@@ -86,7 +109,7 @@ function TimelineList({
   filter,
   readThrough,
 }: TimelineProps & {
-  filter: Filter;
+  filter: FeedFilter;
   readThrough: number | null | undefined;
 }) {
   const [pageCount, setPageCount] = useState(1);
@@ -100,7 +123,10 @@ function TimelineList({
     pagesAtom(
       JSON.stringify({
         environmentId,
-        input: { channelId: channel.id, ...(filter === "all" ? {} : { [filter]: true }) },
+        input: {
+          channelId: channel.id,
+          ...(filter === "unacknowledged" || filter === "flagged" ? { [filter]: true } : {}),
+        },
         pageCount,
       }),
     ),
@@ -111,14 +137,27 @@ function TimelineList({
     lastRevision.current = revision;
     for (const { atom } of pages) registry.refresh(atom);
   }, [pages, registry, revision]);
-  const posts = pages.flatMap(
+  const [settled, setSettled] = useState<{
+    pages: typeof pages;
+    posts: readonly ChannelPost[];
+  } | null>(null);
+  const lastPage = pages[pages.length - 1]!;
+  const cursor = AsyncResult.getOrElse(lastPage.result, () => null)?.nextCursor;
+  const complete =
+    pages.every(({ result }) => AsyncResult.isSuccess(result) && !result.waiting) &&
+    (pages.length === pageCount || cursor === null);
+  const loaded = pages.flatMap(
     ({ result }) => AsyncResult.getOrElse(result, () => null)?.posts ?? [],
   );
-  const cursor = AsyncResult.getOrElse(pages[pages.length - 1]!.result, () => null)?.nextCursor;
+  if (complete && settled?.pages !== pages) setSettled({ pages, posts: loaded });
+  const posts = (complete ? loaded : (settled?.posts ?? loaded)).filter((post) =>
+    postMatchesFeedFilter(post, filter, now),
+  );
   const newest = posts[0]?.id;
   const unread =
     filter === "all" &&
     atBottom &&
+    complete &&
     canManage &&
     newest !== undefined &&
     newest > (channel.readThroughPostId ?? 0)
@@ -137,7 +176,7 @@ function TimelineList({
   const firstUnread =
     filter === "all" &&
     readThrough !== undefined &&
-    (cursor === null || posts.some((post) => post.id <= (readThrough ?? 0)))
+    (cursor === null || loaded.some((post) => post.id <= (readThrough ?? 0)))
       ? posts.findLast((post) => post.id > (readThrough ?? 0))?.id
       : undefined;
   const loadOlder = () => {
@@ -169,11 +208,10 @@ function TimelineList({
       }
       scrollEventThrottle={100}
       ListHeaderComponent={
-        pages.length > 1 && AsyncResult.isFailure(pages[pages.length - 1]!.result) ? (
-          <Button
-            label="Retry older posts"
-            onPress={() => registry.refresh(pages[pages.length - 1]!.atom)}
-          />
+        AsyncResult.isFailure(lastPage.result) ? (
+          <Button label="Retry loading posts" onPress={() => registry.refresh(lastPage.atom)} />
+        ) : cursor != null && !lastPage.result.waiting ? (
+          <Button label="Load older posts" onPress={loadOlder} />
         ) : undefined
       }
       ListEmptyComponent={
@@ -186,7 +224,11 @@ function TimelineList({
                 ? "No flagged posts."
                 : filter === "unacknowledged"
                   ? "No posts to acknowledge."
-                  : "No posts yet."}
+                  : filter === "snoozed"
+                    ? "No snoozed alerts."
+                    : filter === "dismissed"
+                      ? "No dismissed alerts."
+                      : "No posts yet."}
         </Text>
       }
       renderItem={({ item: post, index }) => {
