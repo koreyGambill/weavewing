@@ -44,7 +44,7 @@ export function goalStatus(
   if (count) return { kind: "working" as const, count };
   if (helpers.some((thread) => thread?.runtime?.status === "failed"))
     return { kind: "failed" as const, count: 0 };
-  if (!links.length) return { kind: "not started" as const, count: 0 };
+  if (!helpers.length) return { kind: "not started" as const, count: 0 };
   return { kind: "all finished" as const, count: 0 };
 }
 

@@ -39,6 +39,7 @@ describe("goal status", () => {
   it("distinguishes help needed from a watched blocker and honors explicit closure", () => {
     const question = { ...idle, waitingCounts: { question: 1, task: 0 } };
     const watch = { relation: "watches" as const, shell: question };
+    expect(goalStatus(open, idle, [{ ...watch, shell: idle }]).kind).toBe("not started");
     expect(goalStatus(open, idle, [watch]).kind).toBe("blocked");
     expect(goalStatus(open, question, [watch]).kind).toBe("on you");
     expect(goalStatus(open, idle, [{ relation: "member", shell: question }]).kind).toBe("on you");
