@@ -5,26 +5,29 @@ import {
   SideToolTable,
   useSideToolCopy,
 } from "../SideToolFrame";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export function RecordBudget({ budget }: { budget: ThreadRecordPreview["budget"] }) {
   const { estimatedTokens, maxTokens } = budget;
   const over = estimatedTokens > maxTokens;
   return (
-    <div
-      title="Estimated tokens for confirmed entries"
-      className={over ? "text-destructive" : "text-muted-foreground"}
-    >
-      <meter
-        value={Math.min(estimatedTokens, maxTokens)}
-        max={maxTokens}
-        aria-label="Thread record token budget for confirmed entries"
-        className="mr-1 h-2 w-10 [appearance:none] [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-muted [&::-webkit-meter-optimum-value]:bg-current [&::-moz-meter-bar]:bg-current"
-      />
-      <span className="tabular-nums">
-        {estimatedTokens.toLocaleString()} / {maxTokens.toLocaleString()} tokens
-        {over ? ` (over by ${(estimatedTokens - maxTokens).toLocaleString()})` : ""}
-      </span>
-    </div>
+    <Tooltip>
+      <TooltipTrigger
+        render={<div className={over ? "text-destructive" : "text-muted-foreground"} />}
+      >
+        <meter
+          value={Math.min(estimatedTokens, maxTokens)}
+          max={maxTokens}
+          aria-label="Thread record token budget for confirmed entries"
+          className="mr-1 h-2 w-10 [appearance:none] [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-muted [&::-webkit-meter-optimum-value]:bg-current [&::-moz-meter-bar]:bg-current"
+        />
+        <span className="tabular-nums">
+          {estimatedTokens.toLocaleString()} / {maxTokens.toLocaleString()} tokens
+          {over ? ` (over by ${(estimatedTokens - maxTokens).toLocaleString()})` : ""}
+        </span>
+      </TooltipTrigger>
+      <TooltipPopup>Estimated tokens for confirmed entries</TooltipPopup>
+    </Tooltip>
   );
 }
 
