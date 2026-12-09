@@ -502,6 +502,47 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
+      yield* service.dispatch({
+        commandId: CommandId.make("standalone-fork-lead"),
+        commands: [{ type: "group.set-lead", groupId: first, threadId: fork }],
+      });
+      assert.equal((yield* service.openGoals(fork))[0]?.goal.id, goalId);
+      const remote = ThreadId.make("remote-delegate-without-local-parent");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("remote-delegate-create"),
+            type: "thread.created",
+            threadId: remote,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              id: remote,
+              lineage: { ...parent.lineage, rootThreadId: remote },
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("another-environment"),
+                threadId: parentThread,
+                title: "Remote lead",
+              },
+            },
+          },
+        ],
+      });
+      yield* service.dispatch({
+        commandId: CommandId.make("add-remote-delegate"),
+        commands: [{ type: "membership.add", groupId: first, threadId: remote }],
+      });
+      const remoteLead = yield* Effect.flip(
+        service.dispatch({
+          commandId: CommandId.make("reject-remote-lead"),
+          commands: [{ type: "group.set-lead", groupId: first, threadId: remote }],
+        }),
+      );
+      assert.equal(remoteLead.reason, "lead-must-be-top-level");
+      yield* service.dispatch({
+        commandId: CommandId.make("restore-parent-lead"),
+        commands: [{ type: "group.set-lead", groupId: first, threadId: parentThread }],
+      });
       yield* (yield* OrchestrationEffectWorkerV2).drain();
       yield* engine.dispatch({
         type: "message.dispatch",

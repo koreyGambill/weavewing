@@ -110,6 +110,14 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   };
 });
 
+/** Standalone forks are listed threads. Side chats, archives, and delegated work are not leads. */
+export const initiativeLeadPredicate = (sql: SqlClient.SqlClient) => sql`
+  json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+  AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
+  AND json_extract(payload_json, '$.lineage.contextArchive') IS NULL
+  AND json_extract(payload_json, '$.delegatedFrom') IS NULL
+`;
+
 /** Indexed lookup of the lead's open goals and their links in one read. */
 export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
   sql: SqlClient.SqlClient,
@@ -135,7 +143,7 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${lead.threadId}
           AND deleted_at IS NULL
-          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+          AND ${initiativeLeadPredicate(sql)}
       )
   `.pipe(NodeSqliteClient.readOnly);
   return yield* decodeOpenGoals(row!.goals);
@@ -350,7 +358,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       const leads = yield* sql`
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${leadThreadId} AND deleted_at IS NULL
-          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+          AND ${initiativeLeadPredicate(sql)}
       `;
       if (
         goal?.kind !== "goal" ||

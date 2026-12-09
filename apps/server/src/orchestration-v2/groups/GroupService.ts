@@ -28,6 +28,7 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import { EventSinkV2 } from "../EventSink.ts";
 import { GroupDecision } from "./GroupDecision.ts";
 import {
+  initiativeLeadPredicate,
   readGroupHistory,
   readGroupProjection,
   readOpenGoals,
@@ -148,9 +149,9 @@ const make = Effect.gen(function* () {
           const threadRows = yield* sql<{
             readonly thread_id: ThreadId;
             readonly project_id: ProjectId;
-            readonly parent_id: ThreadId | null;
+            readonly top_level: number;
           }>`
-            SELECT thread_id, project_id, json_extract(payload_json, '$.lineage.parentThreadId') AS parent_id
+            SELECT thread_id, project_id, (${initiativeLeadPredicate(sql)}) AS top_level
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
@@ -159,9 +160,7 @@ const make = Effect.gen(function* () {
             threadRows.map(({ thread_id, project_id }) => [thread_id, project_id]),
           );
           const topLevelThreads = new Set(
-            threadRows
-              .filter(({ parent_id }) => parent_id === null)
-              .map(({ thread_id }) => thread_id),
+            threadRows.filter(({ top_level }) => top_level === 1).map(({ thread_id }) => thread_id),
           );
           const projectIds =
             input.type === "import"
