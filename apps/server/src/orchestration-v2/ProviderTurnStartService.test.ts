@@ -2363,7 +2363,7 @@ effectIt.effect("refuses unsupported resume instead of manufacturing a user prom
   }),
 );
 
-effectIt.effect.each(([
+effectIt.effect.each([
   { contextRun: "current", runtimeMode: "full-access", context: "SIDE_CHAT_CONTEXT" },
   { contextRun: "failed", runtimeMode: "full-access", context: "SIDE_CHAT_CONTEXT" },
   { contextRun: "cancelled", runtimeMode: "full-access", context: "SIDE_CHAT_CONTEXT" },
@@ -2531,19 +2531,23 @@ effectIt.effect("includes the record preview text in the first prompt of a new c
   }),
 );
 
-effectIt.effect.each([
-  ["claudeAgent", false],
-  ["codex", false],
-  ["cursor", false],
-  ["acpRegistry", true],
-  ["antigravity", true],
-  ["fx", true],
-  ["grok", true],
-  ["kiro", true],
-  ["muse", true],
-  ["opencode", true],
-  ["pi", true],
-] as const).map(([driver, observesCompaction]) => ({ driver, observesCompaction })))(
+effectIt.effect.each(
+  (
+    [
+      ["claudeAgent", false],
+      ["codex", false],
+      ["cursor", false],
+      ["acpRegistry", true],
+      ["antigravity", true],
+      ["fx", true],
+      ["grok", true],
+      ["kiro", true],
+      ["muse", true],
+      ["opencode", true],
+      ["pi", true],
+    ] as const
+  ).map(([driver, observesCompaction]) => ({ driver, observesCompaction })),
+)(
   "uses $driver's record delivery policy after the first prompt",
   ({ driver, observesCompaction }) =>
     Effect.gen(function* () {
