@@ -75,6 +75,7 @@ export const ChannelPost = Schema.Struct({
   author: ChannelAuthor,
   createdAt: Timestamp,
   flagged: Schema.Boolean,
+  notificationSuppressed: Schema.optionalKey(Schema.Boolean),
   acknowledgedAt: Schema.NullOr(Timestamp),
   acknowledgedBy: Schema.NullOr(ChannelAuthor),
   alert: Schema.optionalKey(

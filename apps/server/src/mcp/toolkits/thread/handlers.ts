@@ -241,7 +241,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               id: caller.client?.label.trim().slice(0, 256) || "MCP client",
             }
           : { kind: "agent" as const, id: caller.thread.threadId };
-      return yield* notifications.postChannel(post, author).pipe(Effect.mapError(channelFailure));
+      const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+      const suppressNotification =
+        caller.thread !== undefined &&
+        Option.isSome(limits) &&
+        !(yield* limits.value.allowsNotify(caller.thread.threadId));
+      return yield* notifications
+        .postChannel(post, author, { suppressNotification })
+        .pipe(Effect.mapError(channelFailure));
     }),
   ),
   weave_channel_alert: McpToolAccess.writes((post) =>

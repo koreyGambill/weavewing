@@ -302,6 +302,19 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       author: { kind: "system", id: "Fixture CLI" },
       alert: { importance: "urgent" },
     });
+    const quietReport = yield* server
+      .callTool({
+        name: "weave_channel_post",
+        arguments: { name: "reports", title: "Quiet automation post" },
+      })
+      .pipe(
+        Effect.provideService(
+          Invocation.McpInvocationContext,
+          scope(true, ThreadId.make("notify-muted")),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(quietReport.structuredContent).toMatchObject({ notificationSuppressed: true });
     const runNow = yield* server
       .callTool({ name: "run_scheduled_task_now", arguments: { taskId: "task:any" } })
       .pipe(

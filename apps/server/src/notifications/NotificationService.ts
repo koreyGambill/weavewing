@@ -91,6 +91,7 @@ export class NotificationService extends Context.Service<
     readonly postChannel: (
       input: ChannelPostInput,
       author: ChannelPost["author"],
+      options?: { readonly suppressNotification: boolean },
     ) => Effect.Effect<ChannelPost, ChannelError>;
     readonly dispatchChannel: (
       input: ChannelDispatchInput,
@@ -120,6 +121,7 @@ export class NotificationService extends Context.Service<
 interface Row {
   readonly outcome: string;
   readonly flagged: number;
+  readonly channel_notify_suppressed: number;
   readonly acknowledged_by: string | null;
   readonly channel_id: string;
   readonly channel_sequence: number;
@@ -642,6 +644,7 @@ const make = Effect.gen(function* () {
       body: channelBody(row.body),
       outcome: row.outcome,
       flagged: row.flagged === 1,
+      ...(row.channel_notify_suppressed === 1 ? { notificationSuppressed: true } : {}),
       acknowledgedAt: row.read_at,
       acknowledgedBy:
         row.acknowledged_by === null ? null : yield* decodeChannelAuthor(row.acknowledged_by),
@@ -771,7 +774,11 @@ const make = Effect.gen(function* () {
   );
 
   const postChannel = Effect.fn("NotificationService.postChannel")(
-    function* (raw: ChannelPostInput, author: ChannelPost["author"]) {
+    function* (
+      raw: ChannelPostInput,
+      author: ChannelPost["author"],
+      options?: { readonly suppressNotification: boolean },
+    ) {
       const input = yield* decodePostInput(raw).pipe(
         Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
       );
@@ -830,11 +837,11 @@ const make = Effect.gen(function* () {
           if (repeat === undefined) {
             yield* sql`INSERT INTO notifications (
               id, created_at, updated_at, severity, title, body, source_json,
-              dedupe_key, channel_id, source_url, source_label, outcome
+              dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed
             ) VALUES (
               ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
               ${authorJson}, ${dedupeKey}, ${existing?.id ?? channelId},
-              ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}
+              ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false}
             )`;
           } else {
             yield* sql`UPDATE notifications SET updated_at = ${now},
@@ -843,6 +850,7 @@ const make = Effect.gen(function* () {
               title = ${input.title}, body = coalesce(${input.body ?? null}, body),
               source_url = coalesce(${input.link ?? null}, source_url),
               source_label = coalesce(${input.linkLabel ?? null}, source_label),
+              channel_notify_suppressed = ${options?.suppressNotification ?? false},
               read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL,
               repeat_count = repeat_count + 1 WHERE id = ${postId}`;
           }
