@@ -14,6 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -22,6 +24,7 @@ import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
 import { frameChannelReports } from "../mcp/toolkits/thread/channelReportFrame.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import { channelCommand } from "./channel.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import {
@@ -535,6 +538,21 @@ it.live("resolves a path inside a git worktree of the project's repository to th
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+const channelToolDecoders = new Map(
+  (["weave_channel_post", "weave_channel_alert", "weave_channel_read"] as const).map(
+    (name) =>
+      [
+        name,
+        Schema.decodeUnknownOption(
+          Schema.toCodecJson(
+            ThreadToolkit.tools[name].parametersSchema as Schema.Codec<unknown, unknown>,
+          ),
+          { onExcessProperty: "error" },
+        ),
+      ] as const,
+  ),
+);
+
 it.live("channel post, list and read use the authenticated local MCP connection", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -596,6 +614,18 @@ it.live("channel post, list and read use the authenticated local MCP connection"
               serverInfo: { name: "test", version: "1" },
             };
           } else {
+            const decode = channelToolDecoders.get(rpc.params.name);
+            if (!decode || !Option.isSome(decode(rpc.params.arguments))) {
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: rpc.id,
+                  error: { code: -32602, message: "Invalid channel tool arguments" },
+                }),
+              );
+              return;
+            }
             calls.push(rpc.params);
             const structuredContent =
               rpc.params.name === "weave_channel_post" || rpc.params.name === "weave_channel_alert"
@@ -726,7 +756,6 @@ it.live("channel post, list and read use the authenticated local MCP connection"
       {
         name: "weave_channel_alert",
         arguments: {
-          name: "Alerts",
           title: "Build broken",
           importance: "urgent",
           dedupeKey: "build",

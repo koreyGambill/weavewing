@@ -231,15 +231,14 @@ const post = Command.make("post", {
       yield* withThreadTools(
         { ...flags, json: true },
         Effect.fn("cli.channel.post")(function* (tools) {
-          const result = yield* tools.call(
-            input.importance === undefined ? "weave_channel_post" : "weave_channel_alert",
-            input,
-            ChannelPost,
-          );
+          const { name, outcome: _outcome, ...alert } = input;
+          const result = yield* input.importance === undefined
+            ? tools.call("weave_channel_post", input, ChannelPost)
+            : tools.call("weave_channel_alert", alert, ChannelPost);
           yield* print(
             currentOutput(flags.output),
             result,
-            `Posted ${result.id} to ${input.name}.`,
+            `Posted ${result.id} to ${name}.`,
             String(result.id),
           );
         }),
