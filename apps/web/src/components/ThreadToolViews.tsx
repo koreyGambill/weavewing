@@ -12,7 +12,7 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import * as Option from "effect/Option";
-import { use, useState, type ReactNode } from "react";
+import { use, useLayoutEffect, useState, type ReactNode } from "react";
 import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
 import type { DetailsHostKind } from "./ToolSidebar.logic";
 import { create } from "zustand";
@@ -329,10 +329,19 @@ export function ThreadLinks({
   const requestedSection = useToolSidebarStore((state) =>
     followsPanelReveal ? state.revealSection : null,
   );
-  const revealRelated = requestedSection === "links:threads";
-  const revealLinks = requestedSection === "links:links";
-  const selectedTab = revealRelated || revealLinks ? "all" : tab;
-  const selectedService = revealRelated ? "Thread" : revealLinks ? "all" : service;
+  const [seenReveal, setSeenReveal] = useState<typeof requestedSection>(null);
+  if (requestedSection !== seenReveal) {
+    setSeenReveal(requestedSection);
+    if (requestedSection === "links:threads" || requestedSection === "links:links") {
+      setTab("all");
+      setService(requestedSection === "links:threads" ? "Thread" : "all");
+    }
+  }
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Acknowledge the sidebar store's reveal once this thread's selection has committed.
+  useLayoutEffect(() => {
+    if (requestedSection === "links:threads" || requestedSection === "links:links")
+      useToolSidebarStore.getState().consumeRevealSection(requestedSection);
+  }, [requestedSection]);
   const { copy, isCopied } = useSideToolCopy();
   const fileLinkRoot = shell?.worktreePath ?? project?.workspaceRoot;
   const files = conversationFileLinks(linkableMessages, fileLinkRoot);
@@ -432,13 +441,14 @@ export function ThreadLinks({
   const linkRows: LinkRow[] = [
     ...tickets.map((ticket): LinkRow => {
       const state = ticketStates.find((link) => link.type === "ticket" && link.target === ticket);
+      const url = state?.url;
       return {
         key: `ticket:${ticket}`,
         kind: "ticket",
         service: "Ticket",
         label: ticket,
-        link: state?.url ? (
-          <ExternalToolLink href={state.url}>{ticket}</ExternalToolLink>
+        link: url ? (
+          <ExternalToolLink href={url}>{ticket}</ExternalToolLink>
         ) : (
           <span className="font-mono">{ticket}</span>
         ),
@@ -460,10 +470,15 @@ export function ThreadLinks({
         menu: (
           <>
             <MenuItem onClick={() => copy(ticket, `ticket:${ticket}`)}>Copy ticket ID</MenuItem>
-            {state?.url ? <MenuItem onClick={() => copy(state.url!)}>Copy link</MenuItem> : null}
+            {url ? <MenuItem onClick={() => copy(url)}>Copy link</MenuItem> : null}
             {state?.title ? (
               <MenuItem onClick={() => copy(`${ticket} ${state.title}`)}>
                 Copy ID and title
+              </MenuItem>
+            ) : null}
+            {url ? (
+              <MenuItem render={<a href={url} target="_blank" rel="noreferrer" />}>
+                Open ticket
               </MenuItem>
             ) : null}
           </>
@@ -542,8 +557,9 @@ export function ThreadLinks({
               section: "details:environments",
             })
         : null;
+      const time = formatSideToolTime(mark.timestamp, preferences.utc);
       const copyText = [
-        formatSideToolTime(mark.timestamp, preferences.utc) + (preferences.utc ? " UTC" : ""),
+        time && preferences.utc ? `${time} UTC` : time,
         mark.service,
         mark.url,
         mark.description,
@@ -580,7 +596,7 @@ export function ThreadLinks({
             {mark.service}
           </Badge>
         ),
-        search: [mark.url, mark.description, formatSideToolTime(mark.timestamp, preferences.utc)],
+        search: [mark.url, mark.description, time],
         copyText,
         copyValue: mark.url,
         menu: (
@@ -718,36 +734,28 @@ export function ThreadLinks({
     ...new Set(linkRows.map((row) => row.service).filter((value) => value !== "Thread")),
   ].toSorted();
   const shown = selectLinks(linkRows, {
-    tab: selectedTab,
-    service: selectedService,
+    tab: tab,
+    service: service,
     search,
     sort: preferences.sort,
   });
-  const filtered = search.trim() !== "" || selectedService !== "all" || selectedTab !== "all";
+  const filtered = search.trim() !== "" || service !== "all" || tab !== "all";
   const copyLabel = filtered ? "Copy shown links" : "Copy all links";
   const showsFileHistory =
-    (selectedTab === "all" || selectedTab === "file") &&
-    (selectedService === "all" || selectedService === "File") &&
+    (tab === "all" || tab === "file") &&
+    (service === "all" || service === "File") &&
     (history.hasMoreHistory || history.error !== null);
-  const clearReveal = () => {
-    if (requestedSection === "links:threads" || requestedSection === "links:links")
-      useToolSidebarStore.getState().consumeRevealSection(requestedSection);
-  };
-
   const loading =
-    (selectedTab === "ticket" && workspace.isPending) ||
-    (selectedTab === "all" &&
-      selectedService === "all" &&
-      (marks.isPending || workspace.isPending));
+    (tab === "ticket" && workspace.isPending) ||
+    (tab === "all" && service === "all" && (marks.isPending || workspace.isPending));
 
   if (!canRead) return <SideToolEmpty>This connection cannot read links.</SideToolEmpty>;
   return (
     <Tabs.Root
-      value={selectedTab}
+      value={tab}
       onValueChange={(value) => {
         const next = linkTabs.find((entry) => entry.value === value);
         if (!next) return;
-        clearReveal();
         setTab(next.value);
         setService("all");
       }}
@@ -772,19 +780,16 @@ export function ThreadLinks({
             <ToolFilterMenuTrigger
               label="Link filters"
               tooltip="Service and sort"
-              active={selectedService !== "all"}
+              active={service !== "all"}
             />
             <MenuPopup align="end">
-              {selectedTab === "all" ? (
+              {tab === "all" ? (
                 <>
                   <MenuGroup>
                     <MenuGroupLabel>Service</MenuGroupLabel>
                     <MenuRadioGroup
-                      value={selectedService}
-                      onValueChange={(value) => {
-                        clearReveal();
-                        setService(String(value));
-                      }}
+                      value={service}
+                      onValueChange={(value) => setService(String(value))}
                     >
                       <MenuRadioItem value="all">
                         <CheckedLabel>All services</CheckedLabel>
@@ -852,7 +857,7 @@ export function ThreadLinks({
           </>
         }
       />
-      <Tabs.Panel value={selectedTab}>
+      <Tabs.Panel value={tab}>
         {shown.length ? (
           <SideToolTable
             label="Thread links"
@@ -894,7 +899,7 @@ export function ThreadLinks({
           <SideToolEmpty icon={<LinkIcon />}>
             {loading
               ? "Loading links…"
-              : selectedService === "Thread" && !search.trim()
+              : service === "Thread" && !search.trim()
                 ? "Threads this one delegates to, forks or messages appear here."
                 : filtered
                   ? "No links match."

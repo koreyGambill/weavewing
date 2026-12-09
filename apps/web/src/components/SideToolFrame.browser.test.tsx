@@ -47,7 +47,7 @@ async function mountTools(threads: ReadonlyArray<FakeThread>) {
     // AppRoot brings its own router.
     stack.use(await render(<AppRoot router={router} />, { router: false }));
     await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
-    return stack.move();
+    return { router, stack: stack.move() };
   } finally {
     await stack.disposeAsync();
   }
@@ -66,7 +66,8 @@ it("opens link tab results from the keyboard and switches the displayed time zon
       },
     ]),
   );
-  await using _app = await mountTools([thread]);
+  const { stack } = await mountTools([thread]);
+  await using _app = stack;
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const tab = panel.getByRole("tab", { name: /^All / });
@@ -84,6 +85,37 @@ it("opens link tab results from the keyboard and switches the displayed time zon
     .element(panel.getByRole("tab", { name: "Tickets 0" }))
     .toHaveAttribute("aria-selected", "true");
   await expect.element(table.getByText("Design reference")).not.toBeInTheDocument();
+});
+
+it("applies a Related reveal to the pinned Links panel for the current thread only", async () => {
+  const first = threadWithHistory("first-links", 1);
+  const next = threadWithHistory("next-links", 1);
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, ({ threadId }: { threadId: string }) =>
+    Effect.succeed([
+      {
+        url: `https://example.test/${threadId}`,
+        service: "Web",
+        description: `Link for ${threadId}`,
+        timestamp: "2026-12-08T18:27:00.000Z",
+      },
+    ]),
+  );
+  const { router, stack } = await mountTools([first, next]);
+  await using _app = stack;
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links", section: "links:threads" });
+    panel.dispatch({ type: "pin" });
+  });
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect
+    .element(panel.getByText("Threads this one delegates to, forks or messages appear here."))
+    .toBeVisible();
+
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` }));
+  await expect
+    .element(panel.getByRole("table", { name: "Thread links" }).getByText(`Link for ${next.id}`))
+    .toBeVisible();
 });
 
 it("finds a delegated role and the model used in each run after the thread switches models", async () => {
@@ -127,7 +159,8 @@ it("finds a delegated role and the model used in each run after the thread switc
     },
   };
   using _timeline = answerRpc(WS_METHODS.threadTimelineGet, () => Effect.succeed(timeline));
-  await using _app = await mountTools([thread, child]);
+  const { stack } = await mountTools([thread, child]);
+  await using _app = stack;
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" }));
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const chart = panel.getByRole("table", { name: "Thread activity" });

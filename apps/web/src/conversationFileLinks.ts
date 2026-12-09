@@ -32,7 +32,7 @@ export interface ConversationFileLink {
   readonly panelPath: string;
   readonly displayPath: string;
   readonly basename: string;
-  /** The earliest loaded message that links this file. */
+  /** The earliest known date of a link to this file in loaded messages. */
   readonly addedAt?: string | undefined;
   /** Distinct cited ranges in line order. */
   readonly ranges: ReadonlyArray<FileLinkRange>;
@@ -181,7 +181,6 @@ export function conversationFileLinks(
     for (const link of messageFileLinks(message, cwd)) {
       const entry = byKey.get(link.key) ?? { link, ranges: new Map<string, FileLinkRange>() };
       if (message.startedAt) entry.addedAt = DateTime.formatIso(message.startedAt);
-      else delete entry.addedAt;
       if (link.range) {
         entry.ranges.set(`${link.range.line}-${link.range.endLine ?? ""}`, link.range);
       }

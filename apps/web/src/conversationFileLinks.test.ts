@@ -13,11 +13,12 @@ const cwd = "/repo";
 const reply = (text: string): LinkableMessage => ({ type: "assistant_message", text });
 
 describe("conversationFileLinks", () => {
-  it("uses the first loaded reference for the date and keeps ranges from later messages", () => {
+  it("uses the earliest known reference date and keeps all cited ranges", () => {
     const first = DateTime.makeUnsafe("2026-12-01T08:30:00Z");
     const second = DateTime.makeUnsafe("2026-12-02T08:30:00Z");
     const [file] = conversationFileLinks(
       [
+        reply("[undated](src/a.ts:1)"),
         { ...reply("[first](src/a.ts:2)"), startedAt: first },
         { ...reply("[second](src/a.ts:7)"), startedAt: second },
       ],
@@ -25,7 +26,7 @@ describe("conversationFileLinks", () => {
     );
 
     expect(file?.addedAt).toBe("2026-12-01T08:30:00.000Z");
-    expect(file?.ranges).toEqual([{ line: 2 }, { line: 7 }]);
+    expect(file?.ranges).toEqual([{ line: 1 }, { line: 2 }, { line: 7 }]);
   });
 
   it("lists each resolved file once, most recently linked first, with its cited ranges", () => {
