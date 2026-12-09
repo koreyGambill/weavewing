@@ -721,6 +721,7 @@ export const ClientSettingsSchema = Schema.Struct({
   threadDetailsItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  initiativesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sidebarThreadTitleWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2596,6 +2597,7 @@ export const ClientSettingsPatch = Schema.Struct({
   forkHistoryPolicy: Schema.optionalKey(OrchestrationV2ForkHistoryPolicy),
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  initiativesEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.optionalKey(Schema.Boolean),

@@ -151,7 +151,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { CommandId } from "@weave/contracts";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
-import { useInitiatives } from "../hooks/useInitiatives";
 import {
   groupEnvironment,
   groupProjectionsAtom,
@@ -1364,7 +1363,7 @@ function OpenCommandPaletteDialog(props: {
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
-  const [initiativesEnabled] = useInitiatives();
+  const initiativesEnabled = useClientSettings((settings) => settings.initiativesEnabled);
   const writableGroupEnvironments = useAtomValue(writableGroupEnvironmentsAtom);
   const groupProjections = useAtomValue(groupProjectionsAtom);
   const dispatchGroup = useAtomCommand(groupEnvironment.dispatch);

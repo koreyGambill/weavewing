@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 
-import { useInitiatives } from "../../hooks/useInitiatives";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -153,13 +153,19 @@ function FastWorktreeCheckoutRow() {
 }
 
 function InitiativesRow() {
-  const [enabled, setEnabled] = useInitiatives();
+  const enabled = useClientSettings((settings) => settings.initiativesEnabled);
   return (
     <SettingsRow
       devicePreference
       {...searchableSetting("initiatives")}
       description="Show initiative status, goals and thread links."
-      control={<Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Initiatives" />}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) => void updateClientSettings({ initiativesEnabled: checked })}
+          aria-label="Initiatives"
+        />
+      }
     />
   );
 }

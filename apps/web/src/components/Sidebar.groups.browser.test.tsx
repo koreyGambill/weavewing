@@ -14,6 +14,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { randomUUID } from "~/lib/utils";
+import { readBrowserClientSettings } from "~/clientPersistenceStorage";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -156,12 +157,15 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       ungroupedCollapsed: false,
     }),
   );
+  const clientSettingsKey = "weave:client-settings:v1";
+  const savedClientSettings = localStorage.getItem(clientSettingsKey);
   using _storage = {
     [Symbol.dispose]: () => {
       localStorage.removeItem(storageKey);
       localStorage.removeItem(`weave:sidebar:groups-import:v1:${ENVIRONMENT_ID}`);
       localStorage.removeItem("weave:sidebar:group-presentation:v1");
-      localStorage.removeItem("weave:settings:initiatives:v1");
+      if (savedClientSettings === null) localStorage.removeItem(clientSettingsKey);
+      else localStorage.setItem(clientSettingsKey, savedClientSettings);
     },
   };
   const router = getRouter(
@@ -296,6 +300,7 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   ]);
 
   await expect.element(page.getByText("Finish rollout")).toBeVisible();
+  await expect.element(otherHeader.getByLabelText("Initiative active")).toBeInTheDocument();
   const chip = page.getByRole("button", { name: "Also here +1", exact: true });
   await expect.element(chip).toBeVisible();
   await chip.click();
@@ -315,6 +320,7 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await expect.element(toggle).toBeChecked();
   await toggle.click();
   await expect.element(toggle).not.toBeChecked();
+  await vi.waitFor(() => expect(readBrowserClientSettings()?.initiativesEnabled).toBe(false));
   await act(() =>
     router.navigate({
       to: "/$environmentId/$threadId",
@@ -324,7 +330,14 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       },
     }),
   );
-  await expect.element(page.getByRole("button", { name: "Demo +1", exact: true })).toBeVisible();
+  await expect.element(chip).not.toBeInTheDocument();
+  await expect.element(otherHeader.getByLabelText("Initiative active")).not.toBeInTheDocument();
+  const groupChip = page.getByRole("button", { name: "Demo +1", exact: true });
+  await expect.element(groupChip).toBeVisible();
+  await groupChip.click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Also here" }))
+    .not.toHaveAttribute("href");
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
   expect(mutations).toHaveBeenCalledTimes(3);

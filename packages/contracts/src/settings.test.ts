@@ -50,6 +50,13 @@ const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
 
+it("defaults initiatives on for older settings and preserves an explicit opt-out", () => {
+  expect(decodeClientSettings({}).initiativesEnabled).toBe(true);
+  const patch = decodeClientSettingsPatch({ initiativesEnabled: false });
+  const stored = encodeClientSettings({ ...decodeClientSettings({}), ...patch });
+  expect(decodeClientSettings(stored).initiativesEnabled).toBe(false);
+});
+
 it.each(["sidebarRowItems", "threadRowItems"] as const)(
   "migrates sidebar row visibility into %s without overwriting placements",
   (key) => {

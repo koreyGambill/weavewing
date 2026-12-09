@@ -150,7 +150,6 @@ import { sidebarRowDetailsLineEnabled } from "./sidebar/sidebarRowItems";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
-import { useInitiatives } from "../hooks/useInitiatives";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import { useServerThreadGroups } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1690,7 +1689,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id));
   });
-  const [initiativesEnabled] = useInitiatives();
+  const initiativesEnabled = useClientSettings((settings) => settings.initiativesEnabled);
   const serverGroups = useServerThreadGroups(threads, projects, initiativesEnabled);
   const groupRecords = Array.from(serverGroups.projections.values()).flatMap(
     (projection) => projection.groups,
