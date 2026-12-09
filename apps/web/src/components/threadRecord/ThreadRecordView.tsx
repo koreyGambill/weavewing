@@ -296,7 +296,16 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                   return (
                     <Fragment key={kind}>
                       <tr>
-                        <td className="bg-muted/50 font-medium text-muted-foreground" colSpan={5}>
+                        <td
+                          className="bg-muted/50 font-medium text-muted-foreground @min-[520px]/side-tool:hidden"
+                          colSpan={3}
+                        >
+                          {label}
+                        </td>
+                        <td
+                          className="hidden bg-muted/50 font-medium text-muted-foreground @min-[520px]/side-tool:table-cell"
+                          colSpan={5}
+                        >
                           {label}
                         </td>
                       </tr>
@@ -314,11 +323,15 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                             <td className="wrap-anywhere @min-[520px]/side-tool:min-w-48">
                               <div className="font-medium">{entry.label}</div>
                               <div className="whitespace-pre-wrap">{entry.text}</div>
-                              <dl className="mt-0.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-muted-foreground @min-[520px]/side-tool:hidden">
-                                <dt>Applies to</dt>
-                                <dd>{entry.appliesTo}</dd>
-                                <dt>Until</dt>
-                                <dd>{until}</dd>
+                              <dl className="mt-0.5 text-muted-foreground @min-[520px]/side-tool:hidden">
+                                <div className="flex flex-wrap gap-x-1.5">
+                                  <dt>Applies to</dt>
+                                  <dd className="min-w-0">{entry.appliesTo}</dd>
+                                </div>
+                                <div className="flex flex-wrap gap-x-1.5">
+                                  <dt>Until</dt>
+                                  <dd>{until}</dd>
+                                </div>
                               </dl>
                               {proposed ? <Badge variant="warning">Awaiting you</Badge> : null}
                               {entry.state !== "retired" && (canRevise || canRetire) ? (
