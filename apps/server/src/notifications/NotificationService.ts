@@ -201,7 +201,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
-  const channelChanges = yield* PubSub.sliding<void>(1);
+  const channelChanges = yield* PubSub.sliding<ChannelList>(1);
   const mutations = yield* Semaphore.make(1);
   // Raise times per thread or task. A restart forgets them, which only loosens the limit once.
   const raises = new Map<string, Array<number>>();
@@ -244,13 +244,14 @@ const make = Effect.gen(function* () {
         Effect.catch((cause) =>
           Effect.logWarning("Skipping a notification row that does not decode", {
             id: row.id,
-            cause,
+            errorTag: cause._tag,
           }).pipe(Effect.as(Option.none<Notification>())),
         ),
       ),
     ).pipe(Effect.map((decoded) => decoded.flatMap(Option.toArray)));
 
-  const delivered = sql`(verification_json IS NULL OR json_extract(verification_json, '$.status') IN ('confirmed', 'unverified'))`;
+  const delivered = sql`(verification_json IS NULL OR CASE WHEN json_valid(verification_json) THEN
+    json_extract(verification_json, '$.status') IN ('confirmed', 'unverified') ELSE 0 END)`;
   const severityRank = sql`(CASE severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END)`;
   const awake = (now: string, column = sql`snoozed_until`) =>
     sql`(${column} IS NULL OR julianday(${column}) <= julianday(${now}))`;
@@ -324,8 +325,11 @@ const make = Effect.gen(function* () {
     countsChanged = false,
     replaceLegacy = false,
   ) {
-    yield* PubSub.publish(channelChanges, undefined);
     const eligible = items.filter((item) => isDelivered(item.verification));
+    if (eligible.length > 0 || countsChanged) {
+      const snapshot = yield* listChannels().pipe(Effect.option);
+      if (Option.isSome(snapshot)) yield* PubSub.publish(channelChanges, snapshot.value);
+    }
     if (replaceLegacy) {
       yield* PubSub.publish(changes, yield* snapshot());
       return;
@@ -609,6 +613,17 @@ const make = Effect.gen(function* () {
   );
 
   const channelStorageError = () => new ChannelError({ reason: "storage" });
+  const failChannelStorage = (operation: string) => (error: { readonly _tag: string }) =>
+    Effect.logWarning("Channel storage operation failed", {
+      operation,
+      errorTag: error._tag,
+      ...("reason" in error &&
+      typeof error.reason === "object" &&
+      error.reason !== null &&
+      "_tag" in error.reason
+        ? { storageReason: error.reason._tag }
+        : {}),
+    }).pipe(Effect.andThen(Effect.fail(channelStorageError())));
 
   // Decoding runs per row under the span for the page or the write.
   const toPost = Effect.fnUntraced(function* (row: Row) {
@@ -648,9 +663,10 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const listChannels = Effect.fn("NotificationService.listChannels")(function* () {
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const rows = yield* sql`SELECT c.id, c.slug, c.name,
+  const listChannels = Effect.fn("NotificationService.listChannels")(
+    function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
@@ -669,34 +685,35 @@ const make = Effect.gen(function* () {
       FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}) n
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
-    return yield* Effect.forEach(rows, (row) =>
-      decodeChannel({
-        ...row,
-        settings: {
-          unreadDot: row.unread_dot,
-          notify: row.notify,
-          historyDays: row.history_days,
-          raiseBell: row.raise_bell === 1,
-          mustAcknowledge: row.must_acknowledge === 1,
-        },
-        unreadHasIssues: Number(row.unreadIssues) > 0,
-        ...(row.kind === "alerts"
-          ? { unacknowledgedAlerts: { urgent: row.urgent, important: row.important } }
-          : {}),
-      }),
-    );
-  }, Effect.mapError(channelStorageError));
+      return yield* Effect.forEach(rows, (row) =>
+        decodeChannel({
+          ...row,
+          settings: {
+            unreadDot: row.unread_dot,
+            notify: row.notify,
+            historyDays: row.history_days,
+            raiseBell: row.raise_bell === 1,
+            mustAcknowledge: row.must_acknowledge === 1,
+          },
+          unreadHasIssues: Number(row.unreadIssues) > 0,
+          ...(row.kind === "alerts"
+            ? { unacknowledgedAlerts: { urgent: row.urgent, important: row.important } }
+            : {}),
+        }),
+      );
+    },
+    Effect.catch(failChannelStorage("list")),
+  );
 
-  const pageChannel = Effect.fn("NotificationService.pageChannel")(function* (
-    input: ChannelPostsInput,
-  ) {
-    const limit = input.limit ?? 50;
-    const before = input.before ?? null;
-    const postId = input.postId ?? null;
-    const notificationMatch =
-      input.notificationId === undefined ? sql`1 = 1` : sql`id = ${input.notificationId}`;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const rows = yield* sql<Row>`SELECT * FROM notifications
+  const pageChannel = Effect.fn("NotificationService.pageChannel")(
+    function* (input: ChannelPostsInput) {
+      const limit = input.limit ?? 50;
+      const before = input.before ?? null;
+      const postId = input.postId ?? null;
+      const notificationMatch =
+        input.notificationId === undefined ? sql`1 = 1` : sql`id = ${input.notificationId}`;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* sql<Row>`SELECT * FROM notifications
       WHERE channel_id = ${input.channelId} AND ${delivered}
         AND ${notificationMatch}
         AND (${before} IS NULL OR channel_sequence < ${before})
@@ -705,22 +722,24 @@ const make = Effect.gen(function* () {
         AND (${input.flagged !== true} OR flagged = 1)
         AND ${retained(now)}
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
-    const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
-      toPost(row).pipe(
-        Effect.asSome,
-        Effect.catch((error) =>
-          Effect.logWarning("Skipping a channel post that does not decode", {
-            sequence: row.channel_sequence,
-            errorTag: error._tag,
-          }).pipe(Effect.as(Option.none<ChannelPost>())),
+      const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
+        toPost(row).pipe(
+          Effect.asSome,
+          Effect.catch((error) =>
+            Effect.logWarning("Skipping a channel post that does not decode", {
+              sequence: row.channel_sequence,
+              errorTag: error._tag,
+            }).pipe(Effect.as(Option.none<ChannelPost>())),
+          ),
         ),
-      ),
-    );
-    return {
-      posts: decoded.flatMap(Option.toArray),
-      nextCursor: rows.length > limit ? (rows[limit - 1]?.channel_sequence ?? null) : null,
-    };
-  }, Effect.mapError(channelStorageError));
+      );
+      return {
+        posts: decoded.flatMap(Option.toArray),
+        nextCursor: rows.length > limit ? (rows[limit - 1]?.channel_sequence ?? null) : null,
+      };
+    },
+    Effect.catch(failChannelStorage("page")),
+  );
 
   const findChannelByName = Effect.fn("NotificationService.findChannelByName")(function* (
     name: string,
@@ -737,7 +756,7 @@ const make = Effect.gen(function* () {
     name: string,
     input: Omit<ChannelPostsInput, "channelId">,
   ) {
-    const channel = yield* findChannelByName(name).pipe(Effect.mapError(channelStorageError));
+    const channel = yield* findChannelByName(name).pipe(Effect.catch(failChannelStorage("lookup")));
     if (!channel) return yield* new ChannelError({ reason: "channel-not-found" });
     return yield* pageChannel({ ...input, channelId: channel.id });
   });
@@ -838,7 +857,9 @@ const make = Effect.gen(function* () {
     },
     (effect) =>
       serialized(effect).pipe(
-        Effect.mapError((error) => (isChannelError(error) ? error : channelStorageError())),
+        Effect.catch((error) =>
+          isChannelError(error) ? Effect.fail(error) : failChannelStorage("post")(error),
+        ),
       ),
   );
 
@@ -961,9 +982,7 @@ const make = Effect.gen(function* () {
       );
     },
     (effect) =>
-      serialized(effect).pipe(
-        Effect.catchTags({ SqlError: () => Effect.fail(channelStorageError()) }),
-      ),
+      serialized(effect).pipe(Effect.catchTags({ SqlError: failChannelStorage("dispatch") })),
   );
 
   return NotificationService.of({
@@ -974,13 +993,15 @@ const make = Effect.gen(function* () {
     dispatchChannel,
     subscribeChannels: () =>
       Stream.unwrap(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(channelChanges);
-          return Stream.succeed(undefined).pipe(
-            Stream.concat(Stream.fromSubscription(subscription)),
-            Stream.mapEffect(listChannels),
-          );
-        }),
+        serialized(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(channelChanges);
+            const initial = yield* listChannels();
+            return Stream.succeed(initial).pipe(
+              Stream.concat(Stream.fromSubscription(subscription)),
+            );
+          }),
+        ),
       ),
 
     // The raise above owns the span; observations already hold the mutation permit.

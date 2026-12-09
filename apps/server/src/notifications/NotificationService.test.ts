@@ -867,3 +867,20 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
     assert.notStrictEqual(later.id, first.id);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("only publishes visible alert changes to channel subscribers", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const events = yield* Queue.unbounded<ChannelList>();
+    yield* Stream.runForEach(service.subscribeChannels(), (channels) =>
+      Queue.offer(events, channels),
+    ).pipe(Effect.forkScoped);
+    assert.strictEqual((yield* Queue.take(events))[0]?.unreadCount, 0);
+    yield* service.raise({
+      ...raiseInput(agent("verification"), "Pending alert"),
+      verification: { status: "pending" },
+    });
+    yield* service.raise(raiseInput(agent("visible"), "Visible alert"));
+    assert.strictEqual((yield* Queue.take(events))[0]?.unreadCount, 1);
+  }).pipe(Effect.provide(testLayer)),
+);
