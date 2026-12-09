@@ -22,6 +22,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ThreadRecord from "./ThreadRecord.ts";
 
 const layer = ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const decodeEntry = Schema.decodeUnknownEffect(ThreadRecordEntry);
 const draft: ThreadRecordDraft = {
   kind: "instruction",
   label: "Release reports",
@@ -73,7 +74,7 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
           environmentId: EnvironmentId.make("test"),
           requestNamespace: "record-test",
           issuedAt: 0,
-          capabilities: new Set(["orchestration"]),
+          capabilities: new Set(["orchestration" as const]),
           client: undefined,
           thread: {
             threadId,
@@ -83,8 +84,12 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
         }),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
-    const proposed = yield* call("thread_record_add", { threadId: otherId, entry: draft });
-    const entry = yield* Schema.decodeUnknownEffect(ThreadRecordEntry)(proposed.structuredContent);
+    const wrongTarget = yield* Effect.flip(
+      call("thread_record_add", { threadId: otherId, entry: draft }),
+    );
+    expect(wrongTarget.message).toContain('Unknown argument "threadId"');
+    const proposed = yield* call("thread_record_add", { entry: draft });
+    const entry = yield* decodeEntry(proposed.structuredContent);
     expect(entry).toMatchObject({ threadId, state: "proposed", author: "agent" });
     expect((yield* record.read({ threadId: otherId })).entries).toEqual([]);
     yield* record.revise(
