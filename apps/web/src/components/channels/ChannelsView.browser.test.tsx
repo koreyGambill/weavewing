@@ -200,3 +200,39 @@ it("marks a muted channel in the channel list", async () => {
   await expect.element(list.getByRole("button", { name: "Noise Muted" })).toBeVisible();
   await expect.element(list.getByRole("button", { name: "Backups", exact: true })).toBeVisible();
 });
+
+it("acknowledges and snoozes an alert from inline buttons", async () => {
+  const alerts: Channel = {
+    ...feed,
+    id: "00000000-0000-4000-8000-000000000004" as Channel["id"],
+    kind: "alerts",
+    slug: "alerts",
+    name: "Alerts",
+    settings: { ...feed.settings, mustAcknowledge: true },
+  };
+  const alert = post(7, {
+    channelId: alerts.id,
+    title: "Disk almost full",
+    alert: {
+      importance: "important",
+      threadId: null,
+      dismissedAt: null,
+      snoozedUntil: null,
+      repeatCount: 0,
+    },
+  });
+  const mounted = await mountFeed([alerts], [alert]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
+  await mounted.feed.getByRole("button", { name: "Snooze", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: /^Snooze / })
+    .first()
+    .click();
+  await vi.waitFor(() => {
+    const actions = mounted.dispatched.flatMap((input) =>
+      input.type === "channel.post-action" && input.postId === 7 ? [input.action.type] : [],
+    );
+    expect(actions).toEqual(["acknowledge", "snooze"]);
+  });
+});

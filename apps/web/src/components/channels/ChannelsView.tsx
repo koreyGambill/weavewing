@@ -804,6 +804,26 @@ const PostMessage = memo(function PostMessage({
       ? null
       : post.outcome;
   const needsAck = channel.settings.mustAcknowledge && post.acknowledgedAt === null;
+  const refreshPresets = () =>
+    setPresets(
+      resolveSnoozePresets(new Date(), {
+        presets: [
+          { kind: "after", minutes: 60 },
+          { kind: "at", day: "tomorrow", time: "09:00" },
+          { kind: "after", minutes: 7 * 24 * 60 },
+        ],
+      }),
+    );
+  const snoozeItems = presets.map((preset) => (
+    <MenuItem
+      key={preset.id}
+      onClick={() => void action({ type: "snooze", until: preset.snoozedUntil })}
+    >
+      Snooze {preset.label.toLowerCase()}
+    </MenuItem>
+  ));
+  const inlineAlertActions =
+    canWrite && post.alert && !post.alert.dismissedAt && (needsAck || !snoozed);
   return (
     <article
       className={`min-w-0 border-b px-3 py-2 [overflow-wrap:anywhere] ${needsAck ? "border-l-2 border-l-warning" : ""}`}
@@ -813,16 +833,7 @@ const PostMessage = memo(function PostMessage({
         <SideToolTime value={post.createdAt} utc={utc} />
         <Menu
           onOpenChange={(open) => {
-            if (open && post.alert)
-              setPresets(
-                resolveSnoozePresets(new Date(), {
-                  presets: [
-                    { kind: "after", minutes: 60 },
-                    { kind: "at", day: "tomorrow", time: "09:00" },
-                    { kind: "after", minutes: 7 * 24 * 60 },
-                  ],
-                }),
-              );
+            if (open && post.alert) refreshPresets();
           }}
         >
           <MenuTrigger
@@ -881,16 +892,7 @@ const PostMessage = memo(function PostMessage({
                         Unsnooze
                       </MenuItem>
                     ) : (
-                      presets.map((preset) => (
-                        <MenuItem
-                          key={preset.id}
-                          onClick={() =>
-                            void action({ type: "snooze", until: preset.snoozedUntil })
-                          }
-                        >
-                          Snooze {preset.label.toLowerCase()}
-                        </MenuItem>
-                      ))
+                      snoozeItems
                     )}
                     <MenuItem
                       onClick={() =>
@@ -928,6 +930,28 @@ const PostMessage = memo(function PostMessage({
           {[post.flagged ? "Flagged" : "", needsAck ? "Needs acknowledgment" : ""]
             .filter(Boolean)
             .join(" · ")}
+        </div>
+      ) : null}
+      {inlineAlertActions ? (
+        <div className="-ms-2 flex gap-1">
+          {needsAck ? (
+            <Button size="xs" variant="ghost" onClick={() => void action({ type: "acknowledge" })}>
+              Acknowledge
+            </Button>
+          ) : null}
+          {snoozed ? null : (
+            <Menu
+              onOpenChange={(open) => {
+                if (open) refreshPresets();
+              }}
+            >
+              <MenuTrigger render={<Button size="xs" variant="ghost" />}>
+                Snooze
+                <ChevronDownIcon aria-hidden />
+              </MenuTrigger>
+              <MenuPopup>{snoozeItems}</MenuPopup>
+            </Menu>
+          )}
         </div>
       ) : null}
       {post.body ? (
