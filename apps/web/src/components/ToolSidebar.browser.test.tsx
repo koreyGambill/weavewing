@@ -1532,7 +1532,9 @@ it("counts a waiting record draft before opening the tool and previews the serve
   ).toBe(header + delivered);
   await rail.click();
   await expect.element(panel).not.toBeInTheDocument();
-  await act(() => openCommandPalette({ query: "thread record" }));
-  await page.getByRole("option", { name: "Open thread record", exact: true }).click();
+  await act(() => openCommandPalette({ query: ">open thread record" }));
+  const command = page.getByRole("option", { name: /Open thread record/ });
+  await expect.element(command).toBeVisible();
+  await userEvent.keyboard("{Enter}");
   await expect.element(panel.getByRole("region", { name: "Thread record" })).toBeVisible();
 });
