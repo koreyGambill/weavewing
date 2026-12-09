@@ -13,7 +13,9 @@ export function FeedPostBody({ body, collapsed }: { body: string; collapsed?: bo
       untrusted
       markdown={collapsed ? boundedMarkdownPreview(body) : body}
       selectable={!collapsed}
-      {...(collapsed ? {} : { onUntrustedLinkPress: openFeedLink })}
+      {...(collapsed
+        ? {}
+        : { onUntrustedLinkPress: openFeedLink, onUntrustedLinkLongPress: openFeedLink })}
       textStyle={textStyle}
     />
   );

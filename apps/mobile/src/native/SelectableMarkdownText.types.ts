@@ -79,6 +79,7 @@ export interface SelectableMarkdownTextProps {
   readonly preserveSoftBreaks?: boolean;
   readonly selectable?: boolean;
   readonly onLinkPress?: (href: string) => void;
+  readonly onUntrustedLinkLongPress?: (href: string) => void;
   readonly onUntrustedLinkPress?: (href: string, labels: readonly string[]) => void;
   readonly fileContextMenu?: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction?: (href: string, actionId: string) => void;

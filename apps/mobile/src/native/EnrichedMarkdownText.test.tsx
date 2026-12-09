@@ -1,4 +1,6 @@
 import { act, useEffect, type ComponentProps, type ReactNode } from "react";
+import { Alert, Linking } from "react-native";
+import { openFeedLink } from "../features/feed/openFeedLink";
 import { createRoot } from "react-dom/client";
 import type { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -27,6 +29,8 @@ vi.mock("react-native-enriched-markdown", () => ({
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
+  Alert: { alert: vi.fn() },
+  Linking: { openURL: vi.fn(async () => {}) },
   StyleSheet: { hairlineWidth: 1 },
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -110,5 +114,26 @@ it("renders excessive nesting as native plain text without calling the Markdown 
   );
   expect(bridge.current).toBeUndefined();
   expect(element.textContent).toBe(markdown);
+  await act(async () => root.unmount());
+});
+
+it("lets a long press inspect an untrusted link before opening it", async () => {
+  const root = createRoot(document.createElement("div"));
+  await act(async () =>
+    root.render(
+      <MobileEnrichedMarkdownText
+        untrusted
+        textStyle={textStyle}
+        markdown="[Example](https://example.test/report)"
+        onUntrustedLinkLongPress={openFeedLink}
+      />,
+    ),
+  );
+  bridge.current?.onLinkLongPress?.({ url: "https://example.test/report" });
+  expect(Alert.alert).toHaveBeenCalledWith("Open example.test?", "https://example.test/report", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Open", onPress: expect.any(Function) },
+  ]);
+  expect(Linking.openURL).not.toHaveBeenCalled();
   await act(async () => root.unmount());
 });
