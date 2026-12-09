@@ -14,6 +14,7 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { isMacPlatform } from "@weave/shared/keybindings";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -42,6 +43,7 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { EMPTY_SIDEBAR_THREAD_GROUPS } from "./sidebar/sidebarThreadGroups.logic";
 import { SidebarRowSettings } from "./settings/SidebarRowSettings";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
@@ -283,6 +285,79 @@ it("lets the View menu hide and restore the thread icon", async () => {
     .toBeDisabled();
 });
 
+it("keeps each group disclosure before its name when toggled", async () => {
+  const activeProject = project("active");
+  const thread = threadShell(activeProject.id, 0);
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+  using storage = new DisposableStack();
+  for (const [key, value] of [
+    ["weave:sidebar:group-by", "named"],
+    [
+      "weave:sidebar:thread-groups:v1",
+      {
+        ...EMPTY_SIDEBAR_THREAD_GROUPS,
+        groups: [
+          {
+            id: "planning",
+            name: "Planning",
+            collapsed: false,
+            threadKeys: [scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+          },
+        ],
+      },
+    ],
+  ] as const) {
+    const previous = localStorage.getItem(key);
+    storage.defer(() => {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    });
+    localStorage.setItem(key, JSON.stringify(value));
+  }
+
+  await using screen = await render(
+    <>
+      <style>{appCss}</style>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </>,
+  );
+  for (const [name, grouping] of [
+    ["Planning", null],
+    ["active", "Project"],
+    ["Unlabeled", "Label"],
+  ] as const) {
+    if (grouping !== null) {
+      await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
+      await userEvent.click(screen.getByRole("menuitemradio", { name: grouping, exact: true }));
+    }
+    const toggle = screen.getByRole("button", { name: new RegExp(`^${name}(?: [0-9]+)?$`, "i") });
+    await expect.element(toggle).toBeVisible();
+    const button = toggle.element();
+    const disclosureCenter = () => {
+      const icon = button.querySelector("svg.lucide-chevron-down")!.getBoundingClientRect();
+      return icon.left + icon.width / 2 - button.getBoundingClientRect().left;
+    };
+    const nameLeft = () =>
+      toggle.getByText(name, { exact: true }).element().getBoundingClientRect().left -
+      button.getBoundingClientRect().left;
+    const initialCenter = disclosureCenter();
+    expect(initialCenter).toBeLessThan(nameLeft());
+    const expanded = button.getAttribute("aria-expanded");
+    (button as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(toggle)
+      .toHaveAttribute("aria-expanded", expanded === "true" ? "false" : "true");
+    expect(disclosureCenter()).toBeCloseTo(initialCenter, 0);
+    expect(disclosureCenter()).toBeLessThan(nameLeft());
+  }
+});
+
 it("shows mutually exclusive row display options in the View menu", async () => {
   const activeProject = project("active");
   vi.mocked(useProjects).mockReturnValue([activeProject]);
@@ -392,6 +467,7 @@ it("lays wrapped snoozed and settled titles out in standard thread cards", async
     const header = screen.container.querySelector<HTMLElement>(
       `[data-sidebar-row="shelf:${shelf}"]`,
     );
+    expect(header?.firstElementChild).toHaveClass("lucide-chevron-down");
     if (header?.getAttribute("aria-expanded") === "false") await act(() => header.click());
   }
 

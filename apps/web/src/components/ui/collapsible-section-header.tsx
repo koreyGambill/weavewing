@@ -13,14 +13,22 @@ export function CollapsibleSectionHeader({
   expanded,
   tone = "muted",
   variant = "default",
+  chevronPosition = "end",
   accessory,
   ...buttonProps
 }: Omit<ComponentProps<"button">, "className" | "style" | "aria-expanded"> & {
   expanded: boolean;
   tone?: keyof typeof tones;
   variant?: "default" | "panel";
+  chevronPosition?: "start" | "end";
   accessory?: ReactNode;
 }) {
+  const chevron = (
+    <ChevronDownIcon
+      aria-hidden
+      className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+    />
+  );
   return (
     <button
       {...buttonProps}
@@ -32,6 +40,7 @@ export function CollapsibleSectionHeader({
         tones[tone].label,
       )}
     >
+      {chevronPosition === "start" ? chevron : null}
       <span className="min-w-0 truncate">{children}</span>
       <span
         aria-hidden
@@ -39,10 +48,7 @@ export function CollapsibleSectionHeader({
         className={cn("h-px min-w-2 flex-1", tones[tone].line, accessory && "invisible")}
       />
       {accessory}
-      <ChevronDownIcon
-        aria-hidden
-        className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
-      />
+      {chevronPosition === "end" ? chevron : null}
     </button>
   );
 }
