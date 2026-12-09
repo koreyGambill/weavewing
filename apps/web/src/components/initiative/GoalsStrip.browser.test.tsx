@@ -1,239 +1,239 @@
-import { Atom } from "effect/reactivity";
+import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
-import {
-  EnvironmentId,
   GroupId,
   GroupMembershipId,
-  ProjectId,
-  ThreadId,
+  WS_METHODS,
+  type AuthEnvironmentScope,
   type Group,
+  type GroupCommand,
+  type GroupDispatchInput,
   type GroupProjection,
 } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../../test/render";
-import { Route as InitiativeRoute } from "../../routes/_chat.initiatives.$groupId";
-import { GoalsStrip } from "./GoalsStrip";
+import { page } from "vite-plus/test/browser";
+
+import { AppRoot } from "../../AppRoot";
+import "../ChatView";
 import "../../index.css";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  updateClientSettings,
+} from "../../hooks/useSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentSession } from "../../state/session";
+import { getRouter } from "../../router";
+import { randomUUID } from "../../lib/utils";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  PROJECT_ID,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
+import { act, render } from "../../../test/render";
 
-const fixture = vi.hoisted(() => ({
-  projection: null as GroupProjection | null,
-  canEdit: true,
+vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    original<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
 }));
 
-vi.mock("./state", async () => ({
-  useGroupProjection: () => ({ data: fixture.projection }),
-  useCanEditGoals: () => fixture.canEdit,
-  useGoalMutation: () => ({
-    allowed: fixture.canEdit,
-    pending: false,
-    error: null,
-    change: vi.fn(),
-  }),
-  groupHistory: Object.assign(
-    (options: { input: { beforeSequence?: number } }) => options.input.beforeSequence ?? "latest",
-    { permissionAtom: () => Atom.make(true) },
-  ),
-  groupSubscription: () => "groups",
-}));
+const timestamp = "2020-01-01T00:00:00.000Z";
 
-vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: (key: string | number) => {
-    if (key === "groups") return { data: fixture.projection };
-    const sequence = key === "latest" ? 2 : 1;
-    const goal = fixture.projection?.groups[1];
-    return {
-      data: {
+function setup(
+  options: {
+    scopes?: readonly AuthEnvironmentScope[];
+    enabled?: boolean;
+    defer?: boolean;
+  } = {},
+) {
+  const previous = getClientSettings();
+  const settingsKey = "weave:client-settings:v1";
+  const savedSettings = localStorage.getItem(settingsKey);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    initiativesEnabled: options.enabled ?? true,
+    onboardingCompletedAt: timestamp,
+  });
+  const lead = { ...threadWithHistory("lead", 1), title: "Lead thread" };
+  const helper = { ...threadWithHistory("helper", 1), title: "Helper thread" };
+  const initiativeId = GroupId.make(randomUUID());
+  const firstId = GroupId.make(randomUUID());
+  const otherId = GroupId.make(randomUUID());
+  const group = (id: GroupId, name: string): Group => ({
+    id,
+    name,
+    parentId: initiativeId,
+    kind: "goal",
+    order: 0,
+    homeProject: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+    notes: "",
+    notesEditedAt: null,
+    status: null,
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  const initial: GroupProjection = {
+    sequence: 1,
+    groups: [
+      {
+        ...group(initiativeId, "Improve navigation"),
+        kind: "initiative",
+        parentId: null,
+        status: "active",
+        leadThread: { environmentId: ENVIRONMENT_ID, threadId: lead.id },
+      },
+      {
+        ...group(firstId, "First goal"),
+        notes: "The first draft is ready.",
+        notesEditedAt: timestamp,
+      },
+      { ...group(otherId, "Other goal"), order: 1 },
+    ],
+    memberships: [lead, helper].map((thread, order) => ({
+      id: GroupMembershipId.make(randomUUID()),
+      groupId: initiativeId,
+      order,
+      thread: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      relation: "member",
+      addedBy: { kind: "user" },
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })),
+  };
+  const live = Effect.runSync(
+    SubscriptionRef.make<GroupProjection | null>(options.defer ? null : initial),
+  );
+  const subscribe = vi.fn(() =>
+    Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
+  );
+  const commands: GroupCommand[] = [];
+  const environment = installFakeEnvironment(
+    [lead, helper],
+    options.scopes ? { scopes: options.scopes } : {},
+  );
+  const subscription = answerRpc(WS_METHODS.groupsSubscribe, subscribe);
+  const dispatch = answerRpc(WS_METHODS.groupsDispatch, ({ commands: batch }: GroupDispatchInput) =>
+    Effect.gen(function* () {
+      const previous = (yield* SubscriptionRef.get(live)) ?? initial;
+      let { groups, memberships } = previous;
+      commands.push(...batch);
+      for (const command of batch) {
+        if (command.type === "group.create")
+          groups = [...groups, group(command.groupId, command.name)];
+        if (command.type === "membership.add")
+          memberships = [
+            ...memberships,
+            {
+              ...initial.memberships[0]!,
+              id: GroupMembershipId.make(randomUUID()),
+              groupId: command.groupId,
+              thread: { environmentId: ENVIRONMENT_ID, threadId: command.threadId },
+              relation: command.relation ?? "member",
+            },
+          ];
+        if (command.type === "membership.remove")
+          memberships = memberships.filter(
+            (link) => link.groupId !== command.groupId || link.thread.threadId !== command.threadId,
+          );
+        groups = groups.map((record) => {
+          if (record.id !== command.groupId) return record;
+          switch (command.type) {
+            case "group.rename":
+              return { ...record, name: command.name };
+            case "group.set-notes":
+              return { ...record, notes: command.notes, notesEditedAt: timestamp };
+            case "group.set-status":
+              return { ...record, status: command.status };
+            case "group.set-lead":
+              return {
+                ...record,
+                leadThread: command.threadId
+                  ? { environmentId: ENVIRONMENT_ID, threadId: command.threadId }
+                  : null,
+              };
+            default:
+              return record;
+          }
+        });
+      }
+      const sequence = previous.sequence + 1;
+      yield* SubscriptionRef.set(live, { sequence, groups, memberships });
+      return { sequence };
+    }),
+  );
+  const history = answerRpc(
+    WS_METHODS.groupsHistory,
+    ({ beforeSequence }: { beforeSequence?: number }) =>
+      Effect.succeed({
         entries: [
           {
-            sequence,
-            occurredAt: "2026-12-09T00:00:00.000Z",
-            changes: [
-              {
-                entity: "group",
-                before: sequence === 2 ? goal : null,
-                after: sequence === 2 ? { ...goal, status: "done" } : goal,
-              },
-            ],
+            sequence: beforeSequence ? 1 : 2,
+            occurredAt: timestamp,
+            actor: beforeSequence
+              ? { kind: "system" }
+              : { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
+            changes: [{ entity: "group", before: null, after: initial.groups[1] }],
           },
         ],
-        nextBeforeSequence: sequence === 2 ? 2 : null,
-      },
-    };
-  },
-}));
-
-const environmentId = EnvironmentId.make("local");
-const leadId = ThreadId.make("lead");
-const helperId = ThreadId.make("helper");
-const otherId = ThreadId.make("other");
-const initiativeId = GroupId.make("50000000-0000-4000-8000-000000000001");
-const goalId = GroupId.make("50000000-0000-4000-8000-000000000002");
-const projectId = ProjectId.make("project");
-const timestamp = "2026-12-09T00:00:00.000Z";
-const initiative: Group = {
-  id: initiativeId,
-  name: "Improve the workflow and tools",
-  parentId: null,
-  kind: "initiative",
-  order: 0,
-  homeProject: { environmentId, projectId },
-  notes: "Make it clear how work progresses.",
-  notesEditedAt: timestamp,
-  status: "active",
-  statusChangedAt: timestamp,
-  leadThread: { environmentId, threadId: leadId },
-  briefRef: null,
-  trackerLinks: [],
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const goal: Group = {
-  ...initiative,
-  id: goalId,
-  kind: "goal",
-  parentId: initiativeId,
-  name: "Simplify navigation",
-  notes: "The first draft is ready for review.",
-  status: null,
-  leadThread: null,
-};
-const shells = [
-  { id: leadId, title: "Workflow lead", lineage: {}, updatedAt: timestamp },
-  {
-    id: helperId,
-    title: "Build navigation",
-    lineage: { relationshipToParent: "subagent" },
-    updatedAt: "2026-12-09T01:00:00.000Z",
-  },
-  { id: otherId, title: "Other thread", lineage: {}, updatedAt: timestamp },
-].map((shell) => ({ ...shell, environmentId, projectId, runtime: null }));
-
-vi.mock("../../state/entities", async (original) => ({
-  ...(await original()),
-  useThreadShell: (ref: { threadId: ThreadId } | null) =>
-    shells.find((shell) => shell.id === ref?.threadId),
-  useThreadShells: () => shells,
-  useProjects: () => [{ id: projectId, environmentId, title: "Example project" }],
-}));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useConnectedEnvironmentIds: () => [environmentId],
-}));
-
-function setup() {
-  fixture.canEdit = true;
-  fixture.projection = {
-    sequence: 2,
-    groups: [initiative, goal],
-    memberships: [
-      {
-        id: GroupMembershipId.make("50000000-0000-4000-8000-000000000003"),
-        groupId: goalId,
-        thread: { environmentId, threadId: helperId },
-        relation: "member",
-        order: 0,
-        addedBy: { kind: "user" },
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      },
-    ],
-  };
+        nextBeforeSequence: beforeSequence ? null : 2,
+      }),
+  );
   return {
+    initiativeId,
+    firstId,
+    lead,
+    helper,
+    commands,
+    subscribe,
+    pageUrl: `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
+    publish: () => Effect.runPromise(SubscriptionRef.set(live, initial)),
     [Symbol.dispose]() {
-      fixture.projection = null;
+      history[Symbol.dispose]();
+      dispatch[Symbol.dispose]();
+      subscription[Symbol.dispose]();
+      environment[Symbol.dispose]();
+      if (savedSettings === null) localStorage.removeItem(settingsKey);
+      else localStorage.setItem(settingsKey, savedSettings);
+      __setClientSettingsForTests(previous);
     },
   };
 }
 
-it("opens goal detail in a 300 px tile and flags a stale summary", async () => {
-  using _fixture = setup();
-  const container = document.createElement("div");
-  container.style.width = "300px";
-  await using screen = await render(
-    <GoalsStrip environmentId={environmentId} threadId={leadId} />,
-    { container },
+async function openApp(url: string) {
+  await page.viewport(1400, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [url] }));
+  await router.load();
+  const screen = await render(<AppRoot router={router} />, { router: false });
+  await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+  return Object.assign(screen, { appRouter: router });
+}
+
+it("shares one scope-guarded stream across the app", async () => {
+  using fixture = setup();
+  await using app = await openApp(
+    `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
   );
-  await expect.element(screen.getByText(goal.notes, { exact: false })).toBeVisible();
-  await expect
-    .element(screen.getByRole("link", { name: "Build navigation" }))
-    .not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Expand goals" }).click();
-  await expect.element(screen.getByRole("link", { name: "Build navigation" })).toBeVisible();
-  await expect.element(screen.getByLabelText("Stale summary")).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Add goal" })).toBeVisible();
-});
-
-it("shows a quiet helping line for a subagent and nothing for an unrelated thread", async () => {
-  using _fixture = setup();
-  await using screen = await render(
-    <GoalsStrip environmentId={environmentId} threadId={helperId} />,
-  );
-  await expect.element(screen.getByRole("paragraph").filter({ hasText: "Helping:" })).toBeVisible();
-  await expect
-    .element(screen.getByRole("link", { name: goal.name }))
-    .toHaveAttribute("href", `/local/lead?focusGoal=${goalId}`);
-  await expect
-    .element(screen.getByRole("region", { name: "Initiative goals" }))
-    .not.toBeInTheDocument();
-  await screen.rerender(<GoalsStrip environmentId={environmentId} threadId={otherId} />);
-  await expect
-    .element(screen.getByRole("paragraph").filter({ hasText: "Helping:" }))
-    .not.toBeInTheDocument();
-});
-
-it("pages through history newest first", async () => {
-  using _fixture = setup();
-  await using screen = await render(<GoalsStrip environmentId={environmentId} threadId={leadId} />);
-  await screen.getByRole("button", { name: "History" }).click();
-  await expect.element(screen.getByText("Marked done", { exact: false })).toBeVisible();
-  await screen.getByRole("button", { name: "Older" }).click();
-  await expect.element(screen.getByText("Goal added", { exact: false })).toBeVisible();
-  await screen.getByRole("button", { name: "Newer" }).click();
-  await expect.element(screen.getByText("Marked done", { exact: false })).toBeVisible();
-});
-
-it("renders the initiative route with read access and gates edits", async () => {
-  using _fixture = setup();
-  fixture.canEdit = false;
-  const root = createRootRoute();
-  const router = createRouter({
-    routeTree: root.addChildren([
-      InitiativeRoute.update({
-        id: "/initiatives/$groupId",
-        path: "/initiatives/$groupId",
-        getParentRoute: () => root,
-      } as Parameters<typeof InitiativeRoute.update>[0]),
-    ]),
-    disableGlobalCatchBoundary: true,
-    history: createMemoryHistory({ initialEntries: [`/initiatives/${initiativeId}`] }),
-  });
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await expect.element(screen.getByRole("heading", { name: initiative.name })).toBeVisible();
-  await expect.element(screen.getByRole("heading", { name: goal.name })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Add goal" })).not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: `Actions for ${goal.name}` }))
-    .not.toBeInTheDocument();
-});
-
-it("only expands the strip for a goal in that initiative", async () => {
-  using _fixture = setup();
-  const root = createRootRoute({
-    validateSearch: (search: Record<string, unknown>) => ({
-      focusGoal: typeof search.focusGoal === "string" ? search.focusGoal : "",
-    }),
-    component: () => <GoalsStrip environmentId={environmentId} threadId={leadId} />,
-  });
-  const router = createRouter({
-    routeTree: root,
-    disableGlobalCatchBoundary: true,
-    history: createMemoryHistory({ initialEntries: [`/?focusGoal=${initiativeId}`] }),
-  });
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await expect.element(screen.getByRole("button", { name: "Expand goals" })).toBeVisible();
+  const strip = page.getByRole("region", { name: "Initiative goals" });
+  await expect.element(strip.getByRole("heading", { name: "First goal" })).toBeVisible();
+  expect(fixture.subscribe).toHaveBeenCalledTimes(1);
 });

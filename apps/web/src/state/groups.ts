@@ -16,22 +16,32 @@ export const groupEnvironment = createGroupEnvironmentAtoms(connectionAtomRuntim
 const groupsLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-groups",
   tag: WS_METHODS.groupsSubscribe,
+  idleTtlMs: 0,
 });
+
+export const groupReadStateAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    if (environmentId === null) return { kind: "idle" as const };
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (session._tag === "Initial") return { kind: "loading" as const };
+    if (!sessionHasScope(session, AuthOrchestrationReadScope)) return { kind: "denied" as const };
+    return { kind: "readable" as const, result: get(groupsLive({ environmentId, input: {} })) };
+  }),
+);
+
+export const groupProjectionQueryAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const state = get(groupReadStateAtom(environmentId));
+    return state.kind === "readable" ? state.result : AsyncResult.initial(state.kind === "loading");
+  }),
+);
 
 export const groupProjectionsAtom = Atom.make((get) => {
   const result = new Map<EnvironmentId, GroupProjection>();
   for (const environmentId of get(environmentSummaries.connectedEnvironmentIdsAtom)) {
-    if (
-      !sessionHasScope(
-        get(environmentSession.sessionStateAtom(environmentId)),
-        AuthOrchestrationReadScope,
-      )
-    )
-      continue;
-    const snapshot = AsyncResult.getOrElse(
-      get(groupsLive({ environmentId, input: {} })),
-      () => null,
-    );
+    const state = get(groupReadStateAtom(environmentId));
+    if (state.kind !== "readable") continue;
+    const snapshot = AsyncResult.getOrElse(state.result, () => null);
     if (snapshot !== null) result.set(environmentId, snapshot);
   }
   return result;

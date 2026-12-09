@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
-import { groupHistory, groupSubscription } from "./state";
+import { groupHistory, useGroupProjection } from "./state";
 
 type Change = GroupHistoryPage["entries"][number]["changes"][number];
 
@@ -59,8 +59,7 @@ export function GoalHistory({
   };
   const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
   const query = useEnvironmentQuery(canRead ? groupHistory(options) : null);
-  const groups =
-    useEnvironmentQuery(groupSubscription({ environmentId, input: {} })).data?.groups ?? [];
+  const groups = useGroupProjection(canRead ? environmentId : null).data?.groups ?? [];
   const names = new Map(groups.map((group) => [group.id, group.name]));
   const threadNames = new Map(threads.map((thread) => [thread.id, thread.title]));
   const next = query.data?.nextBeforeSequence;

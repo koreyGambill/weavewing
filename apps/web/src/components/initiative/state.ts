@@ -1,23 +1,13 @@
 import { randomUUID } from "../../lib/utils";
 import { useAtomValue } from "@effect/atom-react";
-import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
-import {
-  createEnvironmentGuardedRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "@weave/client-runtime/state/runtime";
+import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import { CommandId, WS_METHODS, type EnvironmentId, type GroupCommand } from "@weave/contracts";
-import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useClientSettings } from "../../hooks/useSettings";
+import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-
-export const groupSubscription = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
-  label: "groups:subscribe",
-  tag: WS_METHODS.groupsSubscribe,
-  idleTtlMs: 0,
-});
 
 export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "groups:history",
@@ -26,29 +16,24 @@ export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   idleTtlMs: 0,
 });
 
-const { dispatch: dispatchGroups } = createGroupEnvironmentAtoms(connectionAtomRuntime);
-const disabled = Atom.make(false);
-
-function useInitiativesEnabled() {
-  return useClientSettings(
-    (settings) => (settings as { initiativesEnabled?: boolean }).initiativesEnabled ?? true,
-  );
+export function useInitiativesEnabled() {
+  return useClientSettings((settings) => settings.initiativesEnabled);
 }
 
 export function useGroupProjection(environmentId: EnvironmentId | null) {
   const enabled = useInitiativesEnabled();
   return useEnvironmentQuery(
-    environmentId && enabled ? groupSubscription({ environmentId, input: {} }) : null,
+    enabled && environmentId ? groupProjectionQueryAtom(environmentId) : null,
   );
 }
 
 export function useCanEditGoals(environmentId: EnvironmentId | null) {
-  return useAtomValue(environmentId ? dispatchGroups.permissionAtom(environmentId) : disabled);
+  return useAtomValue(groupEnvironment.dispatch.permissionAtom(environmentId));
 }
 
 export function useGoalMutation(environmentId: EnvironmentId) {
   const allowed = useCanEditGoals(environmentId);
-  const dispatch = useAtomCommand(dispatchGroups);
+  const dispatch = useAtomCommand(groupEnvironment.dispatch);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +45,7 @@ export function useGoalMutation(environmentId: EnvironmentId) {
     const result = await dispatch({ environmentId, input: { commandId, commands } });
     setPending(false);
     if (result._tag === "Success") return true;
-    setError("Could not save the goal change.");
+    setError("Could not save the change.");
     return false;
   }
 
