@@ -2,6 +2,7 @@ import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { Editor, type EditorFactory } from "@pierre/diffs/edit";
 import { EditProvider, File } from "@pierre/diffs/react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -62,5 +63,38 @@ describe("installFileEditorDismissal", () => {
     reply.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
 
     expect(window.getSelection()?.toString()).toBe("Assistant reply");
+  });
+
+  it("moves focus from the editor to its file view on Escape", async () => {
+    let editor: Editor<"file" | "file-diff", undefined, undefined> | undefined;
+    const createEditor: EditorFactory<undefined, undefined> = (...args) =>
+      (editor = new Editor(...args));
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await using screen = await render(
+      <div data-file-find-scope="" data-testid="file-view" tabIndex={-1}>
+        <div data-testid="file-surface">
+          <EditProvider createEditor={createEditor}>
+            <File file={{ name: "server.ts", contents: "const server = 1;\n" }} edit />
+          </EditProvider>
+        </div>
+      </div>,
+    );
+    const content = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>("[data-content]");
+    expect(content).toBeTruthy();
+    using _dismissal = {
+      [Symbol.dispose]: installFileEditorDismissal({
+        root: screen.getByTestId("file-surface").element() as HTMLElement,
+        editor: editor!,
+        isBlocked: () => false,
+        onDismiss: () => {},
+      }),
+    };
+    content!.focus();
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(screen.getByTestId("file-view")).toHaveFocus();
   });
 });

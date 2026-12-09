@@ -7,19 +7,22 @@ interface FileEditorDismissalOptions {
   onDismiss: () => void;
 }
 
-function dismissFileEditorInteraction({
-  root,
-  editor,
-  onDismiss,
-}: Pick<FileEditorDismissalOptions, "root" | "editor" | "onDismiss">): void {
+function dismissFileEditorInteraction(
+  { root, editor, onDismiss }: Pick<FileEditorDismissalOptions, "root" | "editor" | "onDismiss">,
+  fromKeyboard: boolean,
+): void {
   onDismiss();
   editor.setSelections([]);
 
   const file = root.querySelector<HTMLElement>("diffs-container");
   const activeElement = file?.shadowRoot?.activeElement;
-  if (activeElement instanceof HTMLElement) {
-    activeElement.blur();
-  }
+  if (!(activeElement instanceof HTMLElement)) return;
+  // A blurred editor leaves focus on the page, where typing reaches the chat composer.
+  const fileView = fromKeyboard
+    ? root.closest<HTMLElement>("[data-file-find-scope][tabindex]")
+    : null;
+  if (fileView) fileView.focus({ preventScroll: true });
+  else activeElement.blur();
 }
 
 function isFileEditorFocused(root: HTMLElement): boolean {
@@ -35,13 +38,13 @@ export function installFileEditorDismissal({
 }: FileEditorDismissalOptions): () => void {
   const handlePointerDown = (event: PointerEvent) => {
     if (isBlocked() || event.composedPath().includes(root)) return;
-    dismissFileEditorInteraction({ root, editor, onDismiss });
+    dismissFileEditorInteraction({ root, editor, onDismiss }, false);
   };
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || isBlocked() || !isFileEditorFocused(root)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    dismissFileEditorInteraction({ root, editor, onDismiss });
+    dismissFileEditorInteraction({ root, editor, onDismiss }, true);
   };
 
   document.addEventListener("pointerdown", handlePointerDown, true);
