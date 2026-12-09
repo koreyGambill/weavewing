@@ -597,7 +597,7 @@ it("opens Shortcut reference with the keyboard from the named slash button", asy
   await expect.element(shortcutReference).toBeVisible();
   expect(shortcutReference.element().querySelector(".lucide-slash")).toBeInTheDocument();
   await userEvent.hover(shortcutReference);
-  await expect.element(screen.getByText("Shortcut reference", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Shortcut reference", { exact: true })).toBeVisible();
   shortcutReference.element().focus();
   await userEvent.keyboard("{Enter}");
   const panel = screen.getByRole("complementary", { name: "Side panel" });
