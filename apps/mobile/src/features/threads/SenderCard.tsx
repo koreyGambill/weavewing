@@ -114,7 +114,10 @@ export function SenderCard(props: {
               type="monochrome"
             />
           </WorkLogIconSlot>
-          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-foreground-muted">
+          <Text
+            numberOfLines={props.expanded ? undefined : 1}
+            className="min-w-0 shrink text-sm text-foreground-muted"
+          >
             {details.label}
           </Text>
           {sender && !canOpen ? (

@@ -2312,7 +2312,12 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const now = yield* DateTime.now;
   const create = (
     id: string,
-    input: { worktreePath: string | null; archived?: boolean; subagentOf?: ThreadId },
+    input: {
+      worktreePath: string | null;
+      archived?: boolean;
+      subagentOf?: ThreadId;
+      delegatedFrom?: { threadId: ThreadId; environmentId: EnvironmentId; title: string };
+    },
   ) => {
     const threadId = ThreadId.make(id);
     const thread = {
@@ -2334,6 +2339,7 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
         rootThreadId: input.subagentOf ?? threadId,
       },
       forkedFrom: null,
+      ...(input.delegatedFrom && { delegatedFrom: input.delegatedFrom }),
       createdAt: now,
       updatedAt: now,
       archivedAt: input.archived === true ? now : null,
@@ -2359,6 +2365,14 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
     subagentOf: active.id,
   });
   yield* create("thread:local", { worktreePath: null });
+  const remoteChild = yield* create("thread:remote-child", {
+    worktreePath: null,
+    delegatedFrom: {
+      threadId: ThreadId.make("thread:remote-parent"),
+      environmentId: EnvironmentId.make("environment:remote"),
+      title: "Remote parent",
+    },
+  });
   const deleted = yield* create("thread:deleted", { worktreePath: "/worktrees/deleted" });
   yield* store.apply({
     id: EventId.make("event:thread:deleted:deleted"),
@@ -2380,6 +2394,7 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       deleted.id,
       ThreadId.make("thread:active"),
       ThreadId.make("thread:archived"),
+      remoteChild.id,
       ThreadId.make("unknown"),
     ]),
     {
@@ -2391,6 +2406,15 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
         title: "Title for thread:archived",
         projectId: ProjectId.make("project:worktree-paths"),
         subagentParent: { threadId: active.id },
+      },
+      [remoteChild.id]: {
+        title: "Title for thread:remote-child",
+        projectId: ProjectId.make("project:worktree-paths"),
+        subagentParent: {
+          threadId: ThreadId.make("thread:remote-parent"),
+          environmentId: EnvironmentId.make("environment:remote"),
+          title: "Remote parent",
+        },
       },
     },
   );
