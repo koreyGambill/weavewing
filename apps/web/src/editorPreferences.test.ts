@@ -117,3 +117,14 @@ it("uses Vim when it is preferred and the entry point supports it", () => {
   expect(resolvePreferredEditor("vim", [])).toBeNull();
   expect(resolvePreferredEditor(null, ["vim"])).toBe("vim");
 });
+
+it("keeps Vim preferred when an external-only action opens a graphical editor", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockReturnValue("vim");
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  await expect(open("/work/readme.md")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "vscode",
+  });
+  expect(state.setPreference).not.toHaveBeenCalled();
+});
