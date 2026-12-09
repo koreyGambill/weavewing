@@ -362,7 +362,7 @@ export function layerWithRegistry<Error>(
   const layerEnvironmentIdentity = Layer.succeed(ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
   });
-  const layerEventSinkProvided = EventSink.layerFromEnvironmentStores.pipe(
+  const layerEventSinkProvided = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase, layerEnvironmentIdentity)),
   );
   const layerRuntime = RuntimePolicy.layerEnforcingCeiling.pipe(

@@ -324,6 +324,7 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // The environment identity enables scoped group updates on thread creation and deletion.
     const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
     const environmentId = Option.isSome(identity)
       ? yield* identity.value.getEnvironmentId
@@ -1463,15 +1464,6 @@ const layerBase: Layer.Layer<
 
 /** Share the worker's outbox instance: enqueue wakeups are in-memory. */
 export const layerFromStores = layerBase;
-
-/** Production sinks bind membership updates to the server's environment. */
-export const layerFromEnvironmentStores = Layer.unwrap(
-  ServerEnvironmentIdentity.pipe(
-    Effect.map((identity) =>
-      layerBase.pipe(Layer.provide(Layer.succeed(ServerEnvironmentIdentity, identity))),
-    ),
-  ),
-);
 
 export const layer: Layer.Layer<
   EventSinkV2,
