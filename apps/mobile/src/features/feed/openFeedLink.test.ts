@@ -111,7 +111,7 @@ it("keeps the end of a long host in the title and the whole host in the message"
   const url = `https://${host}/${"p".repeat(120)}/ServiceLogin?continue=https://mail.good.example/mail/`;
   openFeedLink(url);
   const { title, paragraphs, press } = confirmation();
-  expect(title).toMatch(/^….{1,47}\.evil\.test$/);
+  expect(title).toBe(`…${host.slice(-47)}`);
   expect(paragraphs[0]).toContain(`https://${host}/`);
   expect(paragraphs[1]).toContain("shortened");
   press("Open");

@@ -480,7 +480,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           {...(untrusted ? { enableLinkPreview: false } : {})}
           onLinkLongPress={
             untrusted && props.onUntrustedLinkLongPress
-              ? ({ url }) => props.onUntrustedLinkLongPress?.(url)
+              ? ({ url }) => {
+                  if (/^https?:\/\//i.test(url)) props.onUntrustedLinkLongPress?.(url);
+                }
               : onLinkLongPress
           }
           linkContextMenuItems={linkContextMenuItems}

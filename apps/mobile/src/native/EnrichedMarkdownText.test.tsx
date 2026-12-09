@@ -88,6 +88,7 @@ it("passes neither file chips nor an image URL through the untrusted native boun
         textStyle={textStyle}
         markdown="[secret](/etc/passwd)"
         onUntrustedLinkPress={openLink}
+        onUntrustedLinkLongPress={openLink}
         onImagePress={openLink}
       />,
     ),
@@ -101,7 +102,9 @@ it("passes neither file chips nor an image URL through the untrusted native boun
   expect(bridge.current?.renderers?.video?.({} as never)?.props).toEqual({});
   bridge.current?.onLinkPress?.({ url: "file:///example" });
   bridge.current?.onLinkPress?.({ url: "https://example.test" });
-  expect(openLink.mock.calls).toEqual([["https://example.test"]]);
+  bridge.current?.onLinkLongPress?.({ url: "file:///example" });
+  bridge.current?.onLinkLongPress?.({ url: "https://example.test" });
+  expect(openLink.mock.calls).toEqual([["https://example.test"], ["https://example.test"]]);
   const source = await bridge.current?.resolveImageSource?.(image);
   expect(source).toEqual({ uri: "" });
   await act(async () => root.unmount());

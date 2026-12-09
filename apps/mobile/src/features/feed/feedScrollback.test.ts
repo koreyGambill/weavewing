@@ -18,6 +18,15 @@ it("keeps a fixed query for the last visible head during a gap", () => {
   expect(reconcileFeedHead(pending, page([21], null), false).bridges).toEqual([]);
 });
 
+it("stops following new posts once a scrolled-up timeline holds too many bridges", () => {
+  let head = reconcileFeedHead(null, page([3, 2, 1], 1), false);
+  for (let newest = 5; newest <= 13; newest += 2) {
+    head = reconcileFeedHead(head, page([newest, newest - 1, newest - 2], newest - 2), false);
+  }
+  expect(head.gap).toBe(true);
+  expect(head.bridges).toHaveLength(4);
+});
+
 it("bridges overlapping head pages without extending any page beyond its query result", () => {
   const first = page([8, 7, 6], 6);
   const current = reconcileFeedHead(null, first, false);

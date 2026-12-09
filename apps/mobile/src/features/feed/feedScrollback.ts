@@ -19,6 +19,9 @@ export function mergeFeedPages(pages: readonly ChannelPostsPage[]) {
   return [...posts.values()].sort((left, right) => right.id - left.id);
 }
 
+/** Beyond this many bridges a scrolled-up timeline stops following new posts, so refreshes stay bounded. */
+const MAX_FEED_BRIDGES = 3;
+
 export function reconcileFeedHead(
   current: FeedHead | null,
   received: ChannelPostsPage,
@@ -38,7 +41,7 @@ export function reconcileFeedHead(
     priorNewest !== undefined && (gap || (dropped && dropped.id >= bridgeStart))
       ? [{ before: priorNewest + 1, initialPage: current.received }, ...current.bridges]
       : current.bridges;
-  return { received, bridges, gap };
+  return { received, bridges, gap: gap || bridges.length > MAX_FEED_BRIDGES };
 }
 
 export function feedNewDivider(
