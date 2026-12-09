@@ -2830,6 +2830,7 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__weave_project_list",
   "mcp__weave__weave_project_read",
   "mcp__weave__weave_thread_search",
+  "mcp__weave__weave_channel_read",
   "mcp__weave__weave_context_read",
   "mcp__weave__weave_preview_list",
   "mcp__weave__terminal_list",
