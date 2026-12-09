@@ -16,6 +16,7 @@ import { page } from "vite-plus/test/browser";
 import { randomUUID } from "~/lib/utils";
 import { readBrowserClientSettings } from "~/clientPersistenceStorage";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -51,13 +52,15 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("drops a thread into a group at the indicator, and a grouped thread still drags onto Pinned", async () => {
+async function mountGroupsFixture(stack: AsyncDisposableStack) {
   function resetTools() {
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useToolSidebarStore.persist.clearStorage();
   }
   resetTools();
-  using _tools = { [Symbol.dispose]: resetTools };
+  stack.defer(resetTools);
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1400, 900);
   const [grouped, loose] = [threadWithHistory("grouped", 1), threadWithHistory("loose", 1)];
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
@@ -122,61 +125,63 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   });
   const mutations = vi.fn();
   const scopes = [...AuthStandardClientScopes];
-  using _environment = installFakeEnvironment([grouped, loose], {
-    acceptCommands: true,
-    scopes,
-    groups: {
-      snapshot,
-      importGroups: ({ groups }) => imported(groups[0]!.groupId),
-      dispatch: ({ commands }) => {
-        if (
-          commands.some(
-            (command) => command.type === "group.create" && command.name === "Rejected group",
-          )
-        ) {
-          throw new Error("Group name rejected");
-        }
-        mutations(commands);
-        let members = [...snapshot.memberships];
-        const groups = [...snapshot.groups];
-        for (const command of commands) {
-          if (command.type === "group.set-status" || command.type === "group.set-kind") {
-            const index = groups.findIndex((record) => record.id === command.groupId);
-            const record = groups[index]!;
-            groups[index] =
-              command.type === "group.set-status"
-                ? { ...record, status: command.status }
-                : { ...record, kind: command.kind, status: null };
-            continue;
-          }
-          if (command.type === "group.create") {
-            groups.push({
-              ...group(command.groupId, command.name),
-              kind: command.kind ?? "group",
-              status: command.kind === "initiative" ? "active" : null,
-            });
-            continue;
-          }
+  stack.use(
+    installFakeEnvironment([grouped, loose], {
+      acceptCommands: true,
+      scopes,
+      groups: {
+        snapshot,
+        importGroups: ({ groups }) => imported(groups[0]!.groupId),
+        dispatch: ({ commands }) => {
           if (
-            command.type !== "membership.add" &&
-            command.type !== "membership.reorder" &&
-            command.type !== "membership.remove"
-          )
-            continue;
-          const thread = command.threadId === loose.id ? loose : grouped;
-          members = members.filter(
-            (entry) =>
-              entry.groupId !== command.groupId || entry.thread.threadId !== command.threadId,
-          );
-          if (command.type !== "membership.remove") {
-            members.push(membership(command.groupId, thread, command.order ?? members.length));
+            commands.some(
+              (command) => command.type === "group.create" && command.name === "Rejected group",
+            )
+          ) {
+            throw new Error("Group name rejected");
           }
-        }
-        snapshot = { ...snapshot, sequence: snapshot.sequence + 1, groups, memberships: members };
-        return snapshot;
+          mutations(commands);
+          let members = [...snapshot.memberships];
+          const groups = [...snapshot.groups];
+          for (const command of commands) {
+            if (command.type === "group.set-status" || command.type === "group.set-kind") {
+              const index = groups.findIndex((record) => record.id === command.groupId);
+              const record = groups[index]!;
+              groups[index] =
+                command.type === "group.set-status"
+                  ? { ...record, status: command.status }
+                  : { ...record, kind: command.kind, status: null };
+              continue;
+            }
+            if (command.type === "group.create") {
+              groups.push({
+                ...group(command.groupId, command.name),
+                kind: command.kind ?? "group",
+                status: command.kind === "initiative" ? "active" : null,
+              });
+              continue;
+            }
+            if (
+              command.type !== "membership.add" &&
+              command.type !== "membership.reorder" &&
+              command.type !== "membership.remove"
+            )
+              continue;
+            const thread = command.threadId === loose.id ? loose : grouped;
+            members = members.filter(
+              (entry) =>
+                entry.groupId !== command.groupId || entry.thread.threadId !== command.threadId,
+            );
+            if (command.type !== "membership.remove") {
+              members.push(membership(command.groupId, thread, command.order ?? members.length));
+            }
+          }
+          snapshot = { ...snapshot, sequence: snapshot.sequence + 1, groups, memberships: members };
+          return snapshot;
+        },
       },
-    },
-  });
+    }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -194,32 +199,61 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   );
   const clientSettingsKey = "weave:client-settings:v1";
   const savedClientSettings = localStorage.getItem(clientSettingsKey);
-  using _storage = {
-    [Symbol.dispose]: () => {
-      localStorage.removeItem(storageKey);
-      localStorage.removeItem(`weave:sidebar:groups-import:v1:${ENVIRONMENT_ID}`);
-      localStorage.removeItem("weave:sidebar:group-presentation:v1");
-      if (savedClientSettings === null) localStorage.removeItem(clientSettingsKey);
-      else localStorage.setItem(clientSettingsKey, savedClientSettings);
-    },
-  };
+  const groupByKey = "weave:sidebar:group-by";
+  const savedGroupBy = localStorage.getItem(groupByKey);
+  localStorage.setItem(groupByKey, JSON.stringify("named"));
+  stack.defer(() => {
+    localStorage.removeItem(storageKey);
+    localStorage.removeItem(`weave:sidebar:groups-import:v1:${ENVIRONMENT_ID}`);
+    localStorage.removeItem("weave:sidebar:group-presentation:v1");
+    if (savedClientSettings === null) localStorage.removeItem(clientSettingsKey);
+    else localStorage.setItem(clientSettingsKey, savedClientSettings);
+    if (savedGroupBy === null) localStorage.removeItem(groupByKey);
+    else localStorage.setItem(groupByKey, savedGroupBy);
+  });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${grouped.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  // AppRoot brings its own router.
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const otherHeader = page
+    .getByTestId("sidebar-thread-group")
+    .filter({ hasText: "Also here" })
+    .getByRole("button", { name: /Also here(?! group actions)/ });
+  return {
+    grouped,
+    loose,
+    keyOf,
+    storageKey,
+    imported,
+    mutations,
+    getSnapshot: () => snapshot,
+    otherHeader,
+    router,
+    scopes,
+    secondGroupId,
+  };
+}
+
+it("moves grouped threads and manages initiatives from the sidebar and palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const {
+    grouped,
+    loose,
+    keyOf,
+    storageKey,
+    imported,
+    mutations,
+    getSnapshot,
+    otherHeader,
+    secondGroupId,
+  } = await mountGroupsFixture(stack);
   const row = (thread: typeof grouped) =>
     document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(thread))}"]`);
   const header = page.getByRole("button", { name: /^Demo(?! group actions)/ });
   await expect.element(header).toBeVisible();
   expect(imported).toHaveBeenCalledTimes(1);
-  const otherHeader = page
-    .getByTestId("sidebar-thread-group")
-    .filter({ hasText: "Also here" })
-    .getByRole("button", { name: /Also here(?! group actions)/ });
   await expect.element(otherHeader).toBeVisible();
   expect(
     document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`),
@@ -294,9 +328,9 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await betweenGroups();
   await vi.waitFor(() => {
     expect(mutations).toHaveBeenCalledTimes(2);
-    expect(snapshot.memberships.filter((entry) => entry.thread.threadId === loose.id)).toEqual([
-      expect.objectContaining({ groupId: secondGroupId, order: 0 }),
-    ]);
+    expect(getSnapshot().memberships.filter((entry) => entry.thread.threadId === loose.id)).toEqual(
+      [expect.objectContaining({ groupId: secondGroupId, order: 0 })],
+    );
   });
 
   // The drop moved rows, so the guard's window starts again.
@@ -377,6 +411,13 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();
   await groupBy("Named groups");
 
+  expect(mutations).toHaveBeenCalledTimes(7);
+});
+
+it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { grouped, imported, mutations, otherHeader, router, scopes, secondGroupId } =
+    await mountGroupsFixture(stack);
   await expect.element(page.getByText("Finish rollout")).toBeVisible();
   await expect.element(page.getByText("Closed rollout")).not.toBeInTheDocument();
   await expect.element(page.getByText("Dropped rollout")).not.toBeInTheDocument();
@@ -395,6 +436,12 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
 
   const remove = page.getByRole("menuitem", { name: "Remove from Also here" });
   await expect.element(remove).toBeVisible();
+  stack.defer(async () => {
+    scopes.push(AuthOrchestrationOperateScope);
+    await executeAtomQuery(appAtomRegistry, environmentSession.sessionStateAtom(ENVIRONMENT_ID), {
+      refresh: true,
+    });
+  });
   scopes.splice(scopes.indexOf(AuthOrchestrationOperateScope), 1);
   await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
   await expect.element(remove).not.toBeInTheDocument();
@@ -425,5 +472,5 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     .not.toHaveAttribute("href");
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
-  expect(mutations).toHaveBeenCalledTimes(7);
+  expect(mutations).not.toHaveBeenCalled();
 });
