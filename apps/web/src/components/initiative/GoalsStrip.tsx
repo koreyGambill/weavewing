@@ -155,7 +155,7 @@ function LeadGoalsStrip({
           )}
         </div>
       )}
-      <div className="flex min-w-0 items-center gap-1 px-2 py-1 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-1 px-2 py-1 text-xs @min-[36rem]:flex-nowrap">
         <Tooltip>
           <TooltipTrigger
             render={
@@ -172,7 +172,10 @@ function LeadGoalsStrip({
           />
           <TooltipPopup>{initiative.name}</TooltipPopup>
         </Tooltip>
-        <div className="line-clamp-2 min-w-0 flex-1 break-words">
+        <p
+          data-goal-summary
+          className="order-first line-clamp-2 min-w-0 basis-full break-words @min-[36rem]:order-none @min-[36rem]:flex-1"
+        >
           {pressing ? (
             <>
               <strong>{pressing.goal.name}</strong>
@@ -181,8 +184,8 @@ function LeadGoalsStrip({
           ) : (
             "No open goals"
           )}
-        </div>
-        <div className="flex max-w-[42%] shrink-0 flex-wrap justify-end">
+        </p>
+        <div className="flex min-w-0 flex-1 flex-wrap justify-end @min-[36rem]:max-w-[42%] @min-[36rem]:flex-none">
           {counts.map(([kind, label, Icon]) => {
             const matches = active.filter((row) => row.status.kind === kind);
             return (

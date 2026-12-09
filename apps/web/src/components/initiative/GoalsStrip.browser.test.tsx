@@ -374,3 +374,25 @@ it("renders read-only initiative history with the shared UTC preference and acto
   await history.getByRole("button", { name: "Older" }).click();
   await expect.element(history.getByText("System", { exact: true })).toBeVisible();
 });
+
+it("gives the collapsed summary room for two lines at 300 and 560 pixels", async () => {
+  using fixture = setup();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+  const strip = page.getByRole("region", { name: "Initiative goals" });
+  const summary = strip.getByText("The first draft is ready.", { exact: false });
+  await expect.element(summary).toBeVisible();
+  const column = strip.element().closest<HTMLElement>("[data-chat-column]")!;
+  for (const width of [300, 560]) {
+    column.style.flex = `0 0 ${width}px`;
+    column.style.width = `${width}px`;
+    const box = summary.element().getBoundingClientRect();
+    const lineHeight = Number.parseFloat(getComputedStyle(summary.element()).lineHeight);
+    expect(column.getBoundingClientRect().width).toBeCloseTo(width);
+    expect(box.width).toBeGreaterThan(width - 70);
+    expect(box.height).toBeLessThanOrEqual(2 * lineHeight + 1);
+    const expand = strip.getByRole("button", { name: "Expand goals" }).element();
+    expect(expand.getBoundingClientRect().right).toBeLessThanOrEqual(
+      strip.element().getBoundingClientRect().right,
+    );
+  }
+});
