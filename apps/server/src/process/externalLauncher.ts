@@ -220,7 +220,7 @@ function resolveWslPowerShellPath(): string {
   return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 }
 
-// WSL automount roots vary; resolve PowerShell via PATH to match launchEditor's availability check.
+// Prefer PATH for WSL interop and use the standard mount when Explorer was found there.
 const WSL_POWERSHELL_COMMAND = "powershell.exe";
 
 const WSL_EXPLORER_PATH = "/mnt/c/Windows/explorer.exe";
@@ -244,9 +244,8 @@ const resolveWslRevealPowerShell = Effect.fn("externalLauncher.resolveWslRevealP
         env,
       );
     }
-    return (yield* isCommandAvailable(WSL_POWERSHELL_COMMAND, { env }))
-      ? WSL_POWERSHELL_COMMAND
-      : undefined;
+    const available = yield* CommandAvailability;
+    return (yield* available(WSL_POWERSHELL_COMMAND, { env })) ? WSL_POWERSHELL_COMMAND : undefined;
   },
 );
 
@@ -956,7 +955,8 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const env = yield* readCommandLookupEnv;
-  if (!(yield* isCommandAvailable(launch.command, { env }))) {
+  const available = yield* CommandAvailability;
+  if (!(yield* available(launch.command, { env }))) {
     return yield* new ExternalLauncherCommandNotFoundError({
       editor: launch.editor,
       command: launch.command,
@@ -996,6 +996,7 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const commandAvailability = yield* CommandAvailability;
 
   const provideCommandResolutionServices = <A, E, R>(
     effect: Effect.Effect<A, E, R | FileSystem.FileSystem | Path.Path>,
@@ -1003,6 +1004,7 @@ export const make = Effect.gen(function* () {
     effect.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(CommandAvailability, commandAvailability),
     );
 
   const cachedAvailableEditors = yield* makeStaleWhileRevalidate(

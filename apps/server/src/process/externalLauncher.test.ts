@@ -654,15 +654,38 @@ it.effect.skipIf(windowsHost)(
 
 it.effect(
   "detects the Windows file manager on the standard WSL mount without Windows PATH entries",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const spawned: ChildProcess.StandardCommand[] = [];
+    return Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       assert.include(yield* launcher.resolveAvailableEditors(), "file-manager");
       assert.equal(yield* launcher.resolveFileManagerRevealKind(), "file-explorer");
+      const cwd = "/workspace/subfolder";
+      yield* launcher.launchEditor({ editor: "file-manager", cwd });
+      yield* launcher.launchEditor({ editor: "file-manager", cwd, reveal: true });
+      const windowsLaunches = spawned.filter(({ command }) =>
+        command.startsWith("/mnt/c/Windows/"),
+      );
+      assert.deepEqual(
+        windowsLaunches.map(({ command }) => command),
+        [
+          "/mnt/c/Windows/explorer.exe",
+          "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        ],
+      );
+      assert.deepEqual(windowsLaunches[0]?.args, [
+        String.raw`\\wsl.localhost\Ubuntu\workspace\subfolder`,
+      ]);
+      const encoded = String(windowsLaunches[1]?.args.at(-1));
+      assert.include(
+        Buffer.from(encoded, "base64").toString("utf16le"),
+        String.raw`\\wsl.localhost\Ubuntu\workspace\subfolder`,
+      );
     }).pipe(
       Effect.provide(
         layerTest({
           platform: "linux",
+          onSpawn: (command) => spawned.push(command),
           env: { PATH: "/usr/bin", WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: "/run/WSL/1_interop" },
         }).pipe(
           Layer.provide(
@@ -672,7 +695,8 @@ it.effect(
           ),
         ),
       ),
-    ),
+    );
+  },
 );
 
 const STOCK_FOLDER_VERB =
