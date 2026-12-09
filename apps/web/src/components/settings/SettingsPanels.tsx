@@ -818,10 +818,16 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="editor" title="Editor">
+      <SettingsSection id="editor" title={gt("Editor")}>
         <SettingsRow
-          title="Vim starting folder"
-          description="Use the file’s folder when it is outside the Files workspace."
+          {...setting("vim-start-folder")}
+          devicePreference
+          description={
+            <T>
+              Choose the folder Vim starts in when you open a file. Files outside the workspace open
+              with their own folder as the starting point.
+            </T>
+          }
           control={
             <Select
               value={vimStartFolder}
@@ -829,14 +835,16 @@ export function GeneralSettingsPanel() {
                 if (value === "file-folder" || value === "project-root") setVimStartFolder(value);
               }}
             >
-              <SelectTrigger size="sm" aria-label="Vim starting folder">
+              <SelectTrigger size="sm" aria-label={gt("Vim starting folder")}>
                 <SelectValue>
-                  {vimStartFolder === "file-folder" ? "File’s folder" : "Files workspace root"}
+                  {vimStartFolder === "file-folder"
+                    ? gt("File’s folder")
+                    : gt("Files workspace root")}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value="file-folder">File’s folder</SelectItem>
-                <SelectItem value="project-root">Files workspace root</SelectItem>
+                <SelectItem value="file-folder">{gt("File’s folder")}</SelectItem>
+                <SelectItem value="project-root">{gt("Files workspace root")}</SelectItem>
               </SelectPopup>
             </Select>
           }

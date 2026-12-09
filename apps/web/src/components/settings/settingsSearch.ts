@@ -739,6 +739,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["notification symbol flash popup full window attention glyph"],
   },
   {
+    id: "vim-start-folder",
+    title: msg("Vim starting folder"),
+    to: "/settings/general",
+    searchTerms: ["neovim editor working directory workspace"],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",

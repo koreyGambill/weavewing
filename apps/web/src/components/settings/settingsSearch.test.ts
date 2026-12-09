@@ -57,6 +57,13 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
   },
 ];
 
+it("finds the Vim starting folder in General Settings", () => {
+  expect(searchSettings("vim")[0]).toMatchObject({
+    id: "vim-start-folder",
+    to: "/settings/general",
+  });
+});
+
 describe("searchSettings", () => {
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
