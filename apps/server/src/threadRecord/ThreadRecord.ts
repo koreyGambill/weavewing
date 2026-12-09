@@ -54,12 +54,9 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
     /** The model-facing text as of now, with each entry's contribution to its estimated cost. */
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
-    /** Copy confirmed entries in the transaction that commits a fork. */
+    /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
-      transfer: Pick<
-        OrchestrationV2ContextTransfer,
-        "sourceThreadId" | "targetThreadId" | "createdAt"
-      >,
+      transfer: Pick<OrchestrationV2ContextTransfer, "sourceThreadId" | "targetThreadId">,
     ) => Effect.Effect<void, ThreadRecordError>;
     /** Read the latest covered and observed compaction ordinals for a provider conversation. */
     readonly promptDeliveryState: (
@@ -250,7 +247,6 @@ const make = Effect.gen(function* () {
     snapshotFork: Effect.fn("ThreadRecord.snapshotFork")(function* ({
       sourceThreadId,
       targetThreadId,
-      createdAt,
     }) {
       if (sourceThreadId === targetThreadId) return;
       const inserted = yield* sql`
@@ -263,19 +259,11 @@ const make = Effect.gen(function* () {
         RETURNING thread_id
       `.pipe(Effect.mapError(storage));
       if (inserted.length === 0) return;
-      const forkAt = DateTime.toEpochMillis(createdAt);
-      const revisions = yield* sql<{ payload_json: string }>`
-        SELECT payload_json FROM (
-          SELECT payload_json, position, expires_at_ms,
-            row_number() OVER (PARTITION BY entry_id ORDER BY sequence DESC) AS rank
-          FROM thread_record_revisions
-          WHERE thread_id = ${sourceThreadId} AND recorded_at_ms <= ${forkAt}
-        ) WHERE rank = 1 AND (expires_at_ms IS NULL OR expires_at_ms > ${forkAt})
-          AND json_extract(payload_json, '$.state') = 'active'
-        ORDER BY position
-      `.pipe(Effect.mapError(storage));
-      for (const [index, row] of revisions.entries()) {
-        const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+      const forkAt = DateTime.toEpochMillis(yield* DateTime.now);
+      const confirmed = (yield* open(sourceThreadId, forkAt)).filter(
+        (entry) => entry.state === "active",
+      );
+      for (const [index, entry] of confirmed.entries()) {
         yield* insertRevision(
           {
             ...entry,

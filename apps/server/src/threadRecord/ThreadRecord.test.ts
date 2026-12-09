@@ -134,7 +134,6 @@ const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
     yield* (yield* ThreadRecord.ThreadRecord).snapshotFork({
       sourceThreadId: source,
       targetThreadId: threadId,
-      createdAt,
     });
   }
 });
@@ -455,58 +454,53 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect(
-  "copies only the confirmed record at the source fork point and gives the child its own edits",
-  () =>
-    Effect.gen(function* () {
-      const threadId = ThreadId.make("source");
-      const childId = ThreadId.make("child");
-      const freshId = ThreadId.make("fresh");
-      const sideChatId = ThreadId.make("side-chat");
-      const archiveId = ThreadId.make("context-archive");
-      const record = yield* ThreadRecord.ThreadRecord;
-      yield* createThread(threadId);
-      const entry = yield* record.add({ threadId, entry: draft }, "user");
-      yield* record.add({ threadId, entry: { ...draft, text: "Unconfirmed proposal" } }, "agent");
-      const decision = yield* record.add(
-        { threadId, entry: { ...draft, kind: "decision", text: "Ship the build." } },
-        "user",
-      );
-      yield* TestClock.adjust(1);
-      yield* createThread(childId, threadId);
-      yield* createThread(freshId);
-      yield* createThread(sideChatId, threadId, { sideChat: true });
-      yield* createThread(archiveId, threadId, { contextArchive: {} });
-      yield* TestClock.adjust(1);
-      yield* record.revise(
-        {
-          threadId,
-          id: entry.id,
-          expectedRevision: 1,
-          entry: { ...draft, text: "Revised after forking" },
-        },
-        "user",
-      );
+it.effect("copies the confirmed record at fork creation and gives the child its own edits", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("source");
+    const childId = ThreadId.make("child");
+    const freshId = ThreadId.make("fresh");
+    const sideChatId = ThreadId.make("side-chat");
+    const archiveId = ThreadId.make("context-archive");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const entry = yield* record.add({ threadId, entry: draft }, "user");
+    yield* record.add({ threadId, entry: { ...draft, text: "Unconfirmed proposal" } }, "agent");
+    const decision = yield* record.add(
+      { threadId, entry: { ...draft, kind: "decision", text: "Ship the build." } },
+      "user",
+    );
+    yield* TestClock.adjust(1);
+    yield* createThread(childId, threadId);
+    yield* createThread(freshId);
+    yield* createThread(sideChatId, threadId, { sideChat: true });
+    yield* createThread(archiveId, threadId, { contextArchive: {} });
+    yield* TestClock.adjust(1);
+    yield* record.revise(
+      {
+        threadId,
+        id: entry.id,
+        expectedRevision: 1,
+        entry: { ...draft, text: "Revised after forking" },
+      },
+      "user",
+    );
 
-      const inherited = (yield* record.read({ threadId: childId })).entries;
-      expect(inherited.map(({ inheritedFrom }) => inheritedFrom)).toEqual([
-        { threadId, id: entry.id },
-        { threadId, id: decision.id },
-      ]);
-      expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
-        draft.text,
-        decision.text,
-      ]);
-      for (const excluded of [freshId, sideChatId, archiveId]) {
-        expect((yield* record.preview(excluded)).text).toBe("");
-      }
-      yield* record.retire(
-        { threadId: childId, id: inherited[0]!.id, expectedRevision: 1 },
-        "user",
-      );
-      expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
-        decision.text,
-      ]);
-      expect((yield* record.preview(threadId)).text).toContain("Revised after forking");
-    }).pipe(Effect.provide(layer)),
+    const inherited = (yield* record.read({ threadId: childId })).entries;
+    expect(inherited.map(({ inheritedFrom }) => inheritedFrom)).toEqual([
+      { threadId, id: entry.id },
+      { threadId, id: decision.id },
+    ]);
+    expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
+      draft.text,
+      decision.text,
+    ]);
+    for (const excluded of [freshId, sideChatId, archiveId]) {
+      expect((yield* record.preview(excluded)).text).toBe("");
+    }
+    yield* record.retire({ threadId: childId, id: inherited[0]!.id, expectedRevision: 1 }, "user");
+    expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
+      decision.text,
+    ]);
+    expect((yield* record.preview(threadId)).text).toContain("Revised after forking");
+  }).pipe(Effect.provide(layer)),
 );
