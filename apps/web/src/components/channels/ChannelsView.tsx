@@ -963,18 +963,23 @@ export function ChannelRailEntries({ named }: { named: boolean }) {
         <div className="flex min-h-0 flex-col overflow-auto">
           <Button size="sm" variant="ghost" onClick={toggle} aria-expanded={expanded}>
             <ChevronDownIcon className={expanded ? "rotate-180" : undefined} />
-            {expanded ? "Hide channels" : "Show channels"}
+            <span className="min-w-0 flex-1 text-left">
+              {expanded ? "Hide channels" : "Show channels"}
+            </span>
           </Button>
           {expanded
             ? entries.map((entry) => (
-                <div key={entry.key} className="flex">
+                <div key={entry.key} className="grid grid-cols-[minmax(0,1fr)]">
                   <Button
                     size="sm"
                     variant="ghost-toggle"
                     aria-pressed={key === entry.key}
                     onClick={() => openChannels(entry.key)}
                   >
-                    <ChannelName entry={entry} />
+                    <ChevronDownIcon aria-hidden className="invisible" />
+                    <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
+                      <ChannelName entry={entry} />
+                    </span>
                   </Button>
                 </div>
               ))

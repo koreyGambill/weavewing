@@ -2595,6 +2595,11 @@ it("keeps the expanded channel rail usable in a short window", async () => {
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   await toolbar.getByRole("button", { name: "Show view names" }).click();
   await toolbar.getByRole("button", { name: "Show channels" }).click();
+  const toggleLabel = toolbar.getByText("Hide channels", { exact: true }).element();
+  const channelLabel = toolbar.getByText("Rail feed 1", { exact: true }).element();
+  expect(
+    Math.abs(toggleLabel.getBoundingClientRect().left - channelLabel.getBoundingClientRect().left),
+  ).toBeLessThanOrEqual(1);
   const breakout = toolbar.element().querySelector("[data-channel-breakout]");
   const controls = toolbar.getByRole("button", { name: "Hide view names" });
   expect(breakout?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
