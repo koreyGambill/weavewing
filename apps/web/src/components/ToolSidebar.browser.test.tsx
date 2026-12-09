@@ -2024,6 +2024,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
     await expect.element(dialog.getByRole("alert")).toHaveTextContent(error!);
   }
   await name.fill(created.name);
+  await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
   await create.click();
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(panel.getByText("No posts in this channel yet.")).toBeVisible();

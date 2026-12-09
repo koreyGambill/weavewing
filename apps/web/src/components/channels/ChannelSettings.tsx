@@ -412,7 +412,11 @@ export function ChannelWriteDialog({
                 value={title}
                 required
                 maxLength={creating ? 128 : 120}
-                onChange={(event) => setTitle(event.currentTarget.value)}
+                disabled={pending}
+                onChange={(event) => {
+                  setTitle(event.currentTarget.value);
+                  if (creating) setError(null);
+                }}
               />
             </label>
             {!creating ? (
