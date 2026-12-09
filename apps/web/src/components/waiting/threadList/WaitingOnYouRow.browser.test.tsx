@@ -5,7 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../../test/render";
-import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
+import { useChannelSelection } from "../../channels/channelNavigation";
 import { useToolSidebarStore } from "../../../toolSidebarStore";
 import { openInbox } from "../../inbox/openInbox";
 import { SidebarProvider } from "../../ui/sidebar";
@@ -38,10 +38,6 @@ vi.mock(import("./waitingOnYou"), () => ({
       ],
       onAgent: [{ ...entry("t3", "Release notes"), counts: [], discussing: 1 }],
     },
-    inboxes: [],
-    unread: 0,
-    severity: null,
-    machines: null,
     visible: true,
     enabledCount: 1,
   })),
@@ -80,7 +76,9 @@ it("opens from the keyboard, moves with arrows, and hands focus back to the row 
     page.getByRole("button", { name: "Webhook backoff: 1 task" }).element(),
   );
   await userEvent.keyboard("{End}");
-  expect(document.activeElement).toBe(page.getByRole("button", { name: /Open Inbox/ }).element());
+  expect(document.activeElement).toBe(
+    page.getByRole("button", { name: "Release notes: 1 discussing" }).element(),
+  );
   await userEvent.keyboard("{ArrowDown}");
   expect(document.activeElement).toBe(first.element());
 
@@ -89,17 +87,17 @@ it("opens from the keyboard, moves with arrows, and hands focus back to the row 
   await vi.waitFor(() => expect(document.activeElement).toBe(row.element()));
 });
 
-it("opens the Inbox view in the side panel from the list", async () => {
+it("shows only waiting threads in the narrow sheet", async () => {
   await page.viewport(390, 844);
-  useToolSidebarStore.getState().dispatch({ type: "close" });
   await using screen = await render(
     <SidebarProvider defaultOpen>
       <WaitingOnYouRow />
     </SidebarProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: /^Waiting:/ }));
-  await userEvent.click(page.getByRole("button", { name: /Open Inbox/ }));
-  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
+  const sheet = page.getByRole("dialog", { name: "Waiting" });
+  await expect.element(sheet.getByText("Retry toast")).toBeVisible();
+  expect(sheet.query()?.textContent).not.toMatch(/Inbox|Alerts/);
 });
 
 it("replaces the wide thread-list row with a side panel entry point", async () => {
@@ -112,10 +110,10 @@ it("replaces the wide thread-list row with a side panel entry point", async () =
   expect(screen.container.querySelector("[data-waiting-on-you-row]")).toBeNull();
   expect(openWaitingList()).toBe(true);
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
-  expect(useThreadContextSidebarStore.getState().inboxTab).toBe("waiting");
+  expect(useChannelSelection.getState().key).toBe("waiting");
 });
 
-it("lists waiting threads, then those waiting on the agent, in the Inbox's Waiting tab", async () => {
+it("lists waiting threads, then those waiting on the agent, in Waiting", async () => {
   await using screen = await render(
     <SidebarProvider defaultOpen>
       <WaitingThreadsList threads={useWaitingOnYou().threads} />

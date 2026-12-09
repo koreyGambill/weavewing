@@ -1,22 +1,9 @@
-import type {
-  EnvironmentId,
-  Notification,
-  NotificationId,
-  ScheduledTaskId,
-  ThreadId,
-  WaitingCounts,
-  WaitingItemSummary,
-} from "@weave/contracts";
+import type { EnvironmentId, ThreadId, WaitingCounts, WaitingItemSummary } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  NO_WAITING_THREADS,
-  WAITING_ALERTS_LIMIT,
   machineLabels,
-  selectWaitingAlerts,
   selectWaitingThreads,
-  waitingListNote,
-  waitingRowState,
   waitingShortcutAction,
   type WaitingThreadSource,
 } from "./waitingThreads.logic";
@@ -128,115 +115,6 @@ describe("selectWaitingThreads", () => {
       [ENV],
     );
     expect(ids(result.waiting)).toEqual(["on"]);
-  });
-});
-
-const notification = (id: string, partial: Partial<Notification> = {}): Notification => ({
-  id: id as NotificationId,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-  severity: "warning",
-  title: `Alert ${id}`,
-  source: { kind: "automation", scheduledTaskId: "task-ci" as ScheduledTaskId, runId: "run-1" },
-  threadId: null,
-  projectId: null,
-  readAt: null,
-  dismissedAt: null,
-  snoozedUntil: null,
-  repeatCount: 0,
-  ...partial,
-});
-
-describe("selectWaitingAlerts", () => {
-  const now = Date.parse("2026-01-02T00:00:00.000Z");
-
-  it("puts urgent alerts first and keeps newest alerts first within a severity", () => {
-    const groups = [
-      {
-        environmentId: ENV,
-        items: [
-          notification("newer-warning", { updatedAt: "2026-01-01T03:00:00.000Z" }),
-          notification("older-urgent", { severity: "critical" }),
-          notification("newer-urgent", {
-            severity: "critical",
-            updatedAt: "2026-01-01T01:00:00.000Z",
-          }),
-        ],
-      },
-    ];
-    expect(selectWaitingAlerts(groups, now).map(({ notification }) => notification.id)).toEqual([
-      "newer-urgent",
-      "older-urgent",
-      "newer-warning",
-    ]);
-  });
-
-  it("keeps unread inbox alerts no thread owns, newest first", () => {
-    const alerts = selectWaitingAlerts(
-      [
-        {
-          environmentId: ENV,
-          items: [
-            notification("older", { updatedAt: "2026-01-01T01:00:00.000Z" }),
-            notification("thread", { threadId: "t1" as ThreadId }),
-            notification("read", { readAt: "2026-01-01T02:00:00.000Z" }),
-            notification("dismissed", { dismissedAt: "2026-01-01T02:00:00.000Z" }),
-            notification("snoozed", { snoozedUntil: "2026-01-03T00:00:00.000Z" }),
-            notification("woke", {
-              snoozedUntil: "2026-01-01T12:00:00.000Z",
-              updatedAt: "2026-01-01T00:30:00.000Z",
-            }),
-          ],
-        },
-        {
-          environmentId: OTHER_ENV,
-          items: [notification("newer", { updatedAt: "2026-01-01T03:00:00.000Z" })],
-        },
-      ],
-      now,
-    );
-    expect(alerts.map((alert) => alert.notification.id)).toEqual(["newer", "older", "woke"]);
-    expect(alerts[0]!.environmentId).toBe(OTHER_ENV);
-  });
-
-  it("shows at most the limit; the Inbox holds the rest", () => {
-    const items = Array.from({ length: WAITING_ALERTS_LIMIT + 2 }, (_, index) =>
-      notification(`n${index}`),
-    );
-    expect(selectWaitingAlerts([{ environmentId: ENV, items }], now)).toHaveLength(
-      WAITING_ALERTS_LIMIT,
-    );
-  });
-});
-
-describe("waitingRowState", () => {
-  const inbox = (environmentId: EnvironmentId, unreadCount: number) => ({
-    environmentId,
-    unreadCount,
-    items: [],
-  });
-  const waiting = selectWaitingThreads([thread("t1", 1, counts({ task: 1 }))], [ENV]);
-
-  it("hides the row and its palette entry with waiting cards off, whatever is unread", () => {
-    expect(waitingRowState(NO_WAITING_THREADS, [inbox(ENV, 3)], [])).toBeNull();
-  });
-
-  it("counts unread only from machines with waiting cards on", () => {
-    expect(
-      waitingRowState(NO_WAITING_THREADS, [inbox(ENV, 2), inbox(OTHER_ENV, 5)], [ENV]),
-    ).toMatchObject({ unread: 2, inboxes: [{ environmentId: ENV }] });
-    expect(waitingRowState(NO_WAITING_THREADS, [inbox(OTHER_ENV, 5)], [ENV])).toBeNull();
-    expect(waitingRowState(waiting, [], [ENV])).toMatchObject({ unread: 0 });
-  });
-});
-
-describe("waitingListNote", () => {
-  it("says what is unread only when the list would otherwise be empty", () => {
-    expect(waitingListNote(NO_WAITING_THREADS, 0, 2)).toBe("2 unread in Inbox");
-    expect(waitingListNote(NO_WAITING_THREADS, 1, 2)).toBeNull();
-    expect(
-      waitingListNote(selectWaitingThreads([thread("t1", 1, counts({ task: 1 }))], [ENV]), 0, 2),
-    ).toBeNull();
   });
 });
 

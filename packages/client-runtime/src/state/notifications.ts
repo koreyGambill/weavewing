@@ -51,25 +51,6 @@ export function notificationTab(item: Notification, nowMs: number): Notification
   return "inbox";
 }
 
-const NOTIFICATION_SEVERITY_RANK: Record<NotificationSeverity, number> = {
-  info: 0,
-  warning: 1,
-  critical: 2,
-};
-
-export function maxNotificationSeverity(
-  severities: Iterable<NotificationSeverity | null>,
-): NotificationSeverity | null {
-  let max: NotificationSeverity | null = null;
-  for (const severity of severities)
-    if (
-      severity !== null &&
-      (max === null || NOTIFICATION_SEVERITY_RANK[severity] > NOTIFICATION_SEVERITY_RANK[max])
-    )
-      max = severity;
-  return max;
-}
-
 /**
  * Picks the items worth an OS alert: a warning or critical that is unread in the inbox tab and was
  * just raised (or raised again), or whose snooze just ended. The first observation only primes,

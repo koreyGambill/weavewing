@@ -6,14 +6,6 @@ import type { TodoFilter } from "./components/reviews/todoList.logic";
 import { isGlobalViewId, type ViewId, type ViewSectionId } from "./components/ToolSidebar.logic";
 import { adoptRetiredRailSelection, useToolSidebarStore } from "./toolSidebarStore";
 
-export type InboxTab = "inbox" | "waiting" | "snoozed" | "dismissed";
-/** A notification opened from the inbox list. */
-export type InboxSelection = {
-  readonly kind: "notification";
-  readonly environmentId: string;
-  readonly id: string;
-};
-
 export interface ShowTarget {
   /**
    * The thread the view is for. The side panel follows it when it already follows that thread,
@@ -28,8 +20,6 @@ export interface ShowTarget {
   readonly environmentId?: string;
   /** The section of a merged view to expand and scroll to. */
   readonly section?: ViewSectionId;
-  /** Opens the inbox on this notification. */
-  readonly notification?: { readonly environmentId: string; readonly id: string };
 }
 
 /** The automation the Automations view shows in detail; it outlives switching threads. */
@@ -47,8 +37,6 @@ interface ThreadContextSidebarState {
   environmentSelection: { thread: ScopedThreadRef; id: string } | null;
   /** The artifact the Artifacts view opens on, for its thread only; null lists them all. */
   artifactSelection: { thread: ScopedThreadRef | null; id: string } | null;
-  inboxTab: InboxTab;
-  inboxSelection: InboxSelection | null;
   automationSelection: AutomationSelection | null;
   /** The thread Automations lists only the automations of; null lists every automation. */
   automationThread: ScopedThreadRef | null;
@@ -64,8 +52,6 @@ interface ThreadContextSidebarState {
   setTodoShowClosed: (show: boolean) => void;
   setTodoScope: (scope: "thread" | "all") => void;
   selectEnvironment: (thread: ScopedThreadRef, id: string | null) => void;
-  setInboxTab: (tab: InboxTab) => void;
-  selectInbox: (selection: InboxSelection | null) => void;
 }
 
 export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
@@ -76,8 +62,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
       todoScope: "thread",
       environmentSelection: null,
       artifactSelection: null,
-      inboxTab: "inbox",
-      inboxSelection: null,
       automationSelection: null,
       automationThread: null,
       setAutomationThread: (automationThread) => set({ automationThread }),
@@ -108,14 +92,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                   : null,
               }
             : {}),
-          ...(view === "inbox"
-            ? {
-                inboxSelection: target.notification
-                  ? { kind: "notification" as const, ...target.notification }
-                  : null,
-                ...(target.notification ? { inboxTab: "inbox" as const } : {}),
-              }
-            : {}),
           ...(section === "details:environments"
             ? {
                 environmentSelection:
@@ -143,8 +119,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
       setTodoShowClosed: (todoShowClosed) => set({ todoShowClosed }),
       setTodoScope: (todoScope) => set({ todoScope }),
       selectEnvironment: (thread, id) => set({ environmentSelection: id ? { thread, id } : null }),
-      setInboxTab: (inboxTab) => set({ inboxTab, inboxSelection: null }),
-      selectInbox: (inboxSelection) => set({ inboxSelection }),
     }),
     {
       name: "weave:thread-context-sidebar",

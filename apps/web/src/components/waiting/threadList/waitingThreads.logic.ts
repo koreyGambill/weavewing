@@ -1,13 +1,10 @@
 import type {
   EnvironmentId,
-  Notification,
-  NotificationSeverity,
   ScopedThreadRef,
   WaitingCounts,
   WaitingItemKind,
   WaitingItemSummary,
 } from "@weave/contracts";
-import { notificationTab } from "@weave/client-runtime/state/notifications";
 
 import { waitingStripSummary } from "../waitingStrip.logic";
 
@@ -123,91 +120,11 @@ const sameList = (a: ReadonlyArray<WaitingThread>, b: ReadonlyArray<WaitingThrea
 export const sameWaitingThreads = (a: WaitingThreads, b: WaitingThreads) =>
   sameList(a.waiting, b.waiting) && sameList(a.onAgent, b.onAgent);
 
-export interface WaitingAlert {
-  readonly environmentId: EnvironmentId;
-  readonly notification: Notification;
-}
-
-/** The most alerts the list shows; the Inbox holds the rest. */
-export const WAITING_ALERTS_LIMIT = 5;
-
-/**
- * Unread notifications in the Inbox tab that no thread owns, such as automation failures, by
- * severity and then newest first. The narrow sheet shows a short list.
- */
-export function selectWaitingAlerts(
-  groups: ReadonlyArray<Pick<WaitingInbox, "environmentId" | "items">>,
-  nowMs: number,
-  limit = WAITING_ALERTS_LIMIT,
-): ReadonlyArray<WaitingAlert> {
-  return groups
-    .flatMap(({ environmentId, items }) =>
-      items
-        .filter((notification) => isUnreadAlert(notification, nowMs))
-        .map((notification) => ({ environmentId, notification })),
-    )
-    .sort(
-      (a, b) =>
-        ALERT_SEVERITY[a.notification.severity] - ALERT_SEVERITY[b.notification.severity] ||
-        b.notification.updatedAt.localeCompare(a.notification.updatedAt),
-    )
-    .slice(0, limit);
-}
-
-const ALERT_SEVERITY: Record<NotificationSeverity, number> = {
-  critical: 0,
-  warning: 1,
-  info: 2,
-};
-
-function isUnreadAlert(notification: Notification, nowMs: number): boolean {
-  return (
-    notification.threadId === null &&
-    notification.readAt === null &&
-    notificationTab(notification, nowMs) === "inbox"
-  );
-}
-
-/** The row's accessible name: what it counts and that it opens a list. */
-export function waitingRowLabel(threads: number, unread: number): string {
-  const parts = [
-    threads > 0 ? `${threads} ${threads === 1 ? "thread" : "threads"} waiting on you` : null,
-    unread > 0 ? `${unread} unread ${unread === 1 ? "notification" : "notifications"}` : null,
-  ].filter((part) => part !== null);
-  return parts.length === 0 ? "Waiting" : `Waiting: ${parts.join(", ")}`;
-}
-
-export interface WaitingInbox {
-  readonly environmentId: EnvironmentId;
-  /** Exact, from the stream's counts, never from its capped items. */
-  readonly unreadCount: number;
-  readonly items: ReadonlyArray<Notification>;
-}
-
-/**
- * What the row and its palette entry show, or null to hide both. Only environments with waiting
- * cards on take part, so turning the setting off hides the row whatever is unread; the Inbox
- * keeps its own entry points.
- */
-export function waitingRowState(
-  threads: WaitingThreads,
-  inboxes: ReadonlyArray<WaitingInbox>,
-  enabledEnvironmentIds: ReadonlyArray<EnvironmentId>,
-): { readonly inboxes: ReadonlyArray<WaitingInbox>; readonly unread: number } | null {
-  const enabled = inboxes.filter((inbox) => enabledEnvironmentIds.includes(inbox.environmentId));
-  const unread = enabled.reduce((total, inbox) => total + inbox.unreadCount, 0);
-  return threads.waiting.length > 0 || unread > 0 ? { inboxes: enabled, unread } : null;
-}
-
-/** Said in place of the list when only thread-owned notifications are unread. */
-export function waitingListNote(
-  threads: WaitingThreads,
-  alerts: number,
-  unread: number,
-): string | null {
-  return threads.waiting.length === 0 && threads.onAgent.length === 0 && alerts === 0 && unread > 0
-    ? `${unread} unread in Inbox`
-    : null;
+/** Labels the Waiting row with the number of threads that need attention. */
+export function waitingRowLabel(threads: number): string {
+  return threads === 0
+    ? "Waiting"
+    : `Waiting: ${threads} ${threads === 1 ? "thread" : "threads"} waiting on you`;
 }
 
 /** Each connected machine's name, or null while only one is connected and names add nothing. */

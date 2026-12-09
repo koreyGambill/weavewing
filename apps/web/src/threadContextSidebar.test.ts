@@ -309,14 +309,6 @@ describe("thread views store", () => {
     ],
     ["automation marker", "calendar", {}, {}, { view: "calendar" }, { automationThread: null }],
     [
-      "notification open",
-      "inbox",
-      { notification: { environmentId: "local", id: "n1" } },
-      {},
-      { view: "inbox" },
-      { inboxSelection: { kind: "notification", environmentId: "local", id: "n1" } },
-    ],
-    [
       "review reminder, from another thread",
       "artifacts",
       { thread: child, artifactId: "r1", arriving: true },
@@ -421,11 +413,6 @@ describe("thread views store", () => {
     expect(useThreadContextSidebarStore.getState().environmentSelection).toEqual({
       thread: child,
       id: "e",
-    });
-    store.show("inbox", { notification: { environmentId: "local", id: "n1" } });
-    expect(useThreadContextSidebarStore.getState()).toMatchObject({
-      inboxTab: "inbox",
-      inboxSelection: { kind: "notification", environmentId: "local", id: "n1" },
     });
     vi.unstubAllGlobals();
   });

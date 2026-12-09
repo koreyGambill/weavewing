@@ -1,13 +1,9 @@
-import { minuteTickMs } from "@weave/client-runtime/clock";
-import type { NotificationSeverity } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { BellIcon, UserRoundIcon } from "lucide-react";
+import { UserRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
-import { useNowMinute } from "../../../hooks/useNowMinute";
 import { useStableCallback } from "../../../hooks/useStableCallback";
-import { cn } from "../../../lib/utils";
 import { registerCommands } from "../../../shortcuts/dispatcher";
 import { openThreadQuestions } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
@@ -15,7 +11,6 @@ import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../../ToolSidebar.logic";
 import { openChannels } from "../../channels/channelNavigation";
 import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../../ui/sheet";
 import { SidebarMenuButton, useSidebar } from "../../ui/sidebar";
 import { toastManager } from "../../ui/toast";
@@ -24,11 +19,8 @@ import { WAITING_KIND_LABEL, trackedAnswerCountLabel } from "../waitingStrip.log
 import { registerWaitingListOpener } from "./waitingListCommand";
 import { useWaitingMachines, useWaitingOnYou } from "./waitingOnYou";
 import {
-  selectWaitingAlerts,
-  waitingListNote,
   waitingRowLabel,
   waitingShortcutAction,
-  type WaitingAlert,
   type WaitingThread,
   type WaitingThreadItem,
   type WaitingThreads,
@@ -36,24 +28,9 @@ import {
 
 const ITEM = "[data-waiting-list-item]";
 
-const UNREAD_TEXT: Record<NotificationSeverity, string> = {
-  critical: "text-destructive-foreground",
-  warning: "text-warning-foreground",
-  info: "text-muted-foreground",
-};
-
-const SEVERITY_BADGE: Record<NotificationSeverity, "error" | "warning" | "secondary"> = {
-  critical: "error",
-  warning: "warning",
-  info: "secondary",
-};
-
-/**
- * "Waiting" at the top of the thread list: how many threads wait on the user, and a short
- * list of them with alerts no thread owns. It reads only what the client already streams.
- */
+/** Opens the narrow Waiting sheet from the thread list. */
 export function WaitingOnYouRow() {
-  const { threads, inboxes, unread, severity, machines, visible, enabledCount } = useWaitingOnYou();
+  const { threads, visible, enabledCount } = useWaitingOnYou();
   const [open, setOpen] = useState(false);
   // Closing with nothing left keeps the list from reopening when something next waits.
   if (!visible && open) setOpen(false);
@@ -102,7 +79,7 @@ export function WaitingOnYouRow() {
   if (wide || !visible) return null;
 
   const waitingCount = threads.waiting.length;
-  const label = waitingRowLabel(waitingCount, unread);
+  const label = waitingRowLabel(waitingCount);
   const close = () => setOpen(false);
   const trigger = (
     <SidebarMenuButton
@@ -116,17 +93,6 @@ export function WaitingOnYouRow() {
       <UserRoundIcon />
       <span className="min-w-0 flex-1 truncate text-sidebar-foreground">Waiting</span>
       <span className="flex shrink-0 items-center gap-1">
-        {unread > 0 ? (
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
-              UNREAD_TEXT[severity ?? "info"],
-            )}
-          >
-            <BellIcon aria-hidden className="size-3" />
-            {unread}
-          </span>
-        ) : null}
         {waitingCount > 0 ? (
           <Badge variant="info" size="sm">
             {waitingCount}
@@ -135,17 +101,6 @@ export function WaitingOnYouRow() {
       </span>
     </SidebarMenuButton>
   );
-  const list = (
-    <WaitingList
-      threads={threads}
-      inboxes={inboxes}
-      unread={unread}
-      machines={machines}
-      onDone={close}
-      returnFocus={() => triggerRef.current?.focus({ preventScroll: true })}
-    />
-  );
-
   return (
     <div className="pt-1">
       {trigger}
@@ -159,7 +114,9 @@ export function WaitingOnYouRow() {
           <SheetHeader>
             <SheetTitle>Waiting</SheetTitle>
           </SheetHeader>
-          <div className="min-h-0 overflow-y-auto px-3 pb-4">{list}</div>
+          <div className="min-h-0 overflow-y-auto px-3 pb-4">
+            <WaitingThreadsList threads={threads} onDone={close} />
+          </div>
         </SheetPopup>
       </Sheet>
     </div>
@@ -175,9 +132,15 @@ export function openWaitingView() {
  * Threads with questions or tasks waiting on you, each naming what it
  * waits for, then the ones waiting on their agent. Opening a question lands on Questions.
  */
-export function WaitingThreadsList({ threads }: { threads: WaitingThreads }) {
+export function WaitingThreadsList({
+  threads,
+  onDone,
+}: {
+  threads: WaitingThreads;
+  onDone?: () => void;
+}) {
   const machines = useWaitingMachines();
-  const openThread = useOpenWaitingThread();
+  const openThread = useOpenWaitingThread(onDone);
   return (
     <div className="flex flex-col gap-2 px-1 py-2 text-sm" onKeyDown={moveFocus}>
       {threads.waiting.length > 0 ? (
@@ -242,7 +205,7 @@ function useOpenWaitingThread(onDone?: () => void) {
   };
 }
 
-/** Arrow keys, Home and End move between the list's rows and its Open Inbox button. */
+/** Arrow keys, Home and End move between the list's rows. */
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(ITEM));
   if (items.length === 0) return;
@@ -260,106 +223,6 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   if (!next) return;
   event.preventDefault();
   next.focus();
-}
-
-function WaitingList({
-  threads,
-  inboxes,
-  unread,
-  machines,
-  onDone,
-  returnFocus,
-}: {
-  threads: WaitingThreads;
-  inboxes: ReturnType<typeof useWaitingOnYou>["inboxes"];
-  unread: number;
-  machines: ReturnType<typeof useWaitingOnYou>["machines"];
-  onDone?: () => void;
-  returnFocus?: () => void;
-}) {
-  const sidebar = useSidebar();
-  const now = minuteTickMs(useNowMinute());
-  const alerts = selectWaitingAlerts(inboxes, now);
-  const note = waitingListNote(threads, alerts.length, unread);
-  const openThread = useOpenWaitingThread(onDone);
-  // Focus goes back to the row first, so closing the side panel later returns it there.
-  const openInbox = (alert: WaitingAlert | null) => {
-    onDone?.();
-    if (sidebar.isMobile) sidebar.setOpenMobile(false);
-    else returnFocus?.();
-    openChannels(null, alert?.environmentId);
-  };
-
-  return (
-    <div className="flex flex-col gap-2 py-1 text-sm" onKeyDown={moveFocus}>
-      <WaitingAlerts alerts={alerts} onOpen={openInbox} />
-      {threads.waiting.length > 0 ? (
-        <Section title={`Threads · ${threads.waiting.length}`} spaced>
-          {threads.waiting.map((thread) => (
-            <ThreadEntry
-              key={thread.key}
-              thread={thread}
-              machine={machines?.get(thread.ref.environmentId) ?? null}
-              onOpen={openThread}
-            />
-          ))}
-        </Section>
-      ) : null}
-      {threads.onAgent.length > 0 ? (
-        <Section title="Waiting on the agent" quiet>
-          {threads.onAgent.map((thread) => (
-            <ThreadEntry
-              key={thread.key}
-              thread={thread}
-              machine={machines?.get(thread.ref.environmentId) ?? null}
-              quiet
-              onOpen={openThread}
-            />
-          ))}
-        </Section>
-      ) : null}
-      {note ? <p className="px-2 text-muted-foreground">{note}</p> : null}
-      <Button
-        variant="outline"
-        size="sm"
-        data-waiting-list-item=""
-        className="mx-2"
-        onClick={() => openInbox(null)}
-      >
-        <BellIcon />
-        Open Inbox
-        {unread > 0 ? <span className="text-muted-foreground tabular-nums">{unread}</span> : null}
-      </Button>
-    </div>
-  );
-}
-
-function WaitingAlerts({
-  alerts,
-  onOpen,
-}: {
-  alerts: ReadonlyArray<WaitingAlert>;
-  onOpen: (alert: WaitingAlert) => void;
-}) {
-  if (alerts.length === 0) return null;
-  const rows = alerts.map((alert) => (
-    <li key={`${alert.environmentId}:${alert.notification.id}`}>
-      <button
-        type="button"
-        data-waiting-list-item=""
-        className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        onClick={() => onOpen(alert)}
-      >
-        <span className="min-w-0 flex-1 break-words">{alert.notification.title}</span>
-        {alert.notification.severity === "info" ? null : (
-          <Badge variant={SEVERITY_BADGE[alert.notification.severity]} size="sm">
-            {alert.notification.severity}
-          </Badge>
-        )}
-      </button>
-    </li>
-  ));
-  return <Section title="Alerts">{rows}</Section>;
 }
 
 function Section({

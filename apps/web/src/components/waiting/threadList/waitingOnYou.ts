@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { maxNotificationSeverity } from "@weave/client-runtime/state/notifications";
 import { Atom } from "effect/reactivity";
 
 import { useEnvironments } from "../../../state/environments";
-import { useInboxEnvironments } from "../../../state/inbox";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/threadQuestions";
 import { environmentThreadShells } from "../../../state/threads";
 import {
@@ -11,7 +9,6 @@ import {
   machineLabels,
   selectWaitingThreads,
   sameWaitingThreads,
-  waitingRowState,
 } from "./waitingThreads.logic";
 
 /**
@@ -35,28 +32,9 @@ export const waitingThreadsAtom = Atom.make((get) => {
 export function useWaitingOnYou() {
   const threads = useAtomValue(waitingThreadsAtom);
   const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
-  const groups = useInboxEnvironments();
-  const machines = useWaitingMachines();
-  const row = waitingRowState(
-    threads,
-    groups.map((group) => ({
-      environmentId: group.environment.environmentId,
-      unreadCount: group.inbox?.unreadCount ?? 0,
-      items: group.inbox?.items ?? [],
-    })),
-    enabled,
-  );
   return {
     threads,
-    inboxes: row?.inboxes ?? [],
-    unread: row?.unread ?? 0,
-    severity: maxNotificationSeverity(
-      groups
-        .filter((group) => enabled.includes(group.environment.environmentId))
-        .map((group) => group.inbox?.maxUnreadSeverity ?? null),
-    ),
-    machines,
-    visible: row !== null,
+    visible: threads.waiting.length > 0 || threads.onAgent.length > 0,
     /** Machines with waiting cards on; none means the feature is off everywhere. */
     enabledCount: enabled.length,
   };
