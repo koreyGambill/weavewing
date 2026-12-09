@@ -33,6 +33,7 @@ export function cachedPendingRecordCount(environmentId: EnvironmentId, threadId:
 const pendingRecordRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-record:pending",
   tag: WS_METHODS.threadRecordRead,
+  staleTimeMs: 0,
   idleTtlMs: 0,
   onAnswer: ({ environmentId, input }, page, registry) =>
     Effect.sync(() =>
