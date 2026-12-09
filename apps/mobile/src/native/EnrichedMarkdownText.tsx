@@ -248,21 +248,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     return { ...files, plainText: null, markdown: markdownWithTableBreaks(files.markdown) };
   }, [props.markdown, fileEmbedLabel, untrusted]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
-  const [untrustedLinks, setUntrustedLinks] = useState<{
-    markdown: string;
-    entries: readonly MarkdownLinkOccurrence[];
-  } | null>(null);
+  const [markdownWithUnsupportedLink, setMarkdownWithUnsupportedLink] = useState<string | null>(
+    null,
+  );
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     if (untrusted) {
-      setUntrustedLinks((previous) =>
-        previous?.markdown === markdown &&
-        previous.entries.length === links.length &&
-        previous.entries.every(
-          (entry, index) => entry.url === links[index]?.url && entry.label === links[index]?.label,
-        )
-          ? previous
-          : { markdown, entries: links },
-      );
+      if (links.some(({ url }) => !/^https?:\/\//i.test(url))) {
+        setMarkdownWithUnsupportedLink(markdown);
+      }
       return;
     }
     const urls = [...new Set(links.map((link) => link.url))];
@@ -301,13 +294,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { fileContextMenu, onFileContextMenuAction } = props;
   const onLinkPress = (url: string) => {
     if (untrusted) {
-      if (/^https?:\/\//i.test(url)) {
-        const labels =
-          untrustedLinks?.markdown === markdown
-            ? untrustedLinks.entries.filter((link) => link.url === url).map((link) => link.label)
-            : [];
-        props.onUntrustedLinkPress?.(url, labels);
-      }
+      if (/^https?:\/\//i.test(url)) props.onUntrustedLinkPress?.(url);
       return;
     }
     const model = enrichedModelReference(url, props.models);
@@ -503,10 +490,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     );
   };
 
-  const hasUnsupportedLink =
-    untrustedLinks?.markdown === markdown &&
-    untrustedLinks.entries.some(({ url }) => !/^https?:\/\//i.test(url));
-  if (untrusted && (plainText !== null || hasUnsupportedLink)) {
+  if (untrusted && (plainText !== null || markdownWithUnsupportedLink === markdown)) {
     return (
       <Text
         selectable={props.selectable ?? true}

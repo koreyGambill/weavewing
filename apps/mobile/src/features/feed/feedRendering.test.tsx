@@ -98,6 +98,9 @@ vi.mock("react-native", () => ({
     </div>
   ),
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
+    <button onClick={onPress}>{children}</button>
+  ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
 }));
 vi.mock("@legendapp/list/react-native", () => ({
@@ -236,7 +239,7 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
   );
   expect(feed).toContain("Channel &lt;b&gt;name&lt;/b&gt;");
   expect(timeline).toContain("Post **title**");
-  expect(timeline).toContain("Link &lt;b&gt;label&lt;/b&gt; · example.test");
+  expect(timeline).toContain("<span>example.test</span><span>Link &lt;b&gt;label&lt;/b&gt;</span>");
   expect(timeline).toContain('data-markdown="Markdown **body**');
 });
 

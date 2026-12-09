@@ -13,7 +13,7 @@ import {
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useRef, useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { Button } from "../../components/ui/Button";
@@ -350,12 +350,19 @@ function TimelineList({
                     onPress={() => copyTextWithHaptic(`${post.title}\n${post.body}`)}
                   />
                   {destination ? (
-                    <Button
-                      label={`${revealFeedLinkControls(linkLabel)} · ${destination.host}`}
-                      size="compact"
-                      tone="text"
+                    <Pressable
+                      accessibilityRole="link"
+                      accessibilityLabel={`${destination.host}, ${revealFeedLinkControls(linkLabel)}`}
                       onPress={() => openFeedDestination(destination)}
-                    />
+                      className="max-w-full self-start rounded-xl px-3 py-1.5 active:opacity-70"
+                    >
+                      <Text className="font-weave-medium text-primary-text">
+                        {destination.host}
+                      </Text>
+                      <Text numberOfLines={1} className="text-sm text-foreground-secondary">
+                        {revealFeedLinkControls(linkLabel)}
+                      </Text>
+                    </Pressable>
                   ) : null}
                   {openThread ? (
                     <Button

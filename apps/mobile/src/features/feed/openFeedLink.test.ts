@@ -10,55 +10,53 @@ vi.mock("react-native", () => ({
 
 beforeEach(() => vi.clearAllMocks());
 
-function expectConfirmation(url: string) {
+function confirmation() {
   expect(Linking.openURL).not.toHaveBeenCalled();
   const [title, message, actions] = vi.mocked(Alert.alert).mock.calls[0]!;
-  expect(title).toBe(`Open ${new URL(url).host}?`);
-  expect(message).toBe(url);
   expect(actions?.map((item) => item.text)).toEqual(["Cancel", "Open"]);
-  actions?.find((item) => item.text === "Open")?.onPress?.();
-  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(message);
+  const press = (text: string) => actions?.find((item) => item.text === text)?.onPress?.();
+  return { title, paragraphs: message!.split("\n\n"), press };
 }
 
-it.each([
-  ["https://example.test/report", "https://example.test/report"],
-  ["https://example.test/report", "  https://example.test/report\n"],
-  ["https://github.com/o/r/blob/main/README.md", "https://github.com/o/r/blob/main/README.md"],
-  ["HTTPS://EXAMPLE.TEST/report", "https://Example.Test/report"],
-  ["https://example.test", "https://example.test/"],
-  ["https://example.test/a?b=1#c", "https://example.test/a?b=1#c"],
-])("opens %s directly when its label is the same URL", (url, label) => {
-  openFeedLink(url, [label]);
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(parseFeedDestination(url)?.url);
+it("asks before opening a clean body link and opens only on Open", () => {
+  openFeedLink("https://example.test/a?b=1#c");
+  const { title, paragraphs, press } = confirmation();
+  expect(title).toBe("example.test");
+  expect(paragraphs).toEqual(["https://example.test/a?b=1#c"]);
+  press("Cancel");
+  expect(Linking.openURL).not.toHaveBeenCalled();
+  press("Open");
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://example.test/a?b=1#c");
 });
 
 it.each([
-  ["https://example.test/report", ["docs"]],
-  ["https://example.test/report", ["README.md"]],
-  ["https://example.test/report", ["bank.example"]],
-  ["https://example.test/report", ["bank․example"]],
-  ["https://example.test/report", ["bank. example"]],
-  ["https://example.test/report", ["bank", ".example"]],
-  ["https://example.test/report", ["https://example.test/report", "Report"]],
-  ["http://example.test/report", ["https://example.test/report"]],
-  ["https://example.test/report", ["https://example.test:8443/report"]],
-  ["https://example.test/report", ["https://other.test/report"]],
-  ["https://example.test/report", ["https://example.test/report/"]],
-  ["https://example.test/report", ["https://example.test/report?x=1"]],
-  ["https://example.test/report", ["https://example.test/report#x"]],
-  ["https://example.test/report", ["https://exаmple.test/report"]],
-  ["https://example.test/report", ["https://example.test/re​port"]],
-  ["https://example.test/report", ["https://example.test/re\tport"]],
-  ["https://example.test/report", []],
-  ["https://u@example.test/report", ["https://u@example.test/report"]],
-  ["https://xn--bcher-kva.example/report", ["https://xn--bcher-kva.example/report"]],
-  ["https://192.0.2.1/report", ["https://192.0.2.1/report"]],
-  ["https://[2001:db8::1]/report", ["https://[2001:db8::1]/report"]],
-  ["https://example.test/a‍", ["https://example.test/a‍"]],
-] as const)("confirms %s labeled %j before opening it", (url, labels) => {
-  openFeedLink(url, labels);
-  expectConfirmation(parseFeedDestination(url)!.url);
+  ["https://u@example.test/report", "example.test", "sign-in information"],
+  ["https://example.test@evil.test/report", "evil.test", "sign-in information"],
+  ["https://xn--bcher-kva.example/report", "xn--bcher-kva.example", "international characters"],
+  ["https://192.0.2.1/report", "192.0.2.1", "numeric IP address"],
+  ["https://[2001:db8::1]/report", "[2001:db8::1]", "numeric IP address"],
+  ["https://example.test/a\u200D", "example.test", "invisible characters"],
+])("warns about %s above its URL", (url, host, warning) => {
+  openFeedLink(url);
+  const { title, paragraphs, press } = confirmation();
+  expect(title).toBe(host);
+  expect(paragraphs).toHaveLength(2);
+  expect(paragraphs[0]).toContain(warning);
+  expect(paragraphs[1]).toBe(parseFeedDestination(url)!.url);
+  press("Open");
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(paragraphs[1]);
+});
+
+it("shortens a long URL in the middle but opens all of it", () => {
+  const url = `https://example.test/${"a".repeat(400)}/end`;
+  openFeedLink(url);
+  const { title, paragraphs, press } = confirmation();
+  expect(title).toBe("example.test");
+  expect(paragraphs[0]).toMatch(/^https:\/\/example\.test\/a+…a+\/end$/);
+  expect(paragraphs[0]!.length).toBeLessThan(url.length);
+  expect(paragraphs[1]).toContain("shortened");
+  press("Open");
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(url);
 });
 
 it.each([
@@ -69,7 +67,7 @@ it.each([
   "https://[",
   "/relative",
 ])("rejects %s without opening or prompting", (url) => {
-  openFeedLink(url, [url]);
+  openFeedLink(url);
   expect(Linking.openURL).not.toHaveBeenCalled();
   expect(Alert.alert).not.toHaveBeenCalled();
 });
@@ -80,11 +78,12 @@ it("opens a post's link button directly unless its destination is suspicious", (
   expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://example.test/report");
   vi.clearAllMocks();
   openFeedDestination(parseFeedDestination("https://xn--bcher-kva.example/report")!);
-  expectConfirmation("https://xn--bcher-kva.example/report");
+  confirmation().press("Open");
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://xn--bcher-kva.example/report");
 });
 
 it.each(["bаnk.example", "bank\u{1D41A}.example"])(
-  "confirms the non-ASCII authority %s even when the URL runtime leaves it unchanged",
+  "warns about the non-ASCII authority %s even when the URL runtime leaves it unchanged",
   (hostname) => {
     const NativeURL = URL;
     try {
@@ -99,7 +98,7 @@ it.each(["bаnk.example", "bank\u{1D41A}.example"])(
           }
         },
       );
-      expect(parseFeedDestination(`https://${hostname}`)?.needsConfirmation).toBe(true);
+      expect(parseFeedDestination(`https://${hostname}`)?.warning).toContain("international");
     } finally {
       vi.unstubAllGlobals();
     }

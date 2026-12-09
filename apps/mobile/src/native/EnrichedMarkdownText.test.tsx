@@ -7,7 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { MobileEnrichedMarkdownText } from "./EnrichedMarkdownText";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
-beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 const bridge = vi.hoisted(() => ({
@@ -98,7 +101,7 @@ it("passes neither file chips nor an image URL through the untrusted native boun
   expect(bridge.current?.renderers?.video?.({} as never)?.props).toEqual({});
   bridge.current?.onLinkPress?.({ url: "file:///example" });
   bridge.current?.onLinkPress?.({ url: "https://example.test" });
-  expect(openLink.mock.calls).toEqual([["https://example.test", ["Example"]]]);
+  expect(openLink.mock.calls).toEqual([["https://example.test"]]);
   const source = await bridge.current?.resolveImageSource?.(image);
   expect(source).toEqual({ uri: "" });
   await act(async () => root.unmount());
@@ -117,23 +120,50 @@ it("renders excessive nesting as native plain text without calling the Markdown 
   await act(async () => root.unmount());
 });
 
-it("lets a long press inspect an untrusted link before opening it", async () => {
+it.each([
+  ["[https://example.test/report](https://example.test/report)", "https://example.test/report"],
+  ["<https://example.test/report>", "https://example.test/report"],
+  [
+    "Sign in: \u202E<https://evil.test/#/elpmaxe.doog//:sptth>",
+    "https://evil.test/#/elpmaxe.doog//:sptth",
+  ],
+  [
+    "[||https://evil.test/#||https://good.example/login](https://evil.test/#https://good.example/login)",
+    "https://evil.test/#https://good.example/login",
+  ],
+])("asks before opening the body link in %j on tap or long press", async (markdown, url) => {
   const root = createRoot(document.createElement("div"));
   await act(async () =>
     root.render(
       <MobileEnrichedMarkdownText
         untrusted
         textStyle={textStyle}
-        markdown="[Example](https://example.test/report)"
+        markdown={markdown}
+        onUntrustedLinkPress={openFeedLink}
         onUntrustedLinkLongPress={openFeedLink}
       />,
     ),
   );
-  bridge.current?.onLinkLongPress?.({ url: "https://example.test/report" });
-  expect(Alert.alert).toHaveBeenCalledWith("Open example.test?", "https://example.test/report", [
-    { text: "Cancel", style: "cancel" },
-    { text: "Open", onPress: expect.any(Function) },
-  ]);
+  // The native parser reports the drawn label; a label matching the URL earns no trust.
+  await act(async () =>
+    bridge.current?.onLinksChange?.([
+      { url, label: url } as Parameters<
+        NonNullable<NonNullable<typeof bridge.current>["onLinksChange"]>
+      >[0][number],
+    ]),
+  );
+  bridge.current?.onLinkPress?.({ url });
+  bridge.current?.onLinkLongPress?.({ url });
   expect(Linking.openURL).not.toHaveBeenCalled();
+  const calls = vi.mocked(Alert.alert).mock.calls;
+  expect(calls).toHaveLength(2);
+  for (const [title, message] of calls) {
+    expect(title).toBe(new URL(url).host);
+    expect(message).toBe(url);
+  }
+  calls[0]![2]?.find((button) => button.text === "Cancel")?.onPress?.();
+  expect(Linking.openURL).not.toHaveBeenCalled();
+  calls[1]![2]?.find((button) => button.text === "Open")?.onPress?.();
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(url);
   await act(async () => root.unmount());
 });
