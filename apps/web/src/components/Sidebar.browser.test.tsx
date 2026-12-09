@@ -416,6 +416,53 @@ it("shows mutually exclusive row display options in the View menu", async () => 
   await expect.element(dense).toHaveAttribute("aria-checked", "false");
 });
 
+it.each([false, true])(
+  "gives project-grouped titles room with wrapping set to %s",
+  async (wrap) => {
+    const activeProject = project("active");
+    const title =
+      "Review the project layout and verify the sidebar title wraps across ordinary words";
+    const thread = { ...threadShell(activeProject.id, 0), title };
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+    using restore = new DisposableStack();
+    const previousSettings = getClientSettings();
+    restore.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadTitleWrap: wrap });
+    const groupByKey = "weave:sidebar:group-by";
+    const previousGroupBy = localStorage.getItem(groupByKey);
+    restore.defer(() => {
+      if (previousGroupBy === null) localStorage.removeItem(groupByKey);
+      else localStorage.setItem(groupByKey, previousGroupBy);
+    });
+    localStorage.setItem(groupByKey, JSON.stringify("project"));
+
+    await using screen = await render(
+      <>
+        <style>{appCss}</style>
+        <SidebarProvider style={{ height: 700, minHeight: 700 }}>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </>,
+    );
+
+    const titleText = screen.getByText(title, { exact: true });
+    await expect.element(titleText).toBeVisible();
+    const node = titleText.element();
+    const row = node.closest("[data-sidebar-row]")!;
+    expect(row.getAttribute("data-sidebar-parent")).toMatch(/^folder:/);
+    expect(node.getBoundingClientRect().width).toBeGreaterThanOrEqual(120);
+    expect(row.getBoundingClientRect().height).toBeLessThan(120);
+    const lines = document.createRange();
+    lines.selectNodeContents(node);
+    if (wrap) expect(lines.getClientRects().length).toBeGreaterThan(1);
+    else expect(lines.getClientRects()).toHaveLength(1);
+    expect(row).toHaveAttribute("data-testid", "sidebar-row-card");
+  },
+);
+
 it("lays wrapped snoozed and settled titles out in standard thread cards", async () => {
   await page.viewport(1280, 800);
   const activeProject = project("active");

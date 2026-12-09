@@ -4464,13 +4464,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           </MenuCheckboxItem>
                           <MenuCheckboxItem
                             variant="switch"
-                            checked={
-                              denseRows || (groupBy === "project" && !sidebarThreadTitleWrap)
-                            }
+                            checked={denseRows}
                             disabled={groupBy === "project"}
                             aria-description={
                               groupBy === "project"
-                                ? "Project folders use compact rows when title wrapping is off."
+                                ? "Project folders use standard rows."
                                 : undefined
                             }
                             onCheckedChange={(checked) =>
@@ -4779,7 +4777,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           section === "pinned" ||
                           section === "working";
                         const rowVariant = folderRow
-                          ? "folder"
+                          ? "card"
                           : isCard
                             ? denseRows && section !== "working"
                               ? "dense"

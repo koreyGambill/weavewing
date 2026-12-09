@@ -655,9 +655,7 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 type SidebarThreadRowProps = {
   navigationRowId?: string;
   thread: SidebarThreadSummary;
-  // "folder" is a row inside a project folder. "dense" is the folder row outside a folder, for
-  // the Dense rows view. Any of them adds a details line when the sidebar row settings call for one.
-  variant: "card" | "slim" | "folder" | "dense";
+  variant: "card" | "slim" | "dense";
   navigationParent?: string | undefined;
   familyDepth?: number | undefined;
   variantAction: SidebarSweepAction;
@@ -1529,11 +1527,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   if (variant !== "card") {
     const multiline = detailsLine !== null || labelsLine !== null;
-    const inFolder = variant === "folder" || variant === "dense";
-    const hasPositionGutter =
-      (inFolder && variant !== "dense") ||
-      props.showPositionGutter === true ||
-      props.positionLabel !== null;
+    const dense = variant === "dense";
+    const hasPositionGutter = props.showPositionGutter === true || props.positionLabel !== null;
     return (
       <li
         data-thread-item={threadKey}
@@ -1559,14 +1554,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 aria-label={accessibility.label}
                 aria-description={scratchFolder ?? undefined}
                 aria-current={accessibility.current}
-                data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
+                data-testid={dense ? "sidebar-row-folder" : "sidebar-row-slim"}
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
                   rowSurfaceClassName,
                   multiline || wrapTitle
                     ? "flex flex-col justify-center px-2.5 py-1.5 @max-[15rem]/thread-list:px-1.5 @max-[15rem]/thread-list:py-1"
                     : "flex h-9 items-center gap-2.5 px-2.5 @max-[15rem]/thread-list:h-8 @max-[15rem]/thread-list:gap-1.5 @max-[15rem]/thread-list:px-1.5",
-                  // Indents folder threads under their project header and holds 1-9 jump
+                  // Reserves space for jump
                   // numbers in the same gutter so numbered and unnumbered rows line up.
                   hasPositionGutter && "ps-6 @max-[15rem]/thread-list:ps-4",
                 )}
@@ -1652,7 +1647,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   >
                     {indefiniteWakeLabel !== null ? null : timedWakeLabel !== null ? (
                       timedWakeLabel
-                    ) : (inFolder ? isWokeStatus : isWoke) ? (
+                    ) : (dense ? isWokeStatus : isWoke) ? (
                       <Tooltip>
                         <TooltipTrigger
                           render={
@@ -1669,8 +1664,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         />
                         <TooltipPopup side="top">Dismiss Woke notification</TooltipPopup>
                       </Tooltip>
-                    ) : inFolder && topStatus ? (
-                      // Folder rows have no status line, so the status takes the time slot.
+                    ) : dense && topStatus ? (
+                      // Dense rows have no status line, so the status takes the time slot.
                       <span
                         className={cn(
                           "inline-flex items-center gap-1 text-xs font-medium",
