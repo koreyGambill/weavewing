@@ -12,7 +12,9 @@ import {
   isChildThread,
   type PeerLinkError,
   RuntimeMode,
+  ThreadId,
 } from "@weave/contracts";
+import { senderParent } from "../orchestration-v2/senderParent.ts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -195,6 +197,21 @@ const make = Effect.gen(function* () {
           code: "invalid_request",
           message: "The sending thread no longer exists.",
         });
+      const parent =
+        typeof args.threadId === "string"
+          ? yield* senderParent({
+              sender,
+              environmentId: scope.environmentId,
+              receiver: { environmentId, threadId: ThreadId.make(args.threadId) },
+              titleOf: (threadId) =>
+                threads.getThreadShell(threadId).pipe(
+                  Effect.map((shell) =>
+                    shell === null || shell.deletedAt !== null ? null : shell.title,
+                  ),
+                  Effect.mapError(unavailable),
+                ),
+            })
+          : undefined;
       args.origin = {
         kind: "thread",
         event: "message",
@@ -207,6 +224,7 @@ const make = Effect.gen(function* () {
         isChildThread({ environmentId, threadId: args.threadId }, scope.environmentId, sender)
           ? { relationship: "child" }
           : {}),
+        ...(parent === undefined ? {} : { parent }),
       };
     }
     if (toolName === "weave_thread_send" && scope.thread !== undefined && args.reply !== false) {

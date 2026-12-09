@@ -1086,6 +1086,17 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     });
     yield* service.sendToThread(makeScope(), { threadId: foreignThreadId, message: "done" });
     expect(sentOrigins[1]).toMatchObject({ kind: "thread", relationship: "child" });
+    expect(sentOrigins[1]).not.toHaveProperty("parent");
+    // A task another thread delegated names that thread to anyone else it messages.
+    const elsewhere = {
+      environmentId: EnvironmentId.make("environment:elsewhere"),
+      threadId: ThreadId.make("thread:elsewhere-lead"),
+      title: "Elsewhere lead",
+    };
+    Object.assign(parentProjection.thread, { delegatedFrom: elsewhere });
+    yield* service.sendToThread(makeScope(), { threadId: foreignThreadId, message: "found it" });
+    expect(sentOrigins[2]).toMatchObject({ kind: "thread", parent: elsewhere });
+    expect(sentOrigins[2]).not.toHaveProperty("relationship");
     Object.assign(parentProjection.thread, { delegatedFrom: undefined });
 
     parentRuns = [];

@@ -6,12 +6,17 @@ import {
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadWaitResult,
   OrchestratorMcpThreadGroupUpdateInput,
+  OrchestratorMcpThreadSendInput,
 } from "./orchestratorMcp.ts";
+import { ThreadTurnOrigin } from "./orchestrationV2.ts";
 
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
 const decodeThreadGroupUpdate = Schema.decodeUnknownSync(OrchestratorMcpThreadGroupUpdateInput);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
+const decodeThreadSendInput = Schema.decodeUnknownSync(OrchestratorMcpThreadSendInput);
+const { parent: _parent, ...olderOriginFields } = ThreadTurnOrigin.fields;
+const decodeOlderOrigin = Schema.decodeUnknownSync(Schema.Struct(olderOriginFields));
 
 describe("orchestrator MCP contracts", () => {
   it("decodes cross-provider delegated task requests and durable results", () => {
@@ -93,5 +98,39 @@ describe("orchestrator MCP contracts", () => {
         next,
       }).next,
     ).toBe(next);
+  });
+});
+
+describe("thread send origin parent across versions", () => {
+  const origin = {
+    kind: "thread",
+    event: "message",
+    title: "Worker",
+    threadId: "thread:worker",
+    environmentId: "environment:laptop",
+  };
+  const parent = { threadId: "thread:lead", environmentId: "environment:laptop", title: "Lead" };
+
+  it("decodes an origin from an older sender that names no parent", () => {
+    const decoded = decodeThreadSendInput({
+      threadId: "thread:receiver",
+      message: "Done.",
+      origin,
+    });
+    expect(decoded.origin).toEqual(origin);
+  });
+
+  it("an older receiver, whose origin has no parent, accepts and drops one", () => {
+    const decoded = decodeOlderOrigin({ ...origin, parent });
+    expect(decoded).toEqual(origin);
+  });
+
+  it("carries the parent to a current receiver", () => {
+    const decoded = decodeThreadSendInput({
+      threadId: "thread:receiver",
+      message: "Done.",
+      origin: { ...origin, parent },
+    });
+    expect(decoded.origin?.parent).toEqual(parent);
   });
 });

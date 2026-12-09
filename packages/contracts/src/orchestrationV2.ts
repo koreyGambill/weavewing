@@ -121,6 +121,17 @@ export const ThreadTurnOrigin = Schema.Struct({
   replyToMessageId: Schema.optional(MessageId),
   /** The sender was the receiver's subagent or delegated task when it sent; idle children have no client shell to tell from. */
   relationship: Schema.optional(Schema.Literal("child")),
+  /**
+   * The thread whose subagent or delegated task sent this, when that is not the receiver.
+   * Older senders omit it, and older receivers ignore it.
+   */
+  parent: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      environmentId: Schema.optionalKey(EnvironmentId),
+      title: Schema.String,
+    }),
+  ),
 });
 
 export const TurnOrigin = Schema.Union([

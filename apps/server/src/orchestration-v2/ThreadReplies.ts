@@ -2,6 +2,7 @@ import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
 } from "@weave/shared/messageReactions";
+import { senderParent } from "./senderParent.ts";
 import {
   CommandId,
   EnvironmentId,
@@ -173,6 +174,19 @@ const make = Effect.gen(function* () {
           : outcome === "failed"
             ? "failed"
             : "was stopped";
+    const parent = yield* senderParent({
+      sender: target.thread,
+      environmentId,
+      receiver: { environmentId, threadId: request.senderThreadId },
+      titleOf: (threadId) =>
+        threads
+          .getThreadShell(threadId)
+          .pipe(
+            Effect.map((shell) =>
+              shell === null || shell.deletedAt !== null ? null : shell.title,
+            ),
+          ),
+    });
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:thread-reply:${request.messageId}`),
@@ -191,6 +205,7 @@ const make = Effect.gen(function* () {
         )
           ? { relationship: "child" as const }
           : {}),
+        ...(parent === undefined ? {} : { parent }),
       },
       text: reactionOnly || reply.length === 0 ? `${status}.` : parsed.body,
       notification: {

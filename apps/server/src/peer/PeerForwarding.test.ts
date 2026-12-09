@@ -394,21 +394,30 @@ const makeLaptop = Effect.fn(function* (
                   // Work another environment's link started on this laptop.
                   linkOrigin: { sessionId: "session:desk", label: "Weavewing · Desk" },
                 }
-              : threadId === ThreadId.make("thread:laptop-child-of-box")
+              : threadId === ThreadId.make("thread:laptop-subagent")
                 ? {
                     ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
-                    delegatedFrom: {
-                      environmentId: box.environmentId,
-                      threadId: boxThread,
-                      title: "Box",
+                    lineage: {
+                      parentThreadId: ThreadId.make("thread:laptop-lead"),
+                      relationshipToParent: "subagent",
+                      rootThreadId: ThreadId.make("thread:laptop-lead"),
                     },
                   }
-                : liveThreadShell(
-                    threadId,
-                    threadId === ThreadId.make("thread:laptop-plan")
-                      ? { runtimeMode: "full-access", interactionMode: "plan" }
-                      : { runtimeMode: "full-access" },
-                  ),
+                : threadId === ThreadId.make("thread:laptop-child-of-box")
+                  ? {
+                      ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+                      delegatedFrom: {
+                        environmentId: box.environmentId,
+                        threadId: boxThread,
+                        title: "Box",
+                      },
+                    }
+                  : liveThreadShell(
+                      threadId,
+                      threadId === ThreadId.make("thread:laptop-plan")
+                        ? { runtimeMode: "full-access", interactionMode: "plan" }
+                        : { runtimeMode: "full-access" },
+                    ),
           ),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
@@ -571,6 +580,25 @@ it.effect("an agent here works on a linked environment's threads within its own 
         kind: "thread",
         threadId: "thread:laptop-child-of-box",
         relationship: "child",
+      });
+      // Its parent is the receiver, so the origin does not name it again.
+      expect((yield* Ref.get(seen)).sends[1]?.origin).not.toHaveProperty("parent");
+
+      // Another thread's subagent names the thread it works for.
+      yield* a.call("thread:laptop-subagent", "weave_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Found the cause.",
+        reply: false,
+      });
+      expect((yield* Ref.get(seen)).sends[2]?.origin).toMatchObject({
+        kind: "thread",
+        threadId: "thread:laptop-subagent",
+        parent: {
+          threadId: "thread:laptop-lead",
+          environmentId: laptop.environmentId,
+          title: "thread:laptop-lead",
+        },
       });
 
       // stop=true stops the thread there as its Stop button does: the whole

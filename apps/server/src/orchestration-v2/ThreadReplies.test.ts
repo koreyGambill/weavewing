@@ -49,6 +49,8 @@ interface World {
   targetDeleted: boolean;
   /** The target is the sender's delegated task, so its reply comes from a child. */
   targetDelegatedBySender?: boolean;
+  /** The target is another thread's delegated task. */
+  targetDelegatedElsewhere?: boolean;
   answerText?: string;
   priorAnswers?: readonly string[];
   crashAfterReplyCommit?: boolean;
@@ -78,7 +80,9 @@ const threadsFor = (
           delegatedFrom:
             threadId === target && world.targetDelegatedBySender
               ? { environmentId: "environment:replies", threadId: sender, title: "Lead" }
-              : undefined,
+              : threadId === target && world.targetDelegatedElsewhere
+                ? { environmentId: "environment:elsewhere", threadId: "thread:far", title: "Far" }
+                : undefined,
         },
         messages:
           threadId === target
@@ -490,6 +494,28 @@ describe("ThreadReplies", () => {
       expect(reply.notification?.outcome).toBe("failed");
       expect(reply.text).toBe("Done: shipped it.");
       expect(reply.origin).toMatchObject({ kind: "thread", relationship: "child" });
+      expect(reply.origin).not.toHaveProperty("parent");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("a reply from another thread's delegated task names that thread", () =>
+    Effect.gen(function* () {
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        targetDelegatedElsewhere: true,
+      };
+      yield* admit;
+      const reply = yield* serve(world, (replies, delivered) =>
+        replies.start().pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(reply.origin).toMatchObject({
+        kind: "thread",
+        event: "reply",
+        parent: { environmentId: "environment:elsewhere", threadId: "thread:far", title: "Far" },
+      });
+      expect(reply.origin).not.toHaveProperty("relationship");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

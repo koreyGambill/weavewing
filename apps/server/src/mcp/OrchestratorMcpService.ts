@@ -6,6 +6,7 @@ import type {
   OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
+import { senderParent } from "../orchestration-v2/senderParent.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
@@ -4462,6 +4463,21 @@ const make = Effect.gen(function* () {
           threadId: sender,
           to: input.threadId,
         }));
+      const fromParent =
+        parent === undefined
+          ? undefined
+          : yield* senderParent({
+              sender: parent.thread,
+              environmentId: scope.environmentId,
+              receiver: { environmentId: scope.environmentId, threadId: input.threadId },
+              titleOf: (threadId) =>
+                threadManagement.getThreadShell(threadId).pipe(
+                  Effect.map((shell) =>
+                    shell === null || shell.deletedAt !== null ? null : shell.title,
+                  ),
+                  Effect.mapError(threadManagementFailure),
+                ),
+            });
       const result = yield* threadManagement
         .sendToThread({
           origin:
@@ -4492,6 +4508,7 @@ const make = Effect.gen(function* () {
                   )
                     ? { relationship: "child" as const }
                     : {}),
+                  ...(fromParent === undefined ? {} : { parent: fromParent }),
                 },
           projectId: target.thread.projectId,
           commandId: stableCommandId({

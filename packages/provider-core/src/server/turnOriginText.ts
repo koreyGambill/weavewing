@@ -2,6 +2,16 @@ import type { EnvironmentId, TurnOrigin } from "@weave/contracts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { escapeXmlAttribute } from "@weave/shared/xml";
 
+/** Bounds a parent title, which another agent chose, so it cannot crowd the message it labels. */
+const PARENT_TITLE_MAX_LENGTH = 120;
+
+function boundedTitle(title: string): string {
+  const characters = Array.from(title);
+  return characters.length <= PARENT_TITLE_MAX_LENGTH
+    ? title
+    : `${characters.slice(0, PARENT_TITLE_MAX_LENGTH - 1).join("")}…`;
+}
+
 export function renderTurnOriginText(
   origin: TurnOrigin,
   text: string,
@@ -28,6 +38,7 @@ export function renderTurnOriginText(
           ? origin.title
           : undefined;
   const sender = origin.kind === "thread" || origin.kind === "subagent" ? origin : undefined;
+  const parent = origin.kind === "thread" ? origin.parent : undefined;
   const attributes = {
     n: String(index),
     from: origin.kind,
@@ -37,6 +48,12 @@ export function renderTurnOriginText(
     environment:
       sender?.environmentId === receivingEnvironmentId ? undefined : sender?.environmentId,
     reply: origin.kind === "thread" ? origin.reply : undefined,
+    parent: parent === undefined ? undefined : boundedTitle(parent.title),
+    parent_thread: parent?.threadId,
+    parent_environment:
+      parent?.environmentId === undefined || parent.environmentId === receivingEnvironmentId
+        ? undefined
+        : parent.environmentId,
   };
   const header = Object.entries(attributes)
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
@@ -44,7 +61,12 @@ export function renderTurnOriginText(
       ([key, value]) => `${key}="${escapeXmlAttribute(value).replace(/[\r\n\u2028\u2029]/g, " ")}"`,
     )
     .join(" ");
-  const statement = sender === undefined ? "Weavewing, not the user." : "An agent, not the user.";
+  const statement =
+    sender === undefined
+      ? "Weavewing, not the user."
+      : parent === undefined
+        ? "An agent, not the user."
+        : "Another thread's subagent, not the user.";
   return `<weave_origin ${header}>${statement}</weave_origin>\n\n${text}`;
 }
 
