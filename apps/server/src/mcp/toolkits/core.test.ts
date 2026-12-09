@@ -1146,12 +1146,10 @@ it.effect(
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: (id) =>
-                Effect.succeed(
-                  McpToolAccessTestkit.liveThreadShell(id, {
-                    runtimeMode: "auto",
-                    linkOrigin: { sessionId: "caller-link", label: "Caller", access: "auto" },
-                  }),
-                ),
+                Effect.succeed({
+                  ...McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" }),
+                  linkOrigin: { sessionId: "caller-link", label: "Caller", access: "auto" },
+                }),
               getProjectThreadRecords: ({ threadId: id }) =>
                 Effect.succeed(
                   McpToolAccessTestkit.idleThreadProjection(
