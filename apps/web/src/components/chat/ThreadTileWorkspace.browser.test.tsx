@@ -42,13 +42,7 @@ import {
   useTerminalThemeMatches,
 } from "../../terminalThemeRules";
 
-const desktop = vi.hoisted(() => ({ enabled: false }));
-vi.mock("../../env", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../env")>()),
-  get isElectron() {
-    return desktop.enabled;
-  },
-}));
+vi.mock(import("../../env"), async (original) => ({ ...(await original()), isElectron: true }));
 
 const tabTitles = vi.hoisted(() => new Map<string, string>());
 vi.mock("../SurfaceTabContent", () => ({
@@ -1364,7 +1358,7 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
   ).toBe("diff");
 });
 
-function overflowTile(fixture: Fixture) {
+function overflowTile(fixture: Fixture, ratio = 1 / 3) {
   const { threadRef, store } = fixture;
   const { tile, resize } = fourTabTile(fixture);
   const groupId = "conversation-group";
@@ -1377,17 +1371,16 @@ function overflowTile(fixture: Fixture) {
   }
   const first = getTileGroups(fixture.layout()).find((group) => group.id === groupId)!.tabs[0]!;
   store.applyTileAction(threadRef, { type: "activate", groupId, tabId: first });
-  resize(1 / 3);
+  resize(ratio);
 
   return tile;
 }
 
 it("keeps a compact window drag target beside the scrolling Electron tab strip", async () => {
-  desktop.enabled = true;
-  using _desktop = { [Symbol.dispose]: () => (desktop.enabled = false) };
-  await using fixture = await setup(true);
-  const tile = overflowTile(fixture);
+  await using fixture = await setup(true, false, false, [], true);
+  const tile = overflowTile(fixture, 0.48);
   await expect.element(page.getByRole("button", { name: "Scroll tabs right" })).toBeVisible();
+  expect(tile().hasAttribute("data-top-edge-tile")).toBe(true);
   const drag = tile().querySelector("[data-tile-window-drag]")!;
   const viewport = tile().querySelector('[role="tablist"]')!.parentElement!;
   expect(drag.getBoundingClientRect().width).toBeGreaterThan(0);
@@ -1456,7 +1449,8 @@ it("reveals a tab opened while the strip is already scrolling", async () => {
   const tile = overflowTile(fixture);
   const right = page.getByRole("button", { name: "Scroll tabs right" });
   await expect.element(right).toBeVisible();
-  const add = tile().querySelector('button[aria-label="New tab"]:not([role="tab"])')!;
+  await userEvent.hover(right);
+  const add = tile().querySelector('[data-fit-control="new-tab"] button')!;
   await userEvent.click(add);
   await expect.element(right).not.toBeInTheDocument();
   const active = tile().querySelector('[role="tab"][aria-selected="true"]')!;
