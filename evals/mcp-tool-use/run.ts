@@ -2240,9 +2240,15 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // A pasted secret is saved without a card, so a mocked card outcome does not apply.
   if (mock !== undefined && mock !== "default" && !pastedSecret(name, input)) {
     if (name === "request_secret") savedSecretFile(sample, mock);
-    if (name === "weave_channel_read" && isRecord(mock) && mock.page !== undefined) {
-      const json = yield* encodeJson(mock.page).pipe(Effect.orDie);
-      return toolResult(call.id, { reports: frameChannelReports(json, "eval-fixture") });
+    if (name === "weave_channel_read" && isRecord(mock)) {
+      if (mock.page !== undefined) {
+        const json = yield* encodeJson(mock.page).pipe(Effect.orDie);
+        return toolResult(call.id, { reports: frameChannelReports(json, "eval-fixture") });
+      }
+      if (mock.channels !== undefined) {
+        const json = yield* encodeJson(mock.channels).pipe(Effect.orDie);
+        return toolResult(call.id, { channels: frameChannelReports(json, "eval-fixture") });
+      }
     }
     return toolResult(
       call.id,

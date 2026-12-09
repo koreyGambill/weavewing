@@ -4,6 +4,7 @@ import * as NotificationService from "../../../notifications/NotificationService
 import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
+  ChannelList,
   ChannelPostsPage,
   type CommandId,
   type EnvironmentId,
@@ -189,6 +190,7 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
 const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
   `mcp:${client.postingIdentity ?? `session:${client.sessionId}`}`;
 
+const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
 
 const channelFailure = (error: ChannelError) =>
@@ -281,6 +283,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   weave_channel_read: McpToolAccess.reads(({ name, ...input }) =>
     Effect.gen(function* () {
       const notifications = yield* NotificationService.NotificationService;
+      const random = yield* SecureRandom.SecureRandom;
       if (name === undefined) {
         if (Object.keys(input).length > 0) {
           return yield* new OrchestratorMcpFailure({
@@ -288,9 +291,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             message: "Give a channel name to page posts or apply filters.",
           });
         }
-        return {
-          channels: yield* notifications.listChannels().pipe(Effect.mapError(channelFailure)),
-        };
+        const channels = yield* notifications.listChannels().pipe(Effect.mapError(channelFailure));
+        const json = yield* encodeChannelList(channels).pipe(Effect.mapError(unavailable));
+        return { channels: frameChannelReports(json, yield* random.uuidV4()) };
       }
       const page = yield* notifications
         .pageChannelByName(name, {
@@ -313,7 +316,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               };
         }),
       }).pipe(Effect.mapError(unavailable));
-      const random = yield* SecureRandom.SecureRandom;
       return { reports: frameChannelReports(json, yield* random.uuidV4()) };
     }),
   ),

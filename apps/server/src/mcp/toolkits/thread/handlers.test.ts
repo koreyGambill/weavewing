@@ -241,7 +241,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     });
     const listed = yield* channelCall("weave_channel_read", {});
     expect(listed.structuredContent).toMatchObject({
-      channels: expect.arrayContaining([expect.objectContaining({ slug: "reports" })]),
+      channels: expect.stringMatching(/<channel-report-data-[^>]+>.*"slug":"reports"/),
     });
     const missing = yield* channelCall("weave_channel_read", { name: "missing" });
     expect(missing.isError).toBe(true);

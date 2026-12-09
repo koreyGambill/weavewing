@@ -14,7 +14,6 @@ import {
   OrchestrationV2ThreadTransferCommand,
   MonitoringFindingId,
   MonitoringFinding,
-  ChannelList,
   ChannelPost,
   ChannelPostInput,
   ChannelPostsInput,
@@ -402,7 +401,7 @@ const ChannelReadTool = Tool.make("weave_channel_read", {
     limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
   }),
   success: Schema.Struct({
-    channels: Schema.optionalKey(ChannelList),
+    channels: Schema.optionalKey(Schema.String),
     reports: Schema.optionalKey(Schema.String),
   }),
   failure: OrchestratorMcpFailure,

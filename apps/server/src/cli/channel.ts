@@ -14,6 +14,7 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { channelReportJson } from "../mcp/toolkits/thread/channelReportFrame.ts";
 import { projectLocationFlags } from "./config.ts";
 import { reportThreadErrors, ThreadUsageError, withThreadTools } from "./thread.ts";
 
@@ -35,6 +36,7 @@ const print = Effect.fn("cli.channel.print")(function* (
     output === "json" ? yield* encodeJson(value) : output === "pretty" ? pretty : plain,
   );
 });
+const decodeChannelList = Schema.decodeUnknownEffect(Schema.fromJsonString(ChannelList));
 const decodePostsPage = Schema.decodeUnknownEffect(Schema.fromJsonString(ChannelPostsPage));
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 
@@ -44,10 +46,15 @@ const list = Command.make("list", { ...projectLocationFlags, output: outputFlag 
     withThreadTools(
       { ...flags, json: true },
       Effect.fn("cli.channel.list")(function* (tools) {
-        const { channels } = yield* tools.call(
+        const { channels: framed } = yield* tools.call(
           "weave_channel_read",
           {},
-          Schema.Struct({ channels: ChannelList }),
+          Schema.Struct({ channels: Schema.String }),
+        );
+        const channels = yield* decodeChannelList(channelReportJson(framed)).pipe(
+          Effect.mapError(
+            () => new ThreadUsageError({ detail: "The server returned an invalid channel list." }),
+          ),
         );
         for (const channel of channels) {
           const { slug, name, unreadCount, unacknowledgedCount } = channel;
@@ -108,9 +115,7 @@ const read = Command.make("read", {
           },
           Schema.Struct({ reports: Schema.String }),
         );
-        const page = yield* decodePostsPage(
-          reports.match(/\n<channel-report-data-([^>]+)>([\s\S]*)<\/channel-report-data-\1>$/)?.[2],
-        ).pipe(
+        const page = yield* decodePostsPage(channelReportJson(reports)).pipe(
           Effect.mapError(
             () =>
               new ThreadUsageError({ detail: "The server returned an invalid channel report." }),

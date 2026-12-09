@@ -631,7 +631,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
               rpc.params.name === "weave_channel_post" || rpc.params.name === "weave_channel_alert"
                 ? post
                 : rpc.params.arguments.name === undefined
-                  ? { channels: [channel] }
+                  ? { channels: frameChannelReports(JSON.stringify([channel]), "fixture") }
                   : {
                       reports: frameChannelReports(
                         JSON.stringify({
