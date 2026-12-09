@@ -107,6 +107,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   initiativeStatus?: string | null;
   initiative?: Group;
   initiativeNeedsUser?: boolean;
+  initiativeMembers?: readonly EnvironmentThreadShell[];
   spanningProjects?: number;
   collapsed: boolean;
   renaming: boolean;
@@ -122,9 +123,9 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = props.initiativeNeedsUser
     ? "attention"
-    : collapsed && !props.initiative
+    : collapsed
       ? resolveSidebarFolderDot(
-          hiddenThreads.map((thread) => ({
+          (props.initiativeMembers ?? hiddenThreads).map((thread) => ({
             ...thread,
             lastVisitedAt: resolveThreadLastVisitedAt(
               thread.lastVisitedAt,
@@ -189,7 +190,8 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
             className={cn(
               "min-w-0 flex-1 truncate",
               groupId === null && "text-sidebar-muted-foreground",
-              props.initiative && "me-6",
+              props.initiative &&
+                "group-hover/thread-group:me-6 group-focus-within/thread-group:me-6",
             )}
           >
             {props.name}
@@ -197,7 +199,9 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
           {props.spanningProjects ? (
             <Tooltip>
               <TooltipTrigger
-                render={<span className="shrink-0 text-xs text-sidebar-muted-foreground" />}
+                render={
+                  <span className="shrink-0 text-xs text-sidebar-muted-foreground @max-[12rem]/thread-list:hidden" />
+                }
               >
                 +{props.spanningProjects}
               </TooltipTrigger>
@@ -210,7 +214,12 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
             </span>
           ) : null}
           {/* The count yields its place to the menu button on hover, so the chevron never moves. */}
-          <span className="w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground group-hover/thread-group:invisible group-has-[[data-sidebar-action-for]:focus]/thread-group:invisible pointer-coarse:invisible">
+          <span
+            className={cn(
+              "w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground group-hover/thread-group:invisible group-has-[[data-sidebar-action-for]:focus]/thread-group:invisible pointer-coarse:invisible",
+              props.initiative && "@max-[12rem]/thread-list:hidden",
+            )}
+          >
             {props.count}
           </span>
         </button>
@@ -349,7 +358,7 @@ export function SidebarGoalRow(props: {
   count: number;
 }) {
   return (
-    <li className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+    <li className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground @max-[12rem]/thread-list:ms-2">
       <span
         className={cn(
           "size-1.5 shrink-0 rounded-full",
@@ -358,8 +367,18 @@ export function SidebarGoalRow(props: {
       >
         <span className="sr-only">{props.status}</span>
       </span>
-      <span className="min-w-0 flex-1 break-words">{props.name}</span>
-      <span aria-label={`${props.count} helping threads`}>{props.count}</span>
+      <Tooltip>
+        <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+          {props.name}
+        </TooltipTrigger>
+        <TooltipPopup>{props.name}</TooltipPopup>
+      </Tooltip>
+      <span
+        className="shrink-0 @max-[12rem]/thread-list:hidden"
+        aria-label={`${props.count} helping threads`}
+      >
+        {props.count}
+      </span>
     </li>
   );
 }

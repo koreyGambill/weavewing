@@ -14,7 +14,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { randomUUID } from "~/lib/utils";
 import { readBrowserClientSettings } from "~/clientPersistenceStorage";
@@ -500,6 +500,18 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     .not.toHaveAttribute("href");
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
+  await expect
+    .element(page.getByRole("link", { name: "Open initiative Also here" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill("initiative");
+  for (const name of ["New initiative", "Done initiatives", "Open initiative", "Add goal"]) {
+    await expect
+      .element(palette.getByRole("option", { name, exact: true }))
+      .not.toBeInTheDocument();
+  }
   expect(mutations).not.toHaveBeenCalled();
 });
 
@@ -514,4 +526,26 @@ it("shows the same initiative attention and goal status in each project", async 
   const goals = page.getByText("Finish rollout", { exact: true });
   expect(goals.elements()).toHaveLength(2);
   for (const goal of goals.elements()) expect(goal.closest("li")?.textContent).toContain("on you");
+});
+
+it("gives initiative and goal names room in a narrow sidebar", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountGroupsFixture(stack, true);
+  await page.getByRole("button", { name: /^View:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
+  const wrapper = document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+  const old = wrapper.style.getPropertyValue("--sidebar-width");
+  stack.defer(() => wrapper.style.setProperty("--sidebar-width", old));
+  wrapper.style.setProperty("--sidebar-width", "10rem");
+
+  const initiative = page
+    .getByTestId("sidebar-thread-group")
+    .filter({ hasText: "Also here" })
+    .first();
+  await expect.element(initiative).toBeVisible();
+  await expect.element(initiative.getByText("+1", { exact: true })).not.toBeVisible();
+  const goal = page.getByText("Finish rollout", { exact: true }).first();
+  await expect.element(goal).toBeVisible();
+  expect(getComputedStyle(goal.element()).whiteSpace).toBe("nowrap");
+  expect(goal.element().getBoundingClientRect().width).toBeGreaterThan(60);
 });

@@ -1718,7 +1718,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const needsUser =
         goalStatus(group, lead, links).kind === "on you" ||
         goals.some(({ status }) => status.kind === "on you");
-      return [[group.id, { goals, needsUser }] as const];
+      const members = links.flatMap(({ relation, shell }) =>
+        relation === "member" && shell ? [shell] : [],
+      );
+      return [[group.id, { goals, needsUser, members }] as const];
     }),
   );
   const projectsByGroup = new Map(
