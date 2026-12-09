@@ -162,6 +162,8 @@ const slugForChannelName = (name: string) =>
     .slice(0, 64)
     .replace(/^-|-$/g, "");
 const MAX_POSTS = 500;
+const MAX_CHANNELS = 100;
+const FEED_POSTS_PER_HOUR = 60;
 
 function channelBody(body: string | null) {
   const bytes = new TextEncoder().encode(body ?? "");
@@ -337,14 +339,16 @@ const make = Effect.gen(function* () {
 
   const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
     source: NotificationSource,
+    limit = RATE_LIMIT_PER_HOUR,
+    bucket = "alerts",
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const key = sourceKey(source);
+    const key = `${bucket}:${sourceKey(source)}`;
     const recent = (raises.get(key) ?? []).filter((at) => at > now - HOUR_MS);
-    if (recent.length >= RATE_LIMIT_PER_HOUR) {
+    if (recent.length >= limit) {
       raises.set(key, recent);
       return yield* new NotificationRateLimitedError({
-        limit: RATE_LIMIT_PER_HOUR,
+        limit,
         retryAt: DateTime.formatIso(DateTime.makeUnsafe(recent[0]! + HOUR_MS)),
       });
     }
@@ -714,6 +718,15 @@ const make = Effect.gen(function* () {
     };
   }, Effect.mapError(channelStorageError));
 
+  const requireChannelCapacity = Effect.fn("NotificationService.requireChannelCapacity")(
+    function* () {
+      const [row] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM channels`;
+      if ((row?.count ?? 0) >= MAX_CHANNELS) {
+        return yield* new ChannelError({ reason: "channel-limit" });
+      }
+    },
+  );
+
   const postChannel = Effect.fn("NotificationService.postChannel")(
     function* (raw: ChannelPostInput, author: ChannelPost["author"]) {
       const input = yield* decodePostInput(raw).pipe(
@@ -730,11 +743,12 @@ const make = Effect.gen(function* () {
       const id = `notification:${yield* random.uuidV4()}`;
       const channelId = yield* random.uuidV4();
       const now = DateTime.formatIso(yield* DateTime.now);
-      const authorJson = yield* encodeSource({
-        kind: "report",
+      const source = {
+        kind: "report" as const,
         authorKind: author.kind,
         authorId: author.id,
-      });
+      };
+      const authorJson = yield* encodeSource(source);
       const post = yield* sql.withTransaction(
         Effect.gen(function* () {
           const [existing] = yield* sql<{ id: string; slug: string }>`
@@ -748,9 +762,15 @@ const make = Effect.gen(function* () {
           ) {
             return yield* new ChannelError({ reason: "invalid-input" });
           }
+          if (existing === undefined) yield* requireChannelCapacity();
+          yield* reserveRaise(
+            source,
+            isAlert ? RATE_LIMIT_PER_HOUR : FEED_POSTS_PER_HOUR,
+            isAlert ? "alerts" : "feeds",
+          ).pipe(Effect.mapError(() => new ChannelError({ reason: "rate-limited" })));
           if (existing === undefined) {
-            yield* sql`INSERT INTO channels (id, slug, name)
-              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name})`;
+            yield* sql`INSERT INTO channels (id, slug, name, unread_dot)
+              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only')`;
           }
           yield* sql`INSERT INTO notifications (
         id, created_at, updated_at, severity, title, body, source_json,
@@ -781,12 +801,13 @@ const make = Effect.gen(function* () {
       if (input.type === "channel.create") {
         const slug = slugForChannelName(input.name);
         if (slug === "alerts") return yield* new ChannelError({ reason: "channel-name-reserved" });
+        yield* requireChannelCapacity();
         const id = yield* random.uuidV4();
         const settings = input.settings;
         const created = yield* sql`INSERT INTO channels (
           id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge
         ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
-          ${settings?.unreadDot ?? "bell-and-list"}, ${settings?.notify ?? "never"},
+          ${settings?.unreadDot ?? "list-only"}, ${settings?.notify ?? "never"},
           ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
           ${settings?.mustAcknowledge ?? false}
         WHERE NOT EXISTS (

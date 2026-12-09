@@ -459,6 +459,7 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     const author = { kind: "user", id: "test" } as const;
     const input = { name: "reports", title: "Finished report" };
     for (let index = 0; index < 501; index++) {
+      if (index > 0 && index % 60 === 0) yield* TestClock.adjust("1 hour");
       yield* service.postChannel(input, author);
     }
     const channels = yield* service.listChannels();
@@ -793,5 +794,45 @@ it.effect("keeps report sources off the legacy stream and withdraws hidden legac
     const muted = yield* Queue.take(events);
     assert.strictEqual(muted.type, "snapshot");
     assert.deepStrictEqual(muted.items, []);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("limits channel creation and applies per-author feed and alert rate limits", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "system", id: "automation" } as const;
+    const other = { kind: "system", id: "other automation" } as const;
+    const feed = { name: "Feed", title: "Report" };
+    const alert = { name: "Alerts", title: "Urgent", importance: "urgent" as const };
+    for (let index = 0; index < 60; index++) yield* service.postChannel(feed, author);
+    assert.strictEqual(
+      (yield* service.postChannel(feed, author).pipe(Effect.flip)).reason,
+      "rate-limited",
+    );
+    for (let index = 0; index < 10; index++) yield* service.postChannel(alert, author);
+    assert.strictEqual(
+      (yield* service.postChannel(alert, author).pipe(Effect.flip)).reason,
+      "rate-limited",
+    );
+    yield* service.postChannel(alert, other);
+    for (let index = 0; index < 98; index++) {
+      yield* service.dispatchChannel({ type: "channel.create", name: `Fixture ${index}` }, author);
+    }
+    assert.strictEqual(
+      (yield* service.postChannel({ ...feed, name: "Overflow" }, other).pipe(Effect.flip)).reason,
+      "channel-limit",
+    );
+    assert.strictEqual(
+      (yield* service
+        .dispatchChannel({ type: "channel.create", name: "Overflow" }, other)
+        .pipe(Effect.flip)).reason,
+      "channel-limit",
+    );
+    assert.strictEqual(
+      (yield* service.listChannels()).find((item) => item.slug === "feed")?.settings.unreadDot,
+      "list-only",
+    );
+    yield* TestClock.adjust("1 hour");
+    yield* service.postChannel(feed, author);
   }).pipe(Effect.provide(testLayer)),
 );
