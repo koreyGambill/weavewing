@@ -12142,7 +12142,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       const hookOutput = (note: string) => ({
         hookSpecificOutput: {
-          hookEventName: "UserPromptSubmit",
+          hookEventName: "UserPromptSubmit" as const,
           additionalContext: `Owner's notes on when to post to each channel with weave_channel_post.\nbuilds "${note}"`,
         },
       });
