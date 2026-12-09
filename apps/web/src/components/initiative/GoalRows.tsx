@@ -31,19 +31,23 @@ export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: 
   );
 }
 
+export function TrackerLink({ link }: { link: GroupTrackerLink }) {
+  return link.url && /^https?:\/\//i.test(link.url) ? (
+    <a className="underline" href={link.url} target="_blank" rel="noopener noreferrer">
+      {link.key}
+    </a>
+  ) : (
+    link.key
+  );
+}
+
 export function TrackerLinks({ links }: { links: readonly GroupTrackerLink[] }) {
   return (
     links.length > 0 && (
       <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
         {links.map((link) => (
           <li key={link.id}>
-            {link.url && /^https?:\/\//i.test(link.url) ? (
-              <a className="underline" href={link.url} target="_blank" rel="noopener noreferrer">
-                {link.key}
-              </a>
-            ) : (
-              link.key
-            )}
+            <TrackerLink link={link} />
           </li>
         ))}
       </ul>

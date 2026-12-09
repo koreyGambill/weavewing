@@ -168,6 +168,20 @@ function setup(
               return { ...record, notes: command.notes, notesEditedAt: timestamp };
             case "group.set-status":
               return { ...record, status: command.status };
+            case "group.add-tracker-link":
+              return {
+                ...record,
+                trackerLinks: [
+                  ...record.trackerLinks,
+                  { ...command.link, createdAt: timestamp, updatedAt: timestamp },
+                ],
+              };
+            case "group.remove-tracker-link":
+              return {
+                ...record,
+                trackerLinks: record.trackerLinks.filter((link) => link.id !== command.linkId),
+              };
+
             case "group.set-lead":
               return {
                 ...record,
@@ -399,4 +413,30 @@ it("gives the collapsed summary room for two lines at 300 and 560 pixels", async
       strip.element().getBoundingClientRect().right,
     );
   }
+});
+
+it("adds and removes initiative tracker links through dispatch and rejects other protocols", async () => {
+  using fixture = setup();
+  await using _app = await openApp(fixture.pageUrl);
+  await page.getByRole("button", { name: "Add tracker link" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add tracker link" });
+  await dialog.getByLabelText("Tracker", { exact: true }).fill("Example Tracker");
+  await dialog.getByLabelText("Key", { exact: true }).fill("TASK-7");
+  await dialog.getByLabelText("URL", { exact: true }).fill("ftp://tracker.example/task-7");
+  await dialog.getByRole("button", { name: "Add link" }).click();
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Enter a tracker, a key, and an HTTP or HTTPS URL.");
+  expect(fixture.commands).toEqual([]);
+  const url = "https://tracker.example/task-7";
+  await dialog.getByLabelText("URL", { exact: true }).fill(url);
+  await dialog.getByRole("button", { name: "Add link" }).click();
+  const link = page.getByRole("link", { name: "TASK-7" });
+  await expect.element(link).toHaveAttribute("href", url);
+  await page.getByRole("button", { name: "Remove tracker link TASK-7" }).click();
+  await expect.element(link).not.toBeInTheDocument();
+  expect(fixture.commands.map(({ type }) => type)).toEqual([
+    "group.add-tracker-link",
+    "group.remove-tracker-link",
+  ]);
 });

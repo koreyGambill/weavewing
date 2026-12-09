@@ -14,7 +14,8 @@ import { useProjects, useThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { GoalHistory } from "./GoalHistory";
-import { GoalEditor, ThreadLink, TrackerLinks } from "./GoalRows";
+import { GoalEditor, ThreadLink } from "./GoalRows";
+import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { GoalList } from "./GoalsStrip";
 import { initiativeGoals, sameThread } from "./goals";
 import { useCanEditGoals, useGoalMutation, useInitiativesEnabled } from "./state";
@@ -210,7 +211,7 @@ function InitiativeContent({
             Lead · <ThreadLink thread={lead} title={leadTitle ?? "Open lead thread"} />
           </p>
         )}
-        <TrackerLinks links={initiative.trackerLinks} />
+
         {mutation.error && <p role="alert">{mutation.error}</p>}
         {editing && canEdit && (
           <InitiativeEditor
@@ -229,6 +230,7 @@ function InitiativeContent({
           />
         )}
       </header>
+      <InitiativeTrackerLinks {...{ environmentId, initiative }} />
       <section aria-labelledby="initiative-goals-title">
         <div className="flex items-center justify-between gap-2">
           <h2 id="initiative-goals-title" className="font-medium">
