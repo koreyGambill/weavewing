@@ -1830,7 +1830,6 @@ export default function FilePreviewPanel({
               openInCwd={absolutePath}
               openInCwdIsFile={!isFolder && file.isFile}
               openInCwdIsFolder={isFolder}
-              openInCwdIsFolder={isFolder}
               compact
               revealFileManager={revealsInFileManager}
               {...(vimCommand ? { onOpenInVim: openInVim } : {})}
