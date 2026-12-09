@@ -220,3 +220,20 @@ it("renders the initiative route with read access and gates edits", async () => 
     .element(screen.getByRole("button", { name: `Actions for ${goal.name}` }))
     .not.toBeInTheDocument();
 });
+
+it("only expands the strip for a goal in that initiative", async () => {
+  using _fixture = setup();
+  const root = createRootRoute({
+    validateSearch: (search: Record<string, unknown>) => ({
+      focusGoal: typeof search.focusGoal === "string" ? search.focusGoal : "",
+    }),
+    component: () => <GoalsStrip environmentId={environmentId} threadId={leadId} />,
+  });
+  const router = createRouter({
+    routeTree: root,
+    disableGlobalCatchBoundary: true,
+    history: createMemoryHistory({ initialEntries: [`/?focusGoal=${initiativeId}`] }),
+  });
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await expect.element(screen.getByRole("button", { name: "Expand goals" })).toBeVisible();
+});

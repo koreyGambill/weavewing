@@ -49,13 +49,17 @@ export function GoalsStrip({
     !thread.lineage.sideChat &&
     thread.lineage.parentThreadId == null
   ) {
+    const selectedGoal = data.groups.find(
+      (group) =>
+        group.id === focusedGoal && group.kind === "goal" && group.parentId === initiative.id,
+    );
     return (
       <LeadGoalsStrip
-        key={`${initiative.id}:${focusedGoal ?? ""}`}
+        key={`${initiative.id}:${selectedGoal?.id ?? ""}`}
         environmentId={environmentId}
         initiative={initiative}
         projection={data}
-        focusedGoal={focusedGoal}
+        focusedGoal={selectedGoal?.id}
       />
     );
   }
