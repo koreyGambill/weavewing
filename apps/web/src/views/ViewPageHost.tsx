@@ -19,7 +19,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { observeResize } from "../lib/observeResize";
-import { VIEW_IDS, type WorkTab } from "../components/ToolSidebar.logic";
+import { VIEW_IDS, WORK_TABS, type WorkTab } from "../components/ToolSidebar.logic";
 import {
   cancelSideAreaHandoff,
   requestSideAreaHandoff,
@@ -227,6 +227,7 @@ function ViewPageBody({
     [router],
   );
 
+  const shownTab = definition.id === "work-map" ? (workTab ?? WORK_TABS[0]) : undefined;
   const openInSidePanel = () => {
     if (!isSideAreaViewId(definition.id)) return;
     const { pathname, state } = router.state.location;
@@ -235,7 +236,7 @@ function ViewPageBody({
       definition.id,
       { pathname, key: state.__TSR_key, index: state.__TSR_index },
       back.toIndex,
-      workTab,
+      shownTab,
     );
     // A navigation that resolves without leaving the page drops the handoff.
     const stop = router.subscribe("onResolved", () => {
@@ -274,9 +275,9 @@ function ViewPageBody({
         {width > 0
           ? definition.render({
               target: GLOBAL_TARGET,
-              ...(definition.id === "work-map"
+              ...(shownTab
                 ? {
-                    workTab: workTab ?? "work-map:map",
+                    workTab: shownTab,
                     onWorkTabChange: (tab: WorkTab) => {
                       void navigateToViewPage(navigate, definition, true, tab);
                     },

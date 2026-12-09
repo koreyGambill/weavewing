@@ -508,6 +508,37 @@ it("loads Checklist only for the last of ten quick switches, showing the view at
   expect(useToolSidebarStore.getState().open).toBe(true);
 });
 
+it("loads Work's Activity only for the last of several quick thread switches", async () => {
+  const threads = Array.from({ length: 4 }, (_, index) => threadWithHistory(`runs-${index}`, 1));
+  const { stack, screen, router } = await mountApp(threads, 1280);
+  await using _app = stack;
+  const started: string[] = [];
+  using _timeline = answerRpc(
+    WS_METHODS.threadTimelineGet,
+    (input: { readonly threadId: ThreadId }) =>
+      Effect.suspend(() => {
+        started.push(input.threadId);
+        return Effect.never;
+      }),
+  );
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
+    dispatch({ type: "pin" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("region", { name: "Activity" })).toBeVisible();
+  await vi.waitFor(() => expect(started).toEqual([threads[0]!.id]));
+  started.length = 0;
+  using _timers = fakeTimers();
+  for (const thread of threads.slice(1)) {
+    await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` }));
+  }
+  expect(started).toEqual([]);
+  vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
+  await vi.waitFor(() => expect(started).toEqual([threads.at(-1)!.id]));
+});
+
 it("opens a global view as a page from the side panel and hands it back", async () => {
   const thread = threadWithHistory("page", 1);
   const { stack, screen, router } = await mountApp([thread], 1280);

@@ -1073,8 +1073,7 @@ function SideAreaBody({
   width: number;
   slots: ViewSlots;
 }) {
-  // A view that spans threads keeps its content and requests when the thread changes.
-  const key = followsThread ? threadKey(target.threadRef) : null;
+  const key = threadKey(target.threadRef);
   const [settledKey, setSettledKey] = useState(key);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
   useEffect(() => {
@@ -1085,9 +1084,11 @@ function SideAreaBody({
     const timer = window.setTimeout(() => flushSync(() => setSettledKey(key)), SIDE_AREA_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [key, settledKey]);
+  // A view that spans threads keeps its content and requests when the thread changes; only one
+  // that shows the thread waits for the selection to settle.
   return (
-    <DeferEnvironmentQueries value={settledKey !== key}>
-      <Fragment key={key === null ? definition.id : `${key}:${definition.id}`}>
+    <DeferEnvironmentQueries value={followsThread && settledKey !== key}>
+      <Fragment key={definition.scope === "thread" ? `${key}:${definition.id}` : definition.id}>
         <HostedView
           definition={definition}
           target={target}

@@ -32,6 +32,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 
@@ -73,10 +74,9 @@ function watchPullRequestReads() {
 }
 const isoAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-it("renders deterministic Work map pieces with signals, PR links, and manual refresh", async () => {
-  const lead = threadWithHistory("lead-thread", 1);
-  const unrelated = threadWithHistory("unrelated-thread", 1);
-  const snapshot: WorkMapEnvironmentSnapshot = {
+/** One ready-to-land piece led by `lead`. */
+function workMapWithOnePiece(lead: FakeThread): WorkMapEnvironmentSnapshot {
+  return {
     generatedAt: NOW,
     xwingAvailable: true,
     lanes: [
@@ -159,6 +159,12 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     ],
     degraded: [],
   };
+}
+
+it("renders deterministic Work map pieces with signals, PR links, and manual refresh", async () => {
+  const lead = threadWithHistory("lead-thread", 1);
+  const unrelated = threadWithHistory("unrelated-thread", 1);
+  const snapshot = workMapWithOnePiece(lead);
 
   const calls = vi.fn(() => Effect.succeed(snapshot));
   await page.viewport(1280, 900);
@@ -194,7 +200,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
 
   const tabs = page.getByRole("group", { name: "Work tabs" });
   const side = page.getByRole("complementary", { name: "Side panel" });
-  // The count reads only a list already held, so Map alone asks the host for nothing.
+  // Map alone asks the host for no pull requests.
   await expect
     .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
     .toBeEnabled();
@@ -205,7 +211,9 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect
     .element(tabs.getByRole("button", { name: "Map" }))
     .toHaveAttribute("aria-pressed", "true");
-  await expect.element(tabs.getByRole("button", { name: /^Pull requests/ })).toBeEnabled();
+  await expect
+    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
+    .toBeEnabled();
   await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
   await expect.element(side.getByLabelText("Work summary")).not.toBeInTheDocument();
   await userEvent.click(tabs.getByRole("button", { name: "Map" }));
@@ -220,9 +228,9 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect
     .element(side.getByLabelText("Work summary").getByRole("link", { name: "#42" }))
     .toBeVisible();
-  await userEvent.click(tabs.getByRole("button", { name: /^Pull requests/ }));
+  await userEvent.click(tabs.getByRole("button", { name: "Pull requests", exact: true }));
   await expect
-    .element(tabs.getByRole("button", { name: /^Pull requests/ }))
+    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   for (const [query, title] of [
     ["work map", "Work"],
@@ -244,9 +252,9 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   const pageHeading = page.getByRole("heading", { name: "Pull requests", level: 1 });
   await expect.element(pageHeading).toBeVisible();
   const pageTabs = page.getByRole("group", { name: "Work tabs" });
-  // The page counts the list the Work tab read, and its tabs sit below the page header.
+  // The page's tabs sit below its header, and carry no count.
   await expect
-    .element(pageTabs.getByRole("button", { name: "Pull requests 0" }))
+    .element(pageTabs.getByRole("button", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   expect(pageTabs.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
     pageHeading.element().getBoundingClientRect().bottom,
@@ -265,7 +273,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(workTabs.getByRole("button", { name: "Map" })).toHaveFocus();
   expect(page.getByRole("heading", { name: "Work", level: 1 }).element()).toBe(workHeading);
-  await userEvent.click(workTabs.getByRole("button", { name: /^Pull requests/ }));
+  await userEvent.click(workTabs.getByRole("button", { name: "Pull requests", exact: true }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
   await act(() =>
     router.navigate({
@@ -325,4 +333,70 @@ it("disables every Work tab and reads no pull requests without orchestration rea
   expect(deniedRead).not.toHaveBeenCalled();
   expect(pullRequestReads.lists).not.toHaveBeenCalled();
   expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
+});
+
+it("keeps the side panel's Work and its focus while switching tabs by click and arrow key", async () => {
+  const lead = threadWithHistory("tab-lead", 1);
+  await page.viewport(1280, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  using _environment = installFakeEnvironment([lead]);
+  using _workMap = answerRpc(WS_METHODS.workMapSnapshot, () =>
+    Effect.succeed(workMapWithOnePiece(lead)),
+  );
+  // An earlier test leaves a restricted session and a failed map read in the shared registry.
+  const sessionAtom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  if (appAtomRegistry.getNodes().has(sessionAtom)) {
+    await executeAtomQuery(appAtomRegistry, sessionAtom, { refresh: true });
+  }
+  using _pullRequests = watchPullRequestReads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  // AppRoot brings its own router.
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "work-map", section: "work-map:map" });
+    dispatch({ type: "pin" });
+  });
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(side.getByRole("button", { name: "Refresh work map" }));
+  await expect.element(side.getByText("Deterministic piece card")).toBeVisible();
+  const tabs = side.getByRole("group", { name: "Work tabs" });
+  const strip = tabs.element();
+  const tab = (name: string) => tabs.getByRole("button", { name, exact: true });
+
+  for (const name of ["Activity", "Pull requests", "Map"]) {
+    await userEvent.click(tab(name));
+    await expect.element(tab(name)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(tab(name)).toHaveFocus();
+    expect(tabs.element()).toBe(strip);
+  }
+  // Back on Map, the pieces already read stay on screen.
+  expect(side.getByText("Deterministic piece card").elements()).toHaveLength(1);
+
+  for (const name of ["Activity", "Pull requests"]) {
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(tab(name)).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(tab(name)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(tab(name)).toHaveFocus();
+    expect(tabs.element()).toBe(strip);
+  }
+
+  // The full page opened without a tab shows Map, and hands Map back to the side panel.
+  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "work-map" } }));
+  await userEvent.click(page.getByRole("button", { name: "Open in side panel" }));
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState()).toMatchObject({
+      open: true,
+      view: "work-map",
+      workTab: "work-map:map",
+    }),
+  );
 });
