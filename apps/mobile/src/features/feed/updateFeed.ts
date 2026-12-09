@@ -12,7 +12,9 @@ export async function updateFeed(environmentId: EnvironmentId, input: ChannelDis
     { reportFailure: false },
   );
   if (result._tag === "Failure") {
-    Alert.alert("Could not update Feed", String(squashAtomCommandFailure(result)));
+    if (input.type !== "channel.mark-read") {
+      Alert.alert("Could not update Feed", String(squashAtomCommandFailure(result)));
+    }
     return false;
   }
   return true;

@@ -29,6 +29,12 @@ const channel = Schema.decodeSync(Channel)({
   latestPostAt: null,
 });
 
+const alertChannel = {
+  ...channel,
+  kind: "alerts",
+  id: Schema.decodeSync(Channel.fields.id)("ec48047b-493a-4c3b-8ea6-5c142c2ab54b"),
+} satisfies Channel;
+
 const post: ChannelPost = {
   id: 1,
   channelId: channel.id,
@@ -42,6 +48,18 @@ const post: ChannelPost = {
   flagged: true,
   acknowledgedAt: null,
   acknowledgedBy: null,
+};
+
+const alertPost: ChannelPost = {
+  ...post,
+  channelId: alertChannel.id,
+  alert: {
+    importance: "important",
+    threadId: null,
+    dismissedAt: null,
+    snoozedUntil: null,
+    repeatCount: 0,
+  },
 };
 
 vi.mock("react-native", () => ({
@@ -77,16 +95,39 @@ vi.mock("../../components/ui/Button", () => ({
 }));
 vi.mock("../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
 vi.mock("../../components/ui/Menu", () => ({
-  Menu: ({ children }: { children?: ReactNode }) => children,
+  Menu: ({
+    children,
+    actions,
+    onPressAction,
+  }: {
+    children?: ReactNode;
+    actions: { id: string; title: string }[];
+    onPressAction: (event: { nativeEvent: { event: string } }) => void;
+  }) => (
+    <div>
+      {children}
+      {actions.map(({ id, title }) => (
+        <button key={id} onClick={() => onPressAction({ nativeEvent: { event: id } })}>
+          {title}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
-vi.mock("./updateFeed", () => ({ updateFeed: vi.fn() }));
+vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    feedPosts: () => Atom.make(() => AsyncResult.success({ posts: [post], nextCursor: null })),
+    feedPosts: ({ input }: { input: { channelId: Channel["id"] } }) =>
+      Atom.make(() =>
+        AsyncResult.success({
+          posts: [input.channelId === alertChannel.id ? alertPost : post],
+          nextCursor: null,
+        }),
+      ),
   };
 });
 vi.mock("../../native/SelectableMarkdownText", () => ({
@@ -181,5 +222,40 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   });
   await render(AsyncResult.success([]), false);
   expect(container.textContent).not.toContain("Back");
+  await act(async () => root.unmount());
+});
+
+it("offers the existing snooze durations before dispatching the selected one", async () => {
+  vi.mocked(updateFeed).mockClear();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("test-environment");
+  await act(async () =>
+    root.render(
+      <FeedTimeline
+        channel={{ ...alertChannel, readThroughPostId: post.id }}
+        environmentId={environmentId}
+        canManage
+        onThread={() => {}}
+      />,
+    ),
+  );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label);
+  const snooze = button("Snooze");
+  expect(snooze).toBeDefined();
+  await act(async () => snooze?.click());
+  expect(updateFeed).not.toHaveBeenCalled();
+  expect(button("In 1 hour")).toBeDefined();
+  expect(button("Tomorrow")).toBeDefined();
+  const week = button("In 1 week");
+  expect(week).toBeDefined();
+  await act(async () => week?.click());
+  expect(updateFeed).toHaveBeenCalledWith(environmentId, {
+    type: "channel.post-action",
+    channelId: alertChannel.id,
+    postId: alertPost.id,
+    action: { type: "snooze", until: expect.any(String) },
+  });
   await act(async () => root.unmount());
 });

@@ -56,17 +56,23 @@ export function FeedSheet(props: {
   const channel = entries.find(
     (item) => item.environment === environment && item.channel.id === selection?.channelId,
   )?.channel;
+  const showSettings =
+    settings &&
+    environment?.canManage &&
+    (channel !== undefined || selection?.channelId === undefined);
   const back = () => {
     if (!settings || !channel) setSelection(null);
     setSettings(false);
   };
   return (
     <Sheet
-      title={settings ? (channel ? "Channel settings" : "New channel") : (channel?.name ?? "Feed")}
+      title={
+        showSettings ? (channel ? "Channel settings" : "New channel") : (channel?.name ?? "Feed")
+      }
       open={!leaving}
       onClose={() => dismissal.complete(afterClose ?? (() => props.onClose(null)))}
     >
-      {selection ? (
+      {channel || showSettings ? (
         <View className="flex-row justify-between px-4">
           <Button label="Back" tone="text" onPress={back} />
           {channel && environment?.canManage && !settings ? (
@@ -74,10 +80,7 @@ export function FeedSheet(props: {
           ) : null}
         </View>
       ) : null}
-      {settings &&
-      environment &&
-      environment.canManage &&
-      (channel || selection?.channelId === undefined) ? (
+      {showSettings && environment ? (
         <FeedSettings
           environmentId={environment.environmentId}
           channel={channel}
