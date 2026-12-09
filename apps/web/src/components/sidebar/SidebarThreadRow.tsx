@@ -1565,7 +1565,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   rowSurfaceClassName,
                   multiline || wrapTitle
                     ? "flex flex-col justify-center px-2.5 py-1.5 @max-[15rem]/thread-list:px-1.5 @max-[15rem]/thread-list:py-1"
-                    : "flex h-9 items-center gap-1.5 px-2.5 @max-[15rem]/thread-list:h-8 @max-[15rem]/thread-list:px-1.5",
+                    : "flex h-9 items-center gap-1 px-2.5 @max-[15rem]/thread-list:h-8 @max-[15rem]/thread-list:px-1.5",
                   // Reserve the same gutter for numbered and unnumbered rows.
                   hasPositionGutter && "ps-6 @max-[15rem]/thread-list:ps-4",
                 )}

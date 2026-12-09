@@ -231,7 +231,7 @@ export const ChatHeader = memo(function ChatHeader({
   return (
     <div
       className={cn(
-        "@container/thread-header flex min-w-0 flex-1 items-center gap-2",
+        "@container/thread-header flex min-w-0 flex-1 items-center gap-1 min-[380px]:gap-2",
         !compact &&
           (rightPanelOpen
             ? "pr-10 min-[480px]:pr-18"
@@ -277,7 +277,7 @@ export const ChatHeader = memo(function ChatHeader({
       <WorkspaceBreadcrumb
         ariaLabel="Thread breadcrumb"
         className={cn(
-          "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1 @max-[12rem]/thread-header:[&_ol]:gap-1",
+          "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1",
           (renamingTitle !== null || relationship === null) && "flex-1",
         )}
       >
