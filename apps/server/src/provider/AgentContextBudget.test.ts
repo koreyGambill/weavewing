@@ -221,7 +221,7 @@ it("bounds the dynamic guidance separately and keeps quoted notes on one line", 
     ]).split("\n"),
   ).toEqual([
     "Owner's notes on when to post to each channel. Use weave_channel_post for feeds and weave_notify for Alerts.",
-    'alerts (weave_notify) "Report P1 incidents."',
+    'alerts (weave_notify, urgent for P0 and important for P1) "Report P1 incidents."',
     'builds "Post finished builds."',
   ]);
   expect(byCount).toHaveLength(22);

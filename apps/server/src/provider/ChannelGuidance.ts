@@ -21,7 +21,8 @@ export function renderChannelGuidance(
       .replaceAll(">", "\\u003e")
       .replaceAll("\u2028", "\\u2028")
       .replaceAll("\u2029", "\\u2029");
-    const destination = slug === "alerts" ? "alerts (weave_notify)" : slug;
+    const destination =
+      slug === "alerts" ? "alerts (weave_notify, urgent for P0 and important for P1)" : slug;
     const line = `${destination} ${quoted}`;
     bytes += encoder.encode(line).byteLength + 1;
     if (bytes > MAX_BYTES) break;
