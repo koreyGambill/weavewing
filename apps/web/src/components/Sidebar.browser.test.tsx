@@ -472,8 +472,9 @@ it.each([false, true])(
     expect(row.getBoundingClientRect().height).toBeLessThan(120);
     const lines = document.createRange();
     lines.selectNodeContents(node);
-    if (wrap) expect(lines.getClientRects().length).toBeGreaterThan(1);
-    else expect(lines.getClientRects()).toHaveLength(1);
+    const lineTops = new Set(Array.from(lines.getClientRects(), (rect) => rect.top));
+    if (wrap) expect(lineTops.size).toBeGreaterThan(1);
+    else expect(lineTops.size).toBe(1);
     expect(row).toHaveAttribute("data-testid", "sidebar-row-card");
   },
 );
