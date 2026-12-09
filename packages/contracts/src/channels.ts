@@ -12,12 +12,20 @@ const ChannelSlug = Schema.String.check(
   Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 );
 const ChannelOutcome = Schema.Literals(["none", "ok", "warn", "fail"]);
+const SingleParagraph = Schema.makeFilter(
+  (value: string) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value),
+  { expected: "one paragraph without control characters" },
+);
+const ChannelGuidance = Schema.String.check(SingleParagraph).pipe(
+  Schema.decodeTo(TrimmedNonEmptyString.check(SingleParagraph, Schema.isMaxLength(280))),
+);
 const ChannelSettings = Schema.Struct({
   unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
   historyDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
   raiseBell: Schema.Boolean,
   mustAcknowledge: Schema.Boolean,
+  guidance: Schema.optionalKey(ChannelGuidance),
 });
 const ChannelAuthor = Schema.Struct({
   kind: Schema.Literals(["user", "agent", "system"]),
