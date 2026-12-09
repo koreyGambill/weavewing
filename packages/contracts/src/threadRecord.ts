@@ -105,7 +105,7 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       case "limit":
         return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} current entries and ${THREAD_RECORD_MAX_TOKENS} estimated tokens. Shorten or retire entries before adding more.`;
       case "invalid":
-        return "Enter a valid expiration timestamp.";
+        return "Enter a valid expiration timestamp in the future.";
       case "storage":
         return "The thread record could not be stored or read.";
     }

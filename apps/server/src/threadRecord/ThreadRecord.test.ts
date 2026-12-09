@@ -212,6 +212,32 @@ it.effect("rejects an over-budget write without changing the record", () =>
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("rejects expired or impossible dates when adding or revising an entry", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-expiry-validation");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const active = yield* record.add(
+      { threadId, entry: { ...draft, until: "2028-02-29T10:00:00+04:00" } },
+      "user",
+    );
+    for (const until of [
+      DateTime.formatIso(yield* DateTime.now),
+      "2026-02-31T00:00:00Z",
+      "2028-02-29T24:00:00Z",
+    ]) {
+      const entry = { ...draft, until };
+      expect((yield* Effect.flip(record.add({ threadId, entry }, "user"))).code).toBe("invalid");
+      expect(
+        (yield* Effect.flip(
+          record.revise({ threadId, id: active.id, expectedRevision: 1, entry }, "user"),
+        )).code,
+      ).toBe("invalid");
+    }
+    expect((yield* record.read({ threadId, history: true })).entries).toEqual([active]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "keeps a fork's confirmed instructions when its source is deleted before the first read",
   () =>

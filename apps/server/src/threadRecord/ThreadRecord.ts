@@ -55,6 +55,13 @@ const storage = (cause: unknown) => new ThreadRecordError({ code: "storage", cau
 const expiry = (entry: ThreadRecordDraft) =>
   entry.until === undefined ? null : Date.parse(entry.until);
 
+const validUntil = (until: string) => {
+  const date = until.slice(0, 10);
+  return (
+    new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) === date && until.slice(11, 13) !== "24"
+  );
+};
+
 const stateAt = (entry: ThreadRecordEntry, nowMs: number): ThreadRecordEntry => {
   const expiresAt = expiry(entry);
   return entry.state !== "retired" && expiresAt !== null && expiresAt <= nowMs
@@ -153,10 +160,17 @@ const make = Effect.gen(function* () {
 
   const save = Effect.fn("ThreadRecord.save")(function* (entry: ThreadRecordEntry, nowMs: number) {
     const expiresAt = expiry(entry);
-    if (expiresAt !== null && !Number.isFinite(expiresAt)) {
+    if (
+      entry.state !== "retired" &&
+      entry.until !== undefined &&
+      (expiresAt === null ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= nowMs ||
+        !validUntil(entry.until))
+    ) {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
-    if (entry.state !== "retired" && stateAt(entry, nowMs).state !== "expired") {
+    if (entry.state !== "retired") {
       const entries = (yield* open(entry.threadId, nowMs)).filter(({ id }) => id !== entry.id);
       entries.push(entry);
       if (
