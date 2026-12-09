@@ -223,6 +223,24 @@ const rectStyle = (rect: TileRect): CSSProperties => ({
 const pct = (value: number) => `${value * 100}%`;
 const WINDOW_OVERFLOW_WIDTH = 24;
 
+function pointerAlongDivider(
+  line: TileResizeSplit,
+  event: Pick<PointerEvent, "clientX" | "clientY">,
+  bounds: DOMRect,
+) {
+  return line.axis === "horizontal"
+    ? (event.clientY - bounds.top) / bounds.height
+    : (event.clientX - bounds.left) / bounds.width;
+}
+
+function dividerSegmentAt(segments: readonly TileResizeSplit[], position: number) {
+  return (
+    segments.findLast(
+      (line) => position >= (line.axis === "horizontal" ? line.rect.y : line.rect.x),
+    ) ?? segments[0]
+  );
+}
+
 function isTopRightTile(rect: TileRect): boolean {
   return rect.y === 0 && rect.x + rect.width >= 1 - Number.EPSILON;
 }
@@ -526,7 +544,11 @@ export function ThreadTileWorkspace(props: {
   const headerDragBlocked = useRef(false);
   const [resizing, setResizing] = useState(false);
   const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
-  const [hoveredEdges, setHoveredEdges] = useState<{ ids: string[]; shift: boolean } | null>(null);
+  const [hoveredEdges, setHoveredEdges] = useState<{
+    ids: string[];
+    shift: boolean;
+    position: number;
+  } | null>(null);
   const [draggedEdgeIds, setDraggedEdgeIds] = useState<string[]>([]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tracks a modifier pressed while the pointer rests over a divider
   useEffect(() => {
@@ -828,6 +850,32 @@ export function ThreadTileWorkspace(props: {
         })),
       ];
   const geometry = { groups: visibleGroups, splits: compact ? [] : dockedGeometry.splits };
+  const resizeGrid = (line: TileResizeSplit) => {
+    if (!dockedRoot || layout.maximizedGroupId) return null;
+    const displayed = separateTileDivider(dockedRoot, line.id);
+    const saved = displayed && separateTileDivider(layout.root, line.id);
+    if (
+      !displayed ||
+      !saved ||
+      !displayed.segments.every((id, index) => id === saved.segments[index])
+    )
+      return null;
+    const { splits } = tileGeometry(displayed.root);
+    return {
+      segments: displayed.segments,
+      splits,
+      segmentLines: splits.filter((split) => displayed.segments.includes(split.id)),
+    };
+  };
+  const hoveredLine =
+    hoveredEdges?.ids.length === 1
+      ? geometry.splits.find((line) => line.id === hoveredEdges.ids[0])
+      : undefined;
+  const hoveredGrid = hoveredLine && !resizing ? resizeGrid(hoveredLine) : null;
+  const hoveredSegment =
+    hoveredEdges && hoveredGrid
+      ? dividerSegmentAt(hoveredGrid.segmentLines, hoveredEdges.position)
+      : undefined;
   const highlightedEdgeIds = resizing
     ? draggedEdgeIds
     : hoveredEdges?.shift
@@ -835,9 +883,17 @@ export function ThreadTileWorkspace(props: {
           geometry.splits,
           geometry.splits.filter((line) => hoveredEdges.ids.includes(line.id)),
         ).map((line) => line.id)
-      : [];
-  const hoverEdges = (event: ReactPointerEvent<HTMLElement>, edges: readonly TileResizeSplit[]) =>
-    setHoveredEdges({ ids: edges.map((line) => line.id), shift: event.shiftKey });
+      : hoveredLine
+        ? [hoveredLine.id]
+        : [];
+  const hoverEdges = (event: ReactPointerEvent<HTMLElement>, edges: readonly TileResizeSplit[]) => {
+    const bounds = rootRef.current?.getBoundingClientRect();
+    setHoveredEdges({
+      ids: edges.map((line) => line.id),
+      shift: event.shiftKey,
+      position: edges.length === 1 && bounds ? pointerAlongDivider(edges[0]!, event, bounds) : 0,
+    });
+  };
   const dockedCount = shownGroups.filter((group) => !group.floating).length;
   const coveredByTerminal = useDropdownTerminalStore((state) => state.open && !props.overlay);
   const focusedGroupId =
@@ -1587,25 +1643,13 @@ export function ThreadTileWorkspace(props: {
     handle.setPointerCapture(event.pointerId);
     handle.style.cursor = getComputedStyle(event.currentTarget).cursor;
     setResizing(true);
-    const shared = edges.length === 1 && !layout.maximizedGroupId ? edges[0] : undefined;
-    const displayedGrid = shared && dockedRoot ? separateTileDivider(dockedRoot, shared.id) : null;
-    const savedGrid = displayedGrid && shared ? separateTileDivider(layout.root, shared.id) : null;
-    const grid =
-      displayedGrid &&
-      savedGrid &&
-      displayedGrid.segments.every((id, index) => id === savedGrid.segments[index])
-        ? displayedGrid
-        : null;
-    const splits = grid ? tileGeometry(grid.root).splits : geometry.splits;
-    const pointer =
-      shared?.axis === "horizontal"
-        ? (event.clientY - bounds.top) / bounds.height
-        : (event.clientX - bounds.left) / bounds.width;
-    const segments = grid ? splits.filter((line) => grid.segments.includes(line.id)) : [];
+    const shared = edges.length === 1 ? edges[0] : undefined;
+    const grid = shared ? resizeGrid(shared) : null;
+    const splits = grid?.splits ?? geometry.splits;
     const segment =
-      segments.findLast(
-        (line) => pointer >= (line.axis === "horizontal" ? line.rect.y : line.rect.x),
-      ) ?? segments[0];
+      shared && grid
+        ? dividerSegmentAt(grid.segmentLines, pointerAlongDivider(shared, event, bounds))
+        : undefined;
     const startingEdges = segment ? [segment] : edges;
     const selected = new Set(startingEdges.map(({ id }) => id));
     const changes = new Map<string, number>();
@@ -2992,6 +3036,10 @@ export function ThreadTileWorkspace(props: {
             const aligned = alignedTileDividers(geometry.splits, [line]).length > 1;
             const highlighted = highlightedEdgeIds.includes(line.id);
             const adjusting = gestureResize?.some((change) => change.splitId === line.id);
+            const segment =
+              !adjusting && !hoveredEdges?.shift && hoveredLine?.id === line.id
+                ? hoveredSegment?.rect
+                : undefined;
             return (
               <div
                 key={line.id}
@@ -3026,6 +3074,26 @@ export function ThreadTileWorkspace(props: {
                       }
                 }
                 onPointerEnter={(event) => hoverEdges(event, [line])}
+                onPointerMove={
+                  hoveredGrid && hoveredLine?.id === line.id
+                    ? (event) => {
+                        const bounds = rootRef.current?.getBoundingClientRect();
+                        if (!bounds) return;
+                        const position = pointerAlongDivider(line, event, bounds);
+                        const shift = event.shiftKey;
+                        setHoveredEdges((current) => {
+                          if (
+                            !current ||
+                            current.ids[0] !== line.id ||
+                            dividerSegmentAt(hoveredGrid.segmentLines, current.position)?.id ===
+                              dividerSegmentAt(hoveredGrid.segmentLines, position)?.id
+                          )
+                            return current;
+                          return { ...current, shift, position };
+                        });
+                      }
+                    : undefined
+                }
                 onPointerLeave={() => setHoveredEdges(null)}
                 onPointerDown={(event) => resize(event, [line])}
                 onKeyDown={(event) => {
@@ -3047,14 +3115,28 @@ export function ThreadTileWorkspace(props: {
               >
                 <span
                   aria-hidden="true"
+                  style={
+                    segment &&
+                    (line.axis === "horizontal"
+                      ? {
+                          top: `${((segment.y - line.rect.y) / line.rect.height) * 100}%`,
+                          height: `${(segment.height / line.rect.height) * 100}%`,
+                        }
+                      : {
+                          left: `${((segment.x - line.rect.x) / line.rect.width) * 100}%`,
+                          width: `${(segment.width / line.rect.width) * 100}%`,
+                        })
+                  }
                   className={cn(
                     "pointer-events-none absolute bg-ring",
                     line.axis === "horizontal"
                       ? "inset-y-0 left-1/2 w-0.5 -translate-x-1/2"
                       : "inset-x-0 top-1/2 h-0.5 -translate-y-1/2",
-                    highlighted || adjusting
+                    adjusting || (highlighted && (resizing || hoveredEdges?.shift))
                       ? "opacity-100"
-                      : "opacity-0 group-hover/divider:opacity-40 group-focus-visible/divider:opacity-40",
+                      : highlighted
+                        ? "opacity-40"
+                        : "opacity-0 group-focus-visible/divider:opacity-40",
                   )}
                 />
                 {aligned && !resizing && (

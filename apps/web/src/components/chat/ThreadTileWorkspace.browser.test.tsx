@@ -974,7 +974,8 @@ it.each([
     }
     const edges = screen.getByRole("separator", { name: `Resize ${direction}`, exact: true });
     await vi.waitFor(() => expect(edges.elements()).toHaveLength(shared ? 1 : 2));
-    const edge = edges.first().element();
+    const firstEdge = edges.first();
+    const edge = firstEdge.element();
     const canvas = edge.parentElement!;
     using _capture = vi.spyOn(canvas, "setPointerCapture").mockImplementation(() => {});
     const { x, y, width, height } = edge.getBoundingClientRect();
@@ -993,6 +994,48 @@ it.each([
     const values = () => edges.elements().map((item) => Number(item.getAttribute("aria-valuenow")));
     const highlighted = () =>
       edges.elements().map((item) => item.hasAttribute("data-resize-highlighted"));
+
+    if (!nested) {
+      const visibleStrokes = () =>
+        edges.elements().flatMap((item) => {
+          const stroke = item.firstElementChild!;
+          if (getComputedStyle(stroke).opacity === "0") return [];
+          const bounds = stroke.getBoundingClientRect();
+          const start = columns ? bounds.top - canvasBounds.top : bounds.left - canvasBounds.left;
+          const extent = columns ? canvasBounds.height : canvasBounds.width;
+          const size = columns ? bounds.height : bounds.width;
+          return [
+            [Math.round((start / extent) * 100), Math.round(((start + size) / extent) * 100)],
+          ];
+        });
+      const hoverAt = (fraction: number) =>
+        firstEdge.hover({
+          position: {
+            x: width * (columns ? 0.5 : fraction),
+            y: height * (columns ? fraction : 0.5),
+          },
+        });
+      await hoverAt(0.25);
+      await vi.waitFor(() => expect(visibleStrokes()).toEqual([[0, 50]]));
+      await userEvent.keyboard("{Shift>}");
+      await vi.waitFor(() =>
+        expect(visibleStrokes()).toEqual(
+          shared
+            ? [[0, 100]]
+            : [
+                [0, 50],
+                [50, 100],
+              ],
+        ),
+      );
+      await userEvent.keyboard("{/Shift}");
+      await vi.waitFor(() => expect(visibleStrokes()).toEqual([[0, 50]]));
+      if (shared) {
+        await hoverAt(0.75);
+        await vi.waitFor(() => expect(visibleStrokes()).toEqual([[50, 100]]));
+      }
+      await firstEdge.unhover();
+    }
 
     pointer("pointerdown", edge, 0);
     pointer("pointermove", canvas, 0.05);
