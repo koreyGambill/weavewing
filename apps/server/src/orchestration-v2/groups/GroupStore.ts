@@ -44,9 +44,7 @@ const GroupChange = Schema.Struct({
 type GroupChange = typeof GroupChange.Type;
 
 const encodeActor = Schema.encodeEffect(Schema.fromJsonString(GroupHistoryActor));
-const encodeHistory = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Record(GroupId, Schema.Array(GroupHistoryChange))),
-);
+const encodeHistory = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(GroupHistoryChange)));
 const decodeHistory = Schema.decodeUnknownEffect(
   Schema.Struct({
     sequence: NonNegativeInt,
@@ -94,14 +92,14 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   input: GroupHistoryInput,
 ) {
   const limit = input.limit ?? 30;
-  const path = '$."' + input.initiativeId + '"';
   const rows = yield* sql`
-    SELECT sequence, occurred_at AS "occurredAt", actor_json AS actor,
-      json_extract(initiative_history_json, ${path}) AS changes
-    FROM orchestration_group_events
-    WHERE json_type(initiative_history_json, ${path}) IS NOT NULL
-      ${input.beforeSequence === undefined ? sql`` : sql`AND sequence < ${input.beforeSequence}`}
-    ORDER BY sequence DESC LIMIT ${limit + 1}
+    SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
+      history.changes_json AS changes
+    FROM orchestration_initiative_history AS history
+    JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+    WHERE history.initiative_id = ${input.initiativeId}
+      ${input.beforeSequence === undefined ? sql`` : sql`AND history.sequence < ${input.beforeSequence}`}
+    ORDER BY history.sequence DESC LIMIT ${limit + 1}
   `.pipe(NodeSqliteClient.readOnly);
   const entries = yield* Effect.forEach(rows.slice(0, limit), (row) => decodeHistory(row));
   return {
@@ -279,12 +277,18 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
   }
   const [row] = yield* sql<{ readonly sequence: number }>`
     INSERT INTO orchestration_group_events
-      (event_id, event_type, command_id, request_digest, occurred_at, actor_json, payload_json, initiative_history_json)
+      (event_id, event_type, command_id, request_digest, occurred_at, actor_json, payload_json)
     VALUES (${SecureRandom.uuidV4Unsafe()}, ${input.type}, ${input.command?.id ?? null},
       ${input.command?.requestDigest ?? null}, ${input.now}, ${yield* encodeActor(input.actor)},
-      ${yield* encodeChange(change)}, ${yield* encodeHistory(initiativeHistory(input.before, input.after, change))})
+      ${yield* encodeChange(change)})
     RETURNING sequence
   `;
+  for (const [initiativeId, changes] of Object.entries(
+    initiativeHistory(input.before, input.after, change),
+  )) {
+    yield* sql`INSERT INTO orchestration_initiative_history (initiative_id, sequence, changes_json)
+      VALUES (${initiativeId}, ${row!.sequence}, ${yield* encodeHistory(changes)})`;
+  }
   yield* applyChange(sql, change);
   return row!.sequence;
 });

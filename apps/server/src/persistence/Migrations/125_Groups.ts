@@ -12,9 +12,16 @@ export default Effect.gen(function* () {
       event_type TEXT NOT NULL,
       occurred_at TEXT NOT NULL,
       actor_json TEXT NOT NULL,
-      initiative_history_json TEXT NOT NULL,
       payload_json TEXT NOT NULL
     )
+  `;
+  yield* sql`
+    CREATE TABLE orchestration_initiative_history (
+      initiative_id TEXT NOT NULL,
+      sequence INTEGER NOT NULL REFERENCES orchestration_group_events(sequence),
+      changes_json TEXT NOT NULL,
+      PRIMARY KEY (initiative_id, sequence)
+    ) WITHOUT ROWID
   `;
   yield* sql`
     CREATE TABLE orchestration_group_projection (

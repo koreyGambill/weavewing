@@ -683,6 +683,15 @@ it.effect(
         owner,
       );
       assert.deepEqual(yield* groups.openGoals(parentThread), []);
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT sequence FROM orchestration_initiative_history
+        WHERE initiative_id = ${first} AND sequence < ${drop.sequence + 1}
+        ORDER BY sequence DESC LIMIT 2
+      `;
+      assert.isTrue(
+        plan.some(({ detail }) => detail.includes("SEARCH") && detail.includes("initiative_id=?")),
+      );
       const history = yield* groups.history({ initiativeId: first, limit: 1 });
       const entry = history.entries[0]!;
       assert.equal(entry.sequence, drop.sequence);
