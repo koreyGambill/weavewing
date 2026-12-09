@@ -2010,7 +2010,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   const { stack, screen } = await mountApp([threadWithHistory("create-channel", 1)], 1280);
   await using _app = stack;
   await list.emit([alertChannel]);
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${alertChannel.id}`));
   const panel = screen.getByRole("region", { name: "Feed" });
   await panel.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "New channel" }).click();
@@ -2039,8 +2039,10 @@ it("creates an empty channel and shows typed creation failures and list-only def
   const picker = panel.getByRole("button", { name: "Switch channel" });
   await expect.element(picker.getByText(created.name, { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: "New post", exact: true }).click();
-  await expect.element(page.getByRole("dialog", { name: "New post" })).toBeVisible();
+  const firstPost = page.getByRole("dialog", { name: "New post" });
+  await expect.element(firstPost).toBeVisible();
   await userEvent.keyboard("{Escape}");
+  await expect.element(firstPost).not.toBeInTheDocument();
   const feed = await settings();
   await expect.element(feed.getByLabelText("Unread dot")).toHaveTextContent("List only");
   await expect
@@ -2055,7 +2057,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
 });
 
 it("shows the posting rate limit without discarding a channel draft", async () => {
-  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),
   );
@@ -2065,7 +2067,8 @@ it("shows the posting rate limit without discarding a channel draft", async () =
   using _post = answerRpc(WS_METHODS.channelsPost, post);
   const { stack, screen } = await mountApp([threadWithHistory("publish-channel", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  await list.emit([alertChannel]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${alertChannel.id}`));
   await screen.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "New post" }).click();
   const dialog = page.getByRole("dialog", { name: "New post" });
@@ -2316,13 +2319,14 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   expect(Math.abs(position() - viewport.getBoundingClientRect().top - anchor)).toBeLessThanOrEqual(
     1,
   );
+  const afterSearch = position();
   rows = [{ ...rows[0]!, id: 61, title: "History post 61" }, ...rows];
   await list.emit([{ ...feed, postsRevision: 2 }]);
   await expect
     .element(screen.getByRole("button", { name: "Actions for History post 61", exact: true }))
     .toBeInTheDocument();
   expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
-  expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(position() - afterSearch)).toBeLessThanOrEqual(1);
   expect(screen.getByText("New", { exact: true }).elements()).toHaveLength(1);
 
   rows = [
@@ -2338,7 +2342,7 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   await expect.element(back).toBeVisible();
   expect(viewport.contains(back.element())).toBe(false);
   expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
-  expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(position() - afterSearch)).toBeLessThanOrEqual(1);
   await back.click();
   await expect
     .element(screen.getByRole("button", { name: "Actions for History post 121", exact: true }))
