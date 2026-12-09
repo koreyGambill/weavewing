@@ -1212,31 +1212,50 @@ export function ThreadTileWorkspace(props: {
   ) =>
     tabIds.map((tabId, index) => {
       const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
+      const icon = surface ? (
+        <SurfaceIcon
+          surface={surface}
+          previewUrl={null}
+          previewCapturedUrl={null}
+          theme={resolvedTheme}
+          environmentId={props.threadRef.environmentId}
+          pullRequestStatusSeed={undefined}
+        />
+      ) : isNewTab(tabId) ? (
+        <PanelTop />
+      ) : (
+        <MessagesSquare />
+      );
+      const label = <span className="min-w-0 flex-1 truncate">{title(tabId)}</span>;
+      if (reveal) {
+        return (
+          <MenuRadioItem
+            key={tabId}
+            value={tabId}
+            closeOnClick
+            onClick={() => {
+              activate(group, tabId);
+              reveal(tabId);
+            }}
+          >
+            <span className="flex items-center gap-2">
+              <span
+                className="shrink-0 text-right tabular-nums text-muted-foreground"
+                style={{ width: `${String(tabIds.length).length + 1}ch` }}
+              >
+                {index + 1}.
+              </span>
+              {icon}
+              {label}
+              <MenuRadioItemIndicator />
+            </span>
+          </MenuRadioItem>
+        );
+      }
       return (
-        <MenuItem
-          key={tabId}
-          aria-current={reveal && tabId === group.activeTabId ? "true" : undefined}
-          onClick={() => {
-            activate(group, tabId);
-            reveal?.(tabId);
-          }}
-        >
-          {reveal && <span className="tabular-nums text-muted-foreground">{index + 1}.</span>}
-          {surface ? (
-            <SurfaceIcon
-              surface={surface}
-              previewUrl={null}
-              previewCapturedUrl={null}
-              theme={resolvedTheme}
-              environmentId={props.threadRef.environmentId}
-              pullRequestStatusSeed={undefined}
-            />
-          ) : isNewTab(tabId) ? (
-            <PanelTop />
-          ) : (
-            <MessagesSquare />
-          )}
-          <span className="min-w-0 flex-1 truncate">{title(tabId)}</span>
+        <MenuItem key={tabId} onClick={() => activate(group, tabId)}>
+          {icon}
+          {label}
           {tabId === group.activeTabId && <Check aria-label="Active tab" />}
         </MenuItem>
       );
@@ -2148,65 +2167,89 @@ export function ThreadTileWorkspace(props: {
                       (actionsOpen ? openMenu.tabId : undefined) ?? group.activeTabId;
                     const showActions = compact || fit.overflow || actionsOpen;
                     const fullActions = actionsOpen && openMenu.full;
-                    const overflowEdge = (direction: "left" | "right", count: number) => (
-                      <div
-                        className="flex shrink-0 items-center"
-                        style={{ width: `${tabOverflowEdgeRem(group.tabs.length)}rem` }}
-                      >
-                        {count > 0 && (
-                          <>
-                            <Button
-                              size="icon-micro"
-                              variant="ghost"
-                              aria-label={`Scroll tabs ${direction}`}
-                              title={`Scroll tabs ${direction}`}
-                              tabIndex={-1}
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={(event) => {
-                                if (
-                                  event.currentTarget.parentElement?.contains(
-                                    document.activeElement,
-                                  )
-                                ) {
-                                  event.currentTarget
-                                    .closest(".workspace-tile-titlebar")
-                                    ?.querySelector<HTMLElement>(
-                                      '[role="tab"][aria-selected="true"]',
-                                    )
-                                    ?.focus({ preventScroll: true });
-                                }
-                                scrollTabs(direction);
-                              }}
-                            >
-                              {direction === "left" ? <ChevronLeft /> : <ChevronRight />}
-                            </Button>
-                            <Menu
-                              onOpenChange={(open) => {
-                                if (open) overflowTabFocus.current = null;
-                              }}
-                            >
-                              <MenuTrigger
-                                render={
-                                  <Button
-                                    size="micro"
-                                    variant="ghost"
-                                    aria-label={`${count} more ${count === 1 ? "tab" : "tabs"} to the ${direction}, show all tabs`}
-                                  />
-                                }
+                    const overflowEdge = (direction: "left" | "right", count: number) => {
+                      const scrollLabel = `Scroll tabs ${direction}`;
+                      const listLabel = `${count} more ${count === 1 ? "tab" : "tabs"} to the ${direction}, show all tabs`;
+                      return (
+                        <div
+                          className={cn(
+                            "flex shrink-0 items-center",
+                            direction === "right" && "flex-row-reverse justify-end",
+                          )}
+                          style={{
+                            width: `${tabOverflowEdgeRem(group.tabs.length) * (direction === "right" && counts.before === 0 ? 2 : 1)}rem`,
+                          }}
+                        >
+                          {count > 0 && (
+                            <>
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <Button
+                                      size="icon-micro"
+                                      variant="ghost"
+                                      aria-label={scrollLabel}
+                                      tabIndex={-1}
+                                      onMouseDown={(event) => event.preventDefault()}
+                                      onClick={(event) => {
+                                        if (
+                                          event.currentTarget.parentElement?.contains(
+                                            document.activeElement,
+                                          )
+                                        ) {
+                                          event.currentTarget
+                                            .closest(".workspace-tile-titlebar")
+                                            ?.querySelector<HTMLElement>(
+                                              '[role="tab"][aria-selected="true"]',
+                                            )
+                                            ?.focus({ preventScroll: true });
+                                        }
+                                        scrollTabs(direction);
+                                      }}
+                                    />
+                                  }
+                                >
+                                  {direction === "left" ? <ChevronLeft /> : <ChevronRight />}
+                                </TooltipTrigger>
+                                <TooltipPopup>{scrollLabel}</TooltipPopup>
+                              </Tooltip>
+                              <Menu
+                                onOpenChange={(open) => {
+                                  if (open) overflowTabFocus.current = null;
+                                }}
                               >
-                                +{count}
-                              </MenuTrigger>
-                              <MenuPopup finalFocus={() => overflowTabFocus.current ?? true}>
-                                {tabMenuItems(group, group.tabs, (tabId) => {
-                                  overflowTabFocus.current = revealTab(tabId);
-                                  overflowTabFocus.current?.focus({ preventScroll: true });
-                                })}
-                              </MenuPopup>
-                            </Menu>
-                          </>
-                        )}
-                      </div>
-                    );
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <MenuTrigger
+                                        render={
+                                          <Button
+                                            size="micro"
+                                            variant="ghost"
+                                            aria-label={listLabel}
+                                          />
+                                        }
+                                      />
+                                    }
+                                  >
+                                    +{count}
+                                  </TooltipTrigger>
+                                  <TooltipPopup>Show all tabs</TooltipPopup>
+                                </Tooltip>
+                                <MenuPopup finalFocus={() => overflowTabFocus.current ?? true}>
+                                  <MenuRadioGroup value={group.activeTabId}>
+                                    {tabMenuItems(group, group.tabs, (tabId) => {
+                                      overflowTabFocus.current = revealTab(tabId);
+                                      overflowTabFocus.current?.focus({ preventScroll: true });
+                                    })}
+                                  </MenuRadioGroup>
+                                </MenuPopup>
+                              </Menu>
+                            </>
+                          )}
+                        </div>
+                      );
+                    };
                     return (
                       <div
                         className="workspace-tile-titlebar flex min-w-0 shrink-0 cursor-grab items-center justify-end gap-0.5 px-0.5 active:cursor-grabbing"
@@ -2308,7 +2351,7 @@ export function ThreadTileWorkspace(props: {
                               "invisible absolute",
                           )}
                         >
-                          {fit.scroll && overflowEdge("left", counts.before)}
+                          {fit.scroll && counts.before > 0 && overflowEdge("left", counts.before)}
                           <div
                             ref={viewportRef}
                             className={cn(

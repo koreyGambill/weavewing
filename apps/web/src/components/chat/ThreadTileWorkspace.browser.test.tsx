@@ -1414,6 +1414,14 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   });
   await expect.element(measuredCount).toBeVisible();
   expect(measuredCount.element().textContent?.trim()).toBe(`+${hidden}`);
+  const viewport = track.parentElement!;
+  const grip = tile().querySelector("[data-tile-move-handle]")!;
+  expect(viewport.getBoundingClientRect().left - grip.getBoundingClientRect().right).toBeLessThan(
+    8,
+  );
+  expect(rightCount.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    right.element().getBoundingClientRect().left,
+  );
   const newTab = tile().querySelector('[aria-label="New tab"]:is(button:not([role="tab"]))')!;
   expect(rightCount.element().getBoundingClientRect().right).toBeLessThanOrEqual(
     newTab.getBoundingClientRect().left,
@@ -1424,16 +1432,15 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   await expect.element(left).toBeVisible();
 
   await page.getByRole("button", { name: /more tabs? to the left, show all tabs/ }).click();
-  const current = page.getByRole("menuitem", { name: /^1\. Main chat/ });
-  await expect.element(current).toHaveAttribute("aria-current", "true");
-  await page.getByRole("menuitem", { name: /^12\. New tab/ }).click();
+  const current = page.getByRole("menuitemradio", { name: /^1\. Main chat/ });
+  await expect.element(current).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitemradio", { name: /^12\. New tab/ }).click();
   expect(tile().querySelector('[aria-selected="true"]')?.getAttribute("data-tab-id")).toBe(
     newTabId("extra-7"),
   );
   await expect.element(right).not.toBeInTheDocument();
   const active = tile().querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
   expect(document.activeElement).toBe(active);
-  const viewport = track.parentElement!;
   viewport.scrollBy(-viewport.clientWidth / 2, 0);
   await expect.element(right).toBeVisible();
   await right.click();
