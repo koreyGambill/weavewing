@@ -186,6 +186,9 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
     ).pipe(Effect.andThen(handle(params))),
   );
 
+const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
+  `mcp:${client.postingIdentity ?? `session:${client.sessionId}`}`;
+
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
 
 const channelFailure = (error: ChannelError) =>
@@ -247,7 +250,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         Option.isSome(limits) &&
         !(yield* limits.value.allowsNotify(caller.thread.threadId));
       return yield* notifications
-        .postChannel(post, author, { suppressNotification })
+        .postChannel(post, author, {
+          suppressNotification,
+          ...(caller.client === undefined
+            ? {}
+            : { sourceIdentity: clientPostingIdentity(caller.client) }),
+        })
         .pipe(Effect.mapError(channelFailure));
     }),
   ),
@@ -265,6 +273,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .postChannel(
           { ...post, name: "alerts" },
           { kind: "system", id: caller.client.label.trim().slice(0, 256) || "MCP client" },
+          { sourceIdentity: clientPostingIdentity(caller.client) },
         )
         .pipe(Effect.mapError(channelFailure));
     }),

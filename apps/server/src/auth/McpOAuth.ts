@@ -150,6 +150,7 @@ const ClientIdPayload = Schema.Struct({
   v: Schema.Literal(1),
   n: Schema.String,
   r: Schema.Array(Schema.String),
+  i: Schema.optionalKey(Schema.String),
   /** Registered as another Weavewing environment's peer link. */
   p: Schema.optionalKey(Schema.Literal(1)),
   e: Schema.optionalKey(EnvironmentId),
@@ -282,6 +283,7 @@ const make = Effect.gen(function* () {
   const sign = (domain: string, payload: string) => signer.sign(`${domain}.${payload}`);
 
   const signClientId = (
+    registrationId: string,
     name: string,
     redirectUris: ReadonlyArray<string>,
     peerLink: boolean,
@@ -290,6 +292,7 @@ const make = Effect.gen(function* () {
     const body = base64UrlEncode(
       JSON.stringify({
         v: 1,
+        i: registrationId,
         n: name,
         r: redirectUris,
         ...(peerLink ? { p: 1, e: peerEnvironmentId } : {}),
@@ -373,6 +376,7 @@ const make = Effect.gen(function* () {
         });
       }
       const clientId = yield* signClientId(
+        yield* random.uuidV4(),
         name,
         redirectUris,
         peerLink,
@@ -584,8 +588,10 @@ const make = Effect.gen(function* () {
       ) {
         return yield* fail("invalid_grant", "The authorization code is invalid or expired.");
       }
+      const fingerprint = yield* digester.digest(Digest.sha256, new TextEncoder().encode(clientId));
       const issued = yield* environmentAuth
         .issueMcpClientSession({
+          postingIdentity: `oauth:${base64UrlEncode(fingerprint)}`,
           label: pending.clientName,
           access: pending.access,
           peerLink: pending.peerLink,
@@ -653,6 +659,9 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   thread: undefined,
                   client: {
                     sessionId: client.sessionId,
+                    ...(client.postingIdentity === undefined
+                      ? {}
+                      : { postingIdentity: client.postingIdentity }),
                     label: client.label,
                     access: client.access,
                     linked: client.peerLink,

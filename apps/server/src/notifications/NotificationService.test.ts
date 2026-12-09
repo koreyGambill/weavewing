@@ -851,19 +851,20 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
       importance: "urgent",
       dedupeKey: "build",
     } as const;
-    const first = yield* service.postChannel(input, author);
+    const first = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
     const repeat = yield* service.postChannel(
       { ...input, title: "Build failed again", importance: "important" },
-      author,
+      { ...author, id: "Renamed label" },
+      { sourceIdentity: "mcp:client-a" },
     );
     assert.strictEqual(repeat.id, first.id);
     assert.strictEqual(repeat.alert?.repeatCount, 1);
     assert.strictEqual(repeat.alert?.importance, "urgent");
     assert.strictEqual(repeat.title, "Build failed again");
-    const other = yield* service.postChannel(input, { ...author, id: "other script" });
+    const other = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-b" });
     assert.notStrictEqual(other.id, first.id);
     yield* TestClock.adjust("24 hours");
-    const later = yield* service.postChannel(input, author);
+    const later = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
     assert.notStrictEqual(later.id, first.id);
   }).pipe(Effect.provide(testLayer)),
 );

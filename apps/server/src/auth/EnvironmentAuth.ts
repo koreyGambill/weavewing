@@ -78,11 +78,15 @@ export interface IssuedBearerSession {
 
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
 const MCP_CLIENT_SUBJECT = "mcp-client";
+const MCP_CLIENT_IDENTITY_PREFIX = "mcp-client:";
 const isMcpClientSubject = (subject: string) =>
-  subject === MCP_CLIENT_SUBJECT || subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX);
+  subject === MCP_CLIENT_SUBJECT ||
+  subject.startsWith(MCP_CLIENT_IDENTITY_PREFIX) ||
+  subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX);
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 
 export interface McpClientSession {
+  readonly postingIdentity?: string;
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
@@ -465,6 +469,7 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly issueMcpClientSession: (input: {
+      readonly postingIdentity?: string;
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
@@ -1239,6 +1244,9 @@ export const make = Effect.gen(function* () {
         isMcpClientSubject(session.subject) && session.method === "bearer-access-token"
           ? Effect.succeed({
               sessionId: session.sessionId,
+              ...(session.subject.startsWith(MCP_CLIENT_IDENTITY_PREFIX) && {
+                postingIdentity: session.subject.slice(MCP_CLIENT_IDENTITY_PREFIX.length),
+              }),
               label: session.client.label ?? "MCP client",
               access: session.scopes.includes(AuthOrchestrationOperateScope)
                 ? (session.runtimeModeCeiling ?? "approval-required")
@@ -1268,7 +1276,9 @@ export const make = Effect.gen(function* () {
         subject:
           input.peerLink && input.peerEnvironmentId
             ? `${MCP_PEER_LINK_SUBJECT_PREFIX}${input.peerEnvironmentId}`
-            : MCP_CLIENT_SUBJECT,
+            : input.postingIdentity === undefined
+              ? MCP_CLIENT_SUBJECT
+              : `${MCP_CLIENT_IDENTITY_PREFIX}${input.postingIdentity}`,
         replaceActiveForSubjectAndMethod: input.peerLink && input.peerEnvironmentId !== undefined,
         method: "bearer-access-token",
         scopes: mcpClientScopes(input.access),

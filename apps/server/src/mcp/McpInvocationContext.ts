@@ -37,6 +37,7 @@ export interface McpThreadCaller {
 }
 
 export interface McpClientCaller {
+  readonly postingIdentity?: string;
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;

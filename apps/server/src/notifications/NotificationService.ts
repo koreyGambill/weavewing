@@ -91,7 +91,7 @@ export class NotificationService extends Context.Service<
     readonly postChannel: (
       input: ChannelPostInput,
       author: ChannelPost["author"],
-      options?: { readonly suppressNotification: boolean },
+      options?: { readonly suppressNotification?: boolean; readonly sourceIdentity?: string },
     ) => Effect.Effect<ChannelPost, ChannelError>;
     readonly dispatchChannel: (
       input: ChannelDispatchInput,
@@ -350,9 +350,10 @@ const make = Effect.gen(function* () {
     source: NotificationSource,
     limit = RATE_LIMIT_PER_HOUR,
     bucket = "alerts",
+    identity = sourceKey(source),
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const key = `${bucket}:${sourceKey(source)}`;
+    const key = `${bucket}:${identity}`;
     const recent = (raises.get(key) ?? []).filter((at) => at > now - HOUR_MS);
     if (recent.length >= limit) {
       raises.set(key, recent);
@@ -776,7 +777,7 @@ const make = Effect.gen(function* () {
     function* (
       raw: ChannelPostInput,
       author: ChannelPost["author"],
-      options?: { readonly suppressNotification: boolean },
+      options?: { readonly suppressNotification?: boolean; readonly sourceIdentity?: string },
     ) {
       const input = yield* decodePostInput(raw).pipe(
         Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
@@ -802,6 +803,7 @@ const make = Effect.gen(function* () {
         authorId: author.id,
       };
       const authorJson = yield* encodeSource(source);
+      const identity = options?.sourceIdentity ?? sourceKey(source);
       const post = yield* sql.withTransaction(
         Effect.gen(function* () {
           const existing = yield* findChannelByName(input.name);
@@ -818,14 +820,13 @@ const make = Effect.gen(function* () {
             source,
             isAlert ? RATE_LIMIT_PER_HOUR : FEED_POSTS_PER_HOUR,
             isAlert ? "alerts" : "feeds",
+            identity,
           ).pipe(Effect.mapError(() => new ChannelError({ reason: "rate-limited" })));
           if (existing === undefined) {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot)
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only')`;
           }
-          const dedupeKey = isAlert
-            ? `${sourceKey(source)}\n${input.dedupeKey ?? input.title}`
-            : id;
+          const dedupeKey = isAlert ? `${identity}\n${input.dedupeKey ?? input.title}` : id;
           const [repeat] = isAlert
             ? yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
                 WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey}

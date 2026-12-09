@@ -315,6 +315,7 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
       const clientId = yield* registeredClientId(handler);
+      expect(yield* registeredClientId(handler)).not.toBe(clientId);
       const pairing = yield* auth.issuePairingCredential();
       const params = authorizeParams(clientId);
 
@@ -368,7 +369,11 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
             at("/mcp", { headers: { authorization: `${scheme} ${token.access_token}` } }),
           ),
         );
-        expect(client).toMatchObject({ label: "Claude Code", access: "auto" });
+        expect(client).toMatchObject({
+          label: "Claude Code",
+          access: "auto",
+          postingIdentity: expect.stringMatching(/^oauth:/),
+        });
       }
 
       const session = yield* handler(
