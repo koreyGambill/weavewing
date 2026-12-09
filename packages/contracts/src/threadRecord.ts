@@ -58,6 +58,9 @@ export type ThreadRecordPage = typeof ThreadRecordPage.Type;
 
 export const ThreadRecordAddInput = Schema.Struct({
   ...ThreadRecordTarget.fields,
+  id: Schema.optionalKey(
+    EntryId.annotate({ description: "Reuse this entry UUID if you retry the same addition." }),
+  ),
   entry: ThreadRecordDraft,
 });
 export type ThreadRecordAddInput = typeof ThreadRecordAddInput.Type;

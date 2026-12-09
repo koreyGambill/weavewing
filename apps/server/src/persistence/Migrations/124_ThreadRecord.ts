@@ -17,6 +17,7 @@ export default Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX thread_record_history_idx ON thread_record_revisions(thread_id, sequence)`;
+  yield* sql`CREATE INDEX thread_record_entry_history_idx ON thread_record_revisions(thread_id, entry_id, sequence)`;
   yield* sql`CREATE UNIQUE INDEX thread_record_current_idx
     ON thread_record_revisions(thread_id, position) WHERE is_current = 1`;
   yield* sql`CREATE UNIQUE INDEX thread_record_current_entry_idx

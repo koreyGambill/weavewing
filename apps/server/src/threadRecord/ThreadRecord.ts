@@ -4,10 +4,10 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_TOKENS,
   ThreadRecordEntry,
+  ThreadRecordDraft,
   ThreadRecordError,
   type ThreadId,
   type ThreadRecordAddInput,
-  type ThreadRecordDraft,
   type ThreadRecordPage,
   type ThreadRecordPreview,
   type ThreadRecordReadInput,
@@ -51,6 +51,7 @@ export class ThreadRecord extends Context.Service<
 const pageSize = 24;
 const encode = Schema.encodeEffect(Schema.fromJsonString(ThreadRecordEntry));
 const decode = Schema.decodeEffect(Schema.fromJsonString(ThreadRecordEntry));
+const sameDraft = Schema.toEquivalence(ThreadRecordDraft);
 const storage = (cause: unknown) => new ThreadRecordError({ code: "storage", cause });
 const expiry = (entry: ThreadRecordDraft) =>
   entry.until === undefined ? null : Date.parse(entry.until);
@@ -241,8 +242,25 @@ const make = Effect.gen(function* () {
       return { entries, next: rows.length > pageSize ? rows[pageSize - 1]!.cursor : null };
     }),
     add: Effect.fn("ThreadRecord.add")(
-      function* ({ threadId, entry }, author) {
+      function* ({ threadId, id, entry }, author) {
         yield* requireThread(threadId);
+        if (id !== undefined) {
+          const [existing] = yield* sql<{ payload_json: string }>`
+            SELECT payload_json FROM thread_record_revisions
+            WHERE thread_id = ${threadId} AND entry_id = ${id} ORDER BY sequence LIMIT 1
+          `.pipe(Effect.mapError(storage));
+          if (existing !== undefined) {
+            const original = yield* decode(existing.payload_json).pipe(Effect.mapError(storage));
+            if (
+              original.inheritedFrom === undefined &&
+              original.author === author &&
+              sameDraft(original, entry)
+            ) {
+              return original;
+            }
+            return yield* new ThreadRecordError({ code: "conflict" });
+          }
+        }
         const [last] = yield* sql<{ position: number }>`
           SELECT position FROM thread_record_revisions WHERE thread_id = ${threadId} AND is_current = 1
           ORDER BY position DESC LIMIT 1
@@ -251,7 +269,7 @@ const make = Effect.gen(function* () {
         return yield* save(
           {
             ...entry,
-            id: NodeCrypto.randomUUID(),
+            id: id ?? NodeCrypto.randomUUID(),
             threadId,
             revision: 1,
             position: (last?.position ?? 0) + 1,

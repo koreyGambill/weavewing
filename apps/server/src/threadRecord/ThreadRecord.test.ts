@@ -238,6 +238,36 @@ it.effect("rejects expired or impossible dates when adding or revising an entry"
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("returns the original addition on a retry and rejects reuse for different data", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-add-retry");
+    const id = "00000000-0000-4000-8000-000000000111";
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const input = {
+      threadId,
+      id,
+      entry: { ...draft, source: { kind: "question" as const, questionId: "Q1" } },
+    };
+    const original = yield* record.add(input, "agent");
+    expect(original.id).toBe(id);
+    yield* record.revise({ ...input, expectedRevision: 1, entry: draft }, "user");
+    expect(
+      yield* record.add(
+        { ...input, entry: { ...input.entry, source: { ...input.entry.source } } },
+        "agent",
+      ),
+    ).toEqual(original);
+    expect((yield* Effect.flip(record.add({ ...input, entry: draft }, "agent"))).code).toBe(
+      "conflict",
+    );
+    expect((yield* Effect.flip(record.add(input, "user"))).code).toBe("conflict");
+    expect(
+      (yield* record.read({ threadId, history: true })).entries.map(({ revision }) => revision),
+    ).toEqual([1, 2]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "keeps a fork's confirmed instructions when its source is deleted before the first read",
   () =>

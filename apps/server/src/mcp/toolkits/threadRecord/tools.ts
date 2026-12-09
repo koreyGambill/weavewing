@@ -41,7 +41,10 @@ export const ThreadRecordToolkit = Toolkit.make(
     ...common,
     description:
       "Propose a standing instruction or a decision for the user to confirm. Keep the user's exact words in text. Include its message or question reference when known.",
-    parameters: Schema.Struct({ entry: ThreadRecordAddInput.fields.entry }),
+    parameters: Schema.Struct({
+      id: ThreadRecordAddInput.fields.id,
+      entry: ThreadRecordAddInput.fields.entry,
+    }),
     success: ThreadRecordEntry,
   })
     .annotate(Tool.Destructive, false)
