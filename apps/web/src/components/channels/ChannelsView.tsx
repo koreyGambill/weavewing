@@ -37,6 +37,9 @@ import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
 type Entry = Atom.Type<typeof channelsAtom>[number];
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
+const PAGE_SIZE = 50;
+const MAX_MOUNTED_POSTS = 100;
+
 type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
 function attention(entry: Entry) {
@@ -149,7 +152,7 @@ function ChannelFeed({
 }) {
   const { environmentId, channel } = entry;
   const guidance = channel.settings.guidance;
-  const query = channelPosts({ environmentId, input: { channelId: channel.id, limit: 50 } });
+  const query = channelPosts({ environmentId, input: { channelId: channel.id, limit: PAGE_SIZE } });
   const result = useAtomValue(query);
   const commandAllowed = useAtomValue(channelDispatch.permissionAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -164,20 +167,75 @@ function ChannelFeed({
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [older, setOlder] = useState<readonly number[]>([]);
+  const historyAtom = Atom.make((get) =>
+    older.map((before) =>
+      get(
+        channelPosts({
+          environmentId,
+          input: { channelId: channel.id, before, limit: PAGE_SIZE },
+        }),
+      ),
+    ),
+  );
+  const history = useAtomValue(historyAtom);
+  const pages = history.map((page) => AsyncResult.getOrElse(page, () => null));
   const [readThrough] = useState(channel.readThroughPostId ?? null);
   const opened = useRef(false);
   const latest = AsyncResult.getOrElse(result, () => null);
   const latestId = latest?.posts[0]?.id;
+  const loaded = new Map<number, ChannelPost>();
+  for (const page of [latest, ...pages]) {
+    for (const post of page?.posts ?? []) {
+      if (!loaded.has(post.id)) loaded.set(post.id, post);
+    }
+  }
+  const newestFirst = [...loaded.values()].toSorted((left, right) => right.id - left.id);
+  const earlierWindow = older.length > 1 && newestFirst.length > MAX_MOUNTED_POSTS;
+  const shown = earlierWindow
+    ? newestFirst.slice(-MAX_MOUNTED_POSTS)
+    : newestFirst.slice(0, MAX_MOUNTED_POSTS);
+  const oldest = older.length ? pages.at(-1) : latest;
+  const pendingOlder = older.length > 0 && !oldest;
+  const olderCursor = oldest?.nextCursor;
+  const scroll = useRef<HTMLDivElement | null>(null);
+  const pinned = useRef(true);
+  const prependAnchor = useRef<{ postId: string; top: number } | null>(null);
   const mutate = async (input: ChannelDispatchInput) => {
     const answer = await dispatch({ environmentId, input });
     reportGroupMutation(answer, "Could not update channel");
     return answer._tag === "Success";
   };
 
+  const loadOlder = (viewport: HTMLDivElement | null) => {
+    if (!viewport || olderCursor == null || !latestId || older.includes(olderCursor)) return;
+    const viewportTop = viewport.getBoundingClientRect().top;
+    const firstVisible = [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")].find(
+      (node) => node.getBoundingClientRect().bottom > viewportTop,
+    );
+    if (firstVisible?.dataset.channelPost) {
+      prependAnchor.current = {
+        postId: firstVisible.dataset.channelPost,
+        top: firstVisible.getBoundingClientRect().top,
+      };
+    }
+    pinned.current = false;
+    // Keep a page anchored at the original head as the live page moves forward.
+    setOlder(older.length ? [...older, olderCursor] : [latestId + 1, olderCursor]);
+  };
+
   const onFeedMounted = (viewport: HTMLDivElement | null) => {
-    if (!viewport || !latestId || opened.current) return;
+    scroll.current = viewport;
+    if (!viewport || !latestId) return;
+    const anchor = prependAnchor.current;
+    if (anchor && !pendingOlder) {
+      const node = viewport.querySelector<HTMLElement>(`[data-channel-post="${anchor.postId}"]`);
+      if (node) viewport.scrollTop += node.getBoundingClientRect().top - anchor.top;
+      prependAnchor.current = null;
+    } else if (pinned.current) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+    if (opened.current) return;
     opened.current = true;
-    viewport.scrollTop = viewport.scrollHeight;
     if (canWrite) {
       void mutate({ type: "channel.mark-read", channelId: channel.id, postId: latestId });
     }
@@ -328,48 +386,41 @@ function ChannelFeed({
         ) : (
           <div
             ref={onFeedMounted}
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+            aria-label="Channel scrollback"
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
             onScroll={(event) => {
-              if (event.currentTarget.scrollTop > 16) return;
-              const cursor = Number(
-                event.currentTarget.querySelector<HTMLElement>("[data-channel-load-older]")?.dataset
-                  .channelLoadOlder,
-              );
-              if (Number.isInteger(cursor) && cursor > 0) {
-                setOlder((current) => (current.includes(cursor) ? current : [cursor, ...current]));
-              } else if (older.length === 0 && latest?.nextCursor != null) {
-                setOlder([latest.nextCursor]);
-              }
+              const viewport = event.currentTarget;
+              pinned.current =
+                viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32;
+              if (!pinned.current && viewport.scrollTop <= 16 && !pendingOlder) loadOlder(viewport);
             }}
           >
-            {older.length === 0 && latest?.nextCursor != null ? (
+            {earlierWindow ? (
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  if (latest.nextCursor !== null) setOlder([latest.nextCursor]);
+                  pinned.current = true;
+                  setOlder([]);
                 }}
               >
+                Back to latest posts
+              </Button>
+            ) : null}
+            {olderCursor != null ? (
+              <Button size="sm" variant="ghost" onClick={() => loadOlder(scroll.current)}>
                 Load older posts
               </Button>
             ) : null}
-            {older.map((before, index) => (
-              <OlderPosts
-                key={before}
-                entry={entry}
-                before={before}
-                readThrough={readThrough}
-                filter={filter}
-                utc={utc}
-                search={search}
-                first={index === 0}
-                canWrite={canWrite}
-                mutate={mutate}
-                onOlder={(cursor) => setOlder((current) => [cursor, ...current])}
-              />
-            ))}
+            {pendingOlder ? (
+              <SideToolEmpty>
+                {history.some(AsyncResult.isFailure)
+                  ? "Could not load older posts."
+                  : "Loading older posts…"}
+              </SideToolEmpty>
+            ) : null}
             {latest ? (
-              latest.posts.length === 0 ? (
+              shown.length === 0 ? (
                 <SideToolEmpty>
                   {entries.length === 1 && channel.kind === "alerts"
                     ? "No feeds yet. Alerts is empty."
@@ -378,12 +429,12 @@ function ChannelFeed({
               ) : (
                 <PostList
                   entry={entry}
-                  posts={latest.posts}
+                  posts={shown}
                   filter={filter}
                   utc={utc}
                   search={search}
                   readThrough={readThrough}
-                  hasOlder={latest.nextCursor !== null}
+                  hasOlder={olderCursor != null || pendingOlder}
                   canWrite={canWrite}
                   mutate={mutate}
                 />
@@ -427,61 +478,6 @@ type PostListProps = {
   mutate: (input: ChannelDispatchInput) => Promise<boolean>;
 };
 
-function OlderPosts({
-  before,
-  first,
-  readThrough,
-  onOlder,
-  ...props
-}: PostListProps & {
-  before: number;
-  first: boolean;
-  readThrough: number | null;
-  onOlder: (before: number) => void;
-}) {
-  const result = useAtomValue(
-    channelPosts({
-      environmentId: props.entry.environmentId,
-      input: { channelId: props.entry.channel.id, before, limit: 50 },
-    }),
-  );
-  const page = AsyncResult.getOrElse(result, () => null);
-  if (!page)
-    return (
-      <SideToolEmpty>
-        {AsyncResult.isFailure(result) ? "Could not load older posts." : "Loading older posts…"}
-      </SideToolEmpty>
-    );
-  return (
-    <>
-      {first && page.nextCursor !== null ? (
-        <Button
-          data-channel-load-older={page.nextCursor}
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            if (page.nextCursor !== null) onOlder(page.nextCursor);
-          }}
-        >
-          Load older posts
-        </Button>
-      ) : null}
-      <PostList
-        {...props}
-        posts={page.posts}
-        readThrough={readThrough}
-        hasOlder={page.nextCursor !== null}
-      />
-      {readThrough !== null &&
-      before > readThrough &&
-      page.posts[0] &&
-      page.posts[0].id <= readThrough ? (
-        <NewLine />
-      ) : null}
-    </>
-  );
-}
-
 function PostList({
   posts,
   readThrough,
@@ -518,7 +514,7 @@ function PostList({
       ? visible.find((post) => post.id > (readThrough ?? 0))?.id
       : undefined;
   return visible.map((post, index) => (
-    <div key={post.id} className="min-w-0">
+    <div key={post.id} data-channel-post={post.id} className="min-w-0">
       {days[index] !== days[index - 1] ? (
         <div className="border-b px-3 py-1 text-xs text-muted-foreground">{days[index]}</div>
       ) : null}

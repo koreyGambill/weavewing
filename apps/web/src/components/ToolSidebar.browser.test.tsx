@@ -2209,3 +2209,60 @@ it("validates and saves the Alerts posting limit and acknowledgment setting", as
     settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: false },
   });
 });
+
+it("anchors prepended history and keeps one continuous list as the live page changes", async () => {
+  const feed: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000013" as Channel["id"],
+    name: "Long history",
+    kind: "feed",
+    postsRevision: 1,
+    readThroughPostId: 10,
+  };
+  let rows = Array.from({ length: 60 }, (_, index) => ({
+    ...alertPost,
+    channelId: feed.id,
+    id: 60 - index,
+    title: `History post ${60 - index}`,
+  }));
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, ({ before, limit = 50 }: ChannelPostsInput) =>
+    Effect.sync(() => {
+      const eligible = rows.filter((post) => before === undefined || post.id < before);
+      const posts = eligible.slice(0, limit);
+      return { posts, nextCursor: eligible.length > limit ? posts.at(-1)!.id : null };
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("scroll-history", 1)], 1280);
+  await using _app = stack;
+  await list.emit([feed]);
+  await act(() => openInbox());
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for History post 11", exact: true }))
+    .toBeInTheDocument();
+  const viewport = screen.getByLabelText("Channel scrollback").element();
+  const position = () =>
+    viewport.querySelector('[data-channel-post="11"]')?.getBoundingClientRect().top;
+  await act(() => {
+    viewport.scrollTop = 35;
+  });
+  const top = position();
+  await act(() =>
+    (
+      screen.getByRole("button", { name: "Load older posts" }).element() as HTMLButtonElement
+    ).click(),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for History post 1", exact: true }))
+    .toBeInTheDocument();
+  expect(position()).toBeCloseTo(top!, 0);
+  rows = [{ ...rows[0]!, id: 61, title: "History post 61" }, ...rows];
+  await list.emit([{ ...feed, postsRevision: 2 }]);
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for History post 61", exact: true }))
+    .toBeInTheDocument();
+  expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
+  expect(position()).toBeCloseTo(top!, 0);
+  expect(screen.getByText("New", { exact: true }).elements()).toHaveLength(1);
+});
