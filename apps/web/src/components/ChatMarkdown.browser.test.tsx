@@ -837,6 +837,31 @@ it("labels a details toggle with its own summary", async () => {
   ).toBe("Hidden body");
 });
 
+it("renders a read-only excerpt with nothing focusable or clickable", async () => {
+  setup();
+  settingsOverrides.mathRenderingEnabled = true;
+  const text = [
+    "Ask (model:codex/gpt-6.1) about $x^2$ in `/tmp/project/src/App.tsx`.",
+    "",
+    "- [ ] Review the change",
+    "- [x] Ship it",
+    "",
+    '::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/artifact-template-hello-world" display_name="Hello World" artifact_kind="document"}',
+  ].join("\n");
+  await using screen = await renderText(text, {
+    environmentId: EnvironmentId.make("models"),
+    readOnlyExcerpt: true,
+    onUseArtifactTemplate: () => {},
+  });
+  await expect.element(screen.getByText("Hello World", { exact: true })).toBeVisible();
+  expect(screen.container.querySelector("[data-markdown-math]")).not.toBeNull();
+  expect(
+    screen.container.querySelector("button,a[href],input,[tabindex]")?.outerHTML,
+  ).toBeUndefined();
+  expect(screen.container.textContent).toContain("Ask (model:codex/gpt-6.1) about");
+  expect(screen.container.textContent).toContain("/tmp/project/src/App.tsx");
+});
+
 describe("ChatMarkdown headings", () => {
   it("keeps insight streaming, reference links, and heading anchors in one message", async () => {
     setup();
