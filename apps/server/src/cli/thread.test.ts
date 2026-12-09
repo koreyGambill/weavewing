@@ -769,5 +769,8 @@ it.effect("channel commands report a stopped server on stderr", () =>
       assert.strictEqual(failure._tag, "ThreadServerNotRunningError");
       assert.include(String((yield* TestConsole.errorLines).at(-1)), "No running Weavewing server");
     }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, NodeCrypto.layer)),
+  ),
 );

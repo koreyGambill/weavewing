@@ -149,7 +149,6 @@ const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
 const encodeChannelAuthor = Schema.encodeEffect(channelAuthorJson);
 const decodePost = Schema.decodeUnknownEffect(ChannelPost);
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
-const isChannelError = Schema.is(ChannelError);
 const decodeNotification = Schema.decodeUnknownEffect(Notification);
 const decodeSource = Schema.decodeUnknownEffect(Schema.fromJsonString(NotificationSource));
 const decodeVerification = Schema.decodeUnknownEffect(
@@ -865,9 +864,10 @@ const make = Effect.gen(function* () {
     },
     (effect) =>
       serialized(effect).pipe(
-        Effect.catch((error) =>
-          isChannelError(error) ? Effect.fail(error) : failChannelStorage("post")(error),
-        ),
+        Effect.catchTags({
+          SqlError: failChannelStorage("post"),
+          SchemaError: failChannelStorage("post"),
+        }),
       ),
   );
 
