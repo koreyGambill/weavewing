@@ -15,7 +15,7 @@ import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { viewPagePaletteDefinitions } from "../views/viewPage.logic";
 import { VIEW_DEFINITIONS, useUnavailableViews, viewDefinition } from "../views/viewRegistry";
-import { useInboxEnvironments } from "../state/inbox";
+import { channelsAtom } from "../state/channels";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { changeThreadFolder } from "../state/xwingEnvironments";
@@ -84,7 +84,6 @@ import {
   BookmarkIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
-  CheckCheckIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -218,10 +217,10 @@ import { useCanTrackAnswerTarget } from "./answers/trackedAnswers-availability";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useQueuedRunEditTarget } from "./chat/useQueuedRunEdit";
 import { openTrackedAnswersSection } from "./answers/AnswersSection";
-import { openInbox } from "./inbox/openInbox";
+import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
-import { useWaitingOnYou } from "./waiting/threadList/waitingOnYou";
+import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
@@ -614,9 +613,8 @@ function OpenCommandPaletteDialog(props: {
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const markAllNotificationsRead = useAtomCommand(serverEnvironment.markAllNotificationsRead);
-  const inboxes = useInboxEnvironments();
-  const waitingOnYouVisible = useWaitingOnYou().visible;
+  const channels = useAtomValue(channelsAtom);
+  const waitingOnYouVisible = useAtomValue(waitingThreadsAtom).waiting.length > 0;
   const { environments } = useEnvironments();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -2326,32 +2324,21 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:inbox",
-    title: "Open inbox",
+    title: "Open Channels",
     searchTerms: ["inbox", "notifications", "alerts", "snoozed", "dismissed"],
     icon: <BellIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      openInbox();
+      openChannels();
     },
   });
-  if (inboxes.some((group) => group.inbox?.unreadCount)) {
+  for (const entry of channels) {
     actionItems.push({
       kind: "action",
-      value: "action:inbox-mark-all-read",
-      title: "Mark all notifications read",
-      searchTerms: ["inbox", "notifications", "read", "clear"],
-      icon: <CheckCheckIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await Promise.all(
-          inboxes
-            .filter((group) => group.inbox?.unreadCount)
-            .map((group) =>
-              markAllNotificationsRead({
-                environmentId: group.environment.environmentId,
-                input: {},
-              }),
-            ),
-        );
-      },
+      value: `action:channel:${entry.key}`,
+      title: `Open channel: ${entry.channel.name}`,
+      searchTerms: ["channels", entry.channel.slug],
+      icon: <BellIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openChannels(entry.key),
     });
   }
 

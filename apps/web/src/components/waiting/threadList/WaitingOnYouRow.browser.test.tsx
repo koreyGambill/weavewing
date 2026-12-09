@@ -25,6 +25,7 @@ const entry = (id: string, title: string): WaitingThread => ({
 });
 
 vi.mock(import("./waitingOnYou"), () => ({
+  useWaitingMachines: () => new Map(),
   useWaitingOnYou: vi.fn(() => ({
     threads: {
       waiting: [

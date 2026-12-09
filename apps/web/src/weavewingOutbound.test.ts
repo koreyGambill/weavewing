@@ -105,7 +105,7 @@ describe("Weavewing outbound guard", () => {
     ).toEqual([]);
   });
 
-  // User messages, assistant turns, inbox cards, notes and files all render markdown
+  // User messages, assistant turns, channel posts, notes and files all render markdown
   // through ChatMarkdown, the one place the gate sits.
   it("renders every web markdown surface through the gated renderer", () => {
     const renderers = bundledSources
@@ -120,7 +120,7 @@ describe("Weavewing outbound guard", () => {
     const surfaces = [
       "apps/web/src/components/chat/TimelineUserMessageRow.tsx",
       "apps/web/src/components/chat/TimelineAssistantRows.tsx",
-      "apps/web/src/components/inbox/InboxView.tsx",
+      "apps/web/src/components/channels/ChannelsView.tsx",
       "apps/web/src/components/notes/NotesPanel.tsx",
       "apps/web/src/components/files/FileMarkdownPreview.tsx",
     ];

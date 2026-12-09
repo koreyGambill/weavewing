@@ -120,6 +120,8 @@ import {
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
 import { Button } from "./ui/button";
+import { ChannelRailEntries } from "./channels/ChannelsView";
+import { useChannelSelection } from "./channels/channelNavigation";
 import { Input } from "./ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Empty, EmptyDescription } from "./ui/empty";
@@ -1164,30 +1166,41 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
         )}
       >
         {displayed.map((entry) => (
-          <Tooltip key={entry.id} disabled={expanded}>
-            <TooltipTrigger
-              render={
-                <Button
-                  data-strip-view={entry.id}
-                  aria-label={entry.title}
-                  aria-pressed={active === entry.id}
-                  size={expanded ? "sm" : "icon-sm"}
-                  variant="ghost-toggle"
-                  {...toolTileDragProps(entry, tileOwner, thread)}
-                  onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
-                />
-              }
-            >
-              <span className="relative flex">
-                <entry.icon />
-                <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
-              </span>
-              {expanded ? (
-                <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
-              ) : null}
-            </TooltipTrigger>
-            <TooltipPopup side="left">{entry.title}</TooltipPopup>
-          </Tooltip>
+          <div key={entry.id} className="contents">
+            <Tooltip disabled={expanded}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    data-strip-view={entry.id}
+                    aria-label={entry.title}
+                    aria-pressed={active === entry.id}
+                    size={expanded ? "sm" : "icon-sm"}
+                    variant="ghost-toggle"
+                    {...toolTileDragProps(entry, tileOwner, thread)}
+                    onClick={() => {
+                      const selection = useChannelSelection.getState();
+                      if (entry.id === "inbox" && selection.key === "waiting") {
+                        useChannelSelection.setState({ key: null });
+                        dispatch({ type: "show", view: entry.id });
+                        return;
+                      }
+                      dispatch({ type: "pressStripView", view: entry.id });
+                    }}
+                  />
+                }
+              >
+                <span className="relative flex">
+                  <entry.icon />
+                  <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
+                </span>
+                {expanded ? (
+                  <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
+                ) : null}
+              </TooltipTrigger>
+              <TooltipPopup side="left">{entry.title}</TooltipPopup>
+            </Tooltip>
+            {entry.id === "inbox" ? <ChannelRailEntries named={expanded} /> : null}
+          </div>
         ))}
         {overflow.length > 0 ? (
           <Menu>

@@ -13,7 +13,7 @@ import { openThreadQuestions } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
 import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../../ToolSidebar.logic";
-import { openInboxView } from "../../inbox/openInbox";
+import { openChannels } from "../../channels/channelNavigation";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../../ui/sheet";
@@ -22,7 +22,7 @@ import { toastManager } from "../../ui/toast";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waitingKindIcon";
 import { WAITING_KIND_LABEL, trackedAnswerCountLabel } from "../waitingStrip.logic";
 import { registerWaitingListOpener } from "./waitingListCommand";
-import { useWaitingOnYou } from "./waitingOnYou";
+import { useWaitingMachines, useWaitingOnYou } from "./waitingOnYou";
 import {
   selectWaitingAlerts,
   waitingListNote,
@@ -166,17 +166,17 @@ export function WaitingOnYouRow() {
   );
 }
 
-/** Waiting on you is a tab of the Inbox. */
+/** Opens the thread waiting list from the rail or palette. */
 export function openWaitingView() {
-  openInboxView(undefined, "waiting");
+  openChannels("waiting");
 }
 
 /**
- * The Inbox's Waiting tab: threads with questions or tasks waiting on you, each naming what it
+ * Threads with questions or tasks waiting on you, each naming what it
  * waits for, then the ones waiting on their agent. Opening a question lands on Questions.
  */
 export function WaitingThreadsList({ threads }: { threads: WaitingThreads }) {
-  const { machines } = useWaitingOnYou();
+  const machines = useWaitingMachines();
   const openThread = useOpenWaitingThread();
   return (
     <div className="flex flex-col gap-2 px-1 py-2 text-sm" onKeyDown={moveFocus}>
@@ -287,9 +287,7 @@ function WaitingList({
     onDone?.();
     if (sidebar.isMobile) sidebar.setOpenMobile(false);
     else returnFocus?.();
-    openInboxView(
-      alert ? { environmentId: alert.environmentId, id: alert.notification.id } : undefined,
-    );
+    openChannels(null, alert?.environmentId);
   };
 
   return (

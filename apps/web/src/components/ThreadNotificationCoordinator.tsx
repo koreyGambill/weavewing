@@ -4,7 +4,6 @@ import {
   presentThreadShell,
 } from "@weave/client-runtime/state/models";
 import { createNotificationAlertGate } from "@weave/client-runtime/state/notifications";
-import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { isShownUnderParent } from "@weave/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
@@ -270,12 +269,6 @@ export function startThreadNotifications(
     const looking = document.visibilityState === "visible" && document.hasFocus();
     const openNotification = () => {
       openInbox({ environmentId, id: item.id });
-      void runAtomCommand(
-        registry,
-        serverEnvironment.updateNotifications,
-        { environmentId, input: { ids: [item.id], action: { type: "read" } } },
-        { reportFailure: false },
-      );
     };
     if (critical && hasNotificationSound(mode)) {
       void playNotificationSound("input", () =>
@@ -299,7 +292,7 @@ export function startThreadNotifications(
           ),
         },
         actionProps: {
-          children: "Open inbox",
+          children: "Open Channels",
           onClick: () => {
             toastManager.close(toastId);
             openNotification();

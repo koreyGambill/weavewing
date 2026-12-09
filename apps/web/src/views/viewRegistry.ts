@@ -13,7 +13,7 @@ import {
   type ViewId,
   type ViewLayout,
 } from "../components/ToolSidebar.logic";
-import { InboxGlobalView, InboxUnreadCount } from "./InboxGlobalView";
+import { ChannelsMark, ChannelsView } from "../components/channels/ChannelsView";
 import { throughputSummary } from "../state/throughput";
 import { workMapSnapshot } from "../state/workMap";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
@@ -178,11 +178,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.inbox,
     icon: VIEW_ICONS.inbox,
     about:
-      "Notifications from automations and agents across every thread, with tabs for threads waiting on you and for alerts no thread owns. Snooze, dismiss or open each one here.",
+      "Scrollback for reports from automations and agents, with Alerts for high-priority posts.",
     scope: "global",
     minWidthPx: 280,
-    PickerCount: InboxUnreadCount,
-    render: ({ slots }) => createElement(InboxGlobalView, { actions: slots.actions }),
+    PickerCount: ChannelsMark,
+    render: () => createElement(ChannelsView),
   },
   calendar: {
     id: "calendar",

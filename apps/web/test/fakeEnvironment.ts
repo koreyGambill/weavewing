@@ -492,6 +492,7 @@ function publishGroups(snapshot: GroupProjection) {
 }
 
 const handlers: Record<string, (input: never) => unknown> = {
+  [WS_METHODS.channelsSubscribe]: () => subscribe([[]]),
   [WS_METHODS.groupsSubscribe]: () =>
     subscribe<GroupProjection>(
       [fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] }],

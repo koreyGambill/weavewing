@@ -1004,7 +1004,7 @@ export function createEnvironmentRpcQueryAtomFamily<
 export function createEnvironmentGuardedRpcQueryAtomFamily<
   R,
   ER,
-  TTag extends EnvironmentUnaryRpcTag & ClientGuardedRpcTag,
+  TTag extends EnvironmentUnaryRpcTag,
 >(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: {
@@ -1012,6 +1012,10 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
     readonly tag: TTag;
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
+    readonly refreshTrigger?: (target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: EnvironmentRpcInput<TTag>;
+    }) => Atom.Atom<unknown> | undefined;
   },
 ) {
   const permissions = createCommandPermissions(runtime, options.tag);
@@ -1019,6 +1023,7 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
     label: options.label,
     ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
     ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
     execute: Effect.fn("EnvironmentGuardedRpcQuery.execute")(function* (
       input: EnvironmentRpcInput<TTag>,
     ) {

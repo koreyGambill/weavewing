@@ -51,7 +51,6 @@ function restoreToolOrder(value: unknown): ReadonlyArray<ViewId> {
   return inboxFirst([...new Set([...ordered, ...DEFAULT_TOOL_ORDER])]);
 }
 
-/** The Inbox is the most important view, so it always leads the strip. */
 function inboxFirst(order: ReadonlyArray<ViewId>): ReadonlyArray<ViewId> {
   return order[0] === "inbox" ? order : ["inbox", ...order.filter((id) => id !== "inbox")];
 }
@@ -70,7 +69,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   links: "Links",
   activity: "Activity",
   details: "Details",
-  inbox: "Inbox",
+  inbox: "Channels",
   "pull-requests": "Pull requests",
   calendar: "Calendar",
   throughput: "Throughput",

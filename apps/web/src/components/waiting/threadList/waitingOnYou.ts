@@ -36,7 +36,7 @@ export function useWaitingOnYou() {
   const threads = useAtomValue(waitingThreadsAtom);
   const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
   const groups = useInboxEnvironments();
-  const { environments } = useEnvironments();
+  const machines = useWaitingMachines();
   const row = waitingRowState(
     threads,
     groups.map((group) => ({
@@ -55,15 +55,21 @@ export function useWaitingOnYou() {
         .filter((group) => enabled.includes(group.environment.environmentId))
         .map((group) => group.inbox?.maxUnreadSeverity ?? null),
     ),
-    machines: machineLabels(
-      environments.map((environment) => ({
-        environmentId: environment.environmentId,
-        label: environment.label,
-        connected: environment.connection.phase === "connected",
-      })),
-    ),
+    machines,
     visible: row !== null,
     /** Machines with waiting cards on; none means the feature is off everywhere. */
     enabledCount: enabled.length,
   };
+}
+
+/** Labels connected environments in the waiting thread list. */
+export function useWaitingMachines() {
+  const { environments } = useEnvironments();
+  return machineLabels(
+    environments.map((environment) => ({
+      environmentId: environment.environmentId,
+      label: environment.label,
+      connected: environment.connection.phase === "connected",
+    })),
+  );
 }

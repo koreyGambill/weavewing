@@ -2,11 +2,16 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { BROWSER_SURFACE_Z_INDEX } from "../browser/browserSurfaceStore";
 import {
   AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  MAX_CHANNEL_BODY_BYTES,
   MessageId,
   ThreadId,
   WS_METHODS,
   type AuthEnvironmentScope,
+  type Channel,
+  type ChannelPost,
+  type ChannelDispatchInput,
   type ThreadRecordEntry,
   type ThreadRecordReadInput,
   type ThreadRecordReviseInput,
@@ -17,6 +22,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -237,7 +243,7 @@ it("fills the workspace height and allows sending from the exposed composer whil
   const { stack, screen } = await mountApp([threadWithHistory("send-with-panel", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const inbox = toolbar.getByRole("button", { name: "Inbox", exact: true });
+  const inbox = toolbar.getByRole("button", { name: "Channels", exact: true });
   await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const composer = document.querySelector("[data-chat-composer-stack]")!;
@@ -745,7 +751,7 @@ it("closes the thread drawer and focuses the panel when the shortcut opens it on
 });
 
 it.each([false, true])(
-  "closes the phone drawer and focuses Inbox with an existing panel: %s",
+  "closes the phone drawer and focuses Channels with an existing panel: %s",
   async (existingPanel) => {
     const { stack, screen } = await mountApp([threadWithHistory("phone-inbox", 1)], 390);
     await using _app = stack;
@@ -764,7 +770,7 @@ it.each([false, true])(
     expect(document.querySelector('[data-mobile="true"][data-open]')).toBeNull();
     await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
     await expect.element(drawer).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: /^View: Inbox/ })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
   },
 );
 
@@ -930,27 +936,27 @@ it("hides any view, opens a hidden view explicitly, and restores it by keyboard"
   await expect.element(hideLinks).toBeVisible();
   hideLinks.element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("button", { name: /^View: Inbox/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(page.getByRole("menuitemradio", { name: /^Links/ }).query()).toBeNull();
   hideMenu.element().focus();
   await userEvent.keyboard("{ArrowRight}");
-  const hide = page.getByRole("menuitem", { name: "Hide Inbox" });
+  const hide = page.getByRole("menuitem", { name: "Hide Channels" });
   await expect.element(hide).toBeVisible();
   hide.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("button", { name: /^View: Checklist/ })).toHaveFocus();
   await act(() => openInbox());
-  await expect.element(screen.getByRole("button", { name: /^View: Inbox/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  expect(page.getByRole("menuitemradio", { name: /^Inbox/ }).query()).toBeNull();
-  const show = page.getByRole("menuitem", { name: "Show Inbox" });
+  expect(page.getByRole("menuitemradio", { name: /^Channels/ }).query()).toBeNull();
+  const show = page.getByRole("menuitem", { name: "Show Channels" });
   await expect.element(show).toBeVisible();
   show.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(picker).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("menuitemradio", { name: /^Inbox/ })).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: /^Channels/ })).toBeVisible();
 });
 
 it("opens Settings from Threads and moves it to a workspace tile", async () => {
@@ -1022,7 +1028,7 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{ArrowDown}");
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
-    // The Inbox stays first; Checklist moves below Questions.
+    // The Channels stays first; Checklist moves below Questions.
     expect(useToolSidebarStore.getState().toolOrder.slice(0, 3)).toEqual([
       "inbox",
       "questions",
@@ -1231,8 +1237,8 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await userEvent.click(toolbar.getByRole("button", { name: "Inbox", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Inbox", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Channels", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Float tool", exact: true }));
   await expect.element(panel).toHaveAttribute("data-side-area-floating", "true");
 
@@ -1240,7 +1246,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   expect(handles.length).toBe(8);
 
   const before = panel.element().getBoundingClientRect();
-  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Inbox" }).element();
+  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Channels" }).element();
   leftHandle.dispatchEvent(
     new PointerEvent("pointerdown", {
       bubbles: true,
@@ -1268,7 +1274,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
 
   const afterLeft = panel.element().getBoundingClientRect();
   const cornerHandle = panel
-    .getByRole("button", { name: "Resize bottom-right corner of Inbox" })
+    .getByRole("button", { name: "Resize bottom-right corner of Channels" })
     .element();
   cornerHandle.dispatchEvent(
     new PointerEvent("pointerdown", {
@@ -1296,7 +1302,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   );
 
   // Double-clicking a resize handle restores the default floating dimensions.
-  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Inbox" }));
+  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Channels" }));
   await vi.waitFor(() =>
     expect(Math.round(panel.element().getBoundingClientRect().width)).toBe(
       Math.round(before.width),
@@ -1304,17 +1310,17 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   );
 });
 
-it("puts Inbox first and opens it at full width and as a tile", async () => {
+it("puts Channels first and opens it at full width and as a tile", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const inbox = toolbar.getByRole("button", { name: "Inbox", exact: true });
+  const inbox = toolbar.getByRole("button", { name: "Channels", exact: true });
   expect(toolbar.getByRole("button").elements()[0]).toBe(inbox.element());
   expect(toolbar.getByRole("button", { name: "Alerts", exact: true }).query()).toBeNull();
   expect(document.querySelector("[data-waiting-on-you-row]")).toBeNull();
   await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Inbox", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().top).toBe(0));
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await vi.waitFor(() => {
@@ -1323,7 +1329,7 @@ it("puts Inbox first and opens it at full width and as a tile", async () => {
     expect(expanded.top).toBe(0);
   });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  await expect.element(screen.getByRole("tab", { name: "Inbox", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Channels", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
 });
 
@@ -1433,8 +1439,8 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
     vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   });
   await vi.waitFor(() => expect(requests).toBeGreaterThan(0));
-  await userEvent.click(toolbar.getByRole("button", { name: "Inbox", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Inbox", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Channels", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await expect
     .element(panel.getByRole("button", { name: "Restore side panel size" }))
@@ -1550,4 +1556,203 @@ it("opens the thread record from the command palette", async () => {
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("region", { name: "Thread record" })).toBeVisible();
+});
+
+const channelTimestamp = "2026-01-01T08:00:00.000Z";
+const alertChannel: Channel = {
+  id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
+  name: "Alerts",
+  slug: "alerts",
+  kind: "alerts",
+  settings: {
+    mustAcknowledge: true,
+    unreadDot: "bell-and-list",
+    notify: "never",
+    historyDays: 90,
+    raiseBell: true,
+  },
+  unreadCount: 1,
+  unreadHasIssues: false,
+  unacknowledgedCount: 1,
+  unacknowledgedAlerts: { urgent: 1, important: 0 },
+  latestPostAt: channelTimestamp,
+};
+const alertPost: ChannelPost = {
+  id: 42,
+  channelId: alertChannel.id,
+  title: "Backup failed",
+  body: "A post with **Markdown**.",
+  outcome: "none",
+  author: { id: "Backup", kind: "system" },
+  createdAt: channelTimestamp,
+  flagged: false,
+  acknowledgedAt: null,
+  acknowledgedBy: null,
+  alert: {
+    importance: "urgent",
+    threadId: null,
+    snoozedUntil: null,
+    dismissedAt: null,
+    repeatCount: 1,
+  },
+};
+
+it("marks the opened feed read while its alert still needs acknowledgment", async () => {
+  const commands: ChannelDispatchInput[] = [];
+  const text = "A post with **Markdown**.\n\n";
+  let post: ChannelPost | null = {
+    ...alertPost,
+    body: text + "x".repeat(MAX_CHANNEL_BODY_BYTES - text.length),
+  };
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.sync(() => ({ posts: post ? [post] : [], nextCursor: null })),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) =>
+    Effect.sync(() => {
+      commands.push(input);
+      if (input.type !== "channel.post-action" || !post) return;
+      switch (input.action.type) {
+        case "acknowledge":
+          post = { ...post, acknowledgedAt: channelTimestamp, acknowledgedBy: post.author };
+          break;
+        case "unacknowledge":
+          post = { ...post, acknowledgedAt: null, acknowledgedBy: null };
+          break;
+        case "flag":
+        case "unflag":
+          post = { ...post, flagged: input.action.type === "flag" };
+          break;
+        case "delete":
+          post = null;
+          break;
+      }
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("channel", 1)], 1280);
+  await using _app = stack;
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
+  await vi.waitFor(() =>
+    expect(bell.element().querySelector("[data-view-mark]")?.textContent).toBe("1"),
+  );
+  await userEvent.click(bell);
+  await expect.element(screen.getByText("New", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Show full" }).click();
+  await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
+  const feed = screen.getByRole("region", { name: "Channels" });
+  for (const width of [300, 560]) {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
+    await vi.waitFor(() => {
+      const panel = screen.getByRole("complementary", { name: "Side panel" }).element();
+      expect(panel.getBoundingClientRect().width).toBeCloseTo(width, 0);
+      const node = feed.element();
+      expect(node.scrollWidth).toBeLessThanOrEqual(node.clientWidth);
+    });
+  }
+  await vi.waitFor(() =>
+    expect(commands).toContainEqual({
+      type: "channel.mark-read",
+      channelId: alertChannel.id,
+      postId: alertPost.id,
+    }),
+  );
+  await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
+  const action = async (name: string) => {
+    await screen.getByRole("button", { name: "Actions for Backup failed" }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await action("Acknowledge");
+  await expect.element(screen.getByText("Needs acknowledgment")).not.toBeInTheDocument();
+  await action("Unacknowledge");
+  await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
+  await action("Flag");
+  await expect.element(screen.getByText("Flagged · Needs acknowledgment")).toBeVisible();
+  await action("Unflag");
+  await expect.element(screen.getByText("Flagged · Needs acknowledgment")).not.toBeInTheDocument();
+  await action("Collapse");
+  await expect.element(screen.getByRole("button", { name: "Show full" })).toBeVisible();
+  await screen.getByRole("button", { name: "Show full" }).click();
+  await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
+  await action("Delete");
+  const confirmation = page.getByRole("dialog", { name: "Delete post?" });
+  await expect.element(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Delete" }).click();
+  await expect.element(screen.getByText("No feeds yet. Alerts is empty.")).toBeVisible();
+});
+
+it("opens no channel streams without orchestration read scope", async () => {
+  const subscribe = vi.fn(() => Stream.make([alertChannel]));
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, subscribe);
+  const { stack, screen } = await mountApp(
+    [threadWithHistory("limited", 1)],
+    1280,
+    `/${ENVIRONMENT_ID}/limited`,
+    undefined,
+    AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+  );
+  await using _app = stack;
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  await vi.waitFor(() => expect(appAtomRegistry.get(session)._tag).toBe("Success"));
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await expect.element(screen.getByText("No channels available.")).toBeVisible();
+  expect(subscribe).not.toHaveBeenCalled();
+});
+
+it("shows feed attention marks and saves channel settings to the owning environment", async () => {
+  const feed: Channel = {
+    id: "00000000-0000-4000-8000-000000000002" as Channel["id"],
+    slug: "backups",
+    name: "Backups",
+    kind: "feed",
+    settings: { ...alertChannel.settings, raiseBell: false },
+    unreadCount: 1,
+    unreadHasIssues: true,
+    unacknowledgedCount: 3,
+    latestPostAt: null,
+  };
+  const quiet: Channel = {
+    ...feed,
+    id: "00000000-0000-4000-8000-000000000003" as Channel["id"],
+    name: "Quiet",
+    slug: "quiet",
+    settings: { ...feed.settings, mustAcknowledge: false, unreadDot: "muted" },
+  };
+  const save = vi.fn((_input: ChannelDispatchInput) => Effect.void);
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([feed, quiet]));
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, save);
+  const { stack, screen } = await mountApp([threadWithHistory("feeds", 1)], 1280);
+  await using _app = stack;
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
+  await expect.element(bell.getByLabelText("Unread channel posts")).toBeInTheDocument();
+  await bell.click();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
+  const channelList = screen.getByRole("navigation", { name: "Channel list" });
+  await expect.element(channelList.getByLabelText("3 unacknowledged posts")).toBeVisible();
+  await expect.element(channelList.getByLabelText("Unread posts")).not.toBeInTheDocument();
+  await screen
+    .getByRole("region", { name: "Channels" })
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  await dialog.getByLabelText("Must acknowledge").click();
+  await dialog.getByLabelText("Raise the bell").click();
+  await dialog.getByLabelText("Unread dot").selectOptions("list-only");
+  await dialog.getByLabelText("Notify", { exact: true }).selectOptions("failures-and-warnings");
+  await dialog.getByLabelText("Keep history (days)").fill("30");
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(save).toHaveBeenCalledWith({
+    type: "channel.set-settings",
+    channelId: feed.id,
+    settings: {
+      mustAcknowledge: false,
+      historyDays: 30,
+      notify: "failures-and-warnings",
+      raiseBell: true,
+      unreadDot: "list-only",
+    },
+  });
 });
