@@ -146,7 +146,11 @@ export class GroupDecision {
     let initiative: Group | undefined;
     if (command.type === "group.create" && command.kind === "goal" && command.parentId != null) {
       initiative = this.groups.get(command.parentId);
-    } else if (command.type === "group.rename" || command.type === "group.set-status") {
+    } else if (
+      command.type === "group.rename" ||
+      command.type === "group.set-status" ||
+      command.type === "group.set-notes"
+    ) {
       if (group?.kind !== "goal") return new GroupError({ reason: "goal-required" });
       if (group.parentId !== null) initiative = this.groups.get(group.parentId);
     } else if (group?.kind === "initiative" && command.type === "group.set-lead") {

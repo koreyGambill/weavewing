@@ -7,6 +7,7 @@ import {
   GroupMembership,
   GroupMembershipRelation,
   GroupName,
+  GroupNotes,
   GroupOpenGoals,
   GroupTrackerLinkInput,
 } from "./groups.ts";
@@ -688,6 +689,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("create_goal"),
     initiativeId: GroupId,
     name: GroupName,
+    notes: Schema.optionalKey(GroupNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
   }),
   Schema.Struct({
@@ -695,6 +697,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("rename"),
     name: GroupName,
   }),
+  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GroupNotes }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("set_status"),

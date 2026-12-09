@@ -4110,6 +4110,7 @@ const make = Effect.gen(function* () {
           input.action === "create_goal" ||
           input.action === "rename" ||
           input.action === "set_status" ||
+          input.action === "set_notes" ||
           input.action === "clear_lead"
         ) {
           const { parent } = yield* loadCaller(scope, ["runs"]);
@@ -4132,11 +4133,16 @@ const make = Effect.gen(function* () {
                 kind: "goal",
                 parentId: input.initiativeId,
               });
+              if (input.notes !== undefined)
+                commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               if (input.trackerLink !== undefined)
                 commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
               break;
             case "rename":
               commands.push({ type: "group.rename", groupId, name: input.name });
+              break;
+            case "set_notes":
+              commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               break;
             case "set_status":
               commands.push({ type: "group.set-status", groupId, status: input.status });

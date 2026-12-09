@@ -273,7 +273,7 @@ const ThreadListTool = Tool.make("weave_thread_list", {
 
 const GroupListTool = Tool.make("weave_group_list", {
   description:
-    "Find a group, initiative, or goal by name in this environment. Pass leadThreadId for its open goals and linked threads, or history.initiativeId for an initiative's changes.",
+    "List groups, initiatives, and goals with their names and IDs. Pass leadThreadId for its open goals and linked threads, or history.initiativeId for an initiative's changes.",
   parameters: OrchestratorMcpGroupListInput,
   success: OrchestratorMcpGroupListResult,
   failure: OrchestratorMcpFailure,
@@ -286,7 +286,7 @@ const GroupListTool = Tool.make("weave_group_list", {
 
 const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
   description:
-    "Attach a helper or watch a thread on a goal. Use add with relation watches to follow a thread, or relation member for a helper. Also remove a membership, change its relation with set_relation, or set or clear a group's lead. Omit threadId for the current thread. Create a goal with create_goal, a fresh UUID groupId, initiativeId, name, and optional trackerLink. Use rename or set_status to edit a goal. Status is done, dropped, or null to derive it from linked threads.",
+    "Goal edits and watches. Use add with relation 'watches' to follow a thread or 'member' for a helper. Use remove or set_relation to change a link. Omit threadId for this thread. The initiative lead may create_goal with a fresh UUID groupId, initiativeId, name, and optional notes or trackerLink. Use rename, set_notes, or set_status for a goal you lead. Status: done, dropped, or null. Use set_lead or clear_lead to change an initiative lead",
   parameters: OrchestratorMcpThreadGroupUpdateInput,
   success: GroupCommandResult,
   failure: OrchestratorMcpFailure,
@@ -343,7 +343,7 @@ const ThreadSendTool = Tool.make("weave_thread_send", {
 
 const ThreadWaitTool = Tool.make("weave_thread_wait", {
   description:
-    "Wait for a thread's run to finish. For a goal watch, use weave_thread_group_update. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+    "Wait for a thread's run to finish. Do not use this to attach a goal watch; use weave_thread_group_update with action 'add' and relation 'watches'. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,

@@ -18,7 +18,7 @@ export const GroupStatus = Schema.Literals(["active", "paused", "done", "dropped
 export const GoalStatus = Schema.NullOr(Schema.Literals(["done", "dropped"]));
 export const GroupMembershipRelation = Schema.Literals(["member", "watches"]);
 export type GroupMembershipRelation = typeof GroupMembershipRelation.Type;
-const GroupNotes = Schema.String.check(Schema.isMaxLength(2_000));
+export const GroupNotes = Schema.String.check(Schema.isMaxLength(2_000));
 const BriefRef = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
 export const GroupMembershipId = Schema.String.check(Schema.isUUID()).pipe(
   Schema.brand("GroupMembershipId"),

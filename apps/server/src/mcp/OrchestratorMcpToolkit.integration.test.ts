@@ -481,8 +481,21 @@ describe("orchestrator MCP toolkit", () => {
             groupId: goalId,
             initiativeId: groupId,
             name: "Trace slow requests",
+            notes: "Find slow database queries.",
           });
           expect(goal.isError).not.toBe(true);
+          expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.notes).toBe(
+            "Find slow database queries.",
+          );
+          const notes = yield* invoke("weave_thread_group_update", {
+            action: "set_notes",
+            groupId: goalId,
+            notes: "Measure query latency.",
+          });
+          expect(notes.isError).not.toBe(true);
+          expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.notes).toBe(
+            "Measure query latency.",
+          );
           const watched = yield* invoke("weave_thread_group_update", {
             action: "add",
             groupId: goalId,
