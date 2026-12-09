@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { RpcSession } from "../rpc/session.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { expectTypeOf, vi } from "vite-plus/test";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -33,7 +33,10 @@ import * as Layer from "effect/Layer";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { createEnvironmentRpcCommand } from "./runtime.ts";
+import {
+  createEnvironmentGuardedRpcQueryAtomFamily,
+  createEnvironmentRpcCommand,
+} from "./runtime.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
 
@@ -695,3 +698,9 @@ it.effect("rejects protected unary and streamed RPCs outside a guarded command",
     expect(writes).toBe(0);
   }),
 );
+
+it("limits guarded queries to RPCs with declared client scopes", () => {
+  type GuardedQueryTag = Parameters<typeof createEnvironmentGuardedRpcQueryAtomFamily>[1]["tag"];
+  expectTypeOf<typeof WS_METHODS.channelsPosts>().toExtend<GuardedQueryTag>();
+  expectTypeOf<typeof WS_METHODS.serverGetConfig>().not.toExtend<GuardedQueryTag>();
+});

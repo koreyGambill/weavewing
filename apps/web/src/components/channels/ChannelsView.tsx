@@ -5,12 +5,7 @@ import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isWebUrl } from "../../browser/webUrl";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthOrchestrationOperateScope,
-  ThreadId,
-  type ChannelDispatchInput,
-  type ChannelPost,
-} from "@weave/contracts";
+import { ThreadId, type ChannelDispatchInput, type ChannelPost } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { readLocalApi } from "../../localApi";
 import { useNavigate } from "@tanstack/react-router";
@@ -24,10 +19,9 @@ import {
   channelPosts,
   channelsAtom,
 } from "../../state/channels";
-import { useEnvironmentScope } from "../../state/session";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ChevronDownIcon, UserRoundIcon } from "lucide-react";
+import { ChevronDownIcon, EllipsisIcon, UserRoundIcon } from "lucide-react";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { WaitingThreadsList } from "../waiting/threadList/WaitingOnYouRow";
 import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
@@ -51,6 +45,7 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from "../ui/menu";
+import { toastManager } from "../ui/toast";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
 type Entry = Atom.Type<typeof channelsAtom>[number];
@@ -146,7 +141,16 @@ export function ChannelsView() {
   if (key === "waiting")
     return (
       <section aria-label="Waiting" className="min-h-0 flex-1 overflow-auto">
-        <WaitingThreadsList threads={threads} />
+        <div className="px-2">
+          <Button size="sm" variant="ghost" onClick={() => openChannels()}>
+            Open Channels
+          </Button>
+        </div>
+        {threads.waiting.length || threads.onAgent.length ? (
+          <WaitingThreadsList threads={threads} />
+        ) : (
+          <SideToolEmpty>No threads are waiting.</SideToolEmpty>
+        )}
       </section>
     );
   const entry = alertEnvironment
@@ -192,9 +196,7 @@ function ChannelFeed({
   });
   const readPosts = useAtomQueryRunner(channelPosts);
   const result = useAtomValue(query);
-  const commandAllowed = useAtomValue(channelDispatch.permissionAtom(environmentId));
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const canWrite = commandAllowed && canOperate;
+  const canWrite = useAtomValue(channelDispatch.permissionAtom(environmentId));
   const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
   const publish = useAtomCommand(channelPost, { reportFailure: false });
   const canPost = useAtomValue(channelPost.permissionAtom(environmentId));
@@ -204,6 +206,7 @@ function ChannelFeed({
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [older, setOlder] = useState<readonly number[]>([]);
+  const [earlierWindow, setEarlierWindow] = useState(false);
   const historyAtom = Atom.make((get) =>
     older.map((before) =>
       get(
@@ -227,7 +230,6 @@ function ChannelFeed({
     }
   }
   const newestFirst = [...loaded.values()].toSorted((left, right) => right.id - left.id);
-  const earlierWindow = older.length > 1 && newestFirst.length > MAX_MOUNTED_POSTS;
   const shown = earlierWindow
     ? newestFirst.slice(-MAX_MOUNTED_POSTS)
     : newestFirst.slice(0, MAX_MOUNTED_POSTS);
@@ -279,6 +281,7 @@ function ChannelFeed({
       };
     }
     pinned.current = false;
+    if (newestFirst.length >= MAX_MOUNTED_POSTS) setEarlierWindow(true);
     // Keep a page anchored at the original head as the live page moves forward.
     setOlder(older.length ? [...older, olderCursor] : [latestId + 1, olderCursor]);
   };
@@ -294,7 +297,7 @@ function ChannelFeed({
     } else if (pinned.current) {
       viewport.scrollTop = viewport.scrollHeight;
     }
-    if (pinned.current && filter === "all" && !search.trim()) markRead(latestId);
+    if (pinned.current && !earlierWindow && filter === "all" && !search.trim()) markRead(latestId);
   };
 
   const filters = [
@@ -393,6 +396,7 @@ function ChannelFeed({
                     prependAnchor.current = null;
                     pinned.current = true;
                     setOlder([]);
+                    setEarlierWindow(false);
                     setFilter(next.value);
                   }}
                 >
@@ -488,7 +492,8 @@ function ChannelFeed({
               const viewport = event.currentTarget;
               pinned.current =
                 viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32;
-              if (pinned.current && filter === "all" && !search.trim()) markRead(latestId);
+              if (pinned.current && !earlierWindow && filter === "all" && !search.trim())
+                markRead(latestId);
               if (!pinned.current && viewport.scrollTop <= 16 && !pendingOlder) loadOlder(viewport);
             }}
           >
@@ -498,6 +503,7 @@ function ChannelFeed({
                 variant="ghost"
                 onClick={() => {
                   pinned.current = true;
+                  setEarlierWindow(false);
                   setOlder([]);
                 }}
               >
@@ -507,6 +513,18 @@ function ChannelFeed({
             {olderCursor != null ? (
               <Button size="sm" variant="ghost" onClick={() => loadOlder(scroll.current)}>
                 Load older posts
+              </Button>
+            ) : !earlierWindow && newestFirst.length > MAX_MOUNTED_POSTS ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  pinned.current = false;
+                  setEarlierWindow(true);
+                  if (scroll.current) scroll.current.scrollTop = 0;
+                }}
+              >
+                Show earlier posts
               </Button>
             ) : null}
             {pendingOlder ? (
@@ -519,9 +537,11 @@ function ChannelFeed({
             {latest ? (
               shown.length === 0 ? (
                 <SideToolEmpty>
-                  {entries.length === 1 && channel.kind === "alerts"
-                    ? "No feeds yet. Alerts is empty."
-                    : "No posts in this channel yet."}
+                  {filter !== "all" || search.trim()
+                    ? "No posts match this view."
+                    : entries.length === 1 && channel.kind === "alerts"
+                      ? "No feeds yet. Alerts is empty."
+                      : "No posts in this channel yet."}
                 </SideToolEmpty>
               ) : (
                 <PostList
@@ -715,6 +735,17 @@ const PostMessage = memo(function PostMessage({
   const utc = useSideToolPreferences((state) => state.utc);
   const thread = post.alert?.threadId;
   const link = post.link && isWebUrl(post.link) ? post.link : undefined;
+  const openLink = (url: string) => {
+    void readLocalApi()
+      ?.shell.openExternal(url)
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: "Could not open link",
+          ...(error instanceof Error ? { description: error.message } : {}),
+        });
+      });
+  };
   const action = (value: PostAction) =>
     mutate({ type: "channel.post-action", channelId: channel.id, postId: post.id, action: value });
   const outcome = post.alert
@@ -751,7 +782,7 @@ const PostMessage = memo(function PostMessage({
               <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${post.title}`} />
             }
           >
-            ⋯
+            <EllipsisIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup>
             {post.body ? (
@@ -777,7 +808,7 @@ const PostMessage = memo(function PostMessage({
             {link ? (
               <MenuItem
                 onClick={() => {
-                  void readLocalApi()?.shell.openExternal(link);
+                  openLink(link);
                 }}
               >
                 Open link
@@ -875,10 +906,16 @@ const PostMessage = memo(function PostMessage({
         <a
           className="text-xs text-primary underline"
           onClick={(event) => {
-            const api = readLocalApi();
-            if (!api) return;
+            if (
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey ||
+              event.button !== 0
+            )
+              return;
             event.preventDefault();
-            void api.shell.openExternal(link);
+            openLink(link);
           }}
           href={link}
           target="_blank"

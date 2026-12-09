@@ -95,7 +95,6 @@ export const channelPosts = createEnvironmentGuardedRpcQueryAtomFamily(connectio
 export const channelDispatch = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "channels-dispatch",
   tag: WS_METHODS.channelsDispatch,
-
 });
 
 /** Publishes a report in a channel on its owning environment. */

@@ -4,6 +4,7 @@ import {
   ChannelError,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
   MAX_CHANNEL_BODY_BYTES,
   MessageId,
@@ -1616,7 +1617,8 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
     alert: { ...alertPost.alert!, threadId: "channel-source" },
     body: text + "x".repeat(MAX_CHANNEL_BODY_BYTES - text.length),
   };
-  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  let revision = 0;
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.sync(() => ({ posts: post ? [post] : [], nextCursor: null })),
   );
@@ -1663,13 +1665,20 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
           post = null;
           break;
       }
-    }),
+    }).pipe(
+      Effect.andThen(() =>
+        input.type === "channel.post-action"
+          ? Effect.promise(() => list.emit([{ ...alertChannel, postsRevision: ++revision }]))
+          : Effect.void,
+      ),
+    ),
   );
   const { stack, screen, router } = await mountApp(
     [threadWithHistory("channel", 1), threadWithHistory("channel-source", 1)],
     1280,
   );
   await using _app = stack;
+  await list.emit([{ ...alertChannel, postsRevision: revision }]);
   const bell = screen.getByRole("button", { name: "Channels", exact: true });
   await vi.waitFor(() =>
     expect(bell.element().querySelector("[data-view-mark]")?.textContent).toBe("1"),
@@ -1808,10 +1817,12 @@ it("shows feed attention marks and saves channel settings to the owning environm
     .getByRole("button", { name: "Settings", exact: true })
     .click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
-  await dialog.getByLabelText("Must acknowledge").click();
-  await dialog.getByLabelText("Raise the bell").click();
-  await dialog.getByLabelText("Unread dot").selectOptions("list-only");
-  await dialog.getByLabelText("Notify", { exact: true }).selectOptions("failures-and-warnings");
+  await dialog.getByRole("checkbox", { name: "Must acknowledge" }).click();
+  await dialog.getByRole("checkbox", { name: "Raise the bell" }).click();
+  await dialog.getByLabelText("Unread dot").click();
+  await page.getByRole("option", { name: "List only" }).click();
+  await dialog.getByLabelText("Notify", { exact: true }).click();
+  await page.getByRole("option", { name: "Failures and warnings" }).click();
   await dialog.getByLabelText("Keep history (days)").fill("30");
   await dialog.getByRole("button", { name: "Save settings" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
@@ -1999,7 +2010,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   for (const [value, error] of [
     ["Existing", "A channel already uses that name."],
     ["Alerts", "That name is reserved for the built-in Alerts channel."],
-    ["Over capacity", "This environment has reached its 100-channel limit."],
+    ["Over capacity", "This environment has reached its channel limit."],
   ]) {
     await name.fill(value!);
     await create.click();
@@ -2021,7 +2032,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await panel.getByRole("button", { name: "Switch channel" }).click();
   await page.getByRole("menuitem", { name: /^New feed/ }).click();
   const feed = await settings();
-  await expect.element(feed.getByLabelText("Unread dot")).toHaveValue("list-only");
+  await expect.element(feed.getByLabelText("Unread dot")).toHaveTextContent("List only");
   await expect
     .element(feed.getByRole("spinbutton", { name: "Posts per hour, per sender" }))
     .toHaveValue(60);
@@ -2376,16 +2387,15 @@ it("keeps raw HTML literal and allows only safe web links in channel Markdown bo
     "[Script](javascript:alert%281%29) [File](file:///workspace/report.txt)",
     "[Mail](mailto:report@example.com) [Editor](vscode://file/workspace/report.txt)",
   ].join("\n");
-  using _list = answerRpc(WS_METHODS.channelsSubscribe, () =>
-    Stream.make([{ ...alertChannel, id: channelId }]),
-  );
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [{ ...alertPost, channelId, body }], nextCursor: null }),
   );
   const { stack, screen } = await mountApp([threadWithHistory("post-body-policy", 1)], 1280);
   await using _app = stack;
+  await list.emit([{ ...alertChannel, id: channelId }]);
   await act(() => openInbox());
-  const article = screen.getByRole("article");
+  const article = screen.getByRole("region", { name: "Channels" }).getByRole("article");
   await expect.element(article).toBeVisible();
   const node = article.element();
   expect(node.textContent).toContain(raw);
@@ -2405,4 +2415,118 @@ it("keeps raw HTML literal and allows only safe web links in channel Markdown bo
   );
   for (const label of ["Script", "File", "Mail", "Editor"])
     expect(node.textContent).toContain(label);
+});
+
+it("lets a read-only connection browse channels without dispatching mutations", async () => {
+  const readOnly = { ...alertChannel, id: "00000000-0000-4000-8000-000000000017" as Channel["id"] };
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [{ ...alertPost, channelId: readOnly.id }], nextCursor: null }),
+  );
+  const dispatch = vi.fn(() => Effect.void);
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, dispatch);
+  const { stack, screen } = await mountApp(
+    [threadWithHistory("read-only-channel", 1)],
+    1280,
+    undefined,
+    undefined,
+    AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope),
+  );
+  await using _app = stack;
+  await list.emit([readOnly]);
+  await act(() => openInbox());
+  const feed = screen.getByRole("region", { name: "Channels" });
+  await feed.getByRole("button", { name: "Actions for Backup failed" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Acknowledge", exact: true }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await feed.getByRole("button", { name: "Channels actions" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Show UTC" })).toBeVisible();
+  for (const name of ["Settings", "Mark all read", "New channel", "New post"]) {
+    expect(page.getByRole("menuitem", { name, exact: true }).query()).toBeNull();
+  }
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it("reports rename errors and returns to Alerts after deleting the selected feed", async () => {
+  let feed: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000016" as Channel["id"],
+    name: "Old feed",
+    slug: "old-feed",
+    kind: "feed",
+    unreadCount: 0,
+    unacknowledgedCount: 0,
+  };
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) => {
+    if (input.type === "channel.delete") return Effect.promise(() => list.emit([alertChannel]));
+    if (input.type !== "channel.rename") return Effect.void;
+    if (input.name === "Existing")
+      return Effect.fail(new ChannelError({ reason: "channel-name-taken" }));
+    feed = { ...feed, name: input.name };
+    return Effect.promise(() => list.emit([alertChannel, feed]));
+  });
+  const { stack, screen } = await mountApp([threadWithHistory("rename-feed", 1)], 1280);
+  await using _app = stack;
+  await list.emit([alertChannel, feed]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${feed.id}`));
+  const settings = async () => {
+    await screen.getByRole("button", { name: "Channels actions" }).click();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    return page.getByRole("dialog", { name: "Channel settings" });
+  };
+  const dialog = await settings();
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  await name.fill("Existing");
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect.element(page.getByText("A channel already uses that name.")).toBeVisible();
+  await name.fill("Renamed feed");
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Switch channel" }).getByText("Renamed feed"))
+    .toBeVisible();
+  await (await settings()).getByRole("button", { name: "Delete channel" }).click();
+  await page
+    .getByRole("dialog", { name: "Delete channel?" })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect.element(screen.getByText("No feeds yet. Alerts is empty.")).toBeVisible();
+});
+
+it("keeps the expanded channel rail usable in a short window", async () => {
+  const feeds: Channel[] = Array.from({ length: 20 }, (_, index) => ({
+    ...alertChannel,
+    id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}` as Channel["id"],
+    kind: "feed",
+    name: `Rail feed ${index + 1}`,
+    slug: `rail-feed-${index + 1}`,
+    unreadCount: 0,
+    unacknowledgedCount: 0,
+    unacknowledgedAlerts: { important: 0, urgent: 0 },
+  }));
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () =>
+    Stream.make([alertChannel, ...feeds]),
+  );
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("short-channel-rail", 1)], 1280);
+  await using _app = stack;
+  await page.viewport(1280, 460);
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  await toolbar.getByRole("button", { name: "Show view names" }).click();
+  await toolbar.getByRole("button", { name: "Show channels" }).click();
+  const breakout = toolbar.element().querySelector("[data-channel-breakout]");
+  const controls = toolbar.getByRole("button", { name: "Hide view names" });
+  expect(breakout?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    controls.element().getBoundingClientRect().top,
+  );
+  await toolbar.getByRole("button", { name: "Rail feed 20", exact: true }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Switch channel" }).getByText("Rail feed 20"))
+    .toBeVisible();
 });

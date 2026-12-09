@@ -1,8 +1,14 @@
+import { useChannelSelection } from "./channels/channelNavigation";
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@weave/contracts";
+import {
+  EnvironmentId,
+  type Channel,
+  type ChannelPost,
+  type ChannelPostsPage,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -90,6 +96,25 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 vi.mock(import("../threadAttention"), async (importOriginal) => ({
   isThreadVisible: (await importOriginal()).isThreadVisible,
   showThreadAttention: state.glyph,
+}));
+
+const channelNotifications = await vi.hoisted(async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    channels: Atom.make<readonly { key: string; environmentId: EnvironmentId; channel: Channel }[]>(
+      [],
+    ),
+    page: Atom.make<AsyncResult.AsyncResult<ChannelPostsPage>>(AsyncResult.initial()),
+    requested: vi.fn(),
+  };
+});
+vi.mock(import("../state/channels"), async (original) => ({
+  ...(await original()),
+  channelsAtom: channelNotifications.channels as never,
+  channelPosts: ((target: unknown) => {
+    channelNotifications.requested(target);
+    return channelNotifications.page;
+  }) as never,
 }));
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
@@ -512,4 +537,76 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("delivers eligible channel notifications and routes the click to the exact post", async () => {
+  await using app = setup();
+  channelNotifications.requested.mockClear();
+  const environmentId = EnvironmentId.make("one");
+  const channel: Channel = {
+    id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
+    name: "Builds",
+    slug: "builds",
+    kind: "feed",
+    settings: {
+      unreadDot: "list-only",
+      notify: "failures-and-warnings",
+      historyDays: 90,
+      raiseBell: false,
+      mustAcknowledge: false,
+    },
+    unreadCount: 0,
+    unacknowledgedCount: 0,
+    unreadHasIssues: false,
+    latestPostAt: null,
+  };
+  const key = `${environmentId}:${channel.id}`;
+  const post: ChannelPost = {
+    id: 1,
+    channelId: channel.id,
+    title: "Build report",
+    body: "",
+    author: { kind: "system", id: "builder" },
+    createdAt: "2026-01-01T00:00:00.000Z",
+    outcome: "fail",
+    flagged: false,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+  };
+  const publish = (posts: ChannelPost[]) =>
+    registry.set(channelNotifications.page, AsyncResult.success({ posts, nextCursor: null }));
+  registry.set(channelNotifications.channels, [{ environmentId, key, channel }]);
+  publish([post]);
+  app.start();
+  expect(channelNotifications.requested).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId: channel.id, limit: 10 },
+  });
+  expect(TestNotification.sent).toHaveLength(0);
+  const failed = { ...post, id: 4, title: "Failed build" };
+  publish([
+    failed,
+    { ...post, id: 3, notificationSuppressed: true },
+    { ...post, id: 2, outcome: "ok" },
+  ]);
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(TestNotification.sent[0]?.title).toContain(failed.title);
+  TestNotification.sent[0]?.dispatchEvent(new Event("click"));
+  expect(useChannelSelection.getState()).toMatchObject({ key, postId: failed.id });
+  publish([failed]);
+  expect(TestNotification.sent).toHaveLength(1);
+  const repeated = {
+    ...failed,
+    alert: {
+      importance: "urgent" as const,
+      threadId: null,
+      dismissedAt: null,
+      snoozedUntil: null,
+      repeatCount: 1,
+    },
+  };
+  publish([repeated]);
+  expect(TestNotification.sent).toHaveLength(2);
+  publish([repeated]);
+  expect(TestNotification.sent).toHaveLength(2);
 });

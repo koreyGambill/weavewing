@@ -1138,12 +1138,15 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
     const list = available.current;
     const button = controls.current?.querySelector("button");
     if (!list || !button) return;
+    const breakout = list.querySelector<HTMLElement>("[data-channel-breakout]");
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).rowGap) || 0;
-      setFit(fitToolRail(visible.length, list.clientHeight, button.offsetHeight, gap));
+      const extraHeight = breakout?.offsetHeight ?? 0;
+      const remaining = list.clientHeight - (extraHeight ? extraHeight + gap : 0);
+      setFit(Math.max(1, fitToolRail(visible.length, remaining, button.offsetHeight, gap)));
     };
     measure();
-    return observeResize([list, button], measure);
+    return observeResize(breakout ? [list, button, breakout] : [list, button], measure);
   }, [visible.length]);
   const displayed = visible.slice(0, fit ?? visible.length);
   const overflow = visible.slice(displayed.length);
@@ -1202,7 +1205,14 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
               </TooltipTrigger>
               <TooltipPopup side="left">{entry.title}</TooltipPopup>
             </Tooltip>
-            {entry.id === "inbox" ? <ChannelRailEntries named={expanded} /> : null}
+            {entry.id === "inbox" ? (
+              <div
+                data-channel-breakout
+                className="flex max-h-[min(30vh,12rem)] min-h-0 shrink-0 flex-col gap-1 overflow-auto [&:empty]:hidden"
+              >
+                <ChannelRailEntries named={expanded} />
+              </div>
+            ) : null}
           </div>
         ))}
         {overflow.length > 0 ? (

@@ -1,5 +1,6 @@
-import * as Schema from "effect/Schema";
-import { ChannelError, MAX_CHANNEL_BODY_BYTES } from "@weave/contracts";
+import { Checkbox } from "../ui/checkbox";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { MAX_CHANNEL_BODY_BYTES } from "@weave/contracts";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -56,6 +57,18 @@ export function ConfirmDelete({
   );
 }
 
+const unreadDots = [
+  { value: "bell-and-list", label: "Bell and list" },
+  { value: "list-only", label: "List only" },
+  { value: "muted", label: "Muted" },
+] as const;
+const notifications = [
+  { value: "never", label: "Never" },
+  { value: "every-post", label: "Every post" },
+  { value: "failures-and-warnings", label: "Failures and warnings" },
+] as const;
+const channelBodyEncoder = new TextEncoder();
+
 const MAX_GUIDANCE_LENGTH = 280;
 const guidanceLineBreak = /[\r\n\u2028\u2029]/;
 const guidanceControlCharacter = /[\p{Cc}\p{Cf}]/u;
@@ -80,6 +93,7 @@ export function ChannelSettings({
   close: () => void;
 }) {
   const [name, setName] = useState(channel.name);
+  const [historyDays, setHistoryDays] = useState(String(channel.settings.historyDays));
   const [settings, setSettings] = useState(channel.settings);
   const defaultPostsPerHour = channel.kind === "alerts" ? 10 : 60;
   const configuredPostsPerHour = channel.settings.postsPerHour;
@@ -150,6 +164,7 @@ export function ChannelSettings({
               const trimmed = draft?.trim();
               const next = {
                 ...attention,
+                historyDays: Number(historyDays),
                 ...(trimmed ? { guidance: trimmed } : {}),
                 ...(configuredPostsPerHour !== undefined || limit !== defaultPostsPerHour
                   ? { postsPerHour: limit }
@@ -216,7 +231,7 @@ export function ChannelSettings({
                 </span>
               </div>
               {guidanceError ? (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-xs text-destructive-foreground">
                   {guidanceError}
                 </p>
               ) : null}
@@ -228,53 +243,58 @@ export function ChannelSettings({
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={settings[key]}
                   disabled={saving}
-                  onChange={(event) =>
-                    setSettings({ ...settings, [key]: event.currentTarget.checked })
-                  }
+                  onCheckedChange={(checked) => setSettings({ ...settings, [key]: checked })}
                 />
                 {label}
               </label>
             ))}
-            <label className="flex items-center justify-between gap-2">
-              Unread dot
-              <select
-                aria-label="Unread dot"
+            <div className="flex items-center justify-between gap-2">
+              <span>Unread dot</span>
+              <Select
+                items={unreadDots}
                 value={settings.unreadDot}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  if (value === "bell-and-list" || value === "list-only" || value === "muted")
-                    setSettings({ ...settings, unreadDot: value });
+                disabled={saving}
+                onValueChange={(value) => {
+                  if (value) setSettings({ ...settings, unreadDot: value });
                 }}
               >
-                <option value="bell-and-list">Bell and list</option>
-                <option value="list-only">List only</option>
-                <option value="muted">Muted</option>
-              </select>
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              Notify
-              <select
-                aria-label="Notify"
+                <SelectTrigger aria-label="Unread dot">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {unreadDots.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Notify</span>
+              <Select
+                items={notifications}
                 value={settings.notify}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  if (
-                    value === "never" ||
-                    value === "every-post" ||
-                    value === "failures-and-warnings"
-                  )
-                    setSettings({ ...settings, notify: value });
+                disabled={saving}
+                onValueChange={(value) => {
+                  if (value) setSettings({ ...settings, notify: value });
                 }}
               >
-                <option value="never">Never</option>
-                <option value="every-post">Every post</option>
-                <option value="failures-and-warnings">Failures and warnings</option>
-              </select>
-            </label>
+                <SelectTrigger aria-label="Notify">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {notifications.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
             <label>
               Keep history (days)
               <Input
@@ -282,10 +302,8 @@ export function ChannelSettings({
                 min={1}
                 max={3650}
                 required
-                value={settings.historyDays}
-                onChange={(event) =>
-                  setSettings({ ...settings, historyDays: Number(event.currentTarget.value) })
-                }
+                value={historyDays}
+                onChange={(event) => setHistoryDays(event.currentTarget.value)}
               />
             </label>
             <div className="grid gap-1">
@@ -329,8 +347,6 @@ export function ChannelSettings({
   );
 }
 
-const isChannelError = Schema.is(ChannelError);
-
 /** Creates an empty channel or publishes a post and displays the server's validation errors. */
 export function ChannelWriteDialog({
   mode,
@@ -351,6 +367,7 @@ export function ChannelWriteDialog({
   const heading = creating ? "New channel" : "New post";
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const bodyTooLong = channelBodyEncoder.encode(body).byteLength > MAX_CHANNEL_BODY_BYTES;
   const [urgent, setUrgent] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -370,7 +387,7 @@ export function ChannelWriteDialog({
             className="grid gap-3"
             onSubmit={async (event) => {
               event.preventDefault();
-              if (!title.trim() || pending) return;
+              if (!title.trim() || pending || bodyTooLong) return;
               setPending(true);
               setError(null);
               const result = await submit(
@@ -383,13 +400,7 @@ export function ChannelWriteDialog({
                 return;
               }
               const failure = squashAtomCommandFailure(result);
-              setError(
-                isChannelError(failure) && failure.reason === "channel-limit"
-                  ? "This environment has reached its 100-channel limit."
-                  : failure instanceof Error
-                    ? failure.message
-                    : String(failure),
-              );
+              setError(failure instanceof Error ? failure.message : String(failure));
               setPending(false);
             }}
           >
@@ -407,27 +418,28 @@ export function ChannelWriteDialog({
                 Body
                 <Textarea
                   value={body}
-                  maxLength={MAX_CHANNEL_BODY_BYTES}
+                  aria-invalid={bodyTooLong}
                   onChange={(event) => setBody(event.currentTarget.value)}
                 />
               </label>
             ) : null}
+            {bodyTooLong ? (
+              <p role="alert" className="text-destructive-foreground">
+                Use at most 16 KiB in the post body.
+              </p>
+            ) : null}
             {!creating && alerts ? (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={urgent}
-                  onChange={(event) => setUrgent(event.currentTarget.checked)}
-                />{" "}
+              <label className="flex items-center gap-2">
+                <Checkbox checked={urgent} onCheckedChange={setUrgent} />
                 Urgent (P0)
               </label>
             ) : null}
             {error ? (
-              <p role="alert" className="text-destructive">
+              <p role="alert" className="text-destructive-foreground">
                 {error}
               </p>
             ) : null}
-            <Button type="submit" disabled={pending || !title.trim()}>
+            <Button type="submit" disabled={pending || !title.trim() || bodyTooLong}>
               {creating ? "Create channel" : "Publish post"}
             </Button>
           </form>
