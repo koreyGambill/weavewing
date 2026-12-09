@@ -84,7 +84,7 @@ export function InitiativePage({
           {match?.initiative.name ?? "Initiative"}
         </h1>
       </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
         {match ? (
           <InitiativeContent
             key={`${match.environmentId}:${match.initiative.id}`}
