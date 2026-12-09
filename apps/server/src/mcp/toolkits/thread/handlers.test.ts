@@ -218,8 +218,8 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       name: "Alerts",
       title: "Invalid alert",
       importance: "urgent",
-    });
-    expect(threadAlert.isError).toBe(true);
+    }).pipe(Effect.flip);
+    expect(threadAlert.message).toContain('Unknown argument "importance"');
     expect(
       (yield* Effect.flip(
         channelCall("weave_channel_alert", {

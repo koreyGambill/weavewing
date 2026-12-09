@@ -8,7 +8,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) 
   it.effect("assigns existing alerts stable cursors while preserving their workflow state", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 125 });
+      yield* runMigrations({ toMigrationInclusive: 123 });
       const at = "2026-01-01T00:00:00.000Z";
       const verification = '{"status":"pending"}';
       yield* sql`INSERT INTO notifications (
@@ -43,6 +43,14 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) 
         yield* sql`SELECT channel_sequence FROM notifications WHERE id = 'next'`,
         [{ channel_sequence: 2 }],
       );
+      yield* sql`INSERT INTO channels (id, slug, name) VALUES ('fixture', 'fixture', 'Fixture')`;
+      yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+        VALUES ('feed-post', ${at}, ${at}, 'info', 'Fixture', '{}', 'fixture', 'fixture')`;
+      yield* sql`DELETE FROM channels WHERE id = 'fixture'`;
+      assert.deepStrictEqual(yield* sql`SELECT id FROM notifications ORDER BY id`, [
+        { id: "existing" },
+        { id: "next" },
+      ]);
     }),
   );
 });

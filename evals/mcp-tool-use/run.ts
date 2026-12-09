@@ -659,7 +659,9 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   AnswerToolkit,
   ContextRewindToolkit,
   ContextRewindTurnToolkit,
-].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
+]
+  .flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools))
+  .filter((tool) => tool.name !== "weave_channel_alert");
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const weaveInputDecoders = new Map(
   weaveSourceTools.map((tool) => [

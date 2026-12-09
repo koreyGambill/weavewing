@@ -884,3 +884,125 @@ it.effect("only publishes visible alert changes to channel subscribers", () =>
     assert.strictEqual((yield* Queue.take(events))[0]?.unreadCount, 1);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("keeps cursors stable across concurrent posts, deletions, and channel renames", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "user", id: "test" } as const;
+    const name = "Build Reports";
+    const posts = yield* Effect.forEach(
+      [1, 2, 3],
+      (index) => service.postChannel({ name, title: `Build ${index}` }, author),
+      { concurrency: "unbounded" },
+    );
+    const channelId = posts[0]!.channelId;
+    assert.deepStrictEqual(new Set(posts.map((post) => post.channelId)), new Set([channelId]));
+    const first = yield* service.pageChannelByName("build-reports", { limit: 1 });
+    const postId = first.nextCursor;
+    if (postId === null) return yield* Effect.die("Expected a cursor");
+    const action = { type: "channel.post-action", channelId, postId } as const;
+    for (const type of ["flag", "acknowledge", "unflag", "unacknowledge"] as const) {
+      yield* service.dispatchChannel({ ...action, action: { type } }, author);
+    }
+    const [reset] = (yield* service.pageChannel({ channelId, postId })).posts;
+    assert.strictEqual(reset?.flagged, false);
+    assert.strictEqual(reset?.acknowledgedAt, null);
+    const refused = yield* service
+      .dispatchChannel(
+        {
+          ...action,
+          action: { type: "snooze", until: "1970-01-01T01:00:00.000Z" },
+        },
+        author,
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "invalid-input");
+    yield* service.dispatchChannel({ ...action, action: { type: "delete" } }, author);
+    yield* service.postChannel({ name, title: "Newer build" }, author);
+    const older = yield* service.pageChannel({ channelId, before: postId });
+    assert.deepStrictEqual(
+      older.posts.map((post) => post.id),
+      [2, 1],
+    );
+    const other = yield* service.postChannel({ name: "Other", title: "Other report" }, author);
+    yield* service.dispatchChannel({ type: "channel.rename", channelId, name: "CI" }, author);
+    assert.strictEqual(
+      (yield* service.pageChannelByName("CI", { limit: 1 })).posts[0]?.channelId,
+      channelId,
+    );
+    const collision = yield* service
+      .dispatchChannel(
+        {
+          type: "channel.rename",
+          channelId: other.channelId,
+          name: "Build Reports",
+        },
+        author,
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(collision.reason, "channel-name-taken");
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    const builtIn = yield* service
+      .dispatchChannel(
+        {
+          type: "channel.rename",
+          channelId: alerts.id,
+          name: "Renamed",
+        },
+        author,
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(builtIn.reason, "channel-name-reserved");
+    yield* service.dispatchChannel({ type: "channel.delete", channelId }, author);
+    assert.lengthOf((yield* service.pageChannel({ channelId })).posts, 0);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("prunes expired ordinary history when the next report is posted", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "user", id: "test" } as const;
+    const name = "Daily feed";
+    const old = yield* service.postChannel({ name, title: "Expired" }, author);
+    yield* TestClock.adjust(Duration.days(91));
+    const fresh = yield* service.postChannel({ name, title: "Current" }, author);
+    const sql = yield* SqlClient.SqlClient;
+    const rows =
+      yield* sql`SELECT channel_sequence FROM notifications WHERE channel_id = ${fresh.channelId}`;
+    assert.strictEqual(fresh.channelId, old.channelId);
+    assert.deepStrictEqual(rows, [{ channel_sequence: fresh.id }]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("permits protected unacknowledged posts above the ordinary cap", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const author = { kind: "user", id: "test" } as const;
+    const name = "Operations";
+    const first = yield* service.postChannel({ name, title: "First" }, author);
+    const channel = (yield* service.listChannels()).find((item) => item.id === first.channelId);
+    if (!channel) return yield* Effect.die("Expected the feed");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: channel.id,
+        settings: { ...channel.settings, mustAcknowledge: true },
+      },
+      author,
+    );
+    yield* sql`WITH RECURSIVE fixture(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM fixture WHERE i < 500)
+      INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+      SELECT 'fixture:' || i, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z',
+        'info', 'Pending', '{"kind":"report","authorKind":"user","authorId":"test"}',
+        'fixture:' || i, ${channel.id} FROM fixture`;
+    yield* service.postChannel({ name, title: "Latest" }, author);
+    const retained = (yield* service.listChannels()).find((item) => item.id === channel.id);
+    assert.strictEqual(retained?.unacknowledgedCount, 502);
+    assert.lengthOf(
+      (yield* service.pageChannel({ channelId: channel.id, postId: first.id })).posts,
+      1,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
