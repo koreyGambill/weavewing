@@ -5265,6 +5265,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         initiative: record,
                                         initiativeNeedsUser:
                                           initiativeViews.get(record.id)?.needsUser ?? false,
+                                        initiativeMembers:
+                                          initiativeViews.get(record.id)?.members ?? EMPTY_THREADS,
                                       }
                                     : {})}
                                   initiativeStatus={
@@ -5424,6 +5426,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         initiative: group,
                                         initiativeNeedsUser:
                                           initiativeViews.get(group.id)?.needsUser ?? false,
+                                        initiativeMembers:
+                                          initiativeViews.get(group.id)?.members ?? EMPTY_THREADS,
                                       }
                                     : {})}
                                   initiativeStatus={
