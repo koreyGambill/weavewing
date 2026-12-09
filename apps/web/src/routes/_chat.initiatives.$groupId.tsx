@@ -21,10 +21,9 @@ function InitiativeRoute() {
   const { groupId } = Route.useParams();
   const { initiativeEnvironment, addGoal } = Route.useSearch();
   const navigate = Route.useNavigate();
-  if (!isGroupId(groupId)) return null;
   return (
     <InitiativePage
-      groupId={groupId}
+      groupId={isGroupId(groupId) ? groupId : null}
       environmentId={initiativeEnvironment}
       add={addGoal === true}
       onCloseAdd={() =>

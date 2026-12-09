@@ -1,5 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
   GroupId,
   GroupMembershipId,
   WS_METHODS,
@@ -228,6 +230,17 @@ async function openApp(url: string) {
   return Object.assign(screen, { appRouter: router });
 }
 
+it("explains missing read access without opening the projection stream", async () => {
+  using fixture = setup({
+    scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+  });
+  await using _app = await openApp(fixture.pageUrl);
+  await expect
+    .element(page.getByText("You need read access to view this initiative."))
+    .toBeVisible();
+  expect(fixture.subscribe).not.toHaveBeenCalled();
+});
+
 it("shares one scope-guarded stream across the app", async () => {
   using fixture = setup();
   await using app = await openApp(
@@ -236,4 +249,24 @@ it("shares one scope-guarded stream across the app", async () => {
   const strip = page.getByRole("region", { name: "Initiative goals" });
   await expect.element(strip.getByRole("heading", { name: "First goal" })).toBeVisible();
   expect(fixture.subscribe).toHaveBeenCalledTimes(1);
+});
+
+it("shows loading, missing and disabled states under the workspace titlebar", async () => {
+  using fixture = setup({ defer: true });
+  await using app = await openApp(fixture.pageUrl);
+  await expect
+    .element(page.getByText("Loading initiative…", { exact: true }), { timeout: 5000 })
+    .toBeVisible();
+  await act(fixture.publish);
+  const heading = page.getByRole("heading", { name: "Improve navigation", level: 1 });
+  await expect.element(heading, { timeout: 3500 }).toBeVisible();
+  expect(heading.element().closest("[data-sidebar-resize-width]")).not.toBeNull();
+  await act(() =>
+    app.appRouter.navigate({ to: "/initiatives/$groupId", params: { groupId: "invalid" } }),
+  );
+  await expect.element(page.getByText("Initiative not found.", { exact: true })).toBeVisible();
+  await act(() => updateClientSettings({ initiativesEnabled: false }));
+  await expect
+    .element(page.getByText("Initiatives are turned off.", { exact: true }))
+    .toBeVisible();
 });

@@ -47,6 +47,13 @@ export const groupProjectionsAtom = Atom.make((get) => {
   return result;
 });
 
+export const connectedGroupReadStatesAtom = Atom.make((get) =>
+  get(environmentSummaries.connectedEnvironmentIdsAtom).map((environmentId) => ({
+    environmentId,
+    state: get(groupReadStateAtom(environmentId)),
+  })),
+);
+
 export const writableGroupEnvironmentsAtom = Atom.make(
   (get) =>
     new Set(
