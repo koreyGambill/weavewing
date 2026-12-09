@@ -277,7 +277,7 @@ export const ChatHeader = memo(function ChatHeader({
       <WorkspaceBreadcrumb
         ariaLabel="Thread breadcrumb"
         className={cn(
-          "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1",
+          "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1 @max-[12rem]/thread-header:[&_ol]:gap-1",
           (renamingTitle !== null || relationship === null) && "flex-1",
         )}
       >
@@ -356,7 +356,7 @@ export const ChatHeader = memo(function ChatHeader({
                 <ChevronDownIcon
                   aria-hidden
                   data-thread-title-chevron
-                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100 @max-[12rem]/thread-header:hidden"
                 />
               </TooltipTrigger>
               <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>

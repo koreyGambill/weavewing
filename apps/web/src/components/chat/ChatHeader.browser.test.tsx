@@ -163,6 +163,41 @@ it.each([
   },
 );
 
+it("keeps a usable fork title inside the 320px window controls", async () => {
+  persisted.activeThread = null;
+  const title = "Fork of a long implementation thread";
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _restore = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(320, 800);
+  const container = document.createElement("div");
+  container.style.width = "320px";
+  container.style.paddingInline = "112px 12px";
+  await using screen = await render(
+    header(title, {
+      compact: false,
+      activeProject: {
+        environmentId: EnvironmentId.make("environment"),
+        id: ProjectId.make("project"),
+        title: "Test project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+      relationship: { kind: "fork", title: "Parent thread", open: vi.fn(), onBringBack: vi.fn() },
+    }),
+    { container },
+  );
+  await expect.element(screen.getByRole("button", { name: "Bring back" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "New thread in Test project" }))
+    .toBeVisible();
+  expect(screen.getByText(title, { exact: true }).element().clientWidth).toBeGreaterThanOrEqual(60);
+});
+
 it("leaves room for the title in a narrow subagent header with an origin badge", async () => {
   persisted.activeThread = null;
   const title = "Investigate the workflow";
