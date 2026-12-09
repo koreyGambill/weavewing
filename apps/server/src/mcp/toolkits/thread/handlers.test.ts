@@ -338,9 +338,16 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     expect(JSON.stringify(runNow.content)).toContain("can't create tasks");
     const tooLong = yield* Effect.flip(notify({ title: "x".repeat(121), importance: "important" }));
     expect(tooLong.message).toContain("at most 120");
-    expect(
-      Option.getOrThrow(yield* notifications.subscribe().pipe(Stream.runHead)).items,
-    ).toHaveLength(2);
+    const legacyItems = Option.getOrThrow(
+      yield* notifications.subscribe().pipe(Stream.runHead),
+    ).items;
+    expect(legacyItems).toHaveLength(3);
+    expect(legacyItems).toContainEqual(
+      expect.objectContaining({
+        title: "Approved automation report",
+        source: expect.objectContaining({ kind: "automation" }),
+      }),
+    );
     for (let index = 0; index < NotificationService.RATE_LIMIT_PER_HOUR - 3; index++)
       yield* notify({ title: `finding ${index}`, importance: "important" });
     expect(
