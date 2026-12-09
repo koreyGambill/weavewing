@@ -70,7 +70,7 @@ export function FeedSheet(props: {
     setSettings(false);
   };
   const nested = channel !== undefined || showSettings;
-  // The iOS sheet header is translucent, so this row scrolls inside the page beneath it.
+  // The iOS sheet header is translucent, so on the settings page this row scrolls beneath it.
   const navigation = nested ? (
     <View className="flex-row justify-between">
       <Button label="Back" tone="text" onPress={back} />

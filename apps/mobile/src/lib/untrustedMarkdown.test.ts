@@ -51,6 +51,9 @@ const hostileMarkdown = [
   "|a|b|\n|-|-|\n|[c](javascript:alert(1)//|y)|z|",
   "ftp://example.test/x",
   "x@y.test1. a",
+  "|a|\n|-|\n\n```\n![x](https://example.test/a.png)\n```",
+  "https://x.test/@a/[c](javascript:alert(1))",
+  "<https://x.test/@a> b@c.test1. a",
 ];
 
 const nonHttpLinks = (node: {
@@ -154,4 +157,23 @@ it.each([
   const ast = await parseMarkdown(markdownWithTableBreaks(clean ?? ""), flags);
   expect(nonHttpLinks(ast)).toEqual([]);
   expect(JSON.stringify(ast)).toContain(text);
+});
+
+it.each([
+  "https://example.test/@author/post",
+  "See https://example.test/@scope/pkg@1.0.0/index.js for it",
+  "<https://example.test/@channel>",
+])("keeps the web link %s", async (markdown) => {
+  const ast = await parseMarkdown(neutralizeUntrustedMarkdown(markdown) ?? "", flags);
+  const json = JSON.stringify(ast);
+  expect(json).toContain('"type":"Link"');
+  expect(json).not.toContain("&#64;");
+  expect(nonHttpLinks(ast)).toEqual([]);
+});
+
+it("keeps a fenced code block that a blank line separates from a table", async () => {
+  const markdown = "| a |\n| - |\n| 1 |\n\n```ts\nconst x = 1;\n```";
+  const clean = neutralizeUntrustedMarkdown(markdown) ?? "";
+  const ast = await parseMarkdown(markdownWithTableBreaks(clean), flags);
+  expect(JSON.stringify(ast)).toContain('"type":"CodeBlock"');
 });

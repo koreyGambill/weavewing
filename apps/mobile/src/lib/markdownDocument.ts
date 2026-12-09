@@ -101,6 +101,7 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const inlineCode: { start: number; end: number }[] = [];
+  const webLinks: { start: number; end: number }[] = [];
   const definitions = new Map<string, string>();
   const collectDefinitions = (node: MarkdownNode) => {
     if (node.type === "definition" && !definitions.has(node.identifier))
@@ -113,6 +114,7 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
       if (node.type === "inlineCode") inlineCode.push({ start, end });
+      if (node.type === "link" && /^https?:\/\//i.test(node.url)) webLinks.push({ start, end });
       // The native parser has no footnotes, so it would read one as a link or its definition.
       if (node.type === "footnoteDefinition" || node.type === "footnoteReference")
         edits.push({ start, end: start + 1, content: "&#91;" });
@@ -133,11 +135,14 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
             : undefined;
       // Only a fence stays code for the native parser once an HTML block before it is
       // rewritten as text, that parser reads footnote bodies as ordinary Markdown, and it
-      // reads a fence right after a table as another table row.
+      // reads a fence on the line after a table as another table row.
       const content =
         node.type === "code"
           ? !inFootnote &&
-            previous?.type !== "table" &&
+            !(
+              previous?.type === "table" &&
+              !/\n[ \t]*\n/.test(source.slice(previous.position?.end.offset ?? start, start))
+            ) &&
             /^ {0,3}(?:`{3,}|~{3,})/.test(source.slice(start, end))
             ? source.slice(start, end)
             : plainMarkdown(source.slice(start, end))
@@ -166,7 +171,7 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
     if (ranges.some((range) => range.start <= start && start < range.end)) continue;
     // The native parser links bare addresses and ftp URLs that remark leaves as text.
     if (match[0] === "@" || match[0] === ":") {
-      if (!inlineCode.some((range) => range.start <= start && start < range.end))
+      if (![...inlineCode, ...webLinks].some((range) => range.start <= start && start < range.end))
         edits.push({ start, end: start + 1, content: match[0] === "@" ? "&#64;" : "&#58;" });
       continue;
     }
