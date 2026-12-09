@@ -54,6 +54,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const noConfig = Atom.make(null);
   return {
     ...actual,
+    primaryServerKeybindingsAtom: Atom.make([]),
     serverEnvironment: {
       ...actual.serverEnvironment,
       configValueAtom: (() => (state.os ? configs[state.os] : noConfig)) as never,
@@ -142,6 +143,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { getTileGroups } from "~/threadTileLayout";
+import { ThreadTileWorkspace } from "../chat/ThreadTileWorkspace";
 import { pasteTextToFocusComposer, shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -358,6 +360,154 @@ describe("source file focus", () => {
     );
     await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
   });
+
+  it.each([
+    { canWrite: true, maximized: false },
+    { canWrite: false, maximized: false },
+    { canWrite: true, maximized: true },
+    { canWrite: false, maximized: true },
+    { canWrite: true, maximized: false, closeButton: true },
+    { canWrite: false, maximized: false, closeButton: true },
+  ])(
+    "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton)",
+    async ({ canWrite, maximized, closeButton }) => {
+      using _settings = setup();
+      state.canWrite = canWrite;
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      await using resources = new AsyncDisposableStack();
+      resources.defer(() => page.viewport(viewport.width, viewport.height));
+      await page.viewport(1100, 800);
+      const previous = useRightPanelStore.getState().byThreadKey;
+      resources.defer(() => {
+        useRightPanelStore.setState({ byThreadKey: previous });
+      });
+      const store = useRightPanelStore.getState();
+      store.openFile(threadRef, "tasks.md");
+      const layout = () =>
+        selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef);
+      const fileGroup = getTileGroups(layout()).find(({ tabs }) => tabs.includes("file:tasks.md"))!;
+      if (maximized) store.applyTileAction(threadRef, { type: "maximize", groupId: fileGroup.id });
+      const panel = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        threadRef,
+      );
+      const file = markdownPreview(false, "# Find this heading\n");
+      const noop = () => {};
+      await using screen = await render(
+        <div style={{ display: "flex", width: 1000, height: 600 }}>
+          <ThreadTileWorkspace
+            threadRef={threadRef}
+            projectId={null}
+            newThread={false}
+            header={null}
+            runningTerminalIds={[]}
+            onCloseTileSurfaces={noop}
+            conversation={
+              <div {...workspaceAreaProps("composer", 2)}>
+                <textarea aria-label="Chat composer" />
+              </div>
+            }
+            panels={{
+              surfaces: panel.surfaces,
+              activeSurfaceId: panel.activeSurfaceId,
+              environmentId: threadRef.environmentId,
+              keybindings: [],
+              getShortcutContext: () => ({
+                terminalFocus: false,
+                terminalOpen: false,
+                previewFocus: false,
+                previewOpen: false,
+                isWeb: true,
+                isDesktop: false,
+              }),
+              pendingSurfaceIds: new Set(),
+              previewSessions: {},
+              desktopByTabId: {},
+              terminalLabelsById: new Map(),
+              onActivate: (surface) => store.activateSurface(threadRef, surface.id),
+              onCloseSurface: (surface) => store.closeSurface(threadRef, surface.id),
+              onCloseOtherSurfaces: noop,
+              onCloseSurfacesToRight: noop,
+              onCloseAllSurfaces: noop,
+              onCopyFilePath: noop,
+              onAddBrowser: noop,
+              onAddBrowserInProfile: noop,
+              onAddTerminal: noop,
+              onAddDiff: noop,
+              onAddFiles: noop,
+              onAddPullRequest: noop,
+              onAddPullRequests: noop,
+              onAddDevice: noop,
+              browserAvailable: false,
+              terminalAvailable: false,
+              diffAvailable: false,
+              filesAvailable: false,
+              pullRequestAvailable: false,
+              pullRequestsAvailable: false,
+              deviceAvailable: false,
+            }}
+            renderSurface={() => file}
+          />
+        </div>,
+      );
+      const focus = createWorkspaceFocusController(document);
+      using _focus = { [Symbol.dispose]: focus.dispose };
+      const composer = screen.container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Chat composer"]',
+      )!;
+      const redirect = (event: KeyboardEvent) => {
+        if (!shouldTypeToFocusComposer(event)) return;
+        composer.focus();
+        composer.value += event.key;
+        event.preventDefault();
+      };
+      window.addEventListener("keydown", redirect);
+      using _redirect = { [Symbol.dispose]: () => window.removeEventListener("keydown", redirect) };
+      const tile = screen.container.querySelector('[data-tile-content="file:tasks.md"]')!;
+      const fileView = tile.querySelector<HTMLElement>("[data-file-find-scope]")!;
+      fileView.focus();
+      expect(layout().focusedGroupId).toBe(fileGroup.id);
+      await userEvent.keyboard(
+        isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+      );
+      await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
+      const search = deepActiveElement() as HTMLInputElement;
+      await userEvent.keyboard("heading");
+      expect(search.value).toBe("heading");
+      if (closeButton) {
+        await userEvent.click(
+          screen.getByRole("button", { name: canWrite ? "Close" : "Close file find", exact: true }),
+        );
+      } else {
+        await userEvent.keyboard("{Escape}");
+      }
+      await vi.waitFor(() => expect(search.isConnected).toBe(false));
+      await vi.waitFor(() => expect(tile.contains(document.activeElement)).toBe(true));
+      const focusAfterClose = document.activeElement;
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "pasted text");
+      const paste = new ClipboardEvent("paste", { bubbles: true, composed: true, clipboardData });
+      const redirectPaste = vi.fn((event: ClipboardEvent) => pasteTextToFocusComposer(event));
+      window.addEventListener("paste", redirectPaste, { once: true });
+      deepActiveElement()!.dispatchEvent(paste);
+      expect(redirectPaste).toHaveReturnedWith(null);
+      await userEvent.keyboard("x");
+      expect(composer.value).toBe("");
+      expect(tile.contains(document.activeElement)).toBe(true);
+      expect(layout().focusedGroupId).toBe(fileGroup.id);
+      expect(layout().maximizedGroupId).toBe(maximized ? fileGroup.id : null);
+      if (maximized) {
+        await userEvent.keyboard("{Escape}");
+        expect(layout().maximizedGroupId).toBeNull();
+      }
+      if (!closeButton || !canWrite) expect(focusAfterClose).toBe(fileView);
+    },
+  );
 
   it("opens find and replace from a rendered file without changing the saved preview preference", async () => {
     using _settings = setup();
@@ -646,149 +796,3 @@ describe("missing linked files", () => {
     });
   });
 });
-
-it.each([
-  { canWrite: true, maximized: false },
-  { canWrite: false, maximized: false },
-  { canWrite: true, maximized: true },
-  { canWrite: false, maximized: true },
-  { canWrite: true, maximized: false, closeButton: true },
-  { canWrite: false, maximized: false, closeButton: true },
-])(
-  "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton)",
-  async ({ canWrite, maximized, closeButton }) => {
-    using _settings = setup();
-    state.canWrite = canWrite;
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    const { ThreadTileWorkspace } = await import("../chat/ThreadTileWorkspace");
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    await using resources = new AsyncDisposableStack();
-    resources.defer(() => page.viewport(viewport.width, viewport.height));
-    await page.viewport(1100, 800);
-    const previous = useRightPanelStore.getState().byThreadKey;
-    resources.defer(() => {
-      useRightPanelStore.setState({ byThreadKey: previous });
-    });
-    const store = useRightPanelStore.getState();
-    store.openFile(threadRef, "tasks.md");
-    const layout = () =>
-      selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef);
-    const fileGroup = getTileGroups(layout()).find(({ tabs }) => tabs.includes("file:tasks.md"))!;
-    if (maximized) store.applyTileAction(threadRef, { type: "maximize", groupId: fileGroup.id });
-    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-    const file = markdownPreview(false, "# Find this heading\n");
-    const noop = () => {};
-    await using screen = await render(
-      <div style={{ display: "flex", width: 1000, height: 600 }}>
-        <ThreadTileWorkspace
-          threadRef={threadRef}
-          projectId={null}
-          newThread={false}
-          header={null}
-          runningTerminalIds={[]}
-          onCloseTileSurfaces={noop}
-          conversation={
-            <div {...workspaceAreaProps("composer", 2)}>
-              <textarea aria-label="Chat composer" />
-            </div>
-          }
-          panels={{
-            surfaces: panel.surfaces,
-            activeSurfaceId: panel.activeSurfaceId,
-            environmentId: threadRef.environmentId,
-            keybindings: [],
-            getShortcutContext: () => ({
-              terminalFocus: false,
-              terminalOpen: false,
-              previewFocus: false,
-              previewOpen: false,
-              isWeb: true,
-              isDesktop: false,
-            }),
-            pendingSurfaceIds: new Set(),
-            previewSessions: {},
-            desktopByTabId: {},
-            terminalLabelsById: new Map(),
-            onActivate: (surface) => store.activateSurface(threadRef, surface.id),
-            onCloseSurface: (surface) => store.closeSurface(threadRef, surface.id),
-            onCloseOtherSurfaces: noop,
-            onCloseSurfacesToRight: noop,
-            onCloseAllSurfaces: noop,
-            onCopyFilePath: noop,
-            onAddBrowser: noop,
-            onAddBrowserInProfile: noop,
-            onAddTerminal: noop,
-            onAddDiff: noop,
-            onAddFiles: noop,
-            onAddPullRequest: noop,
-            onAddPullRequests: noop,
-            onAddDevice: noop,
-            browserAvailable: false,
-            terminalAvailable: false,
-            diffAvailable: false,
-            filesAvailable: false,
-            pullRequestAvailable: false,
-            pullRequestsAvailable: false,
-            deviceAvailable: false,
-          }}
-          renderSurface={() => file}
-        />
-      </div>,
-    );
-    const focus = createWorkspaceFocusController(document);
-    using _focus = { [Symbol.dispose]: focus.dispose };
-    const composer = screen.container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Chat composer"]',
-    )!;
-    const redirect = (event: KeyboardEvent) => {
-      if (!shouldTypeToFocusComposer(event)) return;
-      composer.focus();
-      composer.value += event.key;
-      event.preventDefault();
-    };
-    window.addEventListener("keydown", redirect);
-    using _redirect = { [Symbol.dispose]: () => window.removeEventListener("keydown", redirect) };
-    const tile = screen.container.querySelector('[data-tile-content="file:tasks.md"]')!;
-    const fileView = tile.querySelector<HTMLElement>("[data-file-find-scope]")!;
-    fileView.focus();
-    expect(layout().focusedGroupId).toBe(fileGroup.id);
-    await userEvent.keyboard(
-      isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
-    );
-    await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
-    const search = deepActiveElement() as HTMLInputElement;
-    await userEvent.keyboard("heading");
-    expect(search.value).toBe("heading");
-    if (closeButton) {
-      await userEvent.click(
-        screen.getByRole("button", { name: canWrite ? "Close" : "Close file find", exact: true }),
-      );
-    } else {
-      await userEvent.keyboard("{Escape}");
-    }
-    await vi.waitFor(() => expect(search.isConnected).toBe(false));
-    await vi.waitFor(() => expect(tile.contains(document.activeElement)).toBe(true));
-    const focusAfterClose = document.activeElement;
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "pasted text");
-    const paste = new ClipboardEvent("paste", { bubbles: true, composed: true, clipboardData });
-    const redirectPaste = vi.fn((event: ClipboardEvent) => pasteTextToFocusComposer(event));
-    window.addEventListener("paste", redirectPaste, { once: true });
-    deepActiveElement()!.dispatchEvent(paste);
-    expect(redirectPaste).toHaveReturnedWith(null);
-    await userEvent.keyboard("x");
-    expect(composer.value).toBe("");
-    expect(tile.contains(document.activeElement)).toBe(true);
-    expect(layout().focusedGroupId).toBe(fileGroup.id);
-    expect(layout().maximizedGroupId).toBe(maximized ? fileGroup.id : null);
-    if (maximized) {
-      await userEvent.keyboard("{Escape}");
-      expect(layout().maximizedGroupId).toBeNull();
-    }
-    if (!closeButton || !canWrite) expect(focusAfterClose).toBe(fileView);
-  },
-);
