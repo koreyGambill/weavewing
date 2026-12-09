@@ -2174,11 +2174,11 @@ export function ThreadTileWorkspace(props: {
                       return (
                         <div
                           className={cn(
-                            "flex shrink-0 items-center",
-                            direction === "right" && "flex-row-reverse justify-end",
+                            "flex shrink-0 items-center overflow-hidden",
+                            direction === "right" && "flex-row-reverse",
                           )}
                           style={{
-                            width: `${tabOverflowEdgeRem(group.tabs.length) * (direction === "right" && counts.before === 0 ? 2 : 1)}rem`,
+                            width: `${tabOverflowEdgeRem(group.tabs.length)}rem`,
                           }}
                         >
                           {count > 0 && (
@@ -3644,6 +3644,7 @@ function FittedTileBar(props: {
     const tabs = [...track.querySelectorAll<HTMLElement>(":scope > [data-fit-tab]")];
     let bounds: { start: number; end: number }[] = [];
     let width = 0;
+    let pendingReveal: string | null = null;
     const update = () => {
       const next = countHiddenTileTabs(bounds, viewport.scrollLeft, width);
       setCounts((current) =>
@@ -3658,9 +3659,16 @@ function FittedTileBar(props: {
           return { start: rect.left - origin, end: rect.right - origin };
         });
       }
-      width =
+      const nextWidth =
         entries.find(({ target }) => target === viewport)?.contentRect.width ??
         viewport.getBoundingClientRect().width;
+      const narrowed = nextWidth < width;
+      width = nextWidth;
+      if (narrowed && pendingReveal) {
+        const tabId = pendingReveal;
+        pendingReveal = null;
+        tabScroll.current?.reveal(tabId);
+      }
       update();
     };
     const scrollTo = (left: number) => {
@@ -3668,8 +3676,10 @@ function FittedTileBar(props: {
       update();
     };
     tabScroll.current = {
-      step: (direction) =>
-        scrollTo(viewport.scrollLeft + (direction === "left" ? -0.8 : 0.8) * width),
+      step: (direction) => {
+        pendingReveal = null;
+        scrollTo(viewport.scrollLeft + (direction === "left" ? -0.8 : 0.8) * width);
+      },
       reveal: (tabId) => {
         const index = tabs.findIndex((tab) => tab.dataset.fitTab === tabId);
         const tab = tabs[index];
@@ -3681,10 +3691,16 @@ function FittedTileBar(props: {
         } else if (index === tabs.length - 1) {
           scrollTo(viewport.scrollWidth);
         } else if (position.start < left || position.end - position.start > width) {
-          scrollTo(position.start);
+          scrollTo(Math.floor(position.start));
         } else if (position.end > left + width) {
-          scrollTo(position.end - width);
+          scrollTo(Math.ceil(position.end - width));
         }
+        // Revealing a tab from the start can make the leading controls narrow the viewport.
+        pendingReveal =
+          pendingReveal === tabId ||
+          (left <= bounds[0]!.start + 0.5 && viewport.scrollLeft > bounds[0]!.start + 0.5)
+            ? tabId
+            : null;
         return tab.querySelector<HTMLElement>('[role="tab"]');
       },
     };
