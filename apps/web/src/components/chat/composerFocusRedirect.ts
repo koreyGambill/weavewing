@@ -80,9 +80,21 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
+// Typing and paste stay in a tile with no composer of its own, such as a file, diff, PDF or image.
+function isInNonChatTile(event: Event): boolean {
+  const tile = event
+    .composedPath()
+    .find(
+      (target): target is Element =>
+        target instanceof Element && target.hasAttribute("data-tile-content"),
+    );
+  return tile !== undefined && tile.querySelector('[data-workspace-area="composer"]') === null;
+}
+
 export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
   if (eventPathContainsSelector(event, "[data-file-find-scope]")) return false;
+  if (isInNonChatTile(event)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
