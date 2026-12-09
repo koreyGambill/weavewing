@@ -416,6 +416,7 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
+        const goalId = GroupId.make("1f156f51-92c9-4acc-9966-79601d9c2b03");
         if (label === "distinct") {
           const groups = yield* Groups.GroupService;
           const sink = yield* EventSinkV2;
@@ -475,7 +476,6 @@ describe("orchestrator MCP toolkit", () => {
           });
           expect(read.structuredContent).toMatchObject({ groups: [{ id: groupId }] });
           expect((yield* groups.list()).groups[0]?.leadThread?.threadId).toBe(parentThreadId);
-          const goalId = GroupId.make("1f156f51-92c9-4acc-9966-79601d9c2b03");
           const goal = yield* invoke("weave_thread_group_update", {
             action: "create_goal",
             groupId: goalId,
@@ -543,27 +543,36 @@ describe("orchestrator MCP toolkit", () => {
             action: "clear_lead",
           });
           expect(cleared.isError).not.toBe(true);
+          const anotherLead = ThreadId.make("other-goal-lead");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("other-goal-lead-create"),
+            threadId: anotherLead,
+            projectId,
+            title: "Another initiative lead",
+            modelSelection: codexSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const assignOtherLead = {
+            commandId: CommandId.make("assign-another-goal-lead"),
+            commands: [
+              { type: "membership.add", groupId, threadId: anotherLead },
+              { type: "group.set-lead", groupId, threadId: anotherLead },
+            ],
+          } as const;
+          yield* groups.dispatch(assignOtherLead);
           const withoutLead = yield* invoke("weave_thread_group_update", {
             action: "set_status",
             groupId: goalId,
             status: null,
           });
-          expect(withoutLead.isError).toBe(true);
-          expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.status).toBe(
-            "done",
-          );
-          yield* groups.dispatch({
-            commandId: CommandId.make("user-reopens-goal-without-lead"),
-            commands: [{ type: "group.set-status", groupId: goalId, status: null }],
-          });
-          const noLeadAssignment = yield* invoke("delegate_task", {
-            task: "Help without a lead",
-            goalId,
-          });
-          expect(noLeadAssignment.content[0]).toMatchObject({
-            type: "text",
-            text: expect.stringContaining("led by this thread"),
-          });
+          expect(withoutLead.isError).not.toBe(true);
+          expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.status).toBeNull();
           const remoteAssignment = yield* invoke("delegate_task", {
             task: "Help on another machine",
             goalId,
@@ -598,11 +607,16 @@ describe("orchestrator MCP toolkit", () => {
           const removed = yield* invoke("weave_thread_group_update", { groupId, action: "remove" });
           expect(removed.isError).not.toBe(true);
           expect((yield* groups.list()).groups[0]?.leadThread).toBeNull();
+          yield* groups.dispatch({
+            ...assignOtherLead,
+            commandId: CommandId.make("restore-other-goal-lead"),
+          });
         }
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
+          ...(label === "distinct" ? { goalId } : {}),
           target: {
             providerInstanceId: codexInstanceId,
             model: codexModel,
@@ -614,6 +628,20 @@ describe("orchestrator MCP toolkit", () => {
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
         expect(delegatedStart.childRunId).not.toBeNull();
+        if (label === "distinct") {
+          const groups = yield* Groups.GroupService;
+          const child = delegatedStart.childThreadId;
+          expect(child).not.toBeNull();
+          expect((yield* groups.list()).memberships).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                groupId: goalId,
+                relation: "member",
+                thread: expect.objectContaining({ threadId: child }),
+              }),
+            ]),
+          );
+        }
         yield* orchestrator
           .streamStoredEventsFrom({
             threadId: parentThreadId,

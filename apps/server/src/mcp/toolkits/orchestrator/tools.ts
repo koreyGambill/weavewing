@@ -95,7 +95,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start a child agent with `task`, after this thread's Workspace child preamble when set. If the child should help with a goal you lead, find its id with `weave_group_list` and pass `goalId`. Omit `context` for a fresh conversation, or select a thread, run, checkpoint or Workspace mark to fork. Reuse the returned `context.runId` for children sharing one point. `isolation:'worktree'` creates a separate checkout. Returns `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start a child agent with `task`, after this thread's Workspace child preamble when set. If the child should help with an open goal, find its id with `weave_group_list` and pass `goalId`. Omit `context` for a fresh conversation, or select a thread, run, checkpoint or Workspace mark to fork. Reuse the returned `context.runId` for children sharing one point. `isolation:'worktree'` creates a separate checkout. Returns `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -286,7 +286,7 @@ const GroupListTool = Tool.make("weave_group_list", {
 
 const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
   description:
-    "Goal edits and watches. Use add with relation 'watches' to follow a thread or 'member' for a helper. Use remove or set_relation to change a link. Omit threadId for this thread. The initiative lead may create_goal with a fresh UUID groupId, initiativeId, name, and optional notes or trackerLink. Use rename, set_notes, or set_status for a goal you lead. Status: done, dropped, or null. Use set_lead or clear_lead to change an initiative lead",
+    "Goal edits and watches. Use add with relation 'watches' to follow a thread or 'member' for a helper. Use remove or set_relation to change a link. Omit threadId for this thread. Use create_goal with a fresh UUID groupId, initiativeId, name, and optional notes and trackerLink. Use rename, set_notes, or set_status to edit a goal. Set status to done, dropped, or null. Use set_lead or clear_lead to change an initiative lead.",
   parameters: OrchestratorMcpThreadGroupUpdateInput,
   success: GroupCommandResult,
   failure: OrchestratorMcpFailure,
@@ -343,7 +343,7 @@ const ThreadSendTool = Tool.make("weave_thread_send", {
 
 const ThreadWaitTool = Tool.make("weave_thread_wait", {
   description:
-    "Wait for a thread's run to finish. Do not use this to attach a goal watch; use weave_thread_group_update with action 'add' and relation 'watches'. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+    "Wait for a thread's run to finish. Do not use this to attach a goal watch. Use weave_thread_group_update with action 'add' and relation 'watches'. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,

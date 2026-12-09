@@ -296,8 +296,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "lead-must-be-member",
     "lead-must-be-top-level",
     "goal-uses-initiative-lead",
-    "goal-not-open-for-lead",
-    "initiative-lead-required",
+    "goal-not-open",
     "goal-required",
     "cycle",
     "invalid-status",
@@ -323,12 +322,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "A tracker link already has this id.";
       case "membership-not-found":
         return "The thread is no longer in this group.";
-      case "initiative-lead-required":
-        return "This change requires the initiative's lead.";
       case "goal-required":
         return "This action requires a goal.";
-      case "goal-not-open-for-lead":
-        return "The goal must be open and belong to an initiative led by this thread.";
+      case "goal-not-open":
+        return "The goal must be open in this environment.";
       case "goal-uses-initiative-lead":
         return "A goal belongs to its initiative's lead.";
       case "lead-must-be-top-level":

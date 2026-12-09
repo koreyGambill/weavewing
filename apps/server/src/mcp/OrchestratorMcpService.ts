@@ -3382,9 +3382,13 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       if (input.goalId !== undefined && !isRetryOfAcceptedDelegation) {
+        yield* assertNotLinked(
+          { scope, caller: parent.thread },
+          "assign a goal in this environment",
+        );
         const groups = yield* requireGroups;
         yield* groups
-          .validateGoalAssignment(input.goalId, scope.thread.threadId)
+          .validateGoalAssignment(input.goalId)
           .pipe(
             Effect.mapError((cause) =>
               failure(

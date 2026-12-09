@@ -18996,7 +18996,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {
                 groupSource: {
                   goalId: command.goalId,
-                  leadThreadId: command.parentThreadId,
+                  parentThreadId: command.parentThreadId,
                   environmentId: yield* environmentIdentity.getEnvironmentId,
                 },
               }

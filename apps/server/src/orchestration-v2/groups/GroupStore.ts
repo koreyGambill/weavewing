@@ -120,7 +120,6 @@ export const initiativeLeadPredicate = (sql: SqlClient.SqlClient) => sql`
 export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
   sql: SqlClient.SqlClient,
   lead: ScopedThreadRef,
-  goalId?: GroupId,
 ) {
   const [row] = yield* sql<{ readonly goals: string }>`
     SELECT json_group_array(json_object(
@@ -138,7 +137,6 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       AND initiative.lead_thread_id = ${lead.threadId}
       AND initiative.lead_environment_id = ${lead.environmentId}
       AND goal.kind = 'goal'
-      ${goalId === undefined ? sql`` : sql`AND goal.group_id = ${goalId}`}
       AND json_extract(goal.payload_json, '$.status') IS NULL
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
@@ -150,15 +148,16 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
   return yield* decodeOpenGoals(row!.goals);
 });
 
-/** Preflight and commit share the same eligibility rules. */
-export const requireOpenGoalForLead = Effect.fn("GroupStore.requireOpenGoalForLead")(function* (
+/** Preflight and commit both require an open goal in the local projection. */
+export const requireOpenGoal = Effect.fn("GroupStore.requireOpenGoal")(function* (
   sql: SqlClient.SqlClient,
-  lead: ScopedThreadRef,
   goalId: GroupId,
 ) {
-  if ((yield* readOpenGoals(sql, lead, goalId)).length === 0) {
-    return yield* new GroupError({ reason: "goal-not-open-for-lead" });
-  }
+  const rows = yield* sql`
+    SELECT 1 FROM orchestration_group_projection
+    WHERE group_id = ${goalId} AND kind = 'goal' AND json_extract(payload_json, '$.status') IS NULL
+  `.pipe(NodeSqliteClient.readOnly);
+  if (rows.length === 0) return yield* new GroupError({ reason: "goal-not-open" });
 });
 
 function initiativeHistory(
@@ -307,10 +306,10 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
   return row!.sequence;
 });
 
-/** An explicit group start or a goal assigned by the delegating lead. */
+/** An explicit group start or a goal assigned by a delegating thread. */
 export type GroupCreationMembership = { readonly environmentId: EnvironmentId } & (
   | GroupThreadSource
-  | { readonly goalId: GroupId; readonly leadThreadId: ScopedThreadRef["threadId"] }
+  | { readonly goalId: GroupId; readonly parentThreadId: ScopedThreadRef["threadId"] }
 );
 
 /** Decide membership changes at the commit point, where group and thread writes serialize. */
@@ -372,9 +371,9 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       );
     }
     if (assignment !== undefined) {
-      const { environmentId, leadThreadId, goalId } = assignment;
-      yield* requireOpenGoalForLead(sql, { environmentId, threadId: leadThreadId }, goalId);
-      actor = { kind: "thread", environmentId, threadId: leadThreadId };
+      const { environmentId, parentThreadId, goalId } = assignment;
+      yield* requireOpenGoal(sql, goalId);
+      actor = { kind: "thread", environmentId, threadId: parentThreadId };
       decision.addMember(
         goalId,
         { environmentId, threadId: event.threadId },

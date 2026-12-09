@@ -205,7 +205,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
   goalId: Schema.optionalKey(
     GroupId.annotate({
-      description: "An open goal you lead in this environment. The child joins it as a helper.",
+      description: "An open goal in this environment. The child joins it as a helper.",
     }),
   ),
   target: Schema.optional(OrchestratorMcpTarget),

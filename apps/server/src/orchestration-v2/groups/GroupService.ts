@@ -34,7 +34,7 @@ import {
   readGroupProjection,
   readOpenGoals,
   recordGroupChange,
-  requireOpenGoalForLead,
+  requireOpenGoal,
 } from "./GroupStore.ts";
 
 export class GroupService extends Context.Service<
@@ -50,10 +50,7 @@ export class GroupService extends Context.Service<
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
-    readonly validateGoalAssignment: (
-      goalId: GroupId,
-      leadThreadId: ThreadId,
-    ) => Effect.Effect<void, GroupError>;
+    readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
@@ -234,11 +231,8 @@ const make = Effect.gen(function* () {
     history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
       readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),
     ),
-    validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")(
-      (goalId: GroupId, leadThreadId: ThreadId) =>
-        requireOpenGoalForLead(sql, { environmentId, threadId: leadThreadId }, goalId).pipe(
-          Effect.mapError(storageError),
-        ),
+    validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
+      requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
     ),
     openGoals: Effect.fn("GroupService.openGoals")((leadThreadId: ThreadId) =>
       readOpenGoals(sql, { environmentId, threadId: leadThreadId }).pipe(

@@ -37,6 +37,7 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Groups from "./GroupService.ts";
 
+const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 const environmentId = EnvironmentId.make("environment:replay");
 const projectId = ProjectId.make("group-project");
 const anotherProjectId = ProjectId.make("second-group-project");
@@ -611,7 +612,7 @@ it.effect(
       );
       assert.equal(withoutGoal._tag, "OrchestratorCommandRejectedError");
       if (withoutGoal._tag === "OrchestratorCommandRejectedError") {
-        assert.propertyVal(withoutGoal.cause, "reason", "goal-not-open-for-lead");
+        assert.propertyVal(withoutGoal.cause, "reason", "goal-not-open");
       }
       const result = yield* engine.dispatch(delegation);
       const delegate = result.storedEvents.find(({ event }) => event.type === "thread.created")!
@@ -910,7 +911,7 @@ it.effect("thread lifecycle changes leave other environments' memberships alone"
       updatedAt: DateTime.formatIso(now),
     } satisfies GroupMembership;
     const sql = yield* SqlClient.SqlClient;
-    const payload = yield* Schema.encodeEffect(Schema.fromJsonString(GroupMembership))(member);
+    const payload = yield* encodeMembership(member);
     yield* sql`INSERT INTO orchestration_group_membership_projection
       (membership_id, group_id, thread_id, thread_environment_id, payload_json)
       VALUES (${id}, ${first}, ${parentThread}, ${foreignEnvironment}, ${payload})`;
