@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { WorkspaceStripControlsHost, WorkspaceTitlebarControlsHost } from "../WorkspaceTitlebar";
 import { TitlebarControls } from "../sidebar/SidebarChrome";
 import { DropdownTerminalButton, DropdownTerminalOverflowItem } from "../DropdownTerminal";
@@ -67,13 +67,44 @@ vi.mock("./useSavedTileLayouts", () => ({
   }),
 }));
 
+// Stands in for tile content that takes focus itself once its tab is shown.
+function SurfaceEditor(props: {
+  label: string;
+  terminal: boolean;
+  visible: boolean;
+  claimFocus: "layout" | "frame" | null;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const wasVisible = useRef(false);
+  useLayoutEffect(() => {
+    const shown = props.visible && !wasVisible.current;
+    wasVisible.current = props.visible;
+    if (!shown || !props.claimFocus) return;
+    if (props.claimFocus === "layout") {
+      ref.current!.focus();
+      return;
+    }
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the content claims focus a frame late; the test waits with expect.element
+    const frame = requestAnimationFrame(() => ref.current!.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [props.visible, props.claimFocus]);
+  return (
+    <textarea
+      ref={ref}
+      data-terminal-owner={props.terminal ? "right-panel" : undefined}
+      aria-label={props.label}
+      defaultValue=""
+    />
+  );
+}
+
 async function setup(
   resizeScenario = false,
   newThread = false,
   leader = false,
   layouts: readonly SavedTileLayout[] = [],
   sharedTitlebar = false,
-  focusSurfaceOnActivate = false,
+  surfaceFocus: "activate" | "layout" | "frame" | null = null,
 ) {
   savedLayouts.layouts = layouts;
   savedLayouts.save.mockClear();
@@ -158,7 +189,7 @@ async function setup(
           terminalLabelsById: new Map(),
           onActivate: (surface) => {
             store.activateSurface(threadRef, surface.id);
-            if (focusSurfaceOnActivate) {
+            if (surfaceFocus === "activate") {
               const editor = document.querySelector<HTMLElement>(
                 `[data-tile-content="${CSS.escape(surface.id)}"] textarea`,
               )!;
@@ -188,11 +219,12 @@ async function setup(
           pullRequestsAvailable: false,
           deviceAvailable: false,
         }}
-        renderSurface={(surface) => (
-          <textarea
-            data-terminal-owner={surface.kind === "terminal" ? "right-panel" : undefined}
-            aria-label={surface.kind === "notes" ? "Editor notes" : `Editor ${surface.id}`}
-            defaultValue=""
+        renderSurface={(surface, visible) => (
+          <SurfaceEditor
+            label={surface.kind === "notes" ? "Editor notes" : `Editor ${surface.id}`}
+            terminal={surface.kind === "terminal"}
+            visible={visible}
+            claimFocus={surfaceFocus === "layout" || surfaceFocus === "frame" ? surfaceFocus : null}
           />
         )}
       />
@@ -1473,23 +1505,36 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   expect(document.activeElement).toBe(active);
 });
 
-it("keeps focus claimed by tile content after selecting its tab from overflow", async () => {
-  await using fixture = await setup(true, false, false, [], false, true);
-  overflowTile(fixture);
-  fixture.store.applyTileAction(fixture.threadRef, {
-    type: "activate",
-    groupId: "conversation-group",
-    tabId: "diff",
-  });
-  const editor = page.getByRole("textbox", { name: "Editor diff", exact: true });
-  await expect.element(editor).toBeVisible();
-  const count = page.getByRole("button", { name: /more tabs? to the right, show all tabs/ });
-  await count.click();
-  const diff = page.getByRole("menuitemradio", { name: /diff$/ });
-  await diff.click();
-  await expect.element(diff).not.toBeInTheDocument();
-  await expect.element(editor).toHaveFocus();
-});
+it.each([
+  ["while activating its shown tab", "activate"],
+  ["in a layout effect after its tab is shown", "layout"],
+  ["on the frame after its tab is shown", "frame"],
+] as const)(
+  "keeps focus that tile content claims %s from overflow",
+  async (_when, surfaceFocus) => {
+    await using fixture = await setup(true, false, false, [], false, surfaceFocus);
+    overflowTile(fixture);
+    const editor = page.getByRole("textbox", { name: "Editor diff", exact: true });
+    if (surfaceFocus === "activate") {
+      fixture.store.applyTileAction(fixture.threadRef, {
+        type: "activate",
+        groupId: "conversation-group",
+        tabId: "diff",
+      });
+      await expect.element(editor).toBeVisible();
+    } else {
+      await expect
+        .element(page.getByRole("tab", { name: "diff", exact: true }))
+        .toHaveAttribute("aria-selected", "false");
+    }
+    const count = page.getByRole("button", { name: /more tabs? to the right, show all tabs/ });
+    await count.click();
+    const diff = page.getByRole("menuitemradio", { name: /diff$/ });
+    await diff.click();
+    await expect.element(diff).not.toBeInTheDocument();
+    await expect.element(editor).toHaveFocus();
+  },
+);
 
 it.each(["middle", "last"] as const)(
   "keeps a very long %s tab title from widening the scrolling strip",
