@@ -1,3 +1,4 @@
+import { channelBellAttention } from "../components/channels/channelAttention";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
@@ -23,8 +24,18 @@ const channelList = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRun
 });
 
 /** The channel list for connected environments with read access. */
-export const channelsAtom = Atom.make((get) =>
-  get(environmentSummaries.connectedEnvironmentIdsAtom)
+export const channelsAtom = Atom.make((get) => {
+  const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
+  const machines =
+    connected.length > 1
+      ? new Map(
+          get(environmentSummaries.environmentsAtom).map((entry) => [
+            entry.environmentId,
+            entry.environmentLabel,
+          ]),
+        )
+      : null;
+  return connected
     .flatMap((environmentId) => {
       const session = get(environmentSession.sessionStateAtom(environmentId));
       if (!sessionHasScope(session, AuthOrchestrationReadScope)) return [];
@@ -32,26 +43,35 @@ export const channelsAtom = Atom.make((get) =>
       return AsyncResult.getOrElse(result, () => []).map((channel) => ({
         channel,
         environmentId,
+        label: machines
+          ? `${channel.name} · ${machines.get(environmentId) ?? environmentId}`
+          : channel.name,
         key: `${environmentId}:${channel.id}`,
       }));
     })
     .sort(
       (left, right) =>
         Number(right.channel.kind === "alerts") - Number(left.channel.kind === "alerts"),
-    ),
+    );
+});
+
+/** Folds eligible channel attention for every host of the bell. */
+export const channelBellAttentionAtom = Atom.make((get) =>
+  channelBellAttention(get(channelsAtom).map(({ channel }) => channel)),
 );
 
 /** Folds alert attention across connected environments for the collapsed side-panel control. */
 export const channelAlertSignalAtom = Atom.make((get) => {
-  let urgent = 0;
-  let important = 0;
-  for (const { channel } of get(channelsAtom)) {
-    urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
-    important += channel.unacknowledgedAlerts?.important ?? 0;
-  }
+  const { critical, warning, unreadPosts } = get(channelBellAttentionAtom);
   return {
-    unread: urgent + important,
-    severity: urgent ? ("critical" as const) : important ? ("warning" as const) : null,
+    unread: critical + warning + unreadPosts,
+    severity: critical
+      ? ("critical" as const)
+      : warning
+        ? ("warning" as const)
+        : unreadPosts
+          ? ("info" as const)
+          : null,
   };
 });
 

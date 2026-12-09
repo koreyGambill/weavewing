@@ -2335,7 +2335,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: `action:channel:${entry.key}`,
-      title: `Open channel: ${entry.channel.name}`,
+      title: `Open channel: ${entry.label}`,
       searchTerms: ["channels", entry.channel.slug],
       icon: <BellIcon className={ITEM_ICON_CLASS} />,
       run: async () => openChannels(entry.key),

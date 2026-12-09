@@ -1,3 +1,4 @@
+import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isWebUrl } from "../../browser/webUrl";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,7 +14,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useRef, useState } from "react";
 
-import { channelDispatch, channelPost, channelPosts, channelsAtom } from "../../state/channels";
+import {
+  channelBellAttentionAtom,
+  channelDispatch,
+  channelPost,
+  channelPosts,
+  channelsAtom,
+} from "../../state/channels";
 import { useEnvironmentScope } from "../../state/session";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -32,7 +39,7 @@ import {
 } from "../SideToolFrame";
 import { Button } from "../ui/button";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuTrigger } from "../ui/menu";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
 type Entry = Atom.Type<typeof channelsAtom>[number];
@@ -42,73 +49,82 @@ const MAX_MOUNTED_POSTS = 100;
 
 type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
-function attention(entry: Entry) {
-  const { channel } = entry;
-  const urgent = channel.unacknowledgedAlerts?.urgent ?? 0;
-  const important = channel.unacknowledgedAlerts?.important ?? 0;
-  return {
-    urgent,
-    total: urgent + important,
-    dot: channel.unreadCount > 0 && channel.settings.unreadDot !== "muted",
-  };
-}
-
 function ChannelName({ entry }: { entry: Entry }) {
-  const { channel } = entry;
-  const { urgent, total, dot } = attention(entry);
+  const { channel, label } = entry;
+  const urgent = channel.unacknowledgedAlerts?.urgent ?? 0;
+  const total = urgent + (channel.unacknowledgedAlerts?.important ?? 0);
+  const dot = channel.unreadCount > 0 && channel.settings.unreadDot !== "muted";
   return (
     <>
-      <span className={channel.unreadCount ? "min-w-0 truncate font-semibold" : "min-w-0 truncate"}>
-        {channel.name}
-      </span>
-      {total > 0 ? (
-        <span
-          className={urgent ? "text-destructive" : "text-warning"}
-          aria-label={`${total} unacknowledged alerts`}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              className={
+                channel.unreadCount ? "min-w-0 truncate font-semibold" : "min-w-0 truncate"
+              }
+            />
+          }
         >
-          {total}
-        </span>
+          {label}
+        </TooltipTrigger>
+        <TooltipPopup>{label}</TooltipPopup>
+      </Tooltip>
+      {total > 0 ? (
+        <>
+          <span
+            aria-hidden
+            className={urgent ? "text-destructive-foreground" : "text-warning-foreground"}
+          >
+            {total}
+          </span>
+          <span className="sr-only">{total} unacknowledged alerts</span>
+        </>
       ) : channel.settings.mustAcknowledge && channel.unacknowledgedCount > 0 ? (
-        <span aria-label={`${channel.unacknowledgedCount} unacknowledged posts`}>
-          {channel.unacknowledgedCount}
-        </span>
+        <>
+          <span aria-hidden>{channel.unacknowledgedCount}</span>
+          <span className="sr-only">{channel.unacknowledgedCount} unacknowledged posts</span>
+        </>
       ) : dot ? (
-        <span
-          aria-label="Unread posts"
-          className="size-1.5 shrink-0 rounded-full bg-muted-foreground"
-        />
+        <>
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+          <span className="sr-only">Unread posts</span>
+        </>
       ) : null}
     </>
   );
 }
 
-/** Shows alert severity and unread feed activity on the bell. */
-export function ChannelsMark() {
-  const entries = useAtomValue(channelsAtom);
-  const total = entries.reduce((sum, entry) => sum + attention(entry).total, 0);
-  if (total > 0) {
-    const urgent = entries.some((entry) => attention(entry).urgent > 0);
-    return (
-      <span
-        data-view-mark
-        aria-label={`${total} unacknowledged alerts`}
-        className={`absolute -right-2 -top-2 rounded-full px-1 text-3xs ring-2 ring-background ${urgent ? "bg-destructive text-white" : "bg-warning text-black"}`}
-      >
-        {total > 99 ? "99+" : total}
-      </span>
-    );
-  }
-  return entries.some(
-    (entry) =>
-      attention(entry).dot &&
-      (entry.channel.settings.unreadDot === "bell-and-list" || entry.channel.settings.raiseBell),
-  ) ? (
-    <span
-      data-view-mark
-      aria-label="Unread channel posts"
-      className="absolute -right-1 -top-1 size-2 rounded-full bg-muted-foreground ring-2 ring-background"
-    />
-  ) : null;
+/** Shows eligible channel attention in the rail, picker and overflow menu. */
+export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
+  const { critical, warning, unreadPosts } = useAtomValue(channelBellAttentionAtom);
+  const total = critical + warning;
+  if (!total && !unreadPosts) return null;
+  const amount = total > 99 ? "99+" : total;
+  const label = total ? `${total} posts need acknowledgment` : "Unread channel posts";
+  if (!mark) return <MenuItemDetail>{total ? amount : label}</MenuItemDetail>;
+  const dot = mark === "dot" || !total;
+  const color = critical ? "bg-destructive" : warning ? "bg-warning" : "bg-muted-foreground";
+  return (
+    <>
+      <span className="sr-only">{label}</span>
+      {dot ? (
+        <span
+          aria-hidden
+          data-view-mark
+          className={`absolute -right-1 -top-1 size-2 rounded-full ring-2 ring-background ${color}`}
+        />
+      ) : (
+        <span
+          aria-hidden
+          data-view-mark
+          className={`absolute -right-2 -top-2 rounded-full px-1 text-3xs ring-2 ring-background ${critical ? "bg-destructive/20 text-destructive-foreground" : "bg-warning/20 text-warning-foreground"}`}
+        >
+          {amount}
+        </span>
+      )}
+    </>
+  );
 }
 
 /** Hosts the selected channel and its scrollback in the side tool. */

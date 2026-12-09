@@ -1793,12 +1793,14 @@ it("shows feed attention marks and saves channel settings to the owning environm
   const { stack, screen } = await mountApp([threadWithHistory("feeds", 1)], 1280);
   await using _app = stack;
   const bell = screen.getByRole("button", { name: "Channels", exact: true });
-  await expect.element(bell.getByLabelText("Unread channel posts")).toBeInTheDocument();
+  expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
   await bell.click();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
   const channelList = screen.getByRole("navigation", { name: "Channel list" });
-  await expect.element(channelList.getByLabelText("3 unacknowledged posts")).toBeVisible();
-  await expect.element(channelList.getByLabelText("Unread posts")).not.toBeInTheDocument();
+  await expect.element(channelList.getByText("3 unacknowledged posts")).toBeInTheDocument();
+  await expect
+    .element(channelList.getByText("Unread posts", { exact: true }))
+    .not.toBeInTheDocument();
   await screen
     .getByRole("region", { name: "Channels" })
     .getByRole("button", { name: "Settings", exact: true })
