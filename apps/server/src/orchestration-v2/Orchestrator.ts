@@ -18125,10 +18125,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     const state = task.completionDelivery?.state;
     return (
-      command.basis !== "delivery" ||
       state === "delivered" ||
       state === "acknowledged" ||
-      (state === "disposed" && parent.thread.settledOverride === "settled")
+      parent.thread.settledOverride === "settled" ||
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null
     );
   });
 
