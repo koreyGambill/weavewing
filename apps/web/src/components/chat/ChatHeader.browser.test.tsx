@@ -1,6 +1,5 @@
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
-import * as DateTime from "effect/DateTime";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -59,7 +58,7 @@ it("keeps the project action and full thread title reachable in a narrow plain h
   persisted.activeThread = null;
   const title = "Investigate a long thread title in a narrow workspace tile";
   const newThread = vi.fn();
-  const timestamp = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+  const timestamp = "2026-01-01T00:00:00Z";
   const container = document.createElement("div");
   container.style.width = "320px";
   await using screen = await render(
