@@ -2816,6 +2816,7 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__list_scheduled_tasks",
   "mcp__weave__weave_background_wait",
   "mcp__weave__weave_thread_list",
+  "mcp__weave__weave_group_list",
   "mcp__weave__weave_thread_wait",
   "mcp__weave__weave_worktree_status",
   "mcp__weave__weave_worktree_list",

@@ -1273,6 +1273,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
     assert.include(readOnlyToolNames, "mcp__weave__weave_background_wait");
+    assert.include(readOnlyToolNames, "mcp__weave__weave_group_list");
+    assert.notInclude(readOnlyToolNames, "mcp__weave__weave_thread_group_update");
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,
