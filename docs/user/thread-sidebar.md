@@ -109,7 +109,7 @@ folders appear under **No project**, with the current folder name in the sidebar
 The thread keeps its history. Its next turn starts a new agent session in that
 folder with the conversation carried over. Finish or stop any work before moving.
 
-The thread's five views open in the side panel on the right:
+The thread's views open in the side panel on the right:
 
 - **Checklist**: the agent's checklist, your follow-up flags, and tracked answers.
 - **Artifacts**: documents agents publish, with their questions.
@@ -168,7 +168,8 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
-Calendar, Throughput and Work also open as full pages beside the thread list. The Pull requests tab has its own page at `/pull-requests`.
+Calendar, Throughput and Work also open as full pages beside the thread list. Work's
+**Pull requests** tab opens full size on the Pull requests page at `/pull-requests`.
 **Maximize side panel** expands any view below the title bar. Calendar also has an
 **Open as page** button, and the command palette offers **Open Calendar as a page** and
 **Pull requests**. On the Calendar page, **Open in side panel** moves the view back
@@ -272,7 +273,11 @@ restored tile says the view is not available.
 
 ### Work
 
-The **Map** tab in **Work** tracks every piece of work in flight across connected environments by its
+**Work** has three tabs: **Map**, **Activity** and **Pull requests**. The side panel and
+each Work tile remember their own tab, and a Work tile is named for its tab. A tab this
+connection may not read is disabled.
+
+The **Map** tab tracks every piece of work in flight across connected environments by its
 Xwing environment, repository, and branch (with a fallback to native Git worktrees and
 feature branches when Xwing is not installed). Stages (**Briefed**, **Implementing**,
 **In review**, **Fixing**, **Ready to land**, **Batch and verify**, and **Landed**) are
@@ -280,6 +285,19 @@ derived deterministically on each server from Xwing state and events, Git status
 executions, and active or finished delegates, and refresh every 30 seconds while visible.
 Pull requests and tickets attached to touched Xwing environments also appear on each
 piece and in a thread's **Links** view.
+
+The **Activity** tab follows the thread beside the panel. While it is selected, **Lock to
+thread** keeps it on one thread, as in the thread views. When the thread has a piece on the
+map, the tab also shows its stage, gate status and pull requests. Select **Runs** on a map
+card to open Activity on its lead thread. Activity shows when the thread, its delegates and
+side chats ran on a shared clock. Search by thread name, role or model to see where a long
+task spent its time and what ran in parallel. Hover a bar for its duration and how long it
+waited to start, or click it to open that thread. Use **Time window** on a long timeline to
+zoom in. Activity covers child threads in the same environment.
+
+The **Pull requests** tab lists open pull requests across your projects with their checks
+and reviews. Its count shows how many open pull requests the list last loaded on this device,
+and appears once the list has loaded.
 
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every
@@ -333,14 +351,6 @@ restarts. When it is due, the inbox on every connected app shows it without the 
 opening it in the mobile app returns to the message. Removing the bookmark removes its reminder. This is unrelated to
 **Follow-up behavior** in Settings, which decides what a message sent while an
 agent is busy does.
-
-The **Activity** tab in **Work** follows the thread beside the panel. When the thread has a piece on the map, the tab also shows its stage, gate status, and pull requests. Select **Runs** on a map card to open Activity on its lead thread.
-
-**Activity** shows when the thread, its delegates and side chats ran on a shared
-clock. Search by thread name, role or model to see where a long task spent its time
-and what ran in parallel. Hover a bar for its duration and how long it waited to
-start, or click it to open that thread. Use **Time window** on a long timeline to
-zoom in. Activity covers child threads in the same environment.
 
 **Environments** in Details shows Xwing environments used by the thread
 and its delegated children. Open an environment to see its repositories and apps,
