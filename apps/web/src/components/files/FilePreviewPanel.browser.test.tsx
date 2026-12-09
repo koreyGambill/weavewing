@@ -136,7 +136,6 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { dispatchCommandPalette, useCommandPaletteStore } from "~/commandPaletteStore";
 import FilePreviewPanel from "./FilePreviewPanel";
-import { ThreadTileWorkspace } from "../chat/ThreadTileWorkspace";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -359,131 +358,6 @@ describe("source file focus", () => {
     );
     await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
   });
-
-  it.each([
-    { canWrite: true, maximized: false },
-    { canWrite: false, maximized: false },
-    { canWrite: true, maximized: true },
-    { canWrite: false, maximized: true },
-  ])(
-    "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized",
-    async ({ canWrite, maximized }) => {
-      using _settings = setup();
-      state.canWrite = canWrite;
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
-      const style = document.createElement("style");
-      style.textContent = appCss;
-      document.head.append(style);
-      using _style = { [Symbol.dispose]: () => style.remove() };
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-      await using resources = new AsyncDisposableStack();
-      resources.defer(() => page.viewport(viewport.width, viewport.height));
-      await page.viewport(1100, 800);
-      const previous = useRightPanelStore.getState().byThreadKey;
-      resources.defer(() => {
-        useRightPanelStore.setState({ byThreadKey: previous });
-      });
-      const store = useRightPanelStore.getState();
-      store.openFile(threadRef, "tasks.md");
-      const layout = () =>
-        selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef);
-      const fileGroup = getTileGroups(layout()).find(({ tabs }) => tabs.includes("file:tasks.md"))!;
-      if (maximized) store.applyTileAction(threadRef, { type: "maximize", groupId: fileGroup.id });
-      const panel = selectThreadRightPanelState(
-        useRightPanelStore.getState().byThreadKey,
-        threadRef,
-      );
-      const file = markdownPreview(false, "# Find this heading\n");
-      const noop = () => {};
-      await using screen = await render(
-        <div style={{ display: "flex", width: 1000, height: 600 }}>
-          <ThreadTileWorkspace
-            threadRef={threadRef}
-            projectId={null}
-            newThread={false}
-            header={null}
-            runningTerminalIds={[]}
-            onCloseTileSurfaces={noop}
-            conversation={<textarea aria-label="Chat composer" />}
-            panels={{
-              surfaces: panel.surfaces,
-              activeSurfaceId: panel.activeSurfaceId,
-              environmentId: threadRef.environmentId,
-              keybindings: [],
-              getShortcutContext: () => ({
-                terminalFocus: false,
-                terminalOpen: false,
-                previewFocus: false,
-                previewOpen: false,
-                isWeb: true,
-                isDesktop: false,
-              }),
-              pendingSurfaceIds: new Set(),
-              previewSessions: {},
-              desktopByTabId: {},
-              terminalLabelsById: new Map(),
-              onActivate: (surface) => store.activateSurface(threadRef, surface.id),
-              onCloseSurface: (surface) => store.closeSurface(threadRef, surface.id),
-              onCloseOtherSurfaces: noop,
-              onCloseSurfacesToRight: noop,
-              onCloseAllSurfaces: noop,
-              onCopyFilePath: noop,
-              onAddBrowser: noop,
-              onAddBrowserInProfile: noop,
-              onAddTerminal: noop,
-              onAddDiff: noop,
-              onAddFiles: noop,
-              onAddPullRequest: noop,
-              onAddPullRequests: noop,
-              onAddDevice: noop,
-              browserAvailable: false,
-              terminalAvailable: false,
-              diffAvailable: false,
-              filesAvailable: false,
-              pullRequestAvailable: false,
-              pullRequestsAvailable: false,
-              deviceAvailable: false,
-            }}
-            renderSurface={() => file}
-          />
-        </div>,
-      );
-      const composer = screen.container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Chat composer"]',
-      )!;
-      const redirect = (event: KeyboardEvent) => {
-        if (!shouldTypeToFocusComposer(event)) return;
-        composer.focus();
-        composer.value += event.key;
-        event.preventDefault();
-      };
-      window.addEventListener("keydown", redirect);
-      using _redirect = { [Symbol.dispose]: () => window.removeEventListener("keydown", redirect) };
-      const tile = screen.container.querySelector('[data-tile-content="file:tasks.md"]')!;
-      const fileView = tile.querySelector<HTMLElement>("[data-file-find-scope]")!;
-      fileView.focus();
-      expect(layout().focusedGroupId).toBe(fileGroup.id);
-      await userEvent.keyboard(
-        isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
-      );
-      await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
-      const search = deepActiveElement() as HTMLInputElement;
-      await userEvent.keyboard("heading");
-      expect(search.value).toBe("heading");
-      await userEvent.keyboard("{Escape}");
-      await vi.waitFor(() => expect(search.isConnected).toBe(false));
-      await userEvent.keyboard("x");
-      expect(composer.value).toBe("");
-      expect(tile.contains(document.activeElement)).toBe(true);
-      expect(layout().focusedGroupId).toBe(fileGroup.id);
-      expect(layout().maximizedGroupId).toBe(maximized ? fileGroup.id : null);
-      expect(
-        canWrite
-          ? deepActiveElement()?.matches("[data-content]")
-          : document.activeElement === fileView,
-      ).toBe(true);
-    },
-  );
 
   it("opens find and replace from a rendered file without changing the saved preview preference", async () => {
     using _settings = setup();
@@ -772,3 +646,126 @@ describe("missing linked files", () => {
     });
   });
 });
+
+it.each([
+  { canWrite: true, maximized: false },
+  { canWrite: false, maximized: false },
+  { canWrite: true, maximized: true },
+  { canWrite: false, maximized: true },
+])(
+  "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized",
+  async ({ canWrite, maximized }) => {
+    using _settings = setup();
+    state.canWrite = canWrite;
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const { ThreadTileWorkspace } = await import("../chat/ThreadTileWorkspace");
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await using resources = new AsyncDisposableStack();
+    resources.defer(() => page.viewport(viewport.width, viewport.height));
+    await page.viewport(1100, 800);
+    const previous = useRightPanelStore.getState().byThreadKey;
+    resources.defer(() => {
+      useRightPanelStore.setState({ byThreadKey: previous });
+    });
+    const store = useRightPanelStore.getState();
+    store.openFile(threadRef, "tasks.md");
+    const layout = () =>
+      selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef);
+    const fileGroup = getTileGroups(layout()).find(({ tabs }) => tabs.includes("file:tasks.md"))!;
+    if (maximized) store.applyTileAction(threadRef, { type: "maximize", groupId: fileGroup.id });
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    const file = markdownPreview(false, "# Find this heading\n");
+    const noop = () => {};
+    await using screen = await render(
+      <div style={{ display: "flex", width: 1000, height: 600 }}>
+        <ThreadTileWorkspace
+          threadRef={threadRef}
+          projectId={null}
+          newThread={false}
+          header={null}
+          runningTerminalIds={[]}
+          onCloseTileSurfaces={noop}
+          conversation={<textarea aria-label="Chat composer" />}
+          panels={{
+            surfaces: panel.surfaces,
+            activeSurfaceId: panel.activeSurfaceId,
+            environmentId: threadRef.environmentId,
+            keybindings: [],
+            getShortcutContext: () => ({
+              terminalFocus: false,
+              terminalOpen: false,
+              previewFocus: false,
+              previewOpen: false,
+              isWeb: true,
+              isDesktop: false,
+            }),
+            pendingSurfaceIds: new Set(),
+            previewSessions: {},
+            desktopByTabId: {},
+            terminalLabelsById: new Map(),
+            onActivate: (surface) => store.activateSurface(threadRef, surface.id),
+            onCloseSurface: (surface) => store.closeSurface(threadRef, surface.id),
+            onCloseOtherSurfaces: noop,
+            onCloseSurfacesToRight: noop,
+            onCloseAllSurfaces: noop,
+            onCopyFilePath: noop,
+            onAddBrowser: noop,
+            onAddBrowserInProfile: noop,
+            onAddTerminal: noop,
+            onAddDiff: noop,
+            onAddFiles: noop,
+            onAddPullRequest: noop,
+            onAddPullRequests: noop,
+            onAddDevice: noop,
+            browserAvailable: false,
+            terminalAvailable: false,
+            diffAvailable: false,
+            filesAvailable: false,
+            pullRequestAvailable: false,
+            pullRequestsAvailable: false,
+            deviceAvailable: false,
+          }}
+          renderSurface={() => file}
+        />
+      </div>,
+    );
+    const composer = screen.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Chat composer"]',
+    )!;
+    const redirect = (event: KeyboardEvent) => {
+      if (!shouldTypeToFocusComposer(event)) return;
+      composer.focus();
+      composer.value += event.key;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", redirect);
+    using _redirect = { [Symbol.dispose]: () => window.removeEventListener("keydown", redirect) };
+    const tile = screen.container.querySelector('[data-tile-content="file:tasks.md"]')!;
+    const fileView = tile.querySelector<HTMLElement>("[data-file-find-scope]")!;
+    fileView.focus();
+    expect(layout().focusedGroupId).toBe(fileGroup.id);
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+    );
+    await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
+    const search = deepActiveElement() as HTMLInputElement;
+    await userEvent.keyboard("heading");
+    expect(search.value).toBe("heading");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(search.isConnected).toBe(false));
+    await userEvent.keyboard("x");
+    expect(composer.value).toBe("");
+    expect(tile.contains(document.activeElement)).toBe(true);
+    expect(layout().focusedGroupId).toBe(fileGroup.id);
+    expect(layout().maximizedGroupId).toBe(maximized ? fileGroup.id : null);
+    expect(
+      canWrite
+        ? deepActiveElement()?.matches("[data-content]")
+        : document.activeElement === fileView,
+    ).toBe(true);
+  },
+);
