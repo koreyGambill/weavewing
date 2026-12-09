@@ -509,6 +509,32 @@ describe("source file focus", () => {
     },
   );
 
+  it("keeps typing and paste out of the chat composer from a non-editable file view descendant", () => {
+    const scope = document.createElement("div");
+    scope.dataset.fileFindScope = "";
+    scope.tabIndex = -1;
+    const codeView = document.createElement("div");
+    codeView.tabIndex = -1;
+    scope.append(codeView);
+    document.body.append(scope);
+    using _scope = { [Symbol.dispose]: () => scope.remove() };
+    codeView.focus();
+    const typed = vi.fn((event: KeyboardEvent) => shouldTypeToFocusComposer(event));
+    window.addEventListener("keydown", typed, { once: true });
+    codeView.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "x", bubbles: true, composed: true }),
+    );
+    expect(typed).toHaveReturnedWith(false);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "pasted text");
+    const pasted = vi.fn((event: ClipboardEvent) => pasteTextToFocusComposer(event));
+    window.addEventListener("paste", pasted, { once: true });
+    codeView.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, composed: true, clipboardData }),
+    );
+    expect(pasted).toHaveReturnedWith(null);
+  });
+
   it("opens find and replace from a rendered file without changing the saved preview preference", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
