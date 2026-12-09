@@ -143,6 +143,32 @@ describe("fitTileTabs", () => {
     }
   });
 
+  it("keeps the new-tab control while entering and leaving scroll mode", () => {
+    const dimensions = { ...widths, scrollViewport: 192 };
+    const full = total(widths.tabs) + widths.tabChrome + widths.grip + widths.overflow + 20;
+    const minimum =
+      dimensions.scrollViewport +
+      widths.tabChrome +
+      widths.tabAreaGap +
+      widths.grip +
+      widths.overflow +
+      20;
+    const sizes = [full + 1, full, full - 1, minimum, minimum - 1];
+    const expected = [
+      [6, false],
+      [6, false],
+      [6, true],
+      [6, true],
+      [7, false],
+    ];
+    const fit = (room: number) => {
+      const result = fitTileTabs({ ...dimensions, room });
+      return [result.hiddenControls, result.scroll === true];
+    };
+    expect(sizes.map(fit)).toEqual(expected);
+    expect(sizes.toReversed().map(fit)).toEqual(expected.toReversed());
+  });
+
   it("uses the final space for the menu after folding the grip and active icon", () => {
     expect(fitTileTabs({ ...widths, room: 64 })).toMatchObject({
       shown: [2],

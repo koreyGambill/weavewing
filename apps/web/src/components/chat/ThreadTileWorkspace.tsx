@@ -3526,21 +3526,16 @@ function FittedTileBar(props: {
         grip: grip?.offsetWidth ? width(grip) + gap : 0,
         activeIcon,
         activeLabel: Math.min(tabWidths[activeIndex] ?? 0, activeIcon + tabGap + 8),
+        scrollViewport:
+          2 * tabOverflowEdgeRem(tabIds.length) * rootFontSize +
+          2 * minTab +
+          (area.querySelector("[data-tile-window-drag]") ? 0.75 * rootFontSize : 0),
       };
       const next = fitTileTabs(input);
-      const edgeRoom = 2 * tabOverflowEdgeRem(tabIds.length) * rootFontSize;
-      const scrollRoom = edgeRoom + 2 * minTab + input.grip + input.overflow;
-      let hiddenCount = 0;
-      let remaining = room - input.controls.reduce((total, width) => total + width, 0);
-      while (remaining < scrollRoom && hiddenCount < controls.length - 1) {
-        remaining += input.controls[hiddenCount]!;
-        hiddenCount++;
-      }
-      const scroll =
-        remaining >= scrollRoom && (next.mode !== "full" || next.shown.length < tabIds.length);
-      const shown = scroll ? tabIds : next.shown.map((index) => tabIds[index]!);
-      const hidden = controls.slice(0, scroll ? hiddenCount : next.hiddenControls);
-      const mode = scroll ? "full" : next.mode;
+      const scroll = next.scroll === true;
+      const shown = next.shown.map((index) => tabIds[index]!);
+      const hidden = controls.slice(0, next.hiddenControls);
+      const mode = next.mode;
       setFit((current) =>
         current.mode === mode &&
         current.scroll === scroll &&

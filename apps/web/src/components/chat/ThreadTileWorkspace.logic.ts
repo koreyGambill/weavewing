@@ -99,6 +99,7 @@ export type TileTabFit = {
   hiddenControls: number;
   showGrip: boolean;
   overflow: boolean;
+  scroll?: true;
 };
 
 const FIT_EPSILON = 0.5;
@@ -129,6 +130,7 @@ export function fitTileTabs(input: {
   grip: number;
   activeIcon: number;
   activeLabel: number;
+  scrollViewport?: number;
 }): TileTabFit {
   const {
     room,
@@ -141,6 +143,7 @@ export function fitTileTabs(input: {
     grip,
     activeIcon,
     activeLabel,
+    scrollViewport,
   } = input;
   const shown = tabs.map((_, index) => index);
   const fits = (width: number) => width <= room + FIT_EPSILON;
@@ -152,6 +155,20 @@ export function fitTileTabs(input: {
   const tabChromeWithoutNewTab = tabChrome + tabAreaGap;
   used += overflow;
   for (let index = 0; index < controls.length; index += 1) {
+    if (
+      index === controls.length - 1 &&
+      scrollViewport !== undefined &&
+      fits(scrollViewport + tabChrome + tabAreaGap + grip + overflow + controls[index]!)
+    ) {
+      return {
+        shown,
+        mode: "full",
+        hiddenControls: index,
+        showGrip: true,
+        overflow: true,
+        scroll: true,
+      };
+    }
     used -= controls[index]!;
     if (index === controls.length - 1) used += tabAreaGap;
     if (fits(used)) {
