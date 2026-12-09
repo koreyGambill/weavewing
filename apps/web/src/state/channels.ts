@@ -63,7 +63,7 @@ export const channelBellAttentionAtom = Atom.make((get) =>
 export const channelAlertSignalAtom = Atom.make((get) => {
   const { critical, warning, unreadPosts } = get(channelBellAttentionAtom);
   return {
-    unread: critical + warning + unreadPosts,
+    unread: critical + warning || unreadPosts,
     severity: critical
       ? ("critical" as const)
       : warning

@@ -301,7 +301,9 @@ export function ChannelSettings({
                 type="number"
                 min={1}
                 max={3650}
+                step={1}
                 required
+                disabled={saving}
                 value={historyDays}
                 onChange={(event) => setHistoryDays(event.currentTarget.value)}
               />

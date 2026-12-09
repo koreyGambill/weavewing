@@ -116,6 +116,7 @@ import {
   resolveSideAreaWidth,
   resolveViewLayout,
   type LockedThreadState,
+  type ViewId,
   SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
@@ -1133,23 +1134,40 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
   const available = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<number | null>(null);
+  const displayed = visible.slice(0, fit ?? visible.length);
+  const overflow = visible.slice(displayed.length);
+  const hasBreakout = displayed.some((entry) => entry.id === "inbox");
+  const pressTool = (view: ViewId) => {
+    if (view === "inbox" && useChannelSelection.getState().key === "waiting") {
+      useChannelSelection.setState({ key: null });
+      dispatch({ type: "show", view });
+      return;
+    }
+    dispatch({ type: "pressStripView", view });
+  };
+
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The OS controls the available rail height.
   useLayoutEffect(() => {
     const list = available.current;
     const button = controls.current?.querySelector("button");
     if (!list || !button) return;
-    const breakout = list.querySelector<HTMLElement>("[data-channel-breakout]");
+    const breakout = hasBreakout
+      ? list.querySelector<HTMLElement>("[data-channel-breakout]")
+      : null;
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).rowGap) || 0;
       const extraHeight = breakout?.offsetHeight ?? 0;
-      const remaining = list.clientHeight - (extraHeight ? extraHeight + gap : 0);
-      setFit(Math.max(1, fitToolRail(visible.length, remaining, button.offsetHeight, gap)));
+      const baseFit = fitToolRail(visible.length, list.clientHeight, button.offsetHeight, gap);
+      const remaining = list.clientHeight - extraHeight - gap;
+      setFit(
+        baseFit > 0 && extraHeight > 0
+          ? Math.max(1, fitToolRail(visible.length, remaining, button.offsetHeight, gap))
+          : baseFit,
+      );
     };
     measure();
     return observeResize(breakout ? [list, button, breakout] : [list, button], measure);
-  }, [visible.length]);
-  const displayed = visible.slice(0, fit ?? visible.length);
-  const overflow = visible.slice(displayed.length);
+  }, [available, controls, hasBreakout, visible.length]);
   return (
     <div
       {...appearance?.scope}
@@ -1183,15 +1201,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                     size={expanded ? "sm" : "icon-sm"}
                     variant="ghost-toggle"
                     {...toolTileDragProps(entry, tileOwner, thread)}
-                    onClick={() => {
-                      const selection = useChannelSelection.getState();
-                      if (entry.id === "inbox" && selection.key === "waiting") {
-                        useChannelSelection.setState({ key: null });
-                        dispatch({ type: "show", view: entry.id });
-                        return;
-                      }
-                      dispatch({ type: "pressStripView", view: entry.id });
-                    }}
+                    onClick={() => pressTool(entry.id)}
                   />
                 }
               >
@@ -1235,11 +1245,15 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                 <MenuItem
                   key={entry.id}
                   {...toolTileDragProps(entry, tileOwner, thread)}
-                  onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
+                  onClick={() => pressTool(entry.id)}
                 >
                   <entry.icon />
                   {entry.title}
-                  <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
+                  {entry.PickerCount ? (
+                    <DeferEnvironmentQueries value>
+                      <entry.PickerCount target={{ threadRef: thread, draft: null }} />
+                    </DeferEnvironmentQueries>
+                  ) : null}
                 </MenuItem>
               ))}
             </MenuPopup>

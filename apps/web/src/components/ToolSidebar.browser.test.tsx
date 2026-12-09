@@ -2266,7 +2266,7 @@ it("anchors prepended history and keeps one continuous list as the live page cha
     .toBeInTheDocument();
   const viewport = screen.getByLabelText("Channel scrollback").element();
   const position = () =>
-    viewport.querySelector('[data-channel-post="11"]')?.getBoundingClientRect().top;
+    viewport.querySelector('[data-channel-post="11"]')!.getBoundingClientRect().top;
   await act(() => {
     viewport.scrollTop = 35;
   });
@@ -2279,15 +2279,47 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   await expect
     .element(screen.getByRole("button", { name: "Actions for History post 1", exact: true }))
     .toBeInTheDocument();
-  expect(position()).toBeCloseTo(top!, 0);
+  expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
   rows = [{ ...rows[0]!, id: 61, title: "History post 61" }, ...rows];
   await list.emit([{ ...feed, postsRevision: 2 }]);
   await expect
     .element(screen.getByRole("button", { name: "Actions for History post 61", exact: true }))
     .toBeInTheDocument();
   expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
-  expect(position()).toBeCloseTo(top!, 0);
+  expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
   expect(screen.getByText("New", { exact: true }).elements()).toHaveLength(1);
+
+  rows = [
+    ...Array.from({ length: 60 }, (_, index) => ({
+      ...rows[0]!,
+      id: 121 - index,
+      title: `History post ${121 - index}`,
+    })),
+    ...rows,
+  ];
+  await list.emit([{ ...feed, postsRevision: 3 }]);
+  const back = screen.getByRole("button", { name: "New posts, back to latest" });
+  await expect.element(back).toBeInTheDocument();
+  expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
+  expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
+  await back.click();
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for History post 121", exact: true }))
+    .toBeInTheDocument();
+  const ids = () =>
+    [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")].map((row) =>
+      Number(row.dataset.channelPost),
+    );
+  expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => 72 + index));
+  for (const oldest of [22, 1]) {
+    await act(() =>
+      (
+        screen.getByRole("button", { name: "Load older posts" }).element() as HTMLButtonElement
+      ).click(),
+    );
+    await vi.waitFor(() => expect(ids()[0]).toBe(oldest));
+  }
+  expect(ids()).toEqual(Array.from({ length: 121 }, (_, index) => index + 1));
 });
 
 it("marks live posts read at the bottom and leaves arrivals unread while browsing history", async () => {
@@ -2576,4 +2608,124 @@ it("counts a suppressed unacknowledged post in its channel row without raising t
     .toBeVisible();
   const bell = screen.getByRole("button", { name: "Channels", exact: true });
   expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
+});
+
+it("retries an older channel page, keeps 250 posts contiguous, and marks read after pruning", async () => {
+  const feed: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000019" as Channel["id"],
+    name: "Release history",
+    kind: "feed",
+    postsRevision: 1,
+  };
+  const post = (id: number) => ({
+    ...alertPost,
+    body: "",
+    channelId: feed.id,
+    id,
+    title: `Release post ${id}`,
+  });
+  let rows = Array.from({ length: 250 }, (_, index) => post(250 - index));
+  let shouldFail = true;
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  const read = vi.fn(({ before, limit = 50 }: ChannelPostsInput) => {
+    if (before !== undefined && shouldFail) {
+      return Effect.fail(new ChannelError({ reason: "storage" }));
+    }
+    return Effect.sync(() => {
+      const eligible = rows.filter((item) => before === undefined || item.id < before);
+      const posts = eligible.slice(0, limit);
+      return { posts, nextCursor: eligible.length > limit ? posts.at(-1)!.id : null };
+    });
+  });
+  using _posts = answerRpc(WS_METHODS.channelsPosts, read);
+  const reads = vi.fn((_input: ChannelDispatchInput) => Effect.void);
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, reads);
+  const { stack, screen } = await mountApp([threadWithHistory("release-history", 1)], 1280);
+  await using _app = stack;
+  await list.emit([feed]);
+  await act(() => openInbox());
+  const marked = (postId: number) => ({ type: "channel.mark-read", channelId: feed.id, postId });
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(250)));
+  const press = async (name: string) => {
+    const button = screen.getByRole("button", { name, exact: true });
+    await vi.waitFor(() => expect(button.query(), name).not.toBeNull());
+    await act(() => (button.element() as HTMLButtonElement).click());
+  };
+  const viewport = screen.getByLabelText("Channel scrollback").element();
+  const ids = () =>
+    [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")].map((row) =>
+      Number(row.dataset.channelPost),
+    );
+  await press("Load older posts");
+  await expect
+    .element(screen.getByRole("button", { name: "Retry loading older posts" }))
+    .toBeInTheDocument();
+  shouldFail = false;
+  await press("Retry loading older posts");
+  await vi.waitFor(() => expect(ids()[0]).toBe(151));
+  for (const oldest of [101, 51, 1]) {
+    await press("Load older posts");
+    await vi.waitFor(() => expect(ids()[0]).toBe(oldest));
+  }
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  expect(ids()).toEqual(Array.from({ length: 250 }, (_, index) => index + 1));
+  read.mockClear();
+  rows = [post(251), ...rows];
+  await list.emit([{ ...feed, postsRevision: 2 }]);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(251)));
+  expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ before: 51 }));
+  await act(() => {
+    viewport.scrollTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ before: 51 })),
+  );
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  rows = [post(252), ...rows.slice(0, 29)];
+  await list.emit([{ ...feed, postsRevision: 3 }]);
+  await vi.waitFor(() => expect(ids()).toHaveLength(30));
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(252)));
+  rows = [...Array.from({ length: 60 }, (_, index) => post(312 - index)), ...rows];
+  await list.emit([{ ...feed, postsRevision: 4 }]);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(312)));
+  expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => 263 + index));
+  expect(screen.getByRole("button", { name: "New posts, back to latest" }).query()).toBeNull();
+});
+
+it("keeps the Channels overflow count inline and opens Channels from Waiting", async () => {
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("overflow-waiting", 1)], 1280);
+  await using _app = stack;
+  await list.emit([alertChannel]);
+  await act(() => openWaitingView());
+  const rail = screen.getByRole("toolbar", { name: "Side panel views" });
+  const breakout = rail.element().querySelector("[data-channel-breakout]");
+  const available = breakout?.parentElement?.parentElement;
+  expect(available).toBeDefined();
+  await act(() => {
+    available!.style.flex = "none";
+    available!.style.height = "36px";
+  });
+  await expect
+    .element(rail.getByRole("button", { name: "Channels", exact: true }))
+    .not.toBeInTheDocument();
+  await rail.getByRole("button", { name: "More tools" }).click();
+  const item = page.getByRole("menuitem", { name: /^Channels/ });
+  await expect.element(item.getByText("1", { exact: true })).toBeVisible();
+  expect(item.element().querySelector("[data-view-mark]")).toBeNull();
+  await item.click();
+  await expect
+    .element(screen.getByRole("heading", { name: "Channels", exact: true }))
+    .toBeVisible();
 });

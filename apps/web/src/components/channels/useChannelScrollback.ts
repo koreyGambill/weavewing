@@ -1,0 +1,241 @@
+import type { ChannelPostsPage } from "@weave/contracts";
+import { useLayoutEffect, useRef, useState } from "react";
+
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { channelPosts } from "../../state/channels";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+
+type Query = Parameters<typeof channelPosts>[0];
+type Revision = number | string | null;
+type HistoryPage = { before: number; page: ChannelPostsPage; revision: Revision };
+type Scrollback = {
+  received: ChannelPostsPage | null;
+  head: ChannelPostsPage | null;
+  history: readonly HistoryPage[];
+  gap: boolean;
+};
+
+const EMPTY_SCROLLBACK: Scrollback = { received: null, head: null, history: [], gap: false };
+
+function reconcile(
+  current: Scrollback,
+  received: ChannelPostsPage,
+  pinned: boolean,
+  revision: Revision,
+): Scrollback {
+  if (!current.head || received.nextCursor === null) {
+    return { ...EMPTY_SCROLLBACK, received, head: received };
+  }
+  const oldest = received.posts.at(-1)?.id;
+  const historyHead = (current.history[0]?.page ?? current.head).posts[0]?.id;
+  const gap = oldest !== undefined && historyHead !== undefined && oldest > historyHead;
+  if (gap) {
+    return pinned
+      ? { ...EMPTY_SCROLLBACK, received, head: received }
+      : { ...current, received, gap: true };
+  }
+  const previousHead = current.head.posts[0]?.id;
+  const previousTail = current.head.posts.at(-1)?.id;
+  const needsBridge =
+    !pinned &&
+    oldest !== undefined &&
+    previousTail !== undefined &&
+    previousHead !== undefined &&
+    oldest > previousTail &&
+    current.history.length === 0;
+  return {
+    received,
+    head: received,
+    history: needsBridge
+      ? [{ before: previousHead + 1, page: current.head, revision }, ...current.history]
+      : current.history,
+    gap: false,
+  };
+}
+
+function firstVisiblePost(viewport: HTMLElement) {
+  const top = viewport.getBoundingClientRect().top;
+  return [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")].find(
+    (row) => row.getBoundingClientRect().bottom > top,
+  );
+}
+
+function positionInViewport(row: HTMLElement, viewport: HTMLElement): number {
+  return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+}
+
+function visiblePostIds(viewport: HTMLElement): Set<number> {
+  const { top, bottom } = viewport.getBoundingClientRect();
+  const visible = new Set<number>();
+  for (const row of viewport.querySelectorAll<HTMLElement>("[data-channel-post]")) {
+    const bounds = row.getBoundingClientRect();
+    if (bounds.top >= bottom) break;
+    if (bounds.bottom > top) visible.add(Number(row.dataset.channelPost));
+  }
+  return visible;
+}
+
+/** Keeps paged history beside the live head and synchronizes scroll position after rows commit. */
+export function useChannelScrollback({
+  target,
+  latest,
+  revision,
+  onRead,
+  active,
+}: {
+  target: Query;
+  latest: ChannelPostsPage | null;
+  revision: Revision;
+  onRead: (postId: number | undefined) => void;
+  active: boolean;
+}) {
+  const readPage = useAtomQueryRunner(channelPosts, { reportFailure: false });
+  const [window, setWindow] = useState(EMPTY_SCROLLBACK);
+  const [pinned, setPinned] = useState(true);
+  const [olderRequest, setOlderRequest] = useState<{ before: number; failed: boolean } | null>(
+    null,
+  );
+  const pending = useRef(new Map<number, symbol>());
+  const viewport = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+
+  if (latest && latest !== window.received) {
+    setWindow(reconcile(window, latest, pinned, revision));
+  }
+
+  const merged = new Map<number, ChannelPostsPage["posts"][number]>();
+  for (const { page } of window.history.toReversed()) {
+    for (const post of page.posts) merged.set(post.id, post);
+  }
+  for (const post of window.head?.posts ?? []) merged.set(post.id, post);
+  const posts = [...merged.values()].toSorted((a, b) => b.id - a.id);
+  const newestId = posts[0]?.id;
+  const oldestId = posts.at(-1)?.id;
+  const windowBoundary = newestId === undefined ? null : `${oldestId}:${newestId}:${posts.length}`;
+  const cursor = (window.history.at(-1)?.page ?? window.head)?.nextCursor;
+  const isLoading = olderRequest !== null && !olderRequest.failed;
+
+  const returnToLatest = () => {
+    pending.current.clear();
+    anchor.current = null;
+    setOlderRequest(null);
+    setPinned(true);
+    setWindow(latest ? { ...EMPTY_SCROLLBACK, received: latest, head: latest } : EMPTY_SCROLLBACK);
+  };
+
+  const rememberAnchor = useStableCallback((node: HTMLElement) => {
+    const row = firstVisiblePost(node);
+    anchor.current = row?.dataset.channelPost
+      ? { id: row.dataset.channelPost, top: positionInViewport(row, node) }
+      : null;
+  });
+
+  const fetchPage = async (before: number, append: boolean) => {
+    if (pending.current.has(before)) return;
+    const token = Symbol();
+    pending.current.set(before, token);
+    if (append) setOlderRequest({ before, failed: false });
+    const answer = await readPage({ ...target, input: { ...target.input, before } });
+    if (pending.current.get(before) !== token) return;
+    pending.current.delete(before);
+    if (answer._tag !== "Success") {
+      if (append) setOlderRequest({ before, failed: true });
+      return;
+    }
+    if (append) setOlderRequest(null);
+    const page = { before, page: answer.value, revision };
+    setWindow((current) => {
+      if (!append) {
+        return {
+          ...current,
+          history: current.history.map((old) => (old.before === before ? page : old)),
+        };
+      }
+      const oldest = current.history.at(-1)?.page ?? current.head;
+      if (oldest?.nextCursor !== before || !current.head) return current;
+      return { ...current, history: [...current.history, page] };
+    });
+  };
+
+  const refreshVisibleHistory = useStableCallback(
+    (node: HTMLElement, currentRevision: Revision) => {
+      if (window.gap) return;
+      const stale = window.history.filter(
+        (page) => page.revision !== currentRevision && !pending.current.has(page.before),
+      );
+      if (stale.length === 0) return;
+      const visible = visiblePostIds(node);
+      for (const post of window.head?.posts ?? []) visible.delete(post.id);
+      for (const page of stale) {
+        if (page.page.posts.some((post) => visible.has(post.id)))
+          void fetchPage(page.before, false);
+      }
+    },
+  );
+
+  const loadOlder = () => {
+    const node = viewport.current;
+    if (!node || cursor == null || isLoading) return;
+    rememberAnchor(node);
+    setPinned(false);
+    const head = window.head?.posts[0]?.id;
+    const livePage = window.head;
+    // Keep the request's boundary while live posts advance the head.
+    if (livePage && head !== undefined && window.history.length === 0) {
+      setWindow((current) =>
+        current.history.length === 0
+          ? { ...current, history: [{ before: head + 1, page: livePage, revision }] }
+          : current,
+      );
+    }
+    void fetchPage(cursor, true);
+  };
+
+  const onScroll = (node: HTMLElement) => {
+    const atBottom = node.scrollHeight - node.clientHeight - node.scrollTop <= 32;
+    setPinned(atBottom && !window.gap);
+    if (atBottom && !window.gap) onRead(newestId);
+    else rememberAnchor(node);
+    refreshVisibleHistory(node, revision);
+    if (!atBottom && node.scrollTop <= 16 && !olderRequest) loadOlder();
+  };
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Restores the viewport anchor and bottom position after the rendered posts commit.
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!active || !node || windowBoundary === null) return;
+    if (pinned && !window.gap) {
+      node.scrollTop = node.scrollHeight;
+      anchor.current = null;
+      onRead(newestId);
+    } else if (anchor.current && !isLoading) {
+      const row = node.querySelector<HTMLElement>(`[data-channel-post="${anchor.current.id}"]`);
+      if (row) node.scrollTop += positionInViewport(row, node) - anchor.current.top;
+      rememberAnchor(node);
+    }
+    refreshVisibleHistory(node, revision);
+  }, [
+    active,
+    isLoading,
+    newestId,
+    onRead,
+    pinned,
+    refreshVisibleHistory,
+    rememberAnchor,
+    revision,
+    window.gap,
+    windowBoundary,
+  ]);
+
+  return {
+    posts,
+    viewport,
+    onScroll,
+    loadOlder,
+    returnToLatest,
+    gap: window.gap,
+    hasOlder: cursor != null,
+    isLoading,
+    loadFailed: olderRequest?.failed === true,
+  };
+}

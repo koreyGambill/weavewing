@@ -1,3 +1,4 @@
+import { useChannelScrollback } from "./useChannelScrollback";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { isChannelPostSnoozed } from "./channelPostState";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -19,6 +20,7 @@ import {
   channelPosts,
   channelsAtom,
 } from "../../state/channels";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ChevronDownIcon, EllipsisIcon, UserRoundIcon } from "lucide-react";
@@ -51,7 +53,6 @@ import { reportGroupMutation } from "../sidebar/useGroupMutation";
 type Entry = Atom.Type<typeof channelsAtom>[number];
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 const PAGE_SIZE = 50;
-const MAX_MOUNTED_POSTS = 100;
 
 type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
@@ -118,13 +119,13 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
         <span
           aria-hidden
           data-view-mark
-          className={`absolute -right-1 -top-1 size-2 rounded-full ring-2 ring-background ${color}`}
+          className={`pointer-events-none absolute -right-1 -top-1 size-2 rounded-full ring-2 ring-background ${color}`}
         />
       ) : (
         <span
           aria-hidden
           data-view-mark
-          className={`absolute -right-2 -top-2 rounded-full px-1 text-3xs ring-2 ring-background ${critical ? "bg-destructive/20 text-destructive-foreground" : "bg-warning/20 text-warning-foreground"}`}
+          className={`pointer-events-none absolute -right-2 -top-2 rounded-full px-1 text-3xs ring-2 ring-background ${critical ? "bg-destructive/20 text-destructive-foreground" : "bg-warning/20 text-warning-foreground"}`}
         >
           {amount}
         </span>
@@ -190,12 +191,12 @@ function ChannelFeed({
       : filter === "flagged"
         ? { flagged: true }
         : {};
-  const query = channelPosts({
+  const target = {
     environmentId,
     input: { channelId: channel.id, ...postFilters, limit: PAGE_SIZE },
-  });
+  };
+  const result = useAtomValue(channelPosts(target));
   const readPosts = useAtomQueryRunner(channelPosts);
-  const result = useAtomValue(query);
   const canWrite = useAtomValue(channelDispatch.permissionAtom(environmentId));
   const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
   const publish = useAtomCommand(channelPost, { reportFailure: false });
@@ -205,47 +206,17 @@ function ChannelFeed({
   const setUtc = useSideToolPreferences((state) => state.setUtc);
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [older, setOlder] = useState<readonly number[]>([]);
-  const [earlierWindow, setEarlierWindow] = useState(false);
-  const historyAtom = Atom.make((get) =>
-    older.map((before) =>
-      get(
-        channelPosts({
-          environmentId,
-          input: { channelId: channel.id, before, ...postFilters, limit: PAGE_SIZE },
-        }),
-      ),
-    ),
-  );
-  const history = useAtomValue(historyAtom);
-  const pages = history.map((page) => AsyncResult.getOrElse(page, () => null));
   const [readThrough] = useState(channel.readThroughPostId ?? null);
   const lastMarkedPostId = useRef(readThrough ?? 0);
   const latest = AsyncResult.getOrElse(result, () => null);
   const latestId = latest?.posts[0]?.id;
-  const loaded = new Map<number, ChannelPost>();
-  for (const page of [latest, ...pages]) {
-    for (const post of page?.posts ?? []) {
-      if (!loaded.has(post.id)) loaded.set(post.id, post);
-    }
-  }
-  const newestFirst = [...loaded.values()].toSorted((left, right) => right.id - left.id);
-  const shown = earlierWindow
-    ? newestFirst.slice(-MAX_MOUNTED_POSTS)
-    : newestFirst.slice(0, MAX_MOUNTED_POSTS);
-  const oldest = older.length ? pages.at(-1) : latest;
-  const pendingOlder = older.length > 0 && !oldest;
-  const olderCursor = oldest?.nextCursor;
-  const scroll = useRef<HTMLDivElement | null>(null);
-  const pinned = useRef(true);
-  const prependAnchor = useRef<{ postId: string; top: number } | null>(null);
   const mutate = async (input: ChannelDispatchInput) => {
     const answer = await dispatch({ environmentId, input });
     reportGroupMutation(answer, "Could not update channel");
     return answer._tag === "Success";
   };
 
-  const markRead = (target: number | undefined) => {
+  const markRead = useStableCallback((target: number | undefined) => {
     if (
       !canWrite ||
       target === undefined ||
@@ -257,7 +228,7 @@ function ChannelFeed({
     void mutate({ type: "channel.mark-read", channelId: channel.id, postId: target }).then((ok) => {
       if (!ok && lastMarkedPostId.current === target) lastMarkedPostId.current = previous;
     });
-  };
+  });
 
   const markAllRead = async () => {
     if (filter === "all") {
@@ -268,37 +239,27 @@ function ChannelFeed({
     if (page._tag === "Success") markRead(page.value.posts[0]?.id);
   };
 
-  const loadOlder = (viewport: HTMLDivElement | null) => {
-    if (!viewport || olderCursor == null || !latestId || older.includes(olderCursor)) return;
-    const viewportTop = viewport.getBoundingClientRect().top;
-    const firstVisible = [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")].find(
-      (node) => node.getBoundingClientRect().bottom > viewportTop,
-    );
-    if (firstVisible?.dataset.channelPost) {
-      prependAnchor.current = {
-        postId: firstVisible.dataset.channelPost,
-        top: firstVisible.getBoundingClientRect().top,
-      };
-    }
-    pinned.current = false;
-    if (newestFirst.length >= MAX_MOUNTED_POSTS) setEarlierWindow(true);
-    // Keep a page anchored at the original head as the live page moves forward.
-    setOlder(older.length ? [...older, olderCursor] : [latestId + 1, olderCursor]);
-  };
-
-  const onFeedMounted = (viewport: HTMLDivElement | null) => {
-    scroll.current = viewport;
-    if (!viewport || !latestId) return;
-    const anchor = prependAnchor.current;
-    if (anchor && !pendingOlder) {
-      const node = viewport.querySelector<HTMLElement>(`[data-channel-post="${anchor.postId}"]`);
-      if (node) viewport.scrollTop += node.getBoundingClientRect().top - anchor.top;
-      prependAnchor.current = null;
-    } else if (pinned.current) {
-      viewport.scrollTop = viewport.scrollHeight;
-    }
-    if (pinned.current && !earlierWindow && filter === "all" && !search.trim()) markRead(latestId);
-  };
+  const showingPost = notificationId !== null || postId !== null;
+  const onRead = useStableCallback((id: number | undefined) => {
+    if (latest && filter === "all" && !search.trim()) markRead(id);
+  });
+  const {
+    posts,
+    viewport,
+    onScroll,
+    loadOlder,
+    returnToLatest,
+    gap,
+    hasOlder,
+    isLoading,
+    loadFailed,
+  } = useChannelScrollback({
+    target,
+    latest,
+    active: !showingPost,
+    revision: channel.postsRevision ?? channel.latestPostAt,
+    onRead,
+  });
 
   const filters = [
     { value: "all", label: "All posts" },
@@ -393,10 +354,7 @@ function ChannelFeed({
                   onValueChange={(value) => {
                     const next = filters.find((item) => item.value === value);
                     if (!next) return;
-                    prependAnchor.current = null;
-                    pinned.current = true;
-                    setOlder([]);
-                    setEarlierWindow(false);
+                    returnToLatest();
                     setFilter(next.value);
                   }}
                 >
@@ -473,7 +431,7 @@ function ChannelFeed({
             {guidance}
           </p>
         ) : null}
-        {notificationId !== null || postId !== null ? (
+        {showingPost ? (
           <ChannelPostTarget
             entry={entry}
             notificationId={notificationId}
@@ -485,57 +443,20 @@ function ChannelFeed({
           />
         ) : (
           <div
-            ref={onFeedMounted}
+            ref={viewport}
             aria-label="Channel scrollback"
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
-            onScroll={(event) => {
-              const viewport = event.currentTarget;
-              pinned.current =
-                viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32;
-              if (pinned.current && !earlierWindow && filter === "all" && !search.trim())
-                markRead(latestId);
-              if (!pinned.current && viewport.scrollTop <= 16 && !pendingOlder) loadOlder(viewport);
-            }}
+            onScroll={(event) => onScroll(event.currentTarget)}
           >
-            {earlierWindow ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  pinned.current = true;
-                  setEarlierWindow(false);
-                  setOlder([]);
-                }}
-              >
-                Back to latest posts
+            {isLoading ? (
+              <SideToolEmpty>Loading older posts…</SideToolEmpty>
+            ) : hasOlder ? (
+              <Button size="sm" variant="ghost" onClick={loadOlder}>
+                {loadFailed ? "Retry loading older posts" : "Load older posts"}
               </Button>
-            ) : null}
-            {olderCursor != null ? (
-              <Button size="sm" variant="ghost" onClick={() => loadOlder(scroll.current)}>
-                Load older posts
-              </Button>
-            ) : !earlierWindow && newestFirst.length > MAX_MOUNTED_POSTS ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  pinned.current = false;
-                  setEarlierWindow(true);
-                  if (scroll.current) scroll.current.scrollTop = 0;
-                }}
-              >
-                Show earlier posts
-              </Button>
-            ) : null}
-            {pendingOlder ? (
-              <SideToolEmpty>
-                {history.some(AsyncResult.isFailure)
-                  ? "Could not load older posts."
-                  : "Loading older posts…"}
-              </SideToolEmpty>
             ) : null}
             {latest ? (
-              shown.length === 0 ? (
+              posts.length === 0 ? (
                 <SideToolEmpty>
                   {filter !== "all" || search.trim()
                     ? "No posts match this view."
@@ -546,12 +467,12 @@ function ChannelFeed({
               ) : (
                 <PostList
                   entry={entry}
-                  posts={shown}
+                  posts={posts}
                   filter={filter}
                   utc={utc}
                   search={search}
                   readThrough={readThrough}
-                  hasOlder={olderCursor != null || pendingOlder}
+                  hasOlder={hasOlder || isLoading}
                   canWrite={canWrite}
                   mutate={mutate}
                 />
@@ -561,6 +482,11 @@ function ChannelFeed({
                 {AsyncResult.isFailure(result) ? "Could not load posts." : "Loading posts…"}
               </SideToolEmpty>
             )}
+            {gap ? (
+              <Button size="sm" variant="ghost" onClick={returnToLatest}>
+                New posts, back to latest
+              </Button>
+            ) : null}
           </div>
         )}
       </div>

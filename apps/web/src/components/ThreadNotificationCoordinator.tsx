@@ -294,7 +294,11 @@ export function startThreadNotifications(
             <BellIcon
               aria-hidden
               className={
-                critical ? "size-4 text-destructive-foreground" : "size-4 text-warning-foreground"
+                critical
+                  ? "size-4 text-destructive-foreground"
+                  : info
+                    ? "size-4 text-muted-foreground"
+                    : "size-4 text-warning-foreground"
               }
             />
           ),
