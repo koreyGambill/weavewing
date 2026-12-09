@@ -630,11 +630,26 @@ it.live("channel post, list and read use the authenticated local MCP connection"
       bodyFile,
       "--outcome",
       "ok",
+      "--output=json",
       "--base-dir",
       baseDir,
     ]);
-    yield* run(["list", "--base-dir", baseDir]);
-    yield* run(["read", "Reports", "--limit", "1", "--flagged", "--base-dir", baseDir]);
+    yield* run(["list", "-o", "plain", "--base-dir", baseDir]);
+    yield* run([
+      "read",
+      "Reports",
+      "--limit",
+      "1",
+      "--flagged",
+      "--output",
+      "pretty",
+      "--base-dir",
+      baseDir,
+    ]);
+    const [created, slug, report] = yield* TestConsole.logLines;
+    assert.include(created, '"title":"Inventory"');
+    assert.strictEqual(slug, "reports");
+    assert.strictEqual(report, "1  Inventory\n26 units");
     assert.deepStrictEqual(calls, [
       {
         name: "weave_channel_post",
@@ -653,6 +668,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
+        TestConsole.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
       ),
     ),

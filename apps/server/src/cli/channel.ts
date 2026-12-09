@@ -18,10 +18,24 @@ import { Argument, Command, Flag } from "effect/cli";
 import { projectLocationFlags } from "./config.ts";
 import { withThreadTools } from "./thread.ts";
 
-const encodePostsPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const outputFlag = Flag.Literals("output", ["pretty", "json", "plain"]).pipe(
+  Flag.withAlias("o"),
+  Flag.withDefault(process.stdout.isTTY ? "pretty" : "json"),
+);
+const print = Effect.fn("cli.channel.print")(function* (
+  output: "pretty" | "json" | "plain",
+  value: unknown,
+  pretty: string,
+  plain: string,
+) {
+  yield* Console.log(
+    output === "json" ? yield* encodeJson(value) : output === "pretty" ? pretty : plain,
+  );
+});
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 
-const list = Command.make("list", projectLocationFlags).pipe(
+const list = Command.make("list", { ...projectLocationFlags, output: outputFlag }).pipe(
   Command.withDescription("List channels in the running Weavewing server."),
   Command.withHandler((flags) =>
     withThreadTools(
@@ -33,8 +47,12 @@ const list = Command.make("list", projectLocationFlags).pipe(
           Schema.Struct({ channels: ChannelList }),
         );
         for (const channel of channels) {
-          yield* Console.log(
-            `${channel.slug}\t${channel.name}\t${channel.unreadCount} unread\t${channel.unacknowledgedCount} unacknowledged`,
+          const { slug, name, unreadCount, unacknowledgedCount } = channel;
+          yield* print(
+            flags.output,
+            { slug, name, unreadCount, unacknowledgedCount },
+            `${slug}\t${name}\t${unreadCount} unread\t${unacknowledgedCount} unacknowledged`,
+            slug,
           );
         }
       }),
@@ -46,10 +64,15 @@ const read = Command.make("read", {
   ...projectLocationFlags,
   name: Argument.String("name"),
   limit: Flag.Int("limit").pipe(Flag.optional),
+  before: Flag.Int("before").pipe(Flag.optional),
+  postId: Flag.Int("post-id").pipe(Flag.optional),
+  output: outputFlag,
   unacknowledged: Flag.Boolean("unacked").pipe(Flag.withDefault(false)),
   flagged: Flag.Boolean("flagged").pipe(Flag.withDefault(false)),
 }).pipe(
-  Command.withDescription("Read up to 10 recent posts, newest first."),
+  Command.withDescription(
+    "Read up to 10 posts, newest first. Use --before to continue or --post-id for a full report.",
+  ),
   Command.withHandler((flags) =>
     withThreadTools(
       { ...flags, json: true },
@@ -59,12 +82,28 @@ const read = Command.make("read", {
           {
             name: flags.name,
             ...(Option.isSome(flags.limit) ? { limit: flags.limit.value } : {}),
+            ...(Option.isSome(flags.before) ? { before: flags.before.value } : {}),
+            ...(Option.isSome(flags.postId) ? { postId: flags.postId.value } : {}),
             unacknowledged: flags.unacknowledged,
             flagged: flags.flagged,
           },
           Schema.Struct({ page: ChannelPostsPage }),
         );
-        yield* Console.log(yield* encodePostsPage(page));
+        for (const post of page.posts) {
+          yield* print(
+            flags.output,
+            post,
+            `${post.id}  ${post.title}\n${post.body}`,
+            String(post.id),
+          );
+        }
+        if (page.nextCursor !== null) {
+          if (flags.output === "json") {
+            yield* Console.log(yield* encodeJson({ kind: "next", before: page.nextCursor }));
+          } else {
+            yield* Console.error(`Read older posts with --before ${page.nextCursor}.`);
+          }
+        }
       }),
     ),
   ),
@@ -96,6 +135,7 @@ const post = Command.make("post", {
   ...projectLocationFlags,
   name: Argument.String("name"),
   title: Flag.String("title"),
+  output: outputFlag,
   body: Flag.String("body").pipe(Flag.optional),
   bodyFile: Flag.String("body-file").pipe(
     Flag.optional,
@@ -132,7 +172,12 @@ const post = Command.make("post", {
         { ...flags, json: true },
         Effect.fn("cli.channel.post")(function* (tools) {
           const result = yield* tools.call("weave_channel_post", input, ChannelPost);
-          yield* Console.log(`${input.name}\t${result.id}`);
+          yield* print(
+            flags.output,
+            result,
+            `Posted ${result.id} to ${input.name}.`,
+            String(result.id),
+          );
         }),
       );
     }),
