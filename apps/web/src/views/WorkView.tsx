@@ -3,6 +3,7 @@ import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contrac
 import { Tabs } from "@base-ui/react/tabs";
 import { lazy, Suspense, type ReactNode } from "react";
 
+import { PullRequestListGhost } from "../components/pullRequest/PullRequestGhosts";
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import { WORK_TABS, workTab, type WorkTab } from "../components/ToolSidebar.logic";
 import { navigateAndFocus } from "../lib/workspaceFocus";
@@ -166,7 +167,7 @@ export function WorkView({
           />
         ) : null}
         {tab === "work-map:pull-requests" ? (
-          <Suspense fallback={null}>
+          <Suspense fallback={<PullRequestListGhost rows={7} caption="Loading pull requests…" />}>
             <PullRequestsTool />
           </Suspense>
         ) : null}
