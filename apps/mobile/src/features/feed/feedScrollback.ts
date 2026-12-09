@@ -1,8 +1,13 @@
 import type { ChannelPost, ChannelPostsPage } from "@weave/contracts";
 
+interface FeedBridge {
+  readonly before: number;
+  readonly initialPage: ChannelPostsPage;
+}
+
 interface FeedHead {
   readonly received: ChannelPostsPage;
-  readonly visible: ChannelPostsPage;
+  readonly bridges: readonly FeedBridge[];
   readonly gap: boolean;
 }
 
@@ -19,21 +24,21 @@ export function reconcileFeedHead(
   received: ChannelPostsPage,
   pinned: boolean,
 ): FeedHead {
-  if (!current) return { received, visible: received, gap: false };
+  if (!current || received.nextCursor === null || (pinned && current.bridges.length === 0)) {
+    return { received, bridges: [], gap: false };
+  }
+  if (current.gap) return { ...current, received };
+  const priorNewest = current.received.posts[0]?.id;
   const oldest = received.posts.at(-1)?.id;
-  const priorNewest = current.visible.posts[0]?.id;
-  const priorCursor = current.visible.nextCursor;
   const gap = oldest !== undefined && priorNewest !== undefined && oldest > priorNewest;
-  if (gap && !pinned) return { received, visible: current.visible, gap: true };
-  if (pinned || oldest === undefined || received.nextCursor === null)
-    return { received, visible: received, gap: false };
-  const retained = current.visible.posts.filter((post) => post.id < oldest);
-  if (!retained.length) return { received, visible: received, gap: false };
-  return {
-    received,
-    gap: false,
-    visible: { posts: [...received.posts, ...retained], nextCursor: priorCursor },
-  };
+  const dropped =
+    oldest === undefined ? undefined : current.received.posts.find((post) => post.id < oldest);
+  const bridgeStart = current.bridges[0]?.before ?? 0;
+  const bridges =
+    priorNewest !== undefined && (gap || (dropped && dropped.id >= bridgeStart))
+      ? [{ before: priorNewest + 1, initialPage: current.received }, ...current.bridges]
+      : current.bridges;
+  return { received, bridges, gap };
 }
 
 export function feedNewDivider(

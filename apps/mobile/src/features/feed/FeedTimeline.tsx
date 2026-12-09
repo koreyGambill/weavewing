@@ -55,12 +55,12 @@ const pagesAtom = Atom.family((key: string) =>
       input: ChannelPostsInput;
       cursors: readonly number[];
     };
-    return [undefined, ...cursors].map((before) => {
+    return cursors.map((before) => {
       const atom = feedPosts({
         environmentId,
-        input: { ...input, ...(before === undefined ? {} : { before }) },
+        input: { ...input, before },
       });
-      return { atom, result: get(atom) };
+      return { before, atom, result: get(atom) };
     });
   }),
 );
@@ -121,42 +121,49 @@ function TimelineList({
   const [atBottom, setAtBottom] = useState(true);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const now = useNowMinuteMs();
-  const pages = useAtomValue(
-    pagesAtom(
-      JSON.stringify({
-        environmentId,
-        input: {
-          channelId: channel.id,
-          ...(filter === "unacknowledged" || filter === "flagged" ? { [filter]: true } : {}),
-        },
-        cursors,
-      }),
-    ),
-  );
-  const head = pages[0]!;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- refresh the live RPC page when its server revision changes
-  useEffect(() => {
-    if (lastRevision.current === revision) return;
-    lastRevision.current = revision;
-    registry.refresh(head.atom);
-  }, [head.atom, registry, revision]);
+  const input: ChannelPostsInput = {
+    channelId: channel.id,
+    ...(filter === "unacknowledged" || filter === "flagged" ? { [filter]: true } : {}),
+  };
+  const headAtom = feedPosts({ environmentId, input });
+  const headResult = useAtomValue(headAtom);
+  const received = AsyncResult.getOrElse(headResult, () => null);
   const [settled, setSettled] = useState<ReturnType<typeof reconcileFeedHead> | null>(null);
-  const received = AsyncResult.getOrElse(head.result, () => null);
   const window =
     received && received !== settled?.received
       ? reconcileFeedHead(settled, received, atBottom && cursors.length === 0)
       : settled;
-  if (window !== settled) setSettled(window);
-  const lastPage = pages[pages.length - 1]!;
-  const older = pages.slice(1).flatMap(({ result }) => {
-    const page = AsyncResult.getOrElse(result, () => null);
-    return page ? [page] : [];
-  });
-  const cursor = cursors.length
-    ? AsyncResult.getOrElse(lastPage.result, () => null)?.nextCursor
-    : window?.visible.nextCursor;
+  if (window !== settled) {
+    setSettled(window);
+    if (received?.nextCursor === null && cursors.length > 0) setCursors([]);
+  }
   const gap = window?.gap === true;
-  const settledPosts = window ? mergeFeedPages([window.visible, ...older]) : [];
+  const bridges = window?.bridges ?? [];
+  const olderCursors =
+    received?.nextCursor === null
+      ? []
+      : [...new Set([...bridges.map(({ before }) => before), ...cursors])].sort((a, b) => b - a);
+  const pages = useAtomValue(
+    pagesAtom(JSON.stringify({ environmentId, input, cursors: olderCursors })),
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- invalidate the live and retained RPC pages when the channel changes
+  useEffect(() => {
+    if (lastRevision.current === revision) return;
+    lastRevision.current = revision;
+    registry.refresh(headAtom);
+    for (const { atom } of pages) registry.refresh(atom);
+  }, [headAtom, pages, registry, revision]);
+  const older = pages.map(
+    ({ before, result }) =>
+      AsyncResult.getOrElse(result, () => null) ??
+      bridges.find((bridge) => bridge.before === before)?.initialPage,
+  );
+  const lastPage = pages.at(-1) ?? { atom: headAtom, result: headResult };
+  const cursor = pages.length ? older.at(-1)?.nextCursor : received?.nextCursor;
+  const settledPosts = mergeFeedPages([
+    ...(!gap && received ? [received] : []),
+    ...older.flatMap((page) => (page ? [page] : [])),
+  ]);
   const posts = settledPosts.filter((post) => postMatchesFeedFilter(post, filter, now));
   const newest = posts[0]?.id;
   const unread =
@@ -230,9 +237,11 @@ function TimelineList({
         }
         ListEmptyComponent={
           <Text className="text-foreground-secondary">
-            {pages.some(({ result }) => AsyncResult.isFailure(result))
+            {AsyncResult.isFailure(headResult) ||
+            pages.some(({ result }) => AsyncResult.isFailure(result))
               ? "Could not load posts."
-              : pages.some(({ result }) => AsyncResult.isInitial(result))
+              : AsyncResult.isInitial(headResult) ||
+                  pages.some(({ result }) => AsyncResult.isInitial(result))
                 ? "Loading posts…"
                 : filter === "flagged"
                   ? "No flagged posts."
@@ -254,7 +263,10 @@ function TimelineList({
               postId: post.id,
               action: value,
             }).then((ok) => {
-              if (ok) for (const { atom } of pages) registry.refresh(atom);
+              if (ok) {
+                registry.refresh(headAtom);
+                for (const { atom } of pages) registry.refresh(atom);
+              }
             });
           const long = post.body.length > 800 || post.body.split("\n").length > 12;
           const full = expanded.has(post.id);
@@ -425,7 +437,7 @@ function PostActions({
       actions={actions.map(({ label }, index) => ({ id: String(index), title: label }))}
       onPressAction={({ nativeEvent }) => actions[Number(nativeEvent.event)]?.run()}
     >
-      <Text className="min-h-10 px-4 py-2 text-primary-text">Actions</Text>
+      <Text className="min-h-11 px-4 py-2 text-primary-text">Actions</Text>
     </Menu>
   );
 }

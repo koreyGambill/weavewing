@@ -7,26 +7,26 @@ const page = (ids: readonly number[], nextCursor: number | null) => ({
   nextCursor,
 });
 
-it("keeps the visible window through a burst until returning to latest", () => {
+it("keeps a fixed query for the last visible head during a gap", () => {
   const first = page([8, 7, 6], 6);
-  const history = page([5, 4], 4);
   const burst = page([20, 19, 18], 18);
   const current = reconcileFeedHead(null, first, false);
   const pending = reconcileFeedHead(current, burst, false);
-  expect(pending.visible).toBe(first);
-  expect(pending.received).toBe(burst);
-  expect(mergeFeedPages([pending.visible, history]).map(({ id }) => id)).toEqual([8, 7, 6, 5, 4]);
-  expect(reconcileFeedHead(pending, burst, true).visible).toBe(burst);
+  expect(pending.gap).toBe(true);
+  expect(pending.bridges).toEqual([{ before: 9, initialPage: first }]);
+  expect(reconcileFeedHead(pending, page([21, 20, 19], 19), false).bridges).toBe(pending.bridges);
+  expect(reconcileFeedHead(pending, page([21], null), false).bridges).toEqual([]);
 });
 
-it("keeps the fixed older cursor and bridges overlapping live pages without duplicate posts", () => {
+it("bridges overlapping head pages without extending any page beyond its query result", () => {
   const first = page([8, 7, 6], 6);
   const current = reconcileFeedHead(null, first, false);
   const next = reconcileFeedHead(current, page([9, 8, 7], 7), false);
-  const older = page([6, 5, 4], null);
-  expect(next.visible.nextCursor).toBe(6);
-  const posts = mergeFeedPages([next.visible, older]);
-  expect(posts.map(({ id }) => id)).toEqual([9, 8, 7, 6, 5, 4]);
-  expect(feedNewDivider(posts, 5, null)).toBe(6);
-  expect(feedNewDivider(next.visible.posts, 5, 6)).toBeUndefined();
+  const latest = reconcileFeedHead(next, page([10, 9, 8], 8), false);
+  expect(latest.received.posts).toHaveLength(3);
+  expect(latest.bridges).toEqual([{ before: 9, initialPage: first }]);
+  const updatedBridge = page([8, 7, 5], null);
+  const posts = mergeFeedPages([latest.received, updatedBridge]);
+  expect(posts.map(({ id }) => id)).toEqual([10, 9, 8, 7, 5]);
+  expect(feedNewDivider(posts, 5, null)).toBe(7);
 });
