@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { RECENT_THREADS_LIMIT, type RecentThreadsView } from "./recentThreads.logic";
 
 export interface WorkspaceVisit {
   readonly ref: ScopedThreadRef;
@@ -12,6 +13,8 @@ interface NavigationState {
   stack: WorkspaceVisit[];
   cursor: number;
   pendingKey: string | null;
+  view: RecentThreadsView;
+  setView: (view: RecentThreadsView) => void;
   visit: (visit: WorkspaceVisit) => void;
   move: (direction: -1 | 1) => WorkspaceVisit | null;
 }
@@ -22,13 +25,15 @@ export const useWorkspaceNavigation = create(
       stack: [],
       cursor: -1,
       pendingKey: null,
+      view: "visited",
+      setView: (view) => set({ view }),
       visit: (visit) =>
         set((state) => {
           const key = scopedThreadKey(visit.ref);
           const recent = [
             visit,
             ...state.recent.filter((entry) => scopedThreadKey(entry.ref) !== key),
-          ].slice(0, 100);
+          ].slice(0, RECENT_THREADS_LIMIT);
           if (
             state.pendingKey === key ||
             (state.cursor >= 0 && scopedThreadKey(state.stack[state.cursor]!.ref) === key)

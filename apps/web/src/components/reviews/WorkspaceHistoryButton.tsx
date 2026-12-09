@@ -4,7 +4,13 @@ import { resolveEnvironmentMachineKind, type ScopedThreadRef } from "@weave/cont
 import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { BotIcon, Clock3Icon, GitBranchIcon } from "lucide-react";
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
+import {
+  useDelegatedUnderParent,
+  useProject,
+  useQuietThreadShell,
+  useQuietThreadShells,
+} from "../../state/entities";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { isThreadGlyphWorking } from "../Sidebar.logic";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -22,6 +28,8 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { orderThreadsByRecentActivity, type RecentThreadsView } from "./recentThreads.logic";
 
 export function useWorkspaceVisit(threadRef: ScopedThreadRef | null, title: string) {
   const environmentId = threadRef?.environmentId;
@@ -42,10 +50,14 @@ export function WorkspaceHistoryButton({
 }) {
   const navigate = useNavigate();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const recent = useWorkspaceNavigation((state) => state.recent);
+  const view = useWorkspaceNavigation((state) => state.view);
   const changeOpen = (open: boolean) => {
     setHistoryOpen(open);
     if (!open) onCloseOverflow();
+  };
+  const openThread = (visit: WorkspaceVisit) => {
+    changeOpen(false);
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(visit.ref) });
   };
   return (
     <div className="flex shrink-0 items-center [-webkit-app-region:no-drag]">
@@ -69,37 +81,78 @@ export function WorkspaceHistoryButton({
           <h2 className="mb-1 border-b border-border px-2 py-2 text-center text-xs font-medium">
             Recent Threads
           </h2>
-          <div className="max-h-80 overflow-y-auto">
-            {recent.length === 0 && (
-              <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                No recent threads
-              </p>
-            )}
-            {recent.map((visit) => (
-              <HistoryThreadRow
-                key={`${visit.ref.environmentId}:${visit.ref.threadId}`}
-                visit={visit}
-                onSelect={() => {
-                  changeOpen(false);
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(visit.ref),
-                  });
-                }}
-              />
-            ))}
+          <div className="flex justify-center px-2 pb-1">
+            <ToggleGroup
+              aria-label="Order recent threads"
+              variant="segmented"
+              value={[view]}
+              onValueChange={(next) => {
+                const selected = next[0];
+                if (selected === "visited" || selected === "activity") {
+                  useWorkspaceNavigation.getState().setView(selected);
+                }
+              }}
+            >
+              <ToggleGroupItem value="visited">Last visited</ToggleGroupItem>
+              <ToggleGroupItem value="activity">Recent activity</ToggleGroupItem>
+            </ToggleGroup>
           </div>
+          {view === "activity" ? (
+            <RecentActivityList onSelect={openThread} />
+          ) : (
+            <RecentVisitList onSelect={openThread} />
+          )}
         </PopoverPopup>
       </Popover>
     </div>
   );
 }
 
+function RecentVisitList({ onSelect }: { readonly onSelect: (visit: WorkspaceVisit) => void }) {
+  const recent = useWorkspaceNavigation((state) => state.recent);
+  return <HistoryThreadList visits={recent} view="visited" onSelect={onSelect} />;
+}
+
+function RecentActivityList({ onSelect }: { readonly onSelect: (visit: WorkspaceVisit) => void }) {
+  const visits = orderThreadsByRecentActivity(useQuietThreadShells(), useDelegatedUnderParent());
+  return <HistoryThreadList visits={visits} view="activity" onSelect={onSelect} />;
+}
+
+function HistoryThreadList({
+  visits,
+  view,
+  onSelect,
+}: {
+  readonly visits: ReadonlyArray<WorkspaceVisit>;
+  readonly view: RecentThreadsView;
+  readonly onSelect: (visit: WorkspaceVisit) => void;
+}) {
+  return (
+    <div className="max-h-80 overflow-y-auto">
+      {visits.length === 0 && (
+        <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+          {view === "activity" ? "No recent activity" : "No recent threads"}
+        </p>
+      )}
+      {visits.map((visit) => (
+        <HistoryThreadRow
+          key={`${visit.ref.environmentId}:${visit.ref.threadId}`}
+          visit={visit}
+          view={view}
+          onSelect={() => onSelect(visit)}
+        />
+      ))}
+    </div>
+  );
+}
+
 function HistoryThreadRow({
   visit,
+  view,
   onSelect,
 }: {
   readonly visit: WorkspaceVisit;
+  readonly view: RecentThreadsView;
   readonly onSelect: () => void;
 }) {
   const thread = useQuietThreadShell(visit.ref);
@@ -157,7 +210,15 @@ function HistoryThreadRow({
             <span className="truncate">{thread.branch}</span>
           </span>
         )}
-        {thread && <HistoryTime timestamp={thread.latestUserMessageAt ?? thread.updatedAt} />}
+        {thread && (
+          <HistoryTime
+            timestamp={
+              view === "activity"
+                ? (resolveThreadActivityTimestamp(thread) ?? thread.updatedAt)
+                : (thread.latestUserMessageAt ?? thread.updatedAt)
+            }
+          />
+        )}
         <span className="flex shrink-0 items-center text-muted-foreground">
           <EnvironmentMachineIcon
             role="img"
