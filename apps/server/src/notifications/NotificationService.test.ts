@@ -707,3 +707,39 @@ it.effect(
       assert.lengthOf((yield* service.pageChannel({ channelId })).posts, 2);
     }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("counts only active Alerts and resurfaces repeats after a read marker", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "user", id: "test" } as const;
+    const input = { ...raiseInput(agent("thread"), "Urgent issue"), severity: "critical" as const };
+    yield* service.raise(input);
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    const channelId = alerts.id;
+    const [post] = (yield* service.pageChannel({ channelId })).posts;
+    if (!post) return yield* Effect.die("Expected an alert");
+    const target = { type: "channel.post-action", channelId, postId: post.id } as const;
+    for (const [action, count] of [
+      [{ type: "snooze", until: "1970-01-01T01:00:00.000Z" }, 0],
+      [{ type: "unsnooze" }, 1],
+      [{ type: "dismiss" }, 0],
+      [{ type: "restore" }, 1],
+    ] as const) {
+      yield* service.dispatchChannel({ ...target, action }, author);
+      const [summary] = yield* service.listChannels();
+      assert.strictEqual(summary?.unreadCount, count);
+      assert.strictEqual(summary?.unacknowledgedAlerts?.urgent, count);
+      assert.lengthOf(
+        (yield* service.pageChannel({ channelId, unacknowledged: true })).posts,
+        count,
+      );
+    }
+    yield* service.markAllRead();
+    assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    yield* service.raise(input);
+    const [repeated] = yield* service.listChannels();
+    assert.strictEqual(repeated?.readThroughPostId, post.id);
+    assert.strictEqual(repeated?.unreadCount, 1);
+  }).pipe(Effect.provide(testLayer)),
+);

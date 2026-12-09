@@ -88,12 +88,7 @@ export function createNotificationAlertGate() {
         const tab = notificationTab(item, nowMs);
         next.set(item.id, tab === "snoozed");
         if (item.updatedAt > nextNewest) nextNewest = item.updatedAt;
-        if (
-          !primed ||
-          (item.severity === "info" && item.source.kind !== "report") ||
-          item.readAt !== null ||
-          tab !== "inbox"
-        )
+        if (!primed || item.severity === "info" || item.readAt !== null || tab !== "inbox")
           continue;
         // A repeat moves updatedAt; a restore or mark-unread of an older row does not.
         const raised = item.updatedAt > newest;

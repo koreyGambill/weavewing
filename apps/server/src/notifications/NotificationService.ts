@@ -246,8 +246,10 @@ const make = Effect.gen(function* () {
 
   const delivered = sql`(verification_json IS NULL OR json_extract(verification_json, '$.status') IN ('confirmed', 'unverified'))`;
   const severityRank = sql`(CASE severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END)`;
+  const awake = (now: string, column = sql`snoozed_until`) =>
+    sql`(${column} IS NULL OR julianday(${column}) <= julianday(${now}))`;
   const unread = (now: string) =>
-    sql`${delivered} AND read_at IS NULL AND dismissed_at IS NULL AND (snoozed_until IS NULL OR julianday(snoozed_until) <= julianday(${now}))`;
+    sql`${delivered} AND read_at IS NULL AND dismissed_at IS NULL AND ${awake(now)}`;
   const retained = (now: string) => sql`channel_id IN (
     SELECT id FROM channels WHERE slug = 'alerts'
       OR (must_acknowledge = 1 AND notifications.read_at IS NULL)
@@ -554,6 +556,7 @@ const make = Effect.gen(function* () {
       }>`UPDATE notifications SET read_at = ${now}
         WHERE ${unread(now)} AND ${ringing} RETURNING id`;
       if (touched.length > 0) {
+        yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
         const readItems =
           yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE read_at = ${now}`.pipe(
             Effect.flatMap(toNotifications),
@@ -638,15 +641,16 @@ const make = Effect.gen(function* () {
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE
-        WHEN n.channel_sequence > c.read_through AND n.dismissed_at IS NULL THEN n.id
+        WHEN c.slug = 'alerts' AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id
+        WHEN c.slug <> 'alerts' AND n.channel_sequence > c.read_through THEN n.id
       END) AS unreadCount,
       count(CASE WHEN c.slug <> 'alerts' AND n.channel_sequence > c.read_through
         AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
-      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL THEN n.id END) AS unacknowledgedCount,
+      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id END) AS unacknowledgedCount,
       count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
-        AND n.severity = 'critical' THEN n.id END) AS urgent,
+        AND ${awake(now, sql`n.snoozed_until`)} AND n.severity = 'critical' THEN n.id END) AS urgent,
       count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
-        AND n.severity <> 'critical' THEN n.id END) AS important
+        AND ${awake(now, sql`n.snoozed_until`)} AND n.severity <> 'critical' THEN n.id END) AS important
       FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}) n
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
@@ -682,7 +686,7 @@ const make = Effect.gen(function* () {
         AND ${notificationMatch}
         AND (${before} IS NULL OR channel_sequence < ${before})
         AND (${postId} IS NULL OR channel_sequence = ${postId})
-        AND (${input.unacknowledged !== true} OR read_at IS NULL)
+        AND (${input.unacknowledged !== true} OR (read_at IS NULL AND dismissed_at IS NULL AND ${awake(now)}))
         AND (${input.flagged !== true} OR flagged = 1)
         AND ${retained(now)}
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
