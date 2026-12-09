@@ -288,13 +288,12 @@ function ChannelFeed({
     if (result._tag === "Success") {
       const created = await Effect.runPromise(
         AtomRegistry.toStream(appAtomRegistry, channelsAtom).pipe(
-          Stream.filterMap((entries) =>
-            Option.fromNullishOr(
-              entries.find(
-                (item) => item.environmentId === environmentId && item.channel.name === name,
-              ),
+          Stream.map((entries) =>
+            entries.find(
+              (item) => item.environmentId === environmentId && item.channel.name === name,
             ),
           ),
+          Stream.filter((item): item is Entry => item !== undefined),
           Stream.runHead,
           Effect.timeoutOption("5 seconds"),
           Effect.map(Option.flatten),
