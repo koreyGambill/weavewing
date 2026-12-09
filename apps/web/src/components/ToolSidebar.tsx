@@ -288,6 +288,8 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     : availableWidth < 640
       ? availableWidth
       : Math.min(width, availableWidth);
+  const dockedPanelWidth = isWide && open && !floating && !maximized ? panelWidth : 0;
+  const workspaceRightInset = stripWidth + dockedPanelWidth;
   const routeThreadKey = useRouterState({
     select: (state) => threadKey(resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})),
   });
@@ -420,7 +422,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           "isolate flex min-h-0 min-w-0 flex-1",
           coversContent && "invisible",
         )}
-        style={stripWidth > 0 ? { paddingRight: stripWidth } : undefined}
+        style={workspaceRightInset > 0 ? { paddingRight: workspaceRightInset } : undefined}
         inert={coversContent || undefined}
         data-workspace-content
       >

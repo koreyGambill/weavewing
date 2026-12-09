@@ -55,7 +55,14 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-async function mountGroupsFixture(stack: AsyncDisposableStack, spanProjects = false) {
+async function mountGroupsFixture(
+  stack: AsyncDisposableStack,
+  options: {
+    spanProjects?: boolean;
+    leadInitiative?: boolean;
+  } = {},
+) {
+  const { spanProjects, leadInitiative } = options;
   function resetTools() {
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useToolSidebarStore.persist.clearStorage();
@@ -64,7 +71,7 @@ async function mountGroupsFixture(stack: AsyncDisposableStack, spanProjects = fa
   stack.defer(resetTools);
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(viewport.width, viewport.height));
-  await page.viewport(1400, 900);
+  await page.viewport(1440, 900);
   const grouped = threadWithHistory("grouped", 1);
   const otherProject = ProjectId.make("another-project");
   const pendingShell = {
@@ -120,6 +127,7 @@ async function mountGroupsFixture(stack: AsyncDisposableStack, spanProjects = fa
           kind: "initiative",
           status: "active",
           statusChangedAt: now,
+          leadThread: leadInitiative ? scopeThreadRef(ENVIRONMENT_ID, grouped.id) : null,
         },
         { ...group(goalId, "Finish rollout"), kind: "goal", parentId: secondGroupId },
         {
@@ -445,12 +453,17 @@ it("manages initiatives from the sidebar and palette", async () => {
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
   await using stack = new AsyncDisposableStack();
   const { grouped, imported, mutations, otherHeader, router, scopes, secondGroupId } =
-    await mountGroupsFixture(stack);
-  await expect.element(page.getByText("Finish rollout")).toBeVisible();
+    await mountGroupsFixture(stack, { leadInitiative: true });
+  const sidebarGoal = page.getByTestId("sidebar-goal").filter({ hasText: "Finish rollout" });
+  await expect.element(sidebarGoal).toBeVisible();
   await expect.element(page.getByText("Closed rollout")).not.toBeInTheDocument();
   await expect.element(page.getByText("Dropped rollout")).not.toBeInTheDocument();
   await expect.element(otherHeader.getByLabelText("Initiative active")).toBeInTheDocument();
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "thread-record" });
+    dispatch({ type: "pin" });
+  });
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   const chip = page.getByRole("button", { name: "Also here +1", exact: true });
   await expect.element(chip).toBeVisible();
@@ -475,6 +488,12 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(remove).not.toBeInTheDocument();
   await expect.element(page.getByRole("menuitem", { name: "Also here" })).toBeVisible();
 
+  await userEvent.keyboard("{Escape}");
+  const expand = page.getByRole("button", { name: "Expand goals" });
+  await expand.click();
+  await expect.element(page.getByRole("button", { name: "Collapse goals" })).toBeVisible();
+  await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
+
   await act(() => router.navigate({ to: "/settings/labs" }));
   const toggle = page.getByRole("switch", { name: "Initiatives" });
   await expect.element(toggle).toBeChecked();
@@ -498,7 +517,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect
     .element(page.getByRole("menuitem", { name: "Also here" }))
     .not.toHaveAttribute("href");
-  await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
+  await expect.element(sidebarGoal).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
   await expect
     .element(page.getByRole("link", { name: "Open initiative Also here" }))
@@ -517,20 +536,20 @@ it("opens the initiative chip over the tools panel and respects the setting and 
 
 it("shows the same initiative attention and goal status in each project", async () => {
   await using stack = new AsyncDisposableStack();
-  await mountGroupsFixture(stack, true);
+  await mountGroupsFixture(stack, { spanProjects: true });
   await page.getByRole("button", { name: /^View:/ }).click();
   await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
   const initiativeRows = page.getByTestId("sidebar-thread-group").filter({ hasText: "Also here" });
   await vi.waitFor(() => expect(initiativeRows.elements()).toHaveLength(2));
   for (const row of initiativeRows.elements()) expect(row.textContent).toContain("needs you");
-  const goals = page.getByText("Finish rollout", { exact: true });
+  const goals = page.getByTestId("sidebar-goal").filter({ hasText: "Finish rollout" });
   expect(goals.elements()).toHaveLength(2);
-  for (const goal of goals.elements()) expect(goal.closest("li")?.textContent).toContain("on you");
+  for (const goal of goals.elements()) expect(goal.textContent).toContain("on you");
 });
 
 it("gives initiative and goal names room in a narrow sidebar", async () => {
   await using stack = new AsyncDisposableStack();
-  await mountGroupsFixture(stack, true);
+  await mountGroupsFixture(stack, { spanProjects: true });
   await page.getByRole("button", { name: /^View:/ }).click();
   await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
   const wrapper = document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;

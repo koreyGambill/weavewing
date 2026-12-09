@@ -358,7 +358,10 @@ export function SidebarGoalRow(props: {
   count: number;
 }) {
   return (
-    <li className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground @max-[12rem]/thread-list:ms-2">
+    <li
+      data-testid="sidebar-goal"
+      className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground @max-[12rem]/thread-list:ms-2"
+    >
       <span
         className={cn(
           "size-1.5 shrink-0 rounded-full",
