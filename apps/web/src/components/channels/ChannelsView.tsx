@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useChannelScrollback } from "./useChannelScrollback";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { isChannelPostSnoozed } from "./channelPostState";
@@ -10,7 +14,7 @@ import { ThreadId, type ChannelDispatchInput, type ChannelPost } from "@weave/co
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { readLocalApi } from "../../localApi";
 import { useNavigate } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { memo, useRef, useState } from "react";
 
 import {
@@ -271,6 +275,35 @@ function ChannelFeed({
     onRead,
   });
 
+  const submitChannel = async (name: string) => {
+    const result = await dispatch({ environmentId, input: { type: "channel.create", name } });
+    if (result._tag === "Success") {
+      const created = await Effect.runPromise(
+        AtomRegistry.toStream(appAtomRegistry, channelsAtom).pipe(
+          Stream.filterMap((entries) =>
+            Option.fromNullishOr(
+              entries.find(
+                (item) => item.environmentId === environmentId && item.channel.name === name,
+              ),
+            ),
+          ),
+          Stream.runHead,
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.flatten),
+        ),
+      );
+      if (Option.isSome(created)) {
+        useChannelSelection.setState({
+          key: created.value.key,
+          alertEnvironment: null,
+          notificationId: null,
+          postId: null,
+        });
+      }
+    }
+    return result;
+  };
+
   const filters = [
     { value: "all", label: "All posts" },
     { value: "unacknowledged", label: "Unacknowledged" },
@@ -469,13 +502,22 @@ function ChannelFeed({
               ) : null}
               {latest ? (
                 posts.length === 0 ? (
-                  <SideToolEmpty>
-                    {filter !== "all" || search.trim()
-                      ? "No posts match this view."
-                      : entries.length === 1 && channel.kind === "alerts"
-                        ? "No custom channels yet. Alerts is empty."
-                        : "No posts in this channel yet."}
-                  </SideToolEmpty>
+                  <>
+                    <SideToolEmpty>
+                      {filter !== "all" || search.trim()
+                        ? "No posts match this view."
+                        : entries.length === 1 && channel.kind === "alerts"
+                          ? "No custom channels yet. Alerts is empty."
+                          : "No posts in this channel yet."}
+                    </SideToolEmpty>
+                    {canPost && filter === "all" && !search.trim() ? (
+                      <div className="flex justify-center px-2">
+                        <Button size="sm" variant="outline" onClick={() => setWriteDialog("post")}>
+                          New post
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
                 ) : (
                   <PostList
                     entry={entry}
@@ -512,7 +554,7 @@ function ChannelFeed({
           close={() => setWriteDialog(null)}
           submit={(title, body, importance) =>
             writeDialog === "create"
-              ? dispatch({ environmentId, input: { type: "channel.create", name: title } })
+              ? submitChannel(title)
               : publish({
                   environmentId,
                   input: { name: channel.name, title, body, ...(importance ? { importance } : {}) },

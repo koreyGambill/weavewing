@@ -2032,17 +2032,22 @@ it("creates an empty channel and shows typed creation failures and list-only def
     await page.getByRole("menuitem", { name: "Settings" }).click();
     return page.getByRole("dialog", { name: "Channel settings" });
   };
-  const alerts = await settings();
-  await expect.element(alerts.getByRole("textbox", { name: "Name" })).toBeDisabled();
-  expect(alerts.getByRole("button", { name: "Delete channel" }).query()).toBeNull();
+  const picker = panel.getByRole("button", { name: "Switch channel" });
+  await expect.element(picker.getByText(created.name, { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "New post", exact: true }).click();
+  await expect.element(page.getByRole("dialog", { name: "New post" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
-  await panel.getByRole("button", { name: "Switch channel" }).click();
-  await page.getByRole("menuitem", { name: /^New feed/ }).click();
   const feed = await settings();
   await expect.element(feed.getByLabelText("Unread dot")).toHaveTextContent("List only");
   await expect
     .element(feed.getByRole("spinbutton", { name: "Posts per hour, per sender" }))
     .toHaveValue(60);
+  await userEvent.keyboard("{Escape}");
+  await picker.click();
+  await page.getByRole("menuitem", { name: /^Alerts/ }).click();
+  const alerts = await settings();
+  await expect.element(alerts.getByRole("textbox", { name: "Name" })).toBeDisabled();
+  expect(alerts.getByRole("button", { name: "Delete channel" }).query()).toBeNull();
 });
 
 it("shows the posting rate limit without discarding a channel draft", async () => {
