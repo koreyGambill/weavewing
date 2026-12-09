@@ -489,6 +489,32 @@ it.effect(
           },
         ],
       });
+      for (const kind of ["side-chat", "rewind-archive"] as const) {
+        const id = ThreadId.make(kind);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${kind}:create`),
+              type: "thread.created",
+              threadId: id,
+              occurredAt: now,
+              payload: {
+                ...parent,
+                id,
+                lineage: {
+                  parentThreadId: parentThread,
+                  rootThreadId: parentThread,
+                  relationshipToParent: "fork",
+                  ...(kind === "side-chat"
+                    ? { sideChat: true }
+                    : { contextArchive: { fromRunOrdinal: 1, throughRunOrdinal: 1 } }),
+                },
+              },
+            },
+          ],
+        });
+        assert.deepEqual(yield* groupIds(id), kind === "side-chat" ? [first, second] : []);
+      }
       const invalidLead = yield* Effect.flip(
         service.dispatch({
           commandId: CommandId.make("invalid-goal-lead"),
@@ -561,7 +587,7 @@ it.effect(
         creationSource: "web",
       });
       const parentRun = (yield* engine.getThreadProjection(parentThread)).runs.at(-1)!;
-      const result = yield* engine.dispatch({
+      const delegation = {
         type: "delegated_task.request",
         commandId: CommandId.make("delegate-parent"),
         goalId,
@@ -575,7 +601,19 @@ it.effect(
         completionWake: "always",
         createdBy: "agent",
         creationSource: "mcp",
-      });
+      } as const;
+      const withoutGoal = yield* Effect.flip(
+        engine.dispatch({
+          ...delegation,
+          commandId: CommandId.make("invalid-goal-assignment"),
+          goalId: fourth,
+        }),
+      );
+      assert.equal(withoutGoal._tag, "OrchestratorCommandRejectedError");
+      if (withoutGoal._tag === "OrchestratorCommandRejectedError") {
+        assert.propertyVal(withoutGoal.cause, "reason", "goal-not-open-for-lead");
+      }
+      const result = yield* engine.dispatch(delegation);
       const delegate = result.storedEvents.find(({ event }) => event.type === "thread.created")!
         .event.threadId;
       for (const child of [native, fork, delegate]) {
@@ -726,6 +764,23 @@ it.effect(
         (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.id),
         [goalId],
       );
+      yield* groups.dispatch({
+        commandId: CommandId.make("drop-then-promote"),
+        commands: [
+          { type: "group.set-status", groupId: goalId, status: "done" },
+          { type: "group.delete", groupId: first },
+          { type: "membership.add", groupId: second, threadId: parentThread },
+          { type: "group.set-lead", groupId: second, threadId: parentThread },
+        ],
+      });
+      const promoted = (yield* groups.list()).groups.find(({ id }) => id === goalId);
+      assert.deepInclude(promoted, { parentId: null, kind: "group", status: null });
+      yield* (yield* OrchestratorV2).dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("remove-initiative-lead"),
+        threadId: parentThread,
+      });
+      assert.isNull((yield* groups.list()).groups.find(({ id }) => id === second)?.leadThread);
     }).pipe(Effect.provide(layer)),
 );
 

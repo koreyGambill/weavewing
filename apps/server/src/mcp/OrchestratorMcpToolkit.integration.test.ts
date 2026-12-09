@@ -539,6 +539,27 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.status).toBe(
             "done",
           );
+          yield* groups.dispatch({
+            commandId: CommandId.make("user-reopens-goal-without-lead"),
+            commands: [{ type: "group.set-status", groupId: goalId, status: null }],
+          });
+          const noLeadAssignment = yield* invoke("delegate_task", {
+            task: "Help without a lead",
+            goalId,
+          });
+          expect(noLeadAssignment.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("led by this thread"),
+          });
+          const remoteAssignment = yield* invoke("delegate_task", {
+            task: "Help on another machine",
+            goalId,
+            target: { environmentId: "another-environment" },
+          });
+          expect(remoteAssignment.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("same environment"),
+          });
           const reclaimed = yield* invoke("weave_thread_group_update", {
             groupId,
             action: "set_lead",
@@ -546,10 +567,9 @@ describe("orchestrator MCP toolkit", () => {
           expect(reclaimed.isError).not.toBe(true);
           const denied = yield* invoke(
             "weave_thread_group_update",
-            { groupId, action: "clear_lead" },
+            { groupId: goalId, action: "rename", name: "From a linked environment" },
             {
               ...invocation,
-              thread: undefined,
               client: {
                 sessionId: "linked-client",
                 label: "Another environment",
@@ -558,7 +578,10 @@ describe("orchestrator MCP toolkit", () => {
               },
             },
           );
-          expect(denied.isError).toBe(true);
+          expect(denied.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("cannot change this environment's goals"),
+          });
           const removed = yield* invoke("weave_thread_group_update", { groupId, action: "remove" });
           expect(removed.isError).not.toBe(true);
           expect((yield* groups.list()).groups[0]?.leadThread).toBeNull();
