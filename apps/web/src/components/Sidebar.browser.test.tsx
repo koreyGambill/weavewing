@@ -450,7 +450,9 @@ it.each([false, true])(
       <>
         <style>{appCss}</style>
         <SidebarProvider style={{ height: 700, minHeight: 700 }}>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <SidebarFrame collapsible="none">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </SidebarFrame>
         </SidebarProvider>
       </>,
     );
