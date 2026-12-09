@@ -44,7 +44,10 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import { channelPosts, channelsAtom } from "../state/channels";
 import { openChannels } from "./channels/channelNavigation";
-import { createChannelNotificationObserver } from "./channels/channelNotifications";
+import {
+  channelNotificationLabel,
+  createChannelNotificationObserver,
+} from "./channels/channelNotifications";
 import { openInbox } from "./inbox/openInbox";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
@@ -270,6 +273,7 @@ export function startThreadNotifications(
     title: string;
     body?: string;
     severity: NotificationSeverity;
+    source: "alert" | "post";
     tag: string;
     open: () => void;
   }) => {
@@ -277,7 +281,7 @@ export function startThreadNotifications(
     const critical = item.severity === "critical";
     const info = item.severity === "info";
     const looking = document.visibilityState === "visible" && document.hasFocus();
-    const label = critical ? "Critical notification" : info ? "Channel post" : "Warning";
+    const label = channelNotificationLabel(item.source, item.severity);
     if (critical && hasNotificationSound(mode)) {
       void playNotificationSound("input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -473,6 +477,7 @@ export function startThreadNotifications(
                   title: item.title,
                   ...(item.body ? { body: item.body } : {}),
                   severity: item.severity,
+                  source: "alert",
                   tag: `inbox:${environmentId}:${item.id}`,
                   open: () => openInbox({ environmentId, id: item.id }),
                 });
@@ -551,6 +556,7 @@ export function startThreadNotifications(
               title: post.title,
               body: post.body,
               severity,
+              source: "post",
               tag: `channel:${key}:${post.id}`,
               open: () => openChannels(key, null, null, post.id),
             });

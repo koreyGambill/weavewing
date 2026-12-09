@@ -1,7 +1,10 @@
 import type { Channel, ChannelPost } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { createChannelNotificationObserver } from "./channelNotifications";
+import {
+  channelNotificationLabel,
+  createChannelNotificationObserver,
+} from "./channelNotifications";
 
 const channel: Channel = {
   id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
@@ -50,4 +53,15 @@ it("leaves every Alerts post to the legacy notification watcher", () => {
   const alerts = { ...channel, kind: "alerts" as const };
   expect(observe(alerts, [post(1)])).toEqual([]);
   expect(observe(alerts, [post(2), post(1)])).toEqual([]);
+});
+
+it.each([
+  ["alert", "critical", "P0"],
+  ["alert", "warning", "P1"],
+  ["alert", "info", "Alert"],
+  ["post", "critical", "Failed"],
+  ["post", "warning", "Warning"],
+  ["post", "info", "Channel post"],
+] as const)("labels a %s toast of %s severity %s", (source, severity, label) => {
+  expect(channelNotificationLabel(source, severity)).toBe(label);
 });
