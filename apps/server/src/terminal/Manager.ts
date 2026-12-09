@@ -38,6 +38,7 @@ import {
   type ResourceMonitorProcessTableEntry,
   type TerminalSessionSnapshot,
   type TerminalSessionStatus,
+  type TerminalShellFamily,
   type TerminalSummary,
   type TerminalWriteInput,
   ClaudeSettings,
@@ -761,6 +762,37 @@ const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(func
     candidate("sh"),
   ]);
 });
+
+const POSIX_SHELL_NAMES = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"]);
+
+/** Classifies a shell command by the quoting rules its input follows. */
+export function terminalShellFamily(
+  command: string,
+  platform: NodeJS.Platform,
+): TerminalShellFamily {
+  const name = basenameForPlatform(command, platform)
+    .toLowerCase()
+    .replace(/\.exe$/u, "");
+  if (platform === "win32") {
+    if (name === "pwsh" || name === "powershell") return "powershell";
+    if (name === "cmd") return "cmd";
+    return "other";
+  }
+  if (POSIX_SHELL_NAMES.has(name)) return "posix";
+  if (name === "fish") return "fish";
+  return "other";
+}
+
+/**
+ * The family of the shell a new thread terminal starts. Later candidates replace it only when it
+ * fails to spawn, and those fallbacks are the platform's stock shells.
+ */
+export const resolveTerminalShellFamily = Effect.fn("terminal.resolveTerminalShellFamily")(
+  function* (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) {
+    const [first] = yield* resolveShellCandidates(undefined, platform, env, false);
+    return first === undefined ? "other" : terminalShellFamily(first.shell, platform);
+  },
+);
 
 function isRetryableShellSpawnError(error: PtyAdapter.PtySpawnError): boolean {
   const queue: unknown[] = [error];

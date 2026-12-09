@@ -116,7 +116,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { openEditorFind, SearchableSource } from "./fileFind";
 import { resolveFileHeaderActions } from "./fileHeaderActions.logic";
 import { FileRemoteHeaderActions, useFileLinkState } from "./FileRemoteActions";
-import { fileVimCommand, resolveVimDirectory } from "./fileVimCommand";
+import { fileVimCommand, resolveVimDirectory, vimShellSupport } from "./fileVimCommand";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
@@ -1629,27 +1629,27 @@ export default function FilePreviewPanel({
     !showsLargeText &&
     (isMedia || isPdf || (!isDocument && file.readError?.failure !== "binary_file"));
   const [vimStartFolder] = useVimStartFolder();
-  const terminalOs = serverConfig?.environment.platform.os;
-  const windows = terminalOs === "windows";
+  const vimShell = vimShellSupport(serverConfig?.environment.platform);
   const vimDirectory =
     absolutePath === null
       ? null
       : resolveVimDirectory(absolutePath, filesRoot ?? cwd, isFolder, vimStartFolder);
   const vimTarget =
-    absolutePath &&
-    vimDirectory &&
-    !attachment &&
-    canOperateTerminal &&
-    (windows || terminalOs === "darwin" || terminalOs === "linux")
+    absolutePath && vimDirectory && !attachment && canOperateTerminal
       ? { directory: vimDirectory, file: isFolder ? null : absolutePath }
       : null;
-  const vimCommand = vimTarget
-    ? fileVimCommand(vimTarget.directory, vimTarget.file, windows)
-    : null;
-  const vimUnavailableReason =
-    windows && vimTarget && vimCommand === null
-      ? "This path cannot be passed safely to Vim on Windows"
+  const vimCommand =
+    vimTarget && vimShell.supported
+      ? fileVimCommand(vimTarget.directory, vimTarget.file, vimShell.windows)
       : null;
+  const vimUnavailableReason =
+    vimTarget === null
+      ? null
+      : !vimShell.supported
+        ? vimShell.reason
+        : vimShell.windows && vimCommand === null
+          ? "This path cannot be passed safely to Vim on Windows"
+          : null;
   const fileLink = useFileLinkState({
     environmentId,
     cwd,
@@ -1692,7 +1692,9 @@ export default function FilePreviewPanel({
     const launched = terminalActions.launchTerminal({
       freshSession: true,
       // Windows PowerShell and cmd have different directory-change syntax.
-      ...(windows ? { location: { cwd: vimDirectory, worktreePath: null } } : {}),
+      ...(vimShell.supported && vimShell.windows
+        ? { location: { cwd: vimDirectory, worktreePath: null } }
+        : {}),
       place: (terminalId) => useRightPanelStore.getState().openTerminal(threadRef, terminalId),
     });
     if (!launched) return false;

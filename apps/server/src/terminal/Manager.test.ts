@@ -3805,3 +3805,31 @@ it.layer(
     }),
   );
 });
+
+it.each([
+  ["/bin/bash", "linux", "posix"],
+  ["/usr/bin/zsh", "darwin", "posix"],
+  ["/bin/sh", "linux", "posix"],
+  ["/opt/homebrew/bin/fish", "darwin", "fish"],
+  ["/bin/tcsh", "linux", "other"],
+  ["/usr/bin/pwsh", "linux", "other"],
+  ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "win32", "powershell"],
+  ["powershell.exe", "win32", "powershell"],
+  ["C:\\Windows\\System32\\CMD.EXE", "win32", "cmd"],
+  ["C:\\Program Files\\Git\\bin\\bash.exe", "win32", "other"],
+] as const)("classifies %s on %s as %s", (command, platform, family) => {
+  expect(TerminalManager.terminalShellFamily(command, platform)).toBe(family);
+});
+
+it.effect.each([
+  { env: { SHELL: "/bin/zsh" }, platform: "linux", family: "posix" },
+  { env: { SHELL: "/usr/bin/tcsh" }, platform: "darwin", family: "other" },
+  { env: { SHELL: "/usr/local/bin/fish -l" }, platform: "linux", family: "fish" },
+  { env: {}, platform: "linux", family: "posix" },
+  { env: {}, platform: "win32", family: "powershell" },
+] as const)("reports the default terminal shell for $env on $platform as $family", (row) =>
+  TerminalManager.resolveTerminalShellFamily(row.platform, row.env).pipe(
+    Effect.map((resolved) => expect(resolved).toBe(row.family)),
+    Effect.provide(NodeServices.layer),
+  ),
+);

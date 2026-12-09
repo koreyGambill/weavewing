@@ -23,6 +23,7 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { NATIVE_SESSION_DRIVERS } from "../peer/NativeSessionTransfer.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
+import { resolveTerminalShellFamily } from "../terminal/Manager.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -194,6 +195,10 @@ export const make = Effect.gen(function* () {
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
   const machine = yield* detectServerEnvironmentMachineKind();
+  const terminalShell = yield* resolveTerminalShellFamily(
+    hostPlatform,
+    yield* HostProcess.Environment,
+  );
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -214,6 +219,7 @@ export const make = Effect.gen(function* () {
       os: platformOs(hostPlatform),
       arch: platformArch(hostArchitecture),
       ...(machine === null ? {} : { machine }),
+      terminalShell,
     },
     serverVersion: packageJson.version,
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,

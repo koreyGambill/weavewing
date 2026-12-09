@@ -60,10 +60,15 @@ export const EnvironmentMachineKind = Schema.Literals(ENVIRONMENT_MACHINE_KINDS)
 export type EnvironmentMachineKind = typeof EnvironmentMachineKind.Type;
 export const isEnvironmentMachineKind = Schema.is(EnvironmentMachineKind);
 
+/** The quoting family of the shell a new terminal starts; "other" has no known quoting rules. */
+export const TerminalShellFamily = Schema.Literals(["posix", "fish", "powershell", "cmd", "other"]);
+export type TerminalShellFamily = typeof TerminalShellFamily.Type;
+
 export const ExecutionEnvironmentPlatform = Schema.Struct({
   os: ExecutionEnvironmentPlatformOs,
   arch: ExecutionEnvironmentPlatformArch,
   machine: ForwardCompatibleOptional(EnvironmentMachineKind),
+  terminalShell: ForwardCompatibleOptional(TerminalShellFamily),
 });
 
 // Kept outside settings.ts to avoid an orchestration import cycle.

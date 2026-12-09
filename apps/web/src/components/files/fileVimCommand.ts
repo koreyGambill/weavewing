@@ -1,5 +1,40 @@
+import type { ExecutionEnvironmentPlatform } from "@weave/contracts";
 import { isAbsolutePath, workspaceRelativeFilePath } from "@weave/shared/path";
 import { parentHostFolder } from "./filesRoot";
+
+export type VimShellSupport =
+  | { readonly supported: true; readonly windows: boolean }
+  | { readonly supported: false; readonly reason: string | null };
+
+/**
+ * Whether `fileVimCommand` can quote for the shell a new terminal on this platform starts: Bourne
+ * shells and fish on macOS and Linux, PowerShell and cmd on Windows. A null reason means Vim is
+ * not offered at all.
+ */
+export function vimShellSupport(
+  platform: Pick<ExecutionEnvironmentPlatform, "os" | "terminalShell"> | undefined,
+): VimShellSupport {
+  const os = platform?.os;
+  const shell = platform?.terminalShell;
+  if (os !== "darwin" && os !== "linux" && os !== "windows") {
+    return { supported: false, reason: null };
+  }
+  if (shell === undefined) {
+    return { supported: false, reason: "Update this environment's server to open files in Vim" };
+  }
+  const windows = os === "windows";
+  const quotable = windows
+    ? shell === "powershell" || shell === "cmd"
+    : shell === "posix" || shell === "fish";
+  return quotable
+    ? { supported: true, windows }
+    : {
+        supported: false,
+        reason: windows
+          ? "Vim needs PowerShell or cmd as the terminal shell"
+          : "Vim needs a Bourne-compatible shell or fish as the terminal shell",
+      };
+}
 
 export function resolveVimDirectory(
   target: string,

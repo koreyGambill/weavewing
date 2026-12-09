@@ -15,7 +15,7 @@ import {
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
-  os: "linux" as "linux" | "windows" | null,
+  os: "linux" as "linux" | "linuxTcsh" | "windows" | null,
   launchTerminal: vi.fn(),
   writeToTerminal: vi.fn(),
   readError: null as { failure: string; operation?: string; message: string } | null,
@@ -49,11 +49,15 @@ vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const configs = {
     linux: Atom.make({
-      environment: { platform: { os: "linux" }, capabilities: {} },
+      environment: { platform: { os: "linux", terminalShell: "posix" }, capabilities: {} },
+      settings: {},
+    }),
+    linuxTcsh: Atom.make({
+      environment: { platform: { os: "linux", terminalShell: "other" }, capabilities: {} },
       settings: {},
     }),
     windows: Atom.make({
-      environment: { platform: { os: "windows" }, capabilities: {} },
+      environment: { platform: { os: "windows", terminalShell: "powershell" }, capabilities: {} },
       settings: {},
     }),
   };
@@ -281,6 +285,23 @@ it("explains why Vim cannot open a Windows folder with shell metacharacters", as
   await vi.waitFor(() => {
     const reason = [...document.querySelectorAll('[role="menuitem"]')].find(
       (item) => item.textContent === "This path cannot be passed safely to Vim on Windows",
+    );
+    expect(reason?.getAttribute("aria-disabled")).toBe("true");
+  });
+  expect(state.launchTerminal).not.toHaveBeenCalled();
+});
+
+it("refuses Vim with a reason when the terminal shell has no known quoting rules", async () => {
+  using _settings = setup();
+  state.os = "linuxTcsh";
+  await using screen = await render(filePreview(null));
+  await expect.element(screen.getByRole("tree")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Open .*Vim/ })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Choose editor" }));
+  await vi.waitFor(() => {
+    const reason = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (item) =>
+        item.textContent === "Vim needs a Bourne-compatible shell or fish as the terminal shell",
     );
     expect(reason?.getAttribute("aria-disabled")).toBe("true");
   });

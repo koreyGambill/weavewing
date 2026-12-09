@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { fileVimCommand, resolveVimDirectory } from "./fileVimCommand";
+import { fileVimCommand, resolveVimDirectory, vimShellSupport } from "./fileVimCommand";
 
 it("keeps the interactive vim alias and quotes its file argument", () => {
   expect(fileVimCommand("/work", "/work/a file's $name.txt", false)).toBe(
@@ -80,3 +80,43 @@ it.each([
     expect(fileVimCommand(directory, `${path}a`, windows)).toBeNull();
   },
 );
+
+it.each([
+  [
+    { os: "linux", terminalShell: "posix" },
+    { supported: true, windows: false },
+  ],
+  [
+    { os: "darwin", terminalShell: "fish" },
+    { supported: true, windows: false },
+  ],
+  [
+    { os: "windows", terminalShell: "powershell" },
+    { supported: true, windows: true },
+  ],
+  [
+    { os: "windows", terminalShell: "cmd" },
+    { supported: true, windows: true },
+  ],
+] as const)("offers Vim for %o", (platform, support) => {
+  expect(vimShellSupport(platform)).toEqual(support);
+});
+
+it.each([
+  [{ os: "linux", terminalShell: "other" }, "Bourne-compatible shell or fish"],
+  [{ os: "darwin", terminalShell: "powershell" }, "Bourne-compatible shell or fish"],
+  [{ os: "windows", terminalShell: "posix" }, "PowerShell or cmd"],
+  [{ os: "linux", terminalShell: undefined }, "Update this environment's server"],
+] as const)("refuses Vim for %o with a reason", (platform, reason) => {
+  const support = vimShellSupport(platform);
+  expect(support.supported).toBe(false);
+  expect(support.supported ? null : support.reason).toContain(reason);
+});
+
+it("does not offer Vim on an unknown platform or before the platform loads", () => {
+  expect(vimShellSupport({ os: "unknown", terminalShell: "posix" })).toEqual({
+    supported: false,
+    reason: null,
+  });
+  expect(vimShellSupport(undefined)).toEqual({ supported: false, reason: null });
+});
