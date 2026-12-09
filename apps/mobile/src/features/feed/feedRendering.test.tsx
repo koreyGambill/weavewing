@@ -161,6 +161,12 @@ vi.mock("../../components/ui/Sheet", () => ({
     </>
   ),
 }));
+vi.mock("../../components/ui/ScreenContent", () => ({
+  ScreenContent: ({ children }: { children?: ReactNode }) => children,
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 vi.mock("../../components/ui/FitSheet", () => ({
   FitSheet: ({ children, avoidsKeyboard }: { children?: ReactNode; avoidsKeyboard?: boolean }) => (
     <section data-scroll data-avoids-keyboard={avoidsKeyboard}>
@@ -324,7 +330,7 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   await act(async () => root.unmount());
 });
 
-it("keeps each Feed page in one scrollable beneath the sheet header and goes back from it", async () => {
+it("keeps each Feed page in one scrollable beneath the sheet header, with the timeline's controls pinned below it", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () =>
@@ -350,8 +356,16 @@ it("keeps each Feed page in one scrollable beneath the sheet header and goes bac
   const page = () => {
     const sheet = container.querySelector("[data-sheet]");
     expect(sheet?.children).toHaveLength(1);
-    expect(sheet?.firstElementChild?.hasAttribute("data-scroll")).toBe(true);
-    return sheet?.firstElementChild;
+    const scrolls = sheet?.querySelectorAll("[data-scroll]");
+    expect(scrolls).toHaveLength(1);
+    return scrolls?.[0];
+  };
+  // A timeline opens scrolled to its end, so its controls sit after the list, outside it.
+  const pinned = () => {
+    const scroll = page();
+    expect(scroll?.hasAttribute("data-scroll")).toBe(true);
+    expect(scroll?.parentElement?.lastElementChild).not.toBe(scroll);
+    return scroll?.parentElement?.lastElementChild;
   };
   const click = async (label: string) => {
     const target = [...container.querySelectorAll("button")].find((item) =>
@@ -363,8 +377,9 @@ it("keeps each Feed page in one scrollable beneath the sheet header and goes bac
   expect(page()?.textContent).toContain("New channel");
   expect(container.textContent).not.toContain("Header back");
   await click(channel.name);
-  expect(page()?.textContent).toContain("Back");
-  expect(page()?.textContent).toContain("Settings");
+  expect(page()?.textContent).not.toContain("Back");
+  expect(pinned()?.textContent).toContain("Back");
+  expect(pinned()?.textContent).toContain("Settings");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Settings");
   expect(page()?.getAttribute("data-avoids-keyboard")).toBe("true");

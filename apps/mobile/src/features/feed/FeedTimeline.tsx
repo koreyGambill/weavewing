@@ -14,8 +14,10 @@ import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/st
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -74,9 +76,6 @@ export function FeedTimeline(props: TimelineProps) {
   const controls = (
     <>
       {props.navigation}
-      {props.channel.settings.guidance ? (
-        <Text className="text-sm text-foreground-secondary">{props.channel.settings.guidance}</Text>
-      ) : null}
       {props.channel.kind === "alerts" ? (
         <Menu
           actions={alertFilters.map(({ value, label }) => ({
@@ -107,6 +106,13 @@ export function FeedTimeline(props: TimelineProps) {
       key={filter}
       {...props}
       controls={controls}
+      guidance={
+        props.channel.settings.guidance ? (
+          <Text className="text-sm text-foreground-secondary">
+            {props.channel.settings.guidance}
+          </Text>
+        ) : null
+      }
       filter={filter}
       readThrough={readThrough}
     />
@@ -115,6 +121,7 @@ export function FeedTimeline(props: TimelineProps) {
 
 function TimelineList({
   controls,
+  guidance,
   channel,
   environmentId,
   canManage,
@@ -123,6 +130,7 @@ function TimelineList({
   readThrough,
 }: TimelineProps & {
   controls: ReactNode;
+  guidance: ReactNode;
   filter: FeedFilter;
   readThrough: number | null | undefined;
 }) {
@@ -132,6 +140,7 @@ function TimelineList({
   const revision = channel.postsRevision ?? channel.latestPostAt;
   const lastRevision = useRef(revision);
   const [atBottom, setAtBottom] = useState(true);
+  const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const input: ChannelPostsInput = {
     channelId: channel.id,
@@ -231,179 +240,190 @@ function TimelineList({
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
-  // The list is the sheet's only child, so its automatic inset clears the translucent iOS header.
+  // Laid out like FitSheet with a footer: the list's automatic inset clears the translucent iOS
+  // header, and the controls stay pinned below it, where a list scrolled to its end opens.
   return (
-    <LegendList
-      key={listVersion}
-      renderScrollComponent={NativeScrollView}
-      initialScrollAtEnd
-      maintainScrollAtEnd
-      alignItemsAtEnd
-      estimatedItemSize={150}
-      contentInsetAdjustmentBehavior="automatic"
-      style={{ flex: 1 }}
-      contentContainerClassName="gap-3 px-4 py-3"
-      maintainVisibleContentPosition
-      data={[...posts].reverse()}
-      extraData={{ expanded, firstUnread, canManage, now }}
-      keyExtractor={(post) => String(post.id)}
-      onStartReached={loadOlder}
-      onStartReachedThreshold={0.3}
-      onScroll={({ nativeEvent }) =>
-        setAtBottom(
-          nativeEvent.contentSize.height -
-            nativeEvent.layoutMeasurement.height -
-            nativeEvent.contentOffset.y <=
-            24,
-        )
-      }
-      scrollEventThrottle={100}
-      ListHeaderComponent={
-        <View className="gap-2">
-          {controls}
-          {failed.length > 0 ? (
-            <Button
-              label="Retry loading posts"
-              onPress={() => {
-                for (const { atom } of failed) registry.refresh(atom);
-              }}
-            />
-          ) : cursor != null && !lastPage.result.waiting ? (
-            <Button label="Load older posts" onPress={loadOlder} />
-          ) : null}
-        </View>
-      }
-      ListFooterComponent={
-        gap ? <Button label="New posts, back to latest" onPress={latest} /> : undefined
-      }
-      ListEmptyComponent={
-        <Text className="text-foreground-secondary">
-          {AsyncResult.isFailure(headResult) ||
-          pages.some(({ result }) => AsyncResult.isFailure(result))
-            ? "Could not load posts."
-            : AsyncResult.isInitial(headResult) ||
-                pages.some(({ result }) => AsyncResult.isInitial(result))
-              ? "Loading posts…"
-              : cursor != null
-                ? "None in recent posts. Load older posts to look further back."
-                : filter === "flagged"
-                  ? "No flagged posts."
-                  : filter === "unacknowledged"
-                    ? "No posts to acknowledge."
-                    : filter === "snoozed"
-                      ? "No snoozed alerts."
-                      : filter === "dismissed"
-                        ? "No dismissed alerts."
-                        : "No posts yet."}
-        </Text>
-      }
-      renderItem={({ item: post, index }) => {
-        const older = posts[posts.length - index];
-        const action = (value: PostAction) =>
-          void updateFeed(environmentId, {
-            type: "channel.post-action",
-            channelId: channel.id,
-            postId: post.id,
-            action: value,
-          }).then((ok) => {
-            if (ok) {
-              registry.refresh(headAtom);
-              for (const { atom } of pages) registry.refresh(atom);
-            }
-          });
-        const long = post.body.length > 800 || post.body.split("\n").length > 12;
-        const full = expanded.has(post.id);
-        const toggle = () =>
-          setExpanded((previous) => {
-            const next = new Set(previous);
-            if (next.has(post.id)) next.delete(post.id);
-            else next.add(post.id);
-            return next;
-          });
-        const destination = parseFeedDestination(post.link);
-        const linkLabel = post.linkLabel ?? "Open link";
-        const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
-        return (
-          <View className="gap-2">
-            {!older || day(older) !== day(post) ? (
-              <Text className="text-center text-foreground-secondary">{day(post)}</Text>
-            ) : null}
-            {post.id === firstUnread ? (
-              <Text className="border-b border-primary text-center text-primary-text">New</Text>
-            ) : null}
-            <View className="gap-2 rounded-xl bg-secondary p-3">
-              <Text className="text-sm text-foreground-secondary">
-                {[
-                  post.author.id,
-                  new Date(post.createdAt).toLocaleTimeString([], {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }),
-                  { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
-                  post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
-                  post.flagged ? "Flagged" : null,
-                  post.acknowledgedAt
-                    ? "Acknowledged"
-                    : channel.kind === "alerts" || channel.settings.mustAcknowledge
-                      ? "Needs acknowledgment"
-                      : null,
-                  post.alert?.dismissedAt ? "Dismissed" : null,
-                  post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now
-                    ? "Snoozed"
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
-              <Text selectable className="font-weave-medium">
-                {post.title}
-              </Text>
-              {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
-              {long ? (
+    <View collapsable={false} className="flex-1 bg-sheet">
+      <ScreenContent>
+        <LegendList
+          key={listVersion}
+          renderScrollComponent={NativeScrollView}
+          initialScrollAtEnd
+          maintainScrollAtEnd
+          alignItemsAtEnd
+          estimatedItemSize={150}
+          contentInsetAdjustmentBehavior="automatic"
+          style={{ flex: 1 }}
+          contentContainerClassName="gap-3 px-4 py-3"
+          maintainVisibleContentPosition
+          data={[...posts].reverse()}
+          extraData={{ expanded, firstUnread, canManage, now }}
+          keyExtractor={(post) => String(post.id)}
+          onStartReached={loadOlder}
+          onStartReachedThreshold={0.3}
+          onScroll={({ nativeEvent }) =>
+            setAtBottom(
+              nativeEvent.contentSize.height -
+                nativeEvent.layoutMeasurement.height -
+                nativeEvent.contentOffset.y <=
+                24,
+            )
+          }
+          scrollEventThrottle={100}
+          ListHeaderComponent={
+            <View className="gap-2">
+              {guidance}
+              {failed.length > 0 ? (
                 <Button
-                  label={full ? "Show less" : "Show full"}
-                  size="compact"
-                  tone="text"
-                  onPress={toggle}
+                  label="Retry loading posts"
+                  onPress={() => {
+                    for (const { atom } of failed) registry.refresh(atom);
+                  }}
                 />
+              ) : cursor != null && !lastPage.result.waiting ? (
+                <Button label="Load older posts" onPress={loadOlder} />
               ) : null}
-              <View className="flex-row flex-wrap gap-1">
-                <Button
-                  label="Copy"
-                  size="compact"
-                  tone="text"
-                  onPress={() => copyTextWithHaptic(`${post.title}\n${post.body}`)}
-                />
-                {destination ? (
-                  <Pressable
-                    accessibilityRole="link"
-                    accessibilityLabel={`${destination.host}, ${revealFeedLinkControls(linkLabel)}`}
-                    onPress={() => openFeedDestination(destination)}
-                    className="max-w-full self-start rounded-xl px-3 py-1.5 active:opacity-70"
-                  >
-                    <Text className="font-weave-medium text-primary-text">{destination.host}</Text>
-                    <Text numberOfLines={1} className="text-sm text-foreground-secondary">
-                      {revealFeedLinkControls(linkLabel)}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {openThread ? (
-                  <Button
-                    label="Open thread"
-                    size="compact"
-                    tone="text"
-                    onPress={() => onThread({ environmentId, threadId: openThread })}
-                  />
-                ) : null}
-                {canManage ? (
-                  <PostActions key={post.id} post={post} now={now} action={action} />
-                ) : null}
-              </View>
             </View>
-          </View>
-        );
-      }}
-    />
+          }
+          ListEmptyComponent={
+            <Text className="text-foreground-secondary">
+              {AsyncResult.isFailure(headResult) ||
+              pages.some(({ result }) => AsyncResult.isFailure(result))
+                ? "Could not load posts."
+                : AsyncResult.isInitial(headResult) ||
+                    pages.some(({ result }) => AsyncResult.isInitial(result))
+                  ? "Loading posts…"
+                  : cursor != null
+                    ? "None in recent posts. Load older posts to look further back."
+                    : filter === "flagged"
+                      ? "No flagged posts."
+                      : filter === "unacknowledged"
+                        ? "No posts to acknowledge."
+                        : filter === "snoozed"
+                          ? "No snoozed alerts."
+                          : filter === "dismissed"
+                            ? "No dismissed alerts."
+                            : "No posts yet."}
+            </Text>
+          }
+          renderItem={({ item: post, index }) => {
+            const older = posts[posts.length - index];
+            const action = (value: PostAction) =>
+              void updateFeed(environmentId, {
+                type: "channel.post-action",
+                channelId: channel.id,
+                postId: post.id,
+                action: value,
+              }).then((ok) => {
+                if (ok) {
+                  registry.refresh(headAtom);
+                  for (const { atom } of pages) registry.refresh(atom);
+                }
+              });
+            const long = post.body.length > 800 || post.body.split("\n").length > 12;
+            const full = expanded.has(post.id);
+            const toggle = () =>
+              setExpanded((previous) => {
+                const next = new Set(previous);
+                if (next.has(post.id)) next.delete(post.id);
+                else next.add(post.id);
+                return next;
+              });
+            const destination = parseFeedDestination(post.link);
+            const linkLabel = post.linkLabel ?? "Open link";
+            const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
+            return (
+              <View className="gap-2">
+                {!older || day(older) !== day(post) ? (
+                  <Text className="text-center text-foreground-secondary">{day(post)}</Text>
+                ) : null}
+                {post.id === firstUnread ? (
+                  <Text className="border-b border-primary text-center text-primary-text">New</Text>
+                ) : null}
+                <View className="gap-2 rounded-xl bg-secondary p-3">
+                  <Text className="text-sm text-foreground-secondary">
+                    {[
+                      post.author.id,
+                      new Date(post.createdAt).toLocaleTimeString([], {
+                        hour: "numeric",
+                        minute: "2-digit",
+                      }),
+                      { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
+                      post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
+                      post.flagged ? "Flagged" : null,
+                      post.acknowledgedAt
+                        ? "Acknowledged"
+                        : channel.kind === "alerts" || channel.settings.mustAcknowledge
+                          ? "Needs acknowledgment"
+                          : null,
+                      post.alert?.dismissedAt ? "Dismissed" : null,
+                      post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now
+                        ? "Snoozed"
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                  <Text selectable className="font-weave-medium">
+                    {post.title}
+                  </Text>
+                  {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
+                  {long ? (
+                    <Button
+                      label={full ? "Show less" : "Show full"}
+                      size="compact"
+                      tone="text"
+                      onPress={toggle}
+                    />
+                  ) : null}
+                  <View className="flex-row flex-wrap gap-1">
+                    <Button
+                      label="Copy"
+                      size="compact"
+                      tone="text"
+                      onPress={() => copyTextWithHaptic(`${post.title}\n${post.body}`)}
+                    />
+                    {destination ? (
+                      <Pressable
+                        accessibilityRole="link"
+                        accessibilityLabel={`${destination.host}, ${revealFeedLinkControls(linkLabel)}`}
+                        onPress={() => openFeedDestination(destination)}
+                        className="max-w-full self-start rounded-xl px-3 py-1.5 active:opacity-70"
+                      >
+                        <Text className="font-weave-medium text-primary-text">
+                          {destination.host}
+                        </Text>
+                        <Text numberOfLines={1} className="text-sm text-foreground-secondary">
+                          {revealFeedLinkControls(linkLabel)}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {openThread ? (
+                      <Button
+                        label="Open thread"
+                        size="compact"
+                        tone="text"
+                        onPress={() => onThread({ environmentId, threadId: openThread })}
+                      />
+                    ) : null}
+                    {canManage ? (
+                      <PostActions key={post.id} post={post} now={now} action={action} />
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            );
+          }}
+        />
+        <View
+          className="gap-2 bg-sheet px-4 pt-3"
+          style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+        >
+          {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
+          {controls}
+        </View>
+      </ScreenContent>
+    </View>
   );
 }
 
