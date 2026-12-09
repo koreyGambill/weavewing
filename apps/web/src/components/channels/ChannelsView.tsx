@@ -34,7 +34,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ChevronDownIcon, EllipsisIcon, UserRoundIcon } from "lucide-react";
+import { BellOffIcon, ChevronDownIcon, EllipsisIcon, UserRoundIcon } from "lucide-react";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { WaitingThreadsList } from "../waiting/threadList/WaitingOnYouRow";
 import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
@@ -75,7 +75,8 @@ function ChannelName({ entry }: { entry: Entry }) {
   const { channel, label } = entry;
   const urgent = channel.unacknowledgedAlerts?.urgent ?? 0;
   const total = urgent + (channel.unacknowledgedAlerts?.important ?? 0);
-  const dot = channel.unreadCount > 0 && channel.settings.unreadDot !== "muted";
+  const muted = channel.settings.unreadDot === "muted";
+  const dot = channel.unreadCount > 0 && !muted;
   return (
     <>
       <Tooltip>
@@ -90,8 +91,18 @@ function ChannelName({ entry }: { entry: Entry }) {
         >
           {label}
         </TooltipTrigger>
-        <TooltipPopup>{total > 0 ? `${label} · ${alertCountLabel(total)}` : label}</TooltipPopup>
+        <TooltipPopup>
+          {[label, total > 0 ? alertCountLabel(total) : null, muted ? "Muted" : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </TooltipPopup>
       </Tooltip>
+      {muted ? (
+        <>
+          <BellOffIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+          <span className="sr-only">Muted</span>
+        </>
+      ) : null}
       {total > 0 ? (
         <>
           <span

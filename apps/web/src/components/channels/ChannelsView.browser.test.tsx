@@ -185,3 +185,18 @@ it("confirms a copied post with a toast", async () => {
   await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("Nightly backup\n\nAll good"));
   await expect.element(page.getByText("Copied post")).toBeVisible();
 });
+
+it("marks a muted channel in the channel list", async () => {
+  const muted: Channel = {
+    ...feed,
+    id: "00000000-0000-4000-8000-000000000003" as Channel["id"],
+    slug: "noise",
+    name: "Noise",
+    settings: { ...feed.settings, unreadDot: "muted" },
+  };
+  const mounted = await mountFeed([feed, muted], [post(1)]);
+  await using _app = mounted.stack;
+  const list = mounted.feed.getByRole("navigation", { name: "Channel list" });
+  await expect.element(list.getByRole("button", { name: "Noise Muted" })).toBeVisible();
+  await expect.element(list.getByRole("button", { name: "Backups", exact: true })).toBeVisible();
+});
