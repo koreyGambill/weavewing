@@ -663,7 +663,7 @@ export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResu
 
 const GroupUpdateFields = {
   groupId: GroupId,
-  clientRequestId: Schema.optionalKey(TrimmedNonEmptyString),
+  clientRequestId: Schema.optionalKey(OrchestratorMcpClientRequestId),
 };
 const ThreadGroupUpdateFields = {
   ...GroupUpdateFields,

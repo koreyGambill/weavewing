@@ -5,10 +5,12 @@ import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadWaitResult,
+  OrchestratorMcpThreadGroupUpdateInput,
 } from "./orchestratorMcp.ts";
 
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
+const decodeThreadGroupUpdate = Schema.decodeUnknownSync(OrchestratorMcpThreadGroupUpdateInput);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 describe("orchestrator MCP contracts", () => {
@@ -67,6 +69,17 @@ describe("orchestrator MCP contracts", () => {
         pendingApproval: { ...pendingApproval, kind: "user_input" },
       }),
     ).toThrow();
+  });
+
+  it("accepts only bounded Unicode request IDs for group updates", () => {
+    const request = { action: "clear_lead", groupId: "a4f8b337-2022-41d7-bfd5-5a365b209731" };
+    expect(
+      decodeThreadGroupUpdate({ ...request, clientRequestId: "a".repeat(254) + "😀" })
+        .clientRequestId,
+    ).toBe("a".repeat(254) + "😀");
+    for (const clientRequestId of ["a".repeat(257), "\uD800"]) {
+      expect(() => decodeThreadGroupUpdate({ ...request, clientRequestId })).toThrow();
+    }
   });
 
   it("decodes a running-task next written by another version", () => {
