@@ -11,6 +11,7 @@ import {
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -647,5 +648,62 @@ it.effect(
           .pipe(Effect.flip);
         assert.strictEqual(error.reason, reason);
       }
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "retains unacknowledged posts past age and count limits and prunes by surviving rows",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const sql = yield* SqlClient.SqlClient;
+      const author = { kind: "user", id: "test" } as const;
+      const name = "Escalations";
+      const first = yield* service.postChannel(
+        { name, title: "Old alert", outcome: "warn" },
+        author,
+      );
+      const channel = (yield* service.listChannels()).find((item) => item.id === first.channelId);
+      if (!channel) return yield* Effect.die("Expected the feed");
+      const channelId = channel.id;
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId,
+          settings: { ...channel.settings, mustAcknowledge: true, historyDays: 1 },
+        },
+        author,
+      );
+      yield* TestClock.adjust(Duration.days(2));
+      yield* sql`UPDATE channels SET last_sequence = 600 WHERE id = ${channelId}`;
+      yield* service.postChannel({ name, title: "Recent post" }, author);
+      assert.strictEqual(
+        (yield* service.listChannels()).find((item) => item.id === channelId)?.unacknowledgedCount,
+        2,
+      );
+      assert.strictEqual(
+        (yield* service.listChannels()).find((item) => item.id === channelId)?.unreadHasIssues,
+        true,
+      );
+      assert.lengthOf((yield* service.pageChannel({ channelId })).posts, 2);
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId,
+          settings: { ...channel.settings, mustAcknowledge: false, historyDays: 90 },
+        },
+        author,
+      );
+      yield* service.postChannel({ name, title: "Post across the cursor gap" }, author);
+      assert.lengthOf((yield* service.pageChannel({ channelId })).posts, 3);
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId,
+          settings: { ...channel.settings, historyDays: 1 },
+        },
+        author,
+      );
+      assert.lengthOf((yield* service.pageChannel({ channelId })).posts, 2);
     }).pipe(Effect.provide(testLayer)),
 );

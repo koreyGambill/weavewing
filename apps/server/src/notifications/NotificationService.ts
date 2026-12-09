@@ -248,6 +248,23 @@ const make = Effect.gen(function* () {
   const severityRank = sql`(CASE severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END)`;
   const unread = (now: string) =>
     sql`${delivered} AND read_at IS NULL AND dismissed_at IS NULL AND (snoozed_until IS NULL OR julianday(snoozed_until) <= julianday(${now}))`;
+  const retained = (now: string) => sql`channel_id IN (
+    SELECT id FROM channels WHERE slug = 'alerts'
+      OR (must_acknowledge = 1 AND notifications.read_at IS NULL)
+      OR julianday(notifications.created_at) >= julianday(${now}) - history_days
+  )`;
+  const pruneChannel = Effect.fn("NotificationService.pruneChannel")(function* (
+    channelId: string,
+    now: string,
+  ) {
+    if (channelId === ALERTS_ID) return;
+    yield* sql`DELETE FROM notifications WHERE channel_id = ${channelId} AND NOT (${retained(now)})`;
+    yield* sql`DELETE FROM notifications WHERE id IN (
+      SELECT n.id FROM notifications n JOIN channels c ON n.channel_id = c.id
+      WHERE c.id = ${channelId} AND (c.must_acknowledge = 0 OR n.read_at IS NOT NULL)
+      ORDER BY n.channel_sequence DESC LIMIT -1 OFFSET ${MAX_POSTS}
+    )`;
+  });
   const notifies = sql`channel_id IN (
     SELECT id FROM channels WHERE unread_dot <> 'muted' AND
       (notify = 'every-post' OR (notify = 'failures-and-warnings' AND
@@ -265,7 +282,7 @@ const make = Effect.gen(function* () {
       severity: NotificationSeverity;
       count: number;
     }>`SELECT severity, count(*) AS count FROM notifications
-      WHERE ${unread(now)} AND ${ringing}
+      WHERE ${unread(now)} AND ${ringing} AND ${retained(now)}
       AND (channel_id = ${ALERTS_ID} OR channel_sequence > (
         SELECT read_through FROM channels WHERE channels.id = notifications.channel_id
       )) GROUP BY severity`;
@@ -630,9 +647,8 @@ const make = Effect.gen(function* () {
         AND n.severity = 'critical' THEN n.id END) AS urgent,
       count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
         AND n.severity <> 'critical' THEN n.id END) AS important
-      FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered}) n
-        ON n.channel_id = c.id AND (c.slug = 'alerts' OR
-          julianday(n.created_at) >= julianday(${now}) - c.history_days)
+      FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}) n
+        ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
     return yield* Effect.forEach(rows, (row) =>
       decodeChannel({
@@ -668,8 +684,7 @@ const make = Effect.gen(function* () {
         AND (${postId} IS NULL OR channel_sequence = ${postId})
         AND (${input.unacknowledged !== true} OR read_at IS NULL)
         AND (${input.flagged !== true} OR flagged = 1)
-        AND (channel_id = ${ALERTS_ID} OR julianday(created_at) >= julianday(${now}) -
-          (SELECT history_days FROM channels WHERE channels.id = notifications.channel_id))
+        AND ${retained(now)}
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
     const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
       toPost(row).pipe(
@@ -736,12 +751,7 @@ const make = Effect.gen(function* () {
       )`;
           const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
           if (row === undefined) return yield* channelStorageError();
-          if (row.channel_id !== ALERTS_ID) {
-            yield* sql`DELETE FROM notifications WHERE channel_id = ${row.channel_id}
-          AND (channel_sequence <= ${row.channel_sequence - MAX_POSTS}
-            OR julianday(created_at) < julianday(${now}) -
-              (SELECT history_days FROM channels WHERE id = ${row.channel_id}))`;
-          }
+          yield* pruneChannel(row.channel_id, now);
           return yield* toPost(row);
         }),
       );
@@ -802,10 +812,7 @@ const make = Effect.gen(function* () {
           notify = ${settings.notify}, history_days = ${settings.historyDays},
           raise_bell = ${settings.raiseBell}, must_acknowledge = ${alerts || settings.mustAcknowledge}
           WHERE id = ${input.channelId}`;
-              if (!alerts) {
-                yield* sql`DELETE FROM notifications WHERE channel_id = ${input.channelId}
-                AND julianday(created_at) < julianday(${now}) - ${settings.historyDays}`;
-              }
+              yield* pruneChannel(input.channelId, now);
             }),
           );
           break;
