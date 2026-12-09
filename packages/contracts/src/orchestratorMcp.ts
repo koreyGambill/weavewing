@@ -681,7 +681,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   }),
   Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("remove") }),
   Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("set_lead") }),
-  Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("clear_lead") }),
+  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("clear_lead") }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("create_goal"),

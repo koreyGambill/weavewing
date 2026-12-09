@@ -4092,14 +4092,21 @@ const make = Effect.gen(function* () {
         if (
           input.action === "create_goal" ||
           input.action === "rename" ||
-          input.action === "set_status"
+          input.action === "set_status" ||
+          input.action === "clear_lead"
         ) {
-          const { parent } = yield* loadCaller(scope, []);
+          const { parent } = yield* loadCaller(scope, ["runs"]);
           yield* assertNotLinked(
             { scope, caller: parent?.thread },
             "change this environment's goals",
           );
+          if (parent === undefined)
+            return yield* failure("target_required", "Run this action from a Weavewing thread.");
+          yield* assertLiveCaller(scope, parent);
           switch (input.action) {
+            case "clear_lead":
+              commands.push({ type: "group.set-lead", groupId, threadId: null });
+              break;
             case "create_goal":
               commands.push({
                 type: "group.create",
@@ -4153,12 +4160,17 @@ const make = Effect.gen(function* () {
             case "remove":
               commands.push({ type: "membership.remove", groupId, threadId });
               break;
-            case "clear_lead":
             case "set_lead":
+              if (parent === undefined)
+                return yield* failure(
+                  "target_required",
+                  "Run this action from a Weavewing thread.",
+                );
+              yield* assertLiveCaller(scope, parent);
               commands.push({
                 type: "group.set-lead",
                 groupId,
-                threadId: input.action === "clear_lead" ? null : threadId,
+                threadId,
               });
               break;
           }

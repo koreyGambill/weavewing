@@ -139,6 +139,31 @@ export class GroupDecision {
     }
   }
 
+  private authorizeAgentChange(command: GroupCommand, actor: GroupMembershipActor) {
+    if (actor.kind !== "thread") return;
+    const group = this.groups.get(command.groupId);
+    let initiative: Group | undefined;
+    if (command.type === "group.create" && command.kind === "goal" && command.parentId != null) {
+      initiative = this.groups.get(command.parentId);
+    } else if (command.type === "group.rename" || command.type === "group.set-status") {
+      if (group?.kind !== "goal") return new GroupError({ reason: "goal-required" });
+      if (group.parentId !== null) initiative = this.groups.get(group.parentId);
+    } else if (group?.kind === "initiative" && command.type === "group.set-lead") {
+      if (group.leadThread === null && command.threadId === actor.threadId) return;
+      initiative = group;
+    } else if (
+      group?.kind === "initiative" &&
+      command.type === "membership.remove" &&
+      group.leadThread?.threadId === command.threadId
+    ) {
+      initiative = group;
+    } else return;
+
+    if (initiative?.kind !== "initiative" || !sameThread(initiative.leadThread, actor)) {
+      return new GroupError({ reason: "initiative-lead-required" });
+    }
+  }
+
   apply(
     command: GroupCommand,
     context: {
@@ -150,6 +175,8 @@ export class GroupDecision {
       readonly membershipId: MembershipId | undefined;
     },
   ): GroupError | undefined {
+    const denied = this.authorizeAgentChange(command, context.actor);
+    if (denied !== undefined) return denied;
     const current = this.groups.get(command.groupId);
     if (command.type === "group.create") {
       if (current !== undefined) return new GroupError({ reason: "group-exists" });

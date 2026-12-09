@@ -509,9 +509,34 @@ describe("orchestrator MCP toolkit", () => {
               entries: [{ changes: [{ entity: "group", after: { id: goalId, status: "done" } }] }],
             },
           });
+          const initiativeRename = yield* invoke("weave_thread_group_update", {
+            groupId,
+            action: "rename",
+            name: "Disallowed initiative rename",
+          });
+          expect(initiativeRename.isError).toBe(true);
+          const cleared = yield* invoke("weave_thread_group_update", {
+            groupId,
+            action: "clear_lead",
+          });
+          expect(cleared.isError).not.toBe(true);
+          const withoutLead = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: goalId,
+            status: null,
+          });
+          expect(withoutLead.isError).toBe(true);
+          expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.status).toBe(
+            "done",
+          );
+          const reclaimed = yield* invoke("weave_thread_group_update", {
+            groupId,
+            action: "set_lead",
+          });
+          expect(reclaimed.isError).not.toBe(true);
           const denied = yield* invoke(
             "weave_thread_group_update",
-            { groupId, action: "clear_lead", threadId: parentThreadId },
+            { groupId, action: "clear_lead" },
             {
               ...invocation,
               thread: undefined,
