@@ -14,7 +14,7 @@ export function RecordBudget({ budget }: { budget: ThreadRecordPreview["budget"]
       <meter
         value={Math.min(estimatedTokens, maxTokens)}
         max={maxTokens}
-        aria-label="Thread record token budget including drafts"
+        aria-label="Thread record token budget for confirmed entries"
         className="mr-1 h-2 w-10 [appearance:none] [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-muted [&::-webkit-meter-optimum-value]:bg-current [&::-moz-meter-bar]:bg-current"
       />
       <span className="tabular-nums">
