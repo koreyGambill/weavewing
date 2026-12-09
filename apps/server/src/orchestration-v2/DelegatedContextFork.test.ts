@@ -15,7 +15,11 @@ import {
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -33,10 +37,14 @@ const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("Execution is paused after dispatch for transfer inspection"),
 };
-const layer = ProviderReplayHarness.layerWithRegistry(
-  { name: "delegated-context-fork" },
-  ProviderAdapterRegistry.layerFromAdapters([adapter]),
-  { runEffectWorker: false },
+const database = SqlitePersistence.layerMemory;
+const layer = Layer.merge(
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "delegated-context-fork" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    { databaseLayer: database, runEffectWorker: false },
+  ),
+  ThreadRecord.layer.pipe(Layer.provide(database)),
 );
 
 const createThread = (threadId: ThreadId, projectId = "context-fork-project") =>
@@ -188,16 +196,45 @@ const transferSummary = (
     )
     .toSorted();
 
-it.effect("a delegated task starts fresh unless a context source is selected", () =>
+it.effect("only a delegate with context inherits the record as it stands when forked", () =>
   Effect.gen(function* () {
     const parentId = ThreadId.make("fresh-parent");
+    const sourceRunId = RunId.make("fresh-parent-run-1");
+    const record = yield* ThreadRecord.ThreadRecord;
     yield* createThread(parentId);
-    yield* writeFinishedRun(parentId, RunId.make("fresh-parent-run-1"), 1);
+    const entry = {
+      kind: "instruction" as const,
+      label: "Tests",
+      appliesTo: "This project",
+      text: "Run smoke tests.",
+    };
+    const original = yield* record.add({ threadId: parentId, entry }, "user");
+    yield* writeFinishedRun(parentId, sourceRunId, 1);
+    yield* TestClock.adjust(1);
+    const current = yield* record.revise(
+      {
+        threadId: parentId,
+        id: original.id,
+        expectedRevision: original.revision,
+        entry: { ...entry, text: "Run smoke and migration tests." },
+      },
+      "user",
+    );
     yield* startTurn(parentId, "lead");
     const child = yield* delegate(parentId, "review the diff");
     assert.deepStrictEqual(
       child.contextTransfers.map((transfer) => transfer.type),
       ["subagent_spawn"],
+    );
+    assert.strictEqual((yield* record.preview(child.thread.id)).text, "");
+
+    const fork = yield* delegate(parentId, "review with the prior conversation", {
+      contextSource: { threadId: parentId, point: { type: "run", runId: sourceRunId } },
+    });
+    const inherited = (yield* record.read({ threadId: fork.thread.id })).entries;
+    assert.deepStrictEqual(
+      inherited.map((entry) => [entry.text, entry.inheritedFrom]),
+      [[current.text, { threadId: parentId, id: original.id }]],
     );
   }).pipe(Effect.provide(layer)),
 );
