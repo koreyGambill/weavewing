@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
   ) {
     const [row] = yield* sql`SELECT 1 FROM notifications
       WHERE channel_id = ${id} AND read_at IS NULL AND dismissed_at IS NULL
-        AND EXISTS (SELECT 1 FROM channels WHERE id = ${id} AND must_acknowledge = 1)
+        AND EXISTS (SELECT 1 FROM channels WHERE id = ${id} AND (must_acknowledge = 1 OR slug = 'alerts'))
       LIMIT 1 OFFSET ${MAX_UNACKNOWLEDGED - 1}`;
     return row !== undefined;
   });
@@ -364,7 +364,7 @@ const make = Effect.gen(function* () {
   const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
     source: NotificationSource,
     limit = RATE_LIMIT_PER_HOUR,
-    bucket = "alerts",
+    bucket = ALERTS_ID,
     identity = sourceKey(source),
   ) {
     const now = yield* Clock.currentTimeMillis;
@@ -477,7 +477,10 @@ const make = Effect.gen(function* () {
           detail: "Acknowledge existing alerts before posting more.",
         });
       }
-      yield* reserveRaise(input.source);
+      const [alerts] = yield* sql<{
+        posts_per_hour: number;
+      }>`SELECT posts_per_hour FROM channels WHERE id = ${ALERTS_ID}`;
+      yield* reserveRaise(input.source, alerts?.posts_per_hour ?? RATE_LIMIT_PER_HOUR);
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
       const windowStart = DateTime.formatIso(
@@ -694,7 +697,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
-      c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge,
+      c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE
@@ -720,6 +723,7 @@ const make = Effect.gen(function* () {
             historyDays: row.history_days,
             raiseBell: row.raise_bell === 1,
             mustAcknowledge: row.must_acknowledge === 1,
+            postsPerHour: row.posts_per_hour,
           },
           unreadHasIssues: Number(row.unreadIssues) > 0,
           ...(row.kind === "alerts"
@@ -771,8 +775,8 @@ const make = Effect.gen(function* () {
     name: string,
   ) {
     const slug = slugForChannelName(name);
-    const [row] = yield* sql<Pick<Channel, "id" | "slug">>`
-      SELECT id, slug FROM channels
+    const [row] = yield* sql<Pick<Channel, "id" | "slug"> & { posts_per_hour: number }>`
+      SELECT id, slug, posts_per_hour FROM channels
       WHERE name = ${name} COLLATE NOCASE OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
       ORDER BY (name = ${name} COLLATE NOCASE) DESC, (slug = ${slug}) DESC LIMIT 1`;
     return row;
@@ -844,8 +848,8 @@ const make = Effect.gen(function* () {
           }
           yield* reserveRaise(
             source,
-            isAlert ? RATE_LIMIT_PER_HOUR : FEED_POSTS_PER_HOUR,
-            isAlert ? "alerts" : "feeds",
+            existing?.posts_per_hour ?? FEED_POSTS_PER_HOUR,
+            existing?.id ?? channelId,
             identity,
           ).pipe(Effect.mapError(() => new ChannelError({ reason: "rate-limited" })));
           if (existing === undefined) {
@@ -911,11 +915,11 @@ const make = Effect.gen(function* () {
         const id = yield* random.uuidV4();
         const settings = input.settings;
         const created = yield* sql`INSERT INTO channels (
-          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge
+          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour
         ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
           ${settings?.unreadDot ?? "list-only"}, ${settings?.notify ?? "never"},
           ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
-          ${settings?.mustAcknowledge ?? false}
+          ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}
         WHERE NOT EXISTS (
           SELECT 1 FROM channels WHERE name = ${input.name} COLLATE NOCASE
             OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
@@ -952,7 +956,8 @@ const make = Effect.gen(function* () {
           notify = ${settings.notify}, history_days = ${settings.historyDays},
           posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
-          raise_bell = ${settings.raiseBell}, must_acknowledge = ${alerts || settings.mustAcknowledge}
+          raise_bell = ${settings.raiseBell}, must_acknowledge = ${settings.mustAcknowledge},
+          posts_per_hour = coalesce(${settings.postsPerHour ?? null}, posts_per_hour)
           WHERE id = ${input.channelId}`;
               yield* pruneChannel(input.channelId, now);
             }),

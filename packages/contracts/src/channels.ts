@@ -26,6 +26,9 @@ const ChannelSettings = Schema.Struct({
   raiseBell: Schema.Boolean,
   mustAcknowledge: Schema.Boolean,
   guidance: Schema.optionalKey(ChannelGuidance),
+  postsPerHour: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 })),
+  ),
 });
 const ChannelAuthor = Schema.Struct({
   kind: Schema.Literals(["user", "agent", "system"]),

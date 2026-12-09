@@ -505,7 +505,7 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     assert.strictEqual(updated?.settings.unreadDot, "muted");
     assert.strictEqual(updated?.unreadCount, 2);
     assert.strictEqual(updated?.readThroughPostId, 499);
-    assert.strictEqual(updated?.postsRevision, feed.postsRevision);
+    assert.strictEqual(updated?.postsRevision, 503);
     for (const type of ["flag", "acknowledge"] as const) {
       yield* service.dispatchChannel(
         { type: "channel.post-action", channelId: feed.id, postId: 501, action: { type } },
@@ -514,7 +514,7 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     }
     assert.strictEqual(
       (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.postsRevision,
-      504,
+      505,
     );
     const flagged = yield* service.pageChannel({ channelId: feed.id, flagged: true });
     assert.strictEqual(flagged.posts[0]?.id, 501);
@@ -532,7 +532,7 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     assert.lengthOf((yield* service.pageChannel({ channelId: feed.id, postId: 501 })).posts, 0);
     assert.strictEqual(
       (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.postsRevision,
-      505,
+      506,
     );
     assert.strictEqual(
       (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.unreadCount,
@@ -634,7 +634,7 @@ it.effect(
         (channel) => channel.slug === "build-reports",
       );
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
-      assert.deepStrictEqual(created.settings, settings);
+      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 60 });
       assert.strictEqual(created.latestPostAt, null);
       assert.strictEqual(created.readThroughPostId, null);
       assert.strictEqual(created.postsRevision, 0);
@@ -1195,6 +1195,66 @@ it.effect("does not publish empty legacy inbox upserts for feed writes", () =>
     assert.deepStrictEqual(
       next.items.map((item) => item.id),
       [notification.id],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("applies editable per-channel limits independently for the same sender", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "system", id: "one sender" } as const;
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    assert.strictEqual(alerts.settings.postsPerHour, 10);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: alerts.id,
+        settings: {
+          ...alerts.settings,
+          mustAcknowledge: false,
+          notify: "never",
+          raiseBell: false,
+          postsPerHour: 1,
+        },
+      },
+      author,
+    );
+    const first = yield* service.postChannel({ name: "Feed", title: "Feed report" }, author);
+    const feed = (yield* service.listChannels()).find((channel) => channel.id === first.channelId);
+    if (!feed) return yield* Effect.die("Expected the feed");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: feed.id,
+        settings: { ...feed.settings, postsPerHour: 1 },
+      },
+      author,
+    );
+    const input = { name: "Alerts", title: "Script alert", importance: "important" as const };
+    yield* service.postChannel(input, author);
+    assert.strictEqual(
+      (yield* service.postChannel(input, author).pipe(Effect.flip)).reason,
+      "rate-limited",
+    );
+    assert.strictEqual(
+      (yield* service.postChannel({ name: "Feed", title: "Repeat" }, author).pipe(Effect.flip))
+        .reason,
+      "rate-limited",
+    );
+    yield* service.postChannel({ name: "Other feed", title: "First report" }, author);
+    assert.deepStrictEqual((yield* service.listChannels())[0]?.settings, {
+      ...alerts.settings,
+      mustAcknowledge: false,
+      notify: "never",
+      raiseBell: false,
+      postsPerHour: 1,
+    });
+    const legacy = raiseInput(agent("legacy"), "Same author");
+    yield* service.raise(legacy);
+    assert.strictEqual(
+      (yield* service.raise(legacy).pipe(Effect.flip))._tag,
+      "NotificationRateLimitedError",
     );
   }).pipe(Effect.provide(testLayer)),
 );
