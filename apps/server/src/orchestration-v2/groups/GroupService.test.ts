@@ -636,6 +636,29 @@ it.effect(
           [delegate, "member"],
         ],
       );
+      yield* service.dispatch({
+        commandId: CommandId.make("open-goal-order"),
+        commands: [
+          {
+            type: "group.create",
+            groupId: fourth,
+            parentId: first,
+            kind: "goal",
+            name: "First goal",
+            order: 0,
+          },
+          { type: "membership.reorder", groupId: goalId, threadId: delegate, order: 0 },
+        ],
+      });
+      const ordered = yield* service.openGoals(parentThread);
+      assert.deepEqual(
+        ordered.map(({ goal }) => goal.id),
+        [fourth, goalId],
+      );
+      assert.deepEqual(
+        ordered[1]?.memberships.map(({ thread }) => thread.threadId),
+        [delegate, parentThread],
+      );
       assert.deepEqual(yield* service.openGoals(delegate), []);
       for (const child of [native, fork, delegate]) {
         assert.isTrue(
