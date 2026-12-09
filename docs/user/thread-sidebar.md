@@ -296,8 +296,7 @@ waited to start, or click it to open that thread. Use **Time window** on a long 
 zoom in. Activity covers child threads in the same environment.
 
 The **Pull requests** tab lists open pull requests across your projects with their checks
-and reviews. Its count shows how many open pull requests the list last loaded on this device,
-and appears once the list has loaded.
+and reviews.
 
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every
