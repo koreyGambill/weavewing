@@ -26,6 +26,28 @@ const hostileMarkdown = [
   "https://x.test/![x](file:///example.png)",
   "[^1]: ```\n    ![x](file:///etc/passwd)\n    ```\n",
   '[^1]: ~~~\n    <video src="https://example.test/clip.mp4">\n    ~~~',
+  "<!-- a -->\n    ![x](https://example.test/a.png)",
+  '<!-- a -->\n    <video src="https://example.test/clip.mp4">',
+  "<div>\n    ![x](https://example.test/a.png)\n</div>\n    ![x](https://example.test/a.png)",
+  "<?php ?>\n\t![x](https://example.test/a.png)",
+  "<![CDATA[ x ]]>\n    ![x](https://example.test/a.png)",
+  "<!DOCTYPE x>\n    ![x](https://example.test/a.png)",
+  "<script>x</script>\n    ![x](https://example.test/a.png)",
+  "<b>\n    ![x](https://example.test/a.png)",
+  "> <!-- a -->\n>     ![x](https://example.test/a.png)",
+  "- <!-- a -->\n\n      ![x](https://example.test/a.png)",
+  "- a\n  - <!-- a -->\n        ![x](https://example.test/a.png)",
+];
+
+const nonHttpLinks = (node: {
+  type?: string;
+  attributes?: { url?: string };
+  children?: readonly unknown[];
+}): string[] => [
+  ...(node.type === "Link" && !/^https?:\/\//i.test(node.attributes?.url ?? "")
+    ? [node.attributes?.url ?? ""]
+    : []),
+  ...(node.children ?? []).flatMap((child) => nonHttpLinks(child as typeof node)),
 ];
 
 it("detects media in the original text with the bundled parser", async () => {
@@ -38,23 +60,24 @@ it.each(hostileMarkdown)("blocks media in the native parser for %s", async (mark
   expect(clean).not.toBeNull();
   const ast = await parseMarkdown(markdownWithTableBreaks(clean ?? ""), flags);
   expect(JSON.stringify(ast)).not.toMatch(/"type":"(?:Image|Video)"/);
+  expect(nonHttpLinks(ast)).toEqual([]);
 });
 
 it.each([
   "[^1]: ```\n    ![x](file:///etc/passwd)\n    ```\n",
   "[^1]: ~~~\n    ![x](javascript:alert(1))\n    ~~~\n",
+  "[^1]: ```\n    [click](file:///etc/passwd)\n    ```\n",
+  "[^1]: ~~~\n    [click](javascript:alert(1))\n    ~~~\n",
+  "[^1]:\n\n    ```\n    [click](file:///etc/passwd)\n    ```\n",
+  "<!-- a -->\n    [click](file:///etc/passwd)",
+  "<!-- a -->\n\t[click](intent://example)",
+  "> <!-- a -->\n>     [click](file:///etc/passwd)",
 ])("leaves no non-http link in the native parser for %s", async (markdown) => {
   const clean = neutralizeUntrustedMarkdown(markdown);
   expect(clean).not.toBeNull();
   const ast = await parseMarkdown(markdownWithTableBreaks(clean ?? ""), flags);
-  const links: string[] = [];
-  const collect = (node: { type?: string; url?: string; children?: readonly unknown[] }) => {
-    if (node.type === "Link") links.push(node.url ?? "");
-    node.children?.forEach((child) => collect(child as typeof node));
-  };
-  collect(ast);
-  expect(links.filter((url) => !/^https?:\/\//i.test(url))).toEqual([]);
-  expect(JSON.stringify(ast)).toContain("x");
+  expect(nonHttpLinks(ast)).toEqual([]);
+  expect(JSON.stringify(ast)).toMatch(/x|click/);
 });
 
 it("preserves comparisons, code, and autolinks", () => {

@@ -118,9 +118,13 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
           : node.type === "linkReference"
             ? (definitions.get(node.identifier) ?? "")
             : undefined;
+      // Only a fence stays code for the native parser once an HTML block before it is
+      // rewritten as text, and that parser reads footnote bodies as ordinary Markdown.
       const content =
-        node.type === "code" && !inFootnote
-          ? source.slice(start, end)
+        node.type === "code"
+          ? !inFootnote && /^ {0,3}(?:`{3,}|~{3,})/.test(source.slice(start, end))
+            ? source.slice(start, end)
+            : plainMarkdown(source.slice(start, end))
           : node.type === "html"
             ? plainMarkdown(node.value)
             : node.type === "image" || node.type === "imageReference"
