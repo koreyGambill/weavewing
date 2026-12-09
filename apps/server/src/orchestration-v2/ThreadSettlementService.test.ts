@@ -1040,6 +1040,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         const parent = appThread("subagent-parent", "settled");
         const child = (id: string, overrides: Partial<OrchestrationV2AppThread> = {}) => ({
           ...appThread(id, null),
+          creationSource: "provider" as const,
           branch: "feature",
           lineage: {
             rootThreadId: parent.id,
@@ -1158,6 +1159,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         const parent = appThread("manual-parent", null);
         const child = {
           ...appThread("manual-child", null),
+          creationSource: "provider" as const,
           branch: "feature",
           lineage: {
             rootThreadId: parent.id,
@@ -1240,6 +1242,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         const parent = appThread("bulk-parent", null);
         const child = {
           ...appThread("bulk-child", null),
+          creationSource: "provider" as const,
           lineage: {
             parentThreadId: parent.id,
             rootThreadId: parent.id,

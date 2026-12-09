@@ -479,11 +479,12 @@ it.effect("sql: an unsettled-only shell read skips settled threads", () =>
   }).pipe(Effect.provide(layerSql)),
 );
 
-it.effect("sql: a subagent thread becomes a candidate once its parent is done", () =>
+it.effect("sql: a provider-native subagent becomes a candidate once its parent is done", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const parent = yield* createThread("subagent-parent");
     const child = yield* createThread("subagent-child", {
+      creationSource: "provider",
       lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
     });
     const ids = () =>
@@ -511,6 +512,7 @@ it.effect("sql: a subagent thread becomes a candidate once its parent is done", 
       assert.deepEqual(yield* ids(), [child]);
     }
     const orphan = yield* createThread("orphan", {
+      creationSource: "provider",
       lineage: {
         parentThreadId: ThreadId.make("missing-parent"),
         relationshipToParent: "subagent",
@@ -518,5 +520,74 @@ it.effect("sql: a subagent thread becomes a candidate once its parent is done", 
       },
     });
     assert.deepEqual(new Set(yield* ids()), new Set([child, orphan]));
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a settled parent's delegates need a completed report and no live questions", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* createThread("delegate-parent", {
+      settledOverride: "settled",
+      settledAt: now,
+    });
+    const reports = [
+      { name: "completed", status: "completed", result: "Done" },
+      { name: "failed", status: "failed", result: "Failed" },
+      { name: "cancelled", status: "cancelled", result: "Cancelled" },
+      { name: "no-result", status: "completed", result: null },
+      { name: "deferred-question", status: "completed", result: "Waiting for an answer" },
+    ] as const;
+    const [eligible] = yield* Effect.forEach(reports, ({ name, status, result }) =>
+      Effect.gen(function* () {
+        const task = NodeId.make(`node:settlement:${name}`);
+        const child = yield* createThread(name, {
+          createdBy: "agent",
+          creationSource: "server",
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "subagent",
+            rootThreadId: parent,
+          },
+          forkedFrom: { type: "node", nodeId: task },
+          ...(name === "deferred-question"
+            ? { waitingCounts: { question: 0, task: 0, liveQuestions: 1 } }
+            : {}),
+        });
+        yield* createRun(child, status);
+        yield* store.apply({
+          type: "subagent.updated",
+          id: EventId.make(`event:settlement:${task}`),
+          threadId: parent,
+          nodeId: task,
+          occurredAt: old,
+          payload: {
+            id: task,
+            threadId: parent,
+            runId: null,
+            parentNodeId: task,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: child,
+            nativeTaskRef: null,
+            prompt: "Report the outcome",
+            title: null,
+            model: null,
+            status,
+            result,
+            startedAt: old,
+            completedAt: old,
+            updatedAt: old,
+          },
+        });
+        return child;
+      }),
+    );
+    assert.deepEqual(
+      (yield* store.getSettlementCandidates()).map((row) => row.id),
+      [eligible],
+    );
   }).pipe(Effect.provide(layerSql)),
 );

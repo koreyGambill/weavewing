@@ -9345,6 +9345,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
                 )
               )
+              AND (
+                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                OR json_extract(t.payload_json, '$.creationSource') IS 'provider'
+                OR (
+                  COALESCE(json_extract(t.payload_json, '$.waitingCounts.liveQuestions'), 0) = 0
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_subagents task
+                    WHERE task.child_thread_id = t.thread_id
+                      AND task.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                      AND task.origin = 'app_owned' AND task.status = 'completed'
+                      AND json_extract(task.payload_json, '$.result') IS NOT NULL
+                  )
+                )
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs active
                 WHERE active.thread_id = t.thread_id
