@@ -536,7 +536,7 @@ function ChannelFeed({
             >
               {isLoading ? (
                 <SideToolEmpty>Loading older posts…</SideToolEmpty>
-              ) : latest && hasOlder ? (
+              ) : latest && hasOlder && !search.trim() ? (
                 <Button size="sm" variant="ghost" onClick={loadOlder}>
                   {loadFailed ? "Retry loading older posts" : "Load older posts"}
                 </Button>

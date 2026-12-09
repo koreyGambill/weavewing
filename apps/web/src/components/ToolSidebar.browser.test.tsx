@@ -2462,6 +2462,13 @@ it("queries retained history for flagged and unacknowledged posts and shows an e
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ flagged: true }));
   const older = screen.getByRole("button", { name: "Load older posts" });
   await expect.element(older).toBeInTheDocument();
+  await screen.getByRole("button", { name: "Search posts" }).click();
+  const search = screen.getByRole("searchbox", { name: "Search posts" });
+  await search.fill("flagged");
+  await expect.element(older).not.toBeInTheDocument();
+  await search.clear();
+  await expect.element(older).toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
   await filter("Unacknowledged");
   await expect.element(screen.getByText("Loading posts…")).toBeVisible();
   expect(older.query()).toBeNull();

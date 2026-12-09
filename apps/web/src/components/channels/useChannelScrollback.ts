@@ -178,7 +178,7 @@ export function useChannelScrollback({
 
   const loadOlder = () => {
     const node = viewport.current;
-    if (!node || cursor == null || isLoading) return;
+    if (!node || searching || cursor == null || isLoading) return;
     rememberAnchor(node);
     setPinned(false);
     const head = window.head?.posts[0]?.id;
