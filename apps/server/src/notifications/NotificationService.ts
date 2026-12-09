@@ -742,7 +742,11 @@ const make = Effect.gen(function* () {
             : "info";
       const id = `notification:${yield* random.uuidV4()}`;
       const channelId = yield* random.uuidV4();
-      const now = DateTime.formatIso(yield* DateTime.now);
+      const timestamp = yield* DateTime.now;
+      const now = DateTime.formatIso(timestamp);
+      const windowStart = DateTime.formatIso(
+        DateTime.subtract(timestamp, { milliseconds: DEDUPE_WINDOW_MS }),
+      );
       const source = {
         kind: "report" as const,
         authorKind: author.kind,
@@ -758,7 +762,8 @@ const make = Effect.gen(function* () {
           const isAlert = (existing?.slug ?? slug) === "alerts";
           if (
             isAlert !== (input.importance !== undefined) ||
-            (input.importance !== undefined && input.outcome !== undefined)
+            (input.importance !== undefined && input.outcome !== undefined) ||
+            (!isAlert && input.dedupeKey !== undefined)
           ) {
             return yield* new ChannelError({ reason: "invalid-input" });
           }
@@ -772,22 +777,42 @@ const make = Effect.gen(function* () {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot)
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only')`;
           }
-          yield* sql`INSERT INTO notifications (
-        id, created_at, updated_at, severity, title, body, source_json,
-        dedupe_key, channel_id, source_url, source_label, outcome
-      ) VALUES (
-        ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
-        ${authorJson}, ${id}, ${existing?.id ?? channelId},
-        ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}
-      )`;
-          const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
+          const dedupeKey = isAlert
+            ? `${sourceKey(source)}\n${input.dedupeKey ?? input.title}`
+            : id;
+          const [repeat] = isAlert
+            ? yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
+                WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey}
+                  AND created_at > ${windowStart} AND ${delivered}
+                ORDER BY created_at DESC LIMIT 1`
+            : [];
+          const postId = repeat?.id ?? id;
+          if (repeat === undefined) {
+            yield* sql`INSERT INTO notifications (
+              id, created_at, updated_at, severity, title, body, source_json,
+              dedupe_key, channel_id, source_url, source_label, outcome
+            ) VALUES (
+              ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
+              ${authorJson}, ${dedupeKey}, ${existing?.id ?? channelId},
+              ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}
+            )`;
+          } else {
+            yield* sql`UPDATE notifications SET updated_at = ${now},
+              severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[severity]}
+                THEN severity ELSE ${severity} END,
+              title = ${input.title}, body = coalesce(${input.body ?? null}, body),
+              source_url = coalesce(${input.link ?? null}, source_url),
+              source_label = coalesce(${input.linkLabel ?? null}, source_label),
+              read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL,
+              repeat_count = repeat_count + 1 WHERE id = ${postId}`;
+          }
+          const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${postId}`;
           if (row === undefined) return yield* channelStorageError();
           yield* pruneChannel(row.channel_id, now);
           return yield* toPost(row);
         }),
       );
-      const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id} AND ${notifies}`;
-      yield* publish(yield* toNotifications(rows), true);
+      yield* publish([], true);
       return post;
     },
     (effect) =>

@@ -141,6 +141,7 @@ const post = Command.make("post", {
     Flag.withDescription("Read the report body from a file, or use - for standard input."),
   ),
   outcome: Flag.Literals("outcome", ["none", "ok", "warn", "fail"]).pipe(Flag.optional),
+  dedupeKey: Flag.String("dedupe-key").pipe(Flag.optional),
   priority: Flag.Literals("priority", ["P0", "P1"]).pipe(Flag.optional),
   link: Flag.String("link").pipe(Flag.optional),
   linkLabel: Flag.String("link-label").pipe(Flag.optional),
@@ -150,6 +151,17 @@ const post = Command.make("post", {
     Effect.gen(function* () {
       if (Option.isSome(flags.body) && Option.isSome(flags.bodyFile)) {
         return yield* new ThreadUsageError({ detail: "Use either --body or --body-file." });
+      }
+      if (
+        Option.isSome(flags.priority) &&
+        (flags.name.trim().toLowerCase() !== "alerts" || Option.isSome(flags.outcome))
+      ) {
+        return yield* new ThreadUsageError({
+          detail: "--priority is for Alerts and cannot be combined with --outcome.",
+        });
+      }
+      if (Option.isSome(flags.dedupeKey) && Option.isNone(flags.priority)) {
+        return yield* new ThreadUsageError({ detail: "--dedupe-key requires an alert priority." });
       }
       const body = Option.isSome(flags.body)
         ? flags.body.value
@@ -168,13 +180,18 @@ const post = Command.make("post", {
         ...(Option.isSome(flags.priority)
           ? { importance: flags.priority.value === "P0" ? "urgent" : "important" }
           : {}),
+        ...(Option.isSome(flags.dedupeKey) ? { dedupeKey: flags.dedupeKey.value } : {}),
         ...(Option.isSome(flags.link) ? { link: flags.link.value } : {}),
         ...(Option.isSome(flags.linkLabel) ? { linkLabel: flags.linkLabel.value } : {}),
       });
       yield* withThreadTools(
         { ...flags, json: true },
         Effect.fn("cli.channel.post")(function* (tools) {
-          const result = yield* tools.call("weave_channel_post", input, ChannelPost);
+          const result = yield* tools.call(
+            input.importance === undefined ? "weave_channel_post" : "weave_channel_alert",
+            input,
+            ChannelPost,
+          );
           yield* print(
             flags.output,
             result,

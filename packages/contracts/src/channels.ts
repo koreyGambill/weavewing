@@ -93,6 +93,7 @@ export const ChannelPostInput = Schema.Struct({
   body: Schema.optionalKey(ChannelBody),
   outcome: Schema.optionalKey(ChannelOutcome),
   importance: Schema.optionalKey(Schema.Literals(["urgent", "important"])),
+  dedupeKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
 

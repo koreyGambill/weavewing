@@ -200,6 +200,13 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
+/** Allows a tool only for a signed-in MCP client acting outside a Weave thread. */
+export const onlyForOutsideClients = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.client !== undefined && scope.thread === undefined;
+};
+
 /** `McpSchema.EnabledWhen` for tools only a linked environment's server calls; agents never see them. */
 export const onlyForLinkedServers = (): boolean => {
   const fiber = Fiber.getCurrent();

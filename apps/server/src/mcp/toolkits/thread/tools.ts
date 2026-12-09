@@ -350,8 +350,8 @@ const NotifyTool = Tool.make("weave_notify", {
 
 const ChannelPostTool = Tool.make("weave_channel_post", {
   description:
-    "Post a finished report to a named channel. Keep it short. For P0 or P1 alerts that need the human, use weave_notify.",
-  parameters: ChannelPostInput,
+    "Post a finished report to a named feed. Keep it short. For P0 or P1 alerts that need the human, use weave_notify.",
+  parameters: ChannelPostInput.omit("importance", "dedupeKey"),
   success: ChannelPost,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -360,7 +360,28 @@ const ChannelPostTool = Tool.make("weave_channel_post", {
     ThreadManagementService.ThreadManagementService,
     NotificationService.NotificationService,
   ],
-}).annotate(Tool.OpenWorld, false);
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
+
+const ChannelAlertTool = Tool.make("weave_channel_alert", {
+  description: "Post a P0 or P1 alert from an authenticated outside client.",
+  parameters: Schema.Struct({
+    ...ChannelPostInput.omit("name", "outcome").fields,
+    importance: NotificationImportance,
+  }),
+  success: ChannelPost,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    NotificationService.NotificationService,
+  ],
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForOutsideClients);
 
 const ChannelReadTool = Tool.make("weave_channel_read", {
   description:
@@ -422,6 +443,7 @@ export const ThreadToolkit = Toolkit.make(
   MonitoringRespondTool,
   NotifyTool,
   ChannelPostTool,
+  ChannelAlertTool,
   ChannelReadTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,

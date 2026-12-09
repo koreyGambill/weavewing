@@ -197,6 +197,37 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
           Effect.provideService(Invocation.McpInvocationContext, scope(true)),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+    const outsideCall = (
+      access: "read-only" | "full-access",
+      name: string,
+      args: Record<string, unknown>,
+    ) =>
+      server.callTool({ name, arguments: args }).pipe(
+        Effect.provideService(Invocation.McpInvocationContext, {
+          ...scope(false),
+          client: { sessionId: "private-session", label: "Fixture CLI", access },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const denied = yield* outsideCall("read-only", "weave_channel_post", {
+      name: "reports",
+      title: "Read-only write",
+    });
+    expect(JSON.stringify(denied.content)).toContain("read-only");
+    const threadAlert = yield* channelCall("weave_channel_post", {
+      name: "Alerts",
+      title: "Invalid alert",
+      importance: "urgent",
+    });
+    expect(threadAlert.isError).toBe(true);
+    expect(
+      (yield* Effect.flip(
+        channelCall("weave_channel_alert", {
+          title: "Invalid alert",
+          importance: "urgent",
+        }),
+      )).message,
+    ).toContain("not found");
     const body = "Report ".repeat(200);
     const posted = yield* channelCall("weave_channel_post", {
       name: "reports",
@@ -252,6 +283,15 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       ThreadId.make("notify-muted"),
     );
     expect(JSON.stringify(muted.content)).toContain("turn notifications off");
+    const outsideAlert = yield* outsideCall("full-access", "weave_channel_alert", {
+      title: "Approved automation report",
+      importance: "urgent",
+      dedupeKey: "automation",
+    });
+    expect(outsideAlert.structuredContent).toMatchObject({
+      author: { kind: "system", id: "Fixture CLI" },
+      alert: { importance: "urgent" },
+    });
     const runNow = yield* server
       .callTool({ name: "run_scheduled_task_now", arguments: { taskId: "task:any" } })
       .pipe(

@@ -146,7 +146,10 @@ const codexAdditionalContext = () =>
 // pre-rename `t3_` aliases, which answer calls but tools/list hides.
 const seenByAgents = ({ annotations, tool }: McpServer.McpServer["Service"]["tools"][number]) =>
   Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
-    McpInvocationContext.onlyForLinkedServers && !McpHttpServer.isLegacyToolAlias(tool.name);
+    McpInvocationContext.onlyForLinkedServers &&
+  Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
+    McpInvocationContext.onlyForOutsideClients &&
+  !McpHttpServer.isLegacyToolAlias(tool.name);
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),

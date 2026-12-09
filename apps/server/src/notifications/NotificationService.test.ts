@@ -836,3 +836,30 @@ it.effect("limits channel creation and applies per-author feed and alert rate li
     yield* service.postChannel(feed, author);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("deduplicates script alerts per author without downgrading urgent repeats", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "system", id: "local script" } as const;
+    const input = {
+      name: "Alerts",
+      title: "Build failed",
+      importance: "urgent",
+      dedupeKey: "build",
+    } as const;
+    const first = yield* service.postChannel(input, author);
+    const repeat = yield* service.postChannel(
+      { ...input, title: "Build failed again", importance: "important" },
+      author,
+    );
+    assert.strictEqual(repeat.id, first.id);
+    assert.strictEqual(repeat.alert?.repeatCount, 1);
+    assert.strictEqual(repeat.alert?.importance, "urgent");
+    assert.strictEqual(repeat.title, "Build failed again");
+    const other = yield* service.postChannel(input, { ...author, id: "other script" });
+    assert.notStrictEqual(other.id, first.id);
+    yield* TestClock.adjust("24 hours");
+    const later = yield* service.postChannel(input, author);
+    assert.notStrictEqual(later.id, first.id);
+  }).pipe(Effect.provide(testLayer)),
+);

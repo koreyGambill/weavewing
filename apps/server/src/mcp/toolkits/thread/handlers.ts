@@ -3,6 +3,7 @@ import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
+  type ChannelError,
   type CommandId,
   type EnvironmentId,
   type RuntimeRequestId,
@@ -181,6 +182,12 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
     ).pipe(Effect.andThen(handle(params))),
   );
 
+const channelFailure = (error: ChannelError) =>
+  new OrchestratorMcpFailure({
+    code: error.reason === "storage" ? "orchestration_error" : "invalid_request",
+    message: error.message,
+  });
+
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   weave_context_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
@@ -221,17 +228,32 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const notifications = yield* NotificationService.NotificationService;
       const caller = yield* McpInvocationContext.McpInvocationContext;
-      if (caller.thread !== undefined && post.importance !== undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: "Use weave_notify for high-severity alerts from a thread.",
-        });
-      }
       const author =
         caller.thread === undefined
-          ? { kind: "user" as const, id: caller.client?.sessionId ?? "local-client" }
+          ? {
+              kind: "system" as const,
+              id: caller.client?.label.trim().slice(0, 256) || "MCP client",
+            }
           : { kind: "agent" as const, id: caller.thread.threadId };
-      return yield* notifications.postChannel(post, author).pipe(Effect.mapError(unavailable));
+      return yield* notifications.postChannel(post, author).pipe(Effect.mapError(channelFailure));
+    }),
+  ),
+  weave_channel_alert: McpToolAccess.writes((post) =>
+    Effect.gen(function* () {
+      const caller = yield* McpInvocationContext.McpInvocationContext;
+      if (caller.thread !== undefined || caller.client === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Thread agents raise alerts with weave_notify.",
+        });
+      }
+      const notifications = yield* NotificationService.NotificationService;
+      return yield* notifications
+        .postChannel(
+          { ...post, name: "alerts" },
+          { kind: "system", id: caller.client.label.trim().slice(0, 256) || "MCP client" },
+        )
+        .pipe(Effect.mapError(channelFailure));
     }),
   ),
   weave_channel_read: McpToolAccess.reads(({ name, ...input }) =>
