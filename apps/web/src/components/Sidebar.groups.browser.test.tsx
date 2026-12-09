@@ -306,7 +306,10 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await chip.click();
   await expect
     .element(page.getByRole("menuitem", { name: "Also here" }))
-    .toHaveAttribute("href", `/initiatives/${secondGroupId}`);
+    .toHaveAttribute(
+      "href",
+      `/initiatives/${secondGroupId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
+    );
 
   const remove = page.getByRole("menuitem", { name: "Remove from Also here" });
   await expect.element(remove).toBeVisible();
