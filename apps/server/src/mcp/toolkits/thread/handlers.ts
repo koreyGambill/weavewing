@@ -239,7 +239,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const notifications = yield* NotificationService.NotificationService;
       const channels = yield* notifications.listChannels().pipe(Effect.mapError(unavailable));
       if (name === undefined) return { channels };
-      const channel = channels.find((channel) => channel.name === name || channel.slug === name);
+      const normalizedName = name.toLowerCase();
+      const channel =
+        channels.find((channel) => channel.name.toLowerCase() === normalizedName) ??
+        channels.find((channel) => channel.slug === normalizedName);
       if (channel === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",

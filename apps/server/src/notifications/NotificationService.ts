@@ -675,13 +675,6 @@ const make = Effect.gen(function* () {
         .replace(/[^a-z0-9]+/g, "-")
         .slice(0, 64)
         .replace(/^-|-$/g, "");
-      if (
-        slug.length === 0 ||
-        (slug === "alerts") !== (input.importance !== undefined) ||
-        (input.importance !== undefined && input.outcome !== undefined)
-      ) {
-        return yield* new ChannelError({ reason: "invalid-input" });
-      }
       const outcome = input.outcome ?? "none";
       const severity =
         input.importance === "urgent" || outcome === "fail"
@@ -699,14 +692,27 @@ const make = Effect.gen(function* () {
       });
       const post = yield* sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`INSERT INTO channels (id, slug, name)
-        VALUES (${channelId}, ${slug}, ${input.name}) ON CONFLICT(slug) DO NOTHING`;
+          const [existing] = yield* sql<{ id: string; slug: string }>`
+            SELECT id, slug FROM channels
+            WHERE name = ${input.name} COLLATE NOCASE OR slug = ${slug}
+            ORDER BY (name = ${input.name} COLLATE NOCASE) DESC LIMIT 1`;
+          const isAlert = (existing?.slug ?? slug) === "alerts";
+          if (
+            isAlert !== (input.importance !== undefined) ||
+            (input.importance !== undefined && input.outcome !== undefined)
+          ) {
+            return yield* new ChannelError({ reason: "invalid-input" });
+          }
+          if (existing === undefined) {
+            yield* sql`INSERT INTO channels (id, slug, name)
+              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name})`;
+          }
           yield* sql`INSERT INTO notifications (
         id, created_at, updated_at, severity, title, body, source_json,
         dedupe_key, channel_id, source_url, source_label, outcome
       ) VALUES (
         ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
-        ${authorJson}, ${id}, (SELECT id FROM channels WHERE slug = ${slug}),
+        ${authorJson}, ${id}, ${existing?.id ?? channelId},
         ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}
       )`;
           const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
@@ -740,9 +746,15 @@ const make = Effect.gen(function* () {
           if (alerts) return yield* new ChannelError({ reason: "built-in" });
           yield* sql`DELETE FROM channels WHERE id = ${input.channelId}`;
           break;
-        case "channel.rename":
-          yield* sql`UPDATE channels SET name = ${input.name} WHERE id = ${input.channelId}`;
+        case "channel.rename": {
+          const updated = yield* sql`UPDATE channels SET name = ${input.name}
+            WHERE id = ${input.channelId} AND NOT EXISTS (
+              SELECT 1 FROM channels WHERE id <> ${input.channelId}
+                AND (name = ${input.name} COLLATE NOCASE OR slug = lower(${input.name}))
+            ) RETURNING id`;
+          if (updated.length === 0) return yield* new ChannelError({ reason: "invalid-input" });
           break;
+        }
         case "channel.set-settings": {
           const settings = input.settings;
           const now = DateTime.formatIso(yield* DateTime.now);

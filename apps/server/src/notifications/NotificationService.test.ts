@@ -509,6 +509,13 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
       (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.unreadCount,
       1,
     );
+    yield* service.dispatchChannel(
+      { type: "channel.rename", channelId: feed.id, name: "Build Reports" },
+      author,
+    );
+    const renamed = yield* service.postChannel({ ...input, name: "Build Reports" }, author);
+    assert.strictEqual(renamed.channelId, feed.id);
+    assert.strictEqual(renamed.id, 502);
   }).pipe(Effect.provide(testLayer)),
 );
 
