@@ -749,6 +749,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     ]);
     for (const args of [
       ["post", "Reports", "--title", "Bad", "--body", "inline", "--body-file", bodyFile],
+      ["post", "Reports", "--title", "Bad", "--guidance", "Injected"],
       ["list", "-o", "invalid"],
     ]) {
       yield* run([...args, "--base-dir", baseDir]).pipe(Effect.flip);

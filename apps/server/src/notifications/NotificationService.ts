@@ -79,6 +79,10 @@ export interface RaiseResult {
 export class NotificationService extends Context.Service<
   NotificationService,
   {
+    readonly channelGuidance: () => Effect.Effect<
+      ReadonlyArray<{ readonly slug: string; readonly guidance: string }>,
+      ChannelError
+    >;
     readonly listChannels: () => Effect.Effect<ChannelList, ChannelError>;
     readonly subscribeChannels: () => Stream.Stream<ChannelList, ChannelError>;
     readonly pageChannel: (
@@ -702,12 +706,24 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const channelGuidance = Effect.fn("NotificationService.channelGuidance")(
+    function* () {
+      return yield* sql<{ slug: string; guidance: string }>`
+        SELECT c.slug, c.guidance FROM channels c WHERE c.guidance IS NOT NULL
+        ORDER BY (
+          SELECT n.updated_at FROM notifications n WHERE n.channel_id = c.id
+          ORDER BY n.updated_at DESC LIMIT 1
+        ) DESC, c.slug`;
+    },
+    Effect.catch(failChannelStorage("read guidance")),
+  );
+
   const listChannels = Effect.fn("NotificationService.listChannels")(
     function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
-      c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour,
+      c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE
@@ -734,6 +750,7 @@ const make = Effect.gen(function* () {
             raiseBell: row.raise_bell === 1,
             mustAcknowledge: row.must_acknowledge === 1,
             postsPerHour: row.posts_per_hour,
+            ...(row.guidance === null ? {} : { guidance: row.guidance }),
           },
           unreadHasIssues: Number(row.unreadIssues) > 0,
           ...(row.kind === "alerts"
@@ -931,11 +948,11 @@ const make = Effect.gen(function* () {
         const id = yield* random.uuidV4();
         const settings = input.settings;
         const created = yield* sql`INSERT INTO channels (
-          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour
+          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour, guidance
         ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
           ${settings?.unreadDot ?? "list-only"}, ${settings?.notify ?? "never"},
           ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
-          ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}
+          ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}, ${settings?.guidance ?? null}
         WHERE NOT EXISTS (
           SELECT 1 FROM channels WHERE name = ${input.name} COLLATE NOCASE
             OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
@@ -973,7 +990,8 @@ const make = Effect.gen(function* () {
           posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
           raise_bell = ${settings.raiseBell}, must_acknowledge = ${settings.mustAcknowledge},
-          posts_per_hour = coalesce(${settings.postsPerHour ?? null}, posts_per_hour)
+          posts_per_hour = coalesce(${settings.postsPerHour ?? null}, posts_per_hour),
+          guidance = ${settings.guidance ?? null}
           WHERE id = ${input.channelId}`;
               yield* pruneChannel(input.channelId, now);
             }),
@@ -1049,6 +1067,7 @@ const make = Effect.gen(function* () {
   );
 
   return NotificationService.of({
+    channelGuidance,
     listChannels,
     pageChannel,
     pageChannelByName,

@@ -992,7 +992,18 @@ it.effect("channel creation requires operate scope on the existing dispatch RPC"
       RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
       );
-    const input = { type: "channel.create", name: "Reports" } as const;
+    const input = {
+      type: "channel.create",
+      name: "Reports",
+      settings: {
+        unreadDot: "list-only",
+        notify: "never",
+        historyDays: 90,
+        raiseBell: false,
+        mustAcknowledge: false,
+        guidance: "Post finished reports.",
+      },
+    } as const;
     const reader = yield* clientWith([AuthOrchestrationReadScope]);
     expect(yield* reader[method](input).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthOrchestrationOperateScope,

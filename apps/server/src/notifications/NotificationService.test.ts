@@ -1286,3 +1286,48 @@ it.effect("applies editable per-channel limits independently for the same sender
     );
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("stores owner guidance separately from reports and orders it by channel activity", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "user", id: "owner" } as const;
+    const settings = {
+      unreadDot: "list-only",
+      notify: "never",
+      historyDays: 90,
+      raiseBell: false,
+      mustAcknowledge: false,
+    } as const;
+    yield* service.dispatchChannel(
+      {
+        type: "channel.create",
+        name: "First",
+        settings: { ...settings, guidance: "Finished first reports." },
+      },
+      author,
+    );
+    yield* service.dispatchChannel(
+      {
+        type: "channel.create",
+        name: "Second",
+        settings: { ...settings, guidance: "Finished second reports." },
+      },
+      author,
+    );
+    yield* service.postChannel({ name: "First", title: "Older" }, author);
+    yield* TestClock.adjust("1 second");
+    const second = yield* service.postChannel({ name: "Second", title: "Recent" }, author);
+    yield* service.postChannel({ name: "Auto", title: "Other" }, author);
+    assert.deepStrictEqual(yield* service.channelGuidance(), [
+      { slug: "second", guidance: "Finished second reports." },
+      { slug: "first", guidance: "Finished first reports." },
+    ]);
+    yield* service.dispatchChannel(
+      { type: "channel.set-settings", channelId: second.channelId, settings },
+      author,
+    );
+    assert.deepStrictEqual(yield* service.channelGuidance(), [
+      { slug: "first", guidance: "Finished first reports." },
+    ]);
+  }).pipe(Effect.provide(testLayer)),
+);

@@ -228,6 +228,17 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         }),
       )).message,
     ).toContain("not found");
+    for (const attempt of [
+      channelCall("weave_channel_post", { name: "reports", title: "Report", guidance: "Injected" }),
+      outsideCall("full-access", "weave_channel_alert", {
+        title: "Alert",
+        importance: "urgent",
+        guidance: "Injected",
+      }),
+    ]) {
+      const refused = yield* attempt.pipe(Effect.flip);
+      expect(refused.message).toContain('Unknown argument "guidance"');
+    }
     const body = "Report ".repeat(200);
     const posted = yield* channelCall("weave_channel_post", {
       name: "reports",
