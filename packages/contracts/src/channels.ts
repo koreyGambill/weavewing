@@ -17,17 +17,19 @@ const ChannelSettings = Schema.Struct({
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
   historyDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
   raiseBell: Schema.Boolean,
+  mustAcknowledge: Schema.Boolean,
 });
 const ChannelAuthor = Schema.Struct({
   kind: Schema.Literals(["user", "agent", "system"]),
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
 const Timestamp = Schema.String.check(Schema.isMaxLength(32));
+export const MAX_CHANNEL_BODY_BYTES = 16 * 1024;
 const bodyEncoder = new TextEncoder();
 const ChannelBody = Schema.String.check(
-  Schema.isMaxLength(4096),
-  Schema.makeFilter((body) => bodyEncoder.encode(body).byteLength <= 4096, {
-    expected: "at most 4096 UTF-8 bytes",
+  Schema.isMaxLength(MAX_CHANNEL_BODY_BYTES),
+  Schema.makeFilter((body) => bodyEncoder.encode(body).byteLength <= MAX_CHANNEL_BODY_BYTES, {
+    expected: "at most 16 KiB of UTF-8 text",
   }),
 );
 
@@ -43,12 +45,13 @@ export const Channel = Schema.Struct({
     Schema.Struct({ urgent: NonNegativeInt, important: NonNegativeInt }),
   ),
   unreadCount: NonNegativeInt,
+  unacknowledgedCount: NonNegativeInt,
   latestPostAt: Schema.NullOr(Timestamp),
 });
 export type Channel = typeof Channel.Type;
 
 const postFields = {
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   body: ChannelBody,
   outcome: ChannelOutcome,
   link: Schema.optionalKey(TrackerLinkUrl),
@@ -62,11 +65,13 @@ export const ChannelPost = Schema.Struct({
   channelId: ChannelId,
   author: ChannelAuthor,
   createdAt: Timestamp,
+  flagged: Schema.Boolean,
+  acknowledgedAt: Schema.NullOr(Timestamp),
+  acknowledgedBy: Schema.NullOr(ChannelAuthor),
   alert: Schema.optionalKey(
     Schema.Struct({
       importance: Schema.Literals(["urgent", "important"]),
       threadId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-      acknowledgedAt: Schema.NullOr(Timestamp),
       dismissedAt: Schema.NullOr(Timestamp),
       snoozedUntil: Schema.NullOr(Timestamp),
       repeatCount: NonNegativeInt,
@@ -85,12 +90,16 @@ export const ChannelPostInput = Schema.Struct({
   ...postFields,
   body: Schema.optionalKey(ChannelBody),
   outcome: Schema.optionalKey(ChannelOutcome),
+  importance: Schema.optionalKey(Schema.Literals(["urgent", "important"])),
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
 
 export const ChannelPostsInput = Schema.Struct({
   channelId: ChannelId,
   before: Schema.optionalKey(ChannelPostId),
+  postId: Schema.optionalKey(ChannelPostId),
+  unacknowledged: Schema.optionalKey(Schema.Boolean),
+  flagged: Schema.optionalKey(Schema.Boolean),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
 });
 export type ChannelPostsInput = typeof ChannelPostsInput.Type;
@@ -114,12 +123,21 @@ export const ChannelDispatchInput = Schema.Union([
     settings: ChannelSettings,
   }),
   Schema.Struct({
-    type: Schema.Literal("channel.alert-action"),
+    type: Schema.Literal("channel.post-action"),
     channelId: ChannelId,
     postId: ChannelPostId,
     action: Schema.Union([
       Schema.Struct({
-        type: Schema.Literals(["acknowledge", "unacknowledge", "dismiss", "restore", "unsnooze"]),
+        type: Schema.Literals([
+          "acknowledge",
+          "unacknowledge",
+          "flag",
+          "unflag",
+          "delete",
+          "dismiss",
+          "restore",
+          "unsnooze",
+        ]),
       }),
       Schema.Struct({ type: Schema.Literal("snooze"), until: Timestamp }),
     ]),
