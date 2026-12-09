@@ -207,6 +207,7 @@ import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
 import { withTurnOriginPrefix } from "@weave/provider-core/server/turnOriginText";
 import {
@@ -2513,6 +2514,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onCompactedSessionStart?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2694,13 +2696,18 @@ export function makeClaudeQueryOptions(input: {
         launchAppend: launchAppendSystemPrompt,
       }),
     },
-    ...(deviceInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    input.onStop !== undefined ||
+    input.onCompactedSessionStart !== undefined
       ? {
           hooks: {
             ...(deviceInstructions
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onCompactedSessionStart === undefined
+              ? {}
+              : { SessionStart: [{ matcher: "compact", hooks: [input.onCompactedSessionStart] }] }),
           },
         }
       : {}),
@@ -6054,6 +6061,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const threadRecord = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
+  );
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   // One decision for the adapter's flag and its sessions' method, so they cannot disagree.
   const offersContextRewind = adapterOptions.settings.contextRewind;
@@ -13475,6 +13485,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(threadRecord === undefined
+              ? {}
+              : {
+                  onCompactedSessionStart: (hookInput, _toolUseId, { signal }) =>
+                    runPromise(
+                      hookInput.hook_event_name === "SessionStart" && hookInput.source === "compact"
+                        ? threadRecord.preview(turnInput.threadId).pipe(
+                            Effect.map(({ text }) =>
+                              text === ""
+                                ? {}
+                                : {
+                                    hookSpecificOutput: {
+                                      hookEventName: "SessionStart" as const,
+                                      additionalContext: text,
+                                    },
+                                  },
+                            ),
+                            Effect.catch((cause) =>
+                              Effect.logWarning(
+                                "Could not restore the Claude thread record",
+                                cause,
+                              ).pipe(Effect.as({})),
+                            ),
+                          )
+                        : Effect.succeed({}),
+                      { signal },
+                    ),
+                }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

@@ -110,6 +110,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
@@ -2114,6 +2115,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const threadRecord = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
+  );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -2163,32 +2167,55 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
+        const contextRestores = new Map<string, Deferred.Deferred<void>>();
         // Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
-          function* (threadId: string) {
+          function* (threadId: string, appThreadId: ThreadId | undefined) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
+            const record =
+              threadRecord === undefined || appThreadId === undefined
+                ? ""
+                : yield* threadRecord.preview(appThreadId).pipe(
+                    Effect.map(({ text }) => text),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("Could not read the Codex thread record", cause).pipe(
+                        Effect.as(""),
+                      ),
+                    ),
+                  );
+            const items = Object.entries(context ?? {}).map(([key, entry]) =>
+              entry.kind === "untrusted"
+                ? {
+                    type: "message",
+                    role: "user",
+                    content: [
+                      {
+                        type: "input_text",
+                        text: `<external_${key}>${entry.value}</external_${key}>`,
+                      },
+                    ],
+                  }
+                : {
+                    type: "message",
+                    role: "developer",
+                    content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
+                  },
+            );
+            if (record === "" && items.length === 0) return;
             yield* client.request("thread/inject_items", {
               threadId,
-              items: Object.entries(context).map(([key, entry]) =>
-                entry.kind === "untrusted"
-                  ? {
-                      type: "message",
-                      role: "user",
-                      content: [
-                        {
-                          type: "input_text",
-                          text: `<external_${key}>${entry.value}</external_${key}>`,
-                        },
-                      ],
-                    }
-                  : {
-                      type: "message",
-                      role: "developer",
-                      content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-                    },
-              ),
+              items:
+                record === ""
+                  ? items
+                  : [
+                      ...items,
+                      {
+                        type: "message",
+                        role: "user",
+                        content: [{ type: "input_text", text: record }],
+                      },
+                    ],
             });
           },
           Effect.timeout("10 seconds"),
@@ -7672,12 +7699,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               next.delete(payload.threadId);
               return [true, next] as const;
             });
-            if (compacted)
+            const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
+            if (compacted) {
+              const threadId = payload.threadId;
+              const appThreadId =
+                context === undefined
+                  ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput.threadId
+                  : context.subagent === null
+                    ? context.input.threadId
+                    : undefined;
+              const restored = yield* Deferred.make<void>();
+              contextRestores.set(threadId, restored);
               // Fork requests off the notification reader so it can read their responses.
-              yield* restoreAdditionalContext(payload.threadId).pipe(
+              yield* restoreAdditionalContext(threadId, appThreadId).pipe(
+                Effect.ensuring(
+                  Effect.gen(function* () {
+                    if (contextRestores.get(threadId) === restored)
+                      contextRestores.delete(threadId);
+                    yield* Deferred.succeed(restored, undefined);
+                  }),
+                ),
                 Effect.forkIn(scope, { startImmediately: true }),
               );
-            const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
+            }
             if (context === undefined) {
               return;
             }
@@ -8013,6 +8057,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
+            const restored = contextRestores.get(threadId);
+            if (restored !== undefined) yield* Deferred.await(restored);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const configuredReasoningSummary = yield* client
@@ -8693,6 +8739,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           compactThread: Effect.fn("CodexAdapterV2.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              const restored = contextRestores.get(threadId);
+              if (restored !== undefined) yield* Deferred.await(restored);
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
               );

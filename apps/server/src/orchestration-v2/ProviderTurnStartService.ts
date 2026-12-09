@@ -5,6 +5,7 @@ import { settingsForThread } from "@weave/shared/serverSettings";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
@@ -246,6 +247,9 @@ export const layer: Layer.Layer<
     );
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const workspaces = yield* ThreadWorkspace;
+    const threadRecord = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
+    );
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -1168,6 +1172,33 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
+      const recordContext =
+        threadRecord === undefined
+          ? ""
+          : yield* threadRecord.preview(projection.thread.id).pipe(
+              Effect.map(({ text }) => text),
+              Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })),
+            );
+      const lastNativeTurn = projection.providerTurns.findLast(
+        (turn) => turn.providerThreadId === providerThread.id && turn.startedAt !== null,
+      );
+      const reportsCompaction =
+        providerThread.driver === "pi" || providerThread.driver === "opencode";
+      const lastNativeRun =
+        lastNativeTurn?.runAttemptId == null
+          ? undefined
+          : projection.attempts.find((past) => past.id === lastNativeTurn.runAttemptId)?.runId;
+      const compacted =
+        recordContext !== "" &&
+        reportsCompaction &&
+        lastNativeRun !== undefined &&
+        (yield* projectionStore.getThreadRecords(projection.thread.id, ["turnItems"], {
+          turnItemRunIds: [lastNativeRun],
+          turnItemTypes: ["compaction"],
+          turnItemStatuses: ["completed"],
+        })).turnItems.some(
+          (item) => item.type === "compaction" && item.providerThreadId === providerThread.id,
+        );
       // Preflight, the occupancy estimate and delivery name overlapping items; each row is read once.
       const sourceItems = new Map<string, OrchestrationV2HistoricalMessage | null>();
       const readSources = Effect.fn("ProviderTurnStartService.readSources")(function* (
@@ -1216,6 +1247,18 @@ export const layer: Layer.Layer<
         // the provider as its exact text, and a resume continues the provider's own turn with
         // no new input; an answer still owed reaches the next ordinary turn.
         const questions = deferred || input.resume ? "" : waitingContext;
+        const startsConversation =
+          lastNativeTurn === undefined ||
+          input.target.id !== providerThread.id ||
+          input.target.nativeThreadRef?.nativeId !== providerThread.nativeThreadRef?.nativeId;
+        const nativeRestore =
+          input.target.driver === "claudeAgent" || input.target.driver === "codex";
+        const record =
+          deferred ||
+          input.resume ||
+          (!startsConversation && (nativeRestore || (reportsCompaction && !compacted)))
+            ? ""
+            : recordContext;
         const context = [
           input.history,
           rewindSummaryContext,
@@ -1223,6 +1266,7 @@ export const layer: Layer.Layer<
           restartNote,
           newestContext,
           questions,
+          record,
         ]
           .filter((part) => part !== "")
           .join("\n\n");

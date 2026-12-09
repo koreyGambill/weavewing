@@ -1,0 +1,222 @@
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+  ThreadRecordEntry,
+  type ThreadRecordDraft,
+} from "@weave/contracts";
+import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { McpSchema, McpServer } from "effect/ai";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadRecord from "./ThreadRecord.ts";
+
+const layer = ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const draft: ThreadRecordDraft = {
+  kind: "instruction",
+  label: "Release reports",
+  appliesTo: "The current release",
+  text: "Keep the exact wording.\n  Keep the indentation too.  ",
+};
+
+const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
+  threadId: ThreadId,
+  source?: ThreadId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const now = DateTime.formatIso(yield* DateTime.now);
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_threads
+      (thread_id, project_id, title, default_provider, provider_instance_id,
+        runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+    VALUES (${threadId}, 'project', 'Thread', 'codex', 'codex', 'auto', 'default', ${now}, ${now}, '{}')
+  `;
+  if (source !== undefined) {
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_context_transfers
+        (context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at, payload_json)
+      VALUES (${threadId}, ${source}, ${threadId}, 'fork', 'resolved_native', ${now}, '{}')
+    `;
+  }
+});
+
+it.effect("binds an MCP proposal to its caller and previews the confirmed entry through MCP", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("calling-thread");
+    const otherId = ThreadId.make("other-thread");
+    yield* createThread(threadId);
+    yield* createThread(otherId);
+    const record = yield* ThreadRecord.ThreadRecord;
+    const server = yield* McpServer.McpServer;
+    const clientInfo = { name: "record-test", version: "1" };
+    const client = McpSchema.McpServerClient.of({
+      clientId: 1,
+      protocolVersion: "2025-06-18",
+      clientCapabilities: {},
+      clientInfo,
+      initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+      getClient: Effect.die("unused"),
+    });
+    const call = (name: string, args: Record<string, unknown>) =>
+      server.callTool({ name, arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("test"),
+          requestNamespace: "record-test",
+          issuedAt: 0,
+          capabilities: new Set(["orchestration"]),
+          client: undefined,
+          thread: {
+            threadId,
+            providerSessionId: "record-test",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const proposed = yield* call("thread_record_add", { threadId: otherId, entry: draft });
+    const entry = yield* Schema.decodeUnknownEffect(ThreadRecordEntry)(proposed.structuredContent);
+    expect(entry).toMatchObject({ threadId, state: "proposed", author: "agent" });
+    expect((yield* record.read({ threadId: otherId })).entries).toEqual([]);
+    yield* record.revise(
+      { threadId, id: entry.id, expectedRevision: entry.revision, entry: draft },
+      "user",
+    );
+    expect((yield* call("thread_record_preview", {})).structuredContent).toEqual(
+      yield* record.preview(threadId),
+    );
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadRecordToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "previews the user's confirmed wording until its expiration and preserves revisions",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("record");
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* createThread(threadId);
+      const proposal = yield* record.add({ threadId, entry: draft }, "agent");
+      expect(proposal.state).toBe("proposed");
+      expect((yield* record.preview(threadId)).text).toBe("");
+      const now = yield* DateTime.now;
+      const confirmed = { ...draft, until: DateTime.formatIso(DateTime.add(now, { seconds: 1 })) };
+      const input = {
+        threadId,
+        id: proposal.id,
+        expectedRevision: proposal.revision,
+        entry: confirmed,
+      };
+      const active = yield* record.revise(input, "user");
+      expect(active).toMatchObject({
+        state: "active",
+        author: "user",
+        position: proposal.position,
+      });
+      expect((yield* Effect.flip(record.revise(input, "user"))).code).toBe("conflict");
+      expect(
+        (yield* Effect.flip(
+          record.retire({ ...input, expectedRevision: active.revision }, "agent"),
+        )).code,
+      ).toBe("permission");
+      const decision = yield* record.add(
+        { threadId, entry: { ...draft, kind: "decision", text: "Ship 📦." } },
+        "user",
+      );
+      const preview = yield* record.preview(threadId);
+      expect(preview.entries.map(({ entry }) => entry.id)).toEqual([active.id, decision.id]);
+      expect(preview.text.endsWith(preview.entries.map(({ text }) => text).join(""))).toBe(true);
+      expect(preview.entries[0]?.text.endsWith(draft.text)).toBe(true);
+      expect(preview.estimatedTokens).toBe(
+        preview.headerTokens +
+          preview.entries.reduce((sum, entry) => sum + entry.estimatedTokens, 0),
+      );
+
+      yield* TestClock.adjust("1 second");
+      expect((yield* record.preview(threadId)).entries.map(({ entry }) => entry.id)).toEqual([
+        decision.id,
+      ]);
+      expect((yield* record.read({ threadId })).entries.map(({ state }) => state)).toEqual([
+        "expired",
+        "active",
+      ]);
+      yield* record.retire({ threadId, id: active.id, expectedRevision: active.revision }, "user");
+      expect(
+        (yield* record.read({ threadId, history: true })).entries.map(({ revision }) => revision),
+      ).toEqual([1, 2, 1, 3]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("rejects an over-budget write without changing the record", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("limits");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const first = yield* record.add({ threadId, entry: draft }, "user");
+    const error = yield* Effect.flip(
+      record.add({ threadId, entry: { ...draft, text: "漢".repeat(2_200) } }, "agent"),
+    );
+    expect(error.code).toBe("limit");
+    expect((yield* record.read({ threadId, history: true })).entries).toEqual([first]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "copies only the confirmed record at the source fork point and gives the child its own edits",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("source");
+      const childId = ThreadId.make("child");
+      const freshId = ThreadId.make("fresh");
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* createThread(threadId);
+      const entry = yield* record.add({ threadId, entry: draft }, "user");
+      yield* record.add({ threadId, entry: { ...draft, text: "Unconfirmed proposal" } }, "agent");
+      yield* TestClock.adjust(1);
+      yield* createThread(childId, threadId);
+      yield* createThread(freshId);
+      yield* TestClock.adjust(1);
+      yield* record.revise(
+        {
+          threadId,
+          id: entry.id,
+          expectedRevision: 1,
+          entry: { ...draft, text: "Revised after forking" },
+        },
+        "user",
+      );
+
+      const [inherited] = (yield* record.read({ threadId: childId })).entries;
+      expect(inherited).toMatchObject({
+        text: draft.text,
+        inheritedFrom: { threadId, id: entry.id },
+      });
+      expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
+        draft.text,
+      ]);
+      expect((yield* record.preview(freshId)).text).toBe("");
+      yield* record.retire({ threadId: childId, id: inherited!.id, expectedRevision: 1 }, "user");
+      expect((yield* record.preview(childId)).text).toBe("");
+      expect((yield* record.preview(threadId)).text).toContain("Revised after forking");
+    }).pipe(Effect.provide(layer)),
+);

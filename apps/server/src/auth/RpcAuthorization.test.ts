@@ -44,6 +44,8 @@ describe("RPC authorization scopes", () => {
     for (const method of [
       WS_METHODS.threadDefaultContextGet,
       WS_METHODS.threadWorkspaceGet,
+      WS_METHODS.threadRecordRead,
+      WS_METHODS.threadRecordPreview,
       WS_METHODS.threadTimelineGet,
       WS_METHODS.threadListRead,
       WS_METHODS.threadArtifactRead,
@@ -69,6 +71,17 @@ describe("RPC authorization scopes", () => {
       ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+  });
+
+  it("requires operate scope on both the client and server for thread record edits", () => {
+    for (const method of [
+      WS_METHODS.threadRecordAdd,
+      WS_METHODS.threadRecordRevise,
+      WS_METHODS.threadRecordRetire,
+    ]) {
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
   });
 
   it("lets read-only connections discover Xwing environments but not move threads into one", () => {

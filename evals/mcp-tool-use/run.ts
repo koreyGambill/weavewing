@@ -57,6 +57,7 @@ import {
   PullRequestState,
   RunId,
   ThreadId,
+  ThreadRecordDraft,
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
@@ -71,6 +72,8 @@ import { formatThreadLink } from "@weave/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { renderThreadRecord } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
+import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
@@ -377,6 +380,7 @@ export const McpToolUseCase = Schema.Struct({
   privacy: Schema.optional(Schema.Literals(["commit-safe", "private"])),
   setup: Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
+    threadRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so Weave lists its link tools. */
@@ -650,6 +654,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   ReviewToolkit,
   MessageToolkit,
   QuestionToolkit,
+  ThreadRecordToolkit,
   AnswerToolkit,
   ContextRewindToolkit,
   ContextRewindTurnToolkit,
@@ -1556,11 +1561,26 @@ export const buildMessages = (sample: Sample) => {
     .filter((part) => part !== "")
     .join("\n\n");
   const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
+  const record = renderThreadRecord(
+    (testCase.setup.threadRecord ?? []).map((entry, index) => ({
+      ...entry,
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      threadId: ThreadId.make("thread-record-eval"),
+      revision: 1,
+      position: index + 1,
+      author: "user",
+      writtenAt: "2026-01-01T00:00:00.000Z",
+      state: "active",
+    })),
+  );
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push(
       "user",
       ...(sample.instructionNotice === undefined ? [] : [text(sample.instructionNotice)]),
+      ...(record.text === ""
+        ? []
+        : [reminder(`SessionStart hook additional context: ${record.text}`)]),
       text(role === "delegated-child" ? childPrompt() : prompt),
     );
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
@@ -3246,6 +3266,7 @@ const Flags = Schema.Struct({
   transport: Schema.Literals(["api", "claude-cli"]),
   "dry-run": Schema.Boolean,
   "without-instruction-notice": Schema.Boolean,
+  "without-thread-record": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3290,6 +3311,7 @@ const main = Effect.gen(function* () {
       "dry-run": { type: "boolean", default: false },
       // Resumed-session cases as Weave ran them before it told resumed sessions about changes.
       "without-instruction-notice": { type: "boolean", default: false },
+      "without-thread-record": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -3320,6 +3342,11 @@ const main = Effect.gen(function* () {
       .map((name) => path.join(casesDir, name));
   const cases = (yield* Effect.forEach(caseFiles, (file) => readNdjson(file, decodeCase)))
     .flat()
+    .map((item) =>
+      flags["without-thread-record"] && item.setup.threadRecord !== undefined
+        ? { ...item, setup: { ...item.setup, threadRecord: [] } }
+        : item,
+    )
     .map((item) =>
       item.monitoringAdvisory === undefined
         ? item

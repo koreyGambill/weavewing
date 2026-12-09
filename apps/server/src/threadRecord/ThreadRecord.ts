@@ -1,0 +1,263 @@
+// @effect-diagnostics nodeBuiltinImport:off - UUIDs identify record entries across revisions.
+import * as NodeCrypto from "node:crypto";
+import {
+  THREAD_RECORD_MAX_ENTRIES,
+  THREAD_RECORD_MAX_TOKENS,
+  ThreadRecordEntry,
+  ThreadRecordError,
+  type ThreadId,
+  type ThreadRecordAddInput,
+  type ThreadRecordDraft,
+  type ThreadRecordPage,
+  type ThreadRecordPreview,
+  type ThreadRecordReadInput,
+  type ThreadRecordRetireInput,
+  type ThreadRecordReviseInput,
+} from "@weave/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { renderThreadRecord } from "./renderThreadRecord.ts";
+
+type Author = ThreadRecordEntry["author"];
+
+export class ThreadRecord extends Context.Service<
+  ThreadRecord,
+  {
+    readonly read: (
+      input: ThreadRecordReadInput,
+    ) => Effect.Effect<ThreadRecordPage, ThreadRecordError>;
+    readonly add: (
+      input: ThreadRecordAddInput,
+      author: Author,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    readonly revise: (
+      input: ThreadRecordReviseInput,
+      author: Author,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    readonly retire: (
+      input: ThreadRecordRetireInput,
+      author: Author,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    /** The model-facing text as of now, with each entry's contribution to its estimated cost. */
+    readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
+  }
+>()("weave/threadRecord/ThreadRecord") {}
+
+const pageSize = 24;
+const encode = Schema.encodeEffect(Schema.fromJsonString(ThreadRecordEntry));
+const decode = Schema.decodeEffect(Schema.fromJsonString(ThreadRecordEntry));
+const storage = (cause: unknown) => new ThreadRecordError({ code: "storage", cause });
+const expiry = (entry: ThreadRecordDraft) =>
+  entry.until === undefined ? null : Date.parse(entry.until);
+
+const stateAt = (entry: ThreadRecordEntry, nowMs: number): ThreadRecordEntry => {
+  const expiresAt = expiry(entry);
+  return entry.state !== "retired" && expiresAt !== null && expiresAt <= nowMs
+    ? { ...entry, state: "expired" }
+    : entry;
+};
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const insertRevision = Effect.fn("ThreadRecord.insertRevision")(function* (
+    entry: ThreadRecordEntry,
+    recordedAt: number,
+  ) {
+    const payload = yield* encode(entry);
+    yield* sql`
+      INSERT INTO thread_record_revisions
+        (thread_id, entry_id, position, is_current, retired, expires_at_ms, recorded_at_ms, payload_json)
+      VALUES (${entry.threadId}, ${entry.id}, ${entry.position}, 1, ${Number(entry.state === "retired")},
+        ${expiry(entry)}, ${recordedAt}, ${payload})
+    `;
+  }, Effect.mapError(storage));
+
+  const requireThread = Effect.fn("ThreadRecord.requireThread")(function* (
+    threadId: ThreadId,
+    visited: ReadonlySet<ThreadId> = new Set(),
+  ): Effect.fn.Return<void, ThreadRecordError> {
+    const [thread] = yield* sql<{ created_at: string; source_thread_id: ThreadId | null }>`
+      SELECT target.created_at,
+        CASE WHEN snap.thread_id IS NULL
+          AND json_extract(target.payload_json, '$.lineage.sideChat') IS NOT 1
+          AND json_extract(target.payload_json, '$.lineage.contextArchive') IS NULL
+        THEN (
+          SELECT transfer.source_thread_id FROM orchestration_v2_projection_context_transfers AS transfer
+          JOIN orchestration_v2_projection_threads AS source ON source.thread_id = transfer.source_thread_id
+          WHERE transfer.target_thread_id = target.thread_id AND transfer.type = 'fork'
+            AND source.project_id = target.project_id AND source.deleted_at IS NULL
+          ORDER BY transfer.rowid LIMIT 1
+        ) END AS source_thread_id
+      FROM orchestration_v2_projection_threads AS target
+      LEFT JOIN thread_record_inheritance AS snap ON snap.thread_id = target.thread_id
+      WHERE target.thread_id = ${threadId} AND target.deleted_at IS NULL
+    `.pipe(Effect.mapError(storage));
+    if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+    const source = thread.source_thread_id;
+    if (source === null || source === threadId || visited.has(source)) return;
+    const forkAt = Date.parse(thread.created_at);
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const inserted = yield* sql`
+        INSERT OR IGNORE INTO thread_record_inheritance (thread_id) VALUES (${threadId})
+        RETURNING thread_id
+      `.pipe(Effect.mapError(storage));
+          if (inserted.length === 0) return;
+          yield* requireThread(source, new Set([...visited, threadId]));
+          // A later edit to the source must never change what the fork inherited at creation.
+          const revisions = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM (
+          SELECT payload_json, position, expires_at_ms,
+            row_number() OVER (PARTITION BY entry_id ORDER BY sequence DESC) AS rank
+          FROM thread_record_revisions
+          WHERE thread_id = ${source} AND recorded_at_ms <= ${forkAt}
+        ) WHERE rank = 1 AND (expires_at_ms IS NULL OR expires_at_ms > ${forkAt})
+          AND json_extract(payload_json, '$.state') = 'active'
+        ORDER BY position
+      `.pipe(Effect.mapError(storage));
+          for (const [index, row] of revisions.entries()) {
+            const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+            yield* insertRevision(
+              {
+                ...entry,
+                id: NodeCrypto.randomUUID(),
+                position: index + 1,
+                revision: 1,
+                threadId,
+                inheritedFrom: entry.inheritedFrom ?? { threadId: entry.threadId, id: entry.id },
+              },
+              forkAt,
+            );
+          }
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: storage }));
+  });
+
+  const open = Effect.fn("ThreadRecord.open")(function* (threadId: ThreadId, nowMs: number) {
+    const rows = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM thread_record_revisions
+      WHERE thread_id = ${threadId} AND is_current = 1 AND retired = 0
+        AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
+      ORDER BY position
+    `;
+    return yield* Effect.forEach(rows, ({ payload_json }) => decode(payload_json));
+  }, Effect.mapError(storage));
+
+  const save = Effect.fn("ThreadRecord.save")(function* (entry: ThreadRecordEntry, nowMs: number) {
+    const expiresAt = expiry(entry);
+    if (expiresAt !== null && !Number.isFinite(expiresAt)) {
+      return yield* new ThreadRecordError({ code: "invalid" });
+    }
+    if (entry.state !== "retired" && stateAt(entry, nowMs).state !== "expired") {
+      const entries = (yield* open(entry.threadId, nowMs)).filter(({ id }) => id !== entry.id);
+      entries.push(entry);
+      if (
+        entries.length > THREAD_RECORD_MAX_ENTRIES ||
+        renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS
+      ) {
+        return yield* new ThreadRecordError({ code: "limit" });
+      }
+    }
+    if (entry.revision > 1) {
+      yield* sql`
+        UPDATE thread_record_revisions SET is_current = 0
+        WHERE thread_id = ${entry.threadId} AND entry_id = ${entry.id} AND is_current = 1
+      `.pipe(Effect.mapError(storage));
+    }
+    yield* insertRevision(entry, nowMs);
+    return stateAt(entry, nowMs);
+  });
+
+  const change = Effect.fn("ThreadRecord.change")(
+    function* (input: ThreadRecordRetireInput, author: Author, draft?: ThreadRecordDraft) {
+      yield* requireThread(input.threadId);
+      const [row] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM thread_record_revisions
+        WHERE thread_id = ${input.threadId} AND entry_id = ${input.id} AND is_current = 1
+      `.pipe(Effect.mapError(storage));
+      if (row === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+      const current = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+      if (current.revision !== input.expectedRevision) {
+        return yield* new ThreadRecordError({ code: "conflict" });
+      }
+      if (author === "agent" && current.state !== "proposed") {
+        return yield* new ThreadRecordError({ code: "permission" });
+      }
+      const now = yield* DateTime.now;
+      return yield* save(
+        {
+          ...(draft ?? current),
+          id: current.id,
+          threadId: current.threadId,
+          position: current.position,
+          ...(current.inheritedFrom === undefined ? {} : { inheritedFrom: current.inheritedFrom }),
+          revision: current.revision + 1,
+          writtenAt: DateTime.formatIso(now),
+          author,
+          state: draft === undefined ? "retired" : author === "user" ? "active" : "proposed",
+        },
+        DateTime.toEpochMillis(now),
+      );
+    },
+    (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage })),
+  );
+
+  return ThreadRecord.of({
+    read: Effect.fn("ThreadRecord.read")(function* ({ threadId, history, after = 0 }) {
+      yield* requireThread(threadId);
+      const cursor = history === true ? sql`sequence` : sql`position`;
+      const current = history === true ? sql`1 = 1` : sql`is_current = 1`;
+      const rows = yield* sql<{ cursor: number; payload_json: string }>`
+        SELECT ${cursor} AS cursor, payload_json FROM thread_record_revisions
+        WHERE thread_id = ${threadId} AND ${current} AND ${cursor} > ${after}
+        ORDER BY ${cursor} LIMIT ${pageSize + 1}
+      `.pipe(Effect.mapError(storage));
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const entries = yield* Effect.forEach(rows.slice(0, pageSize), ({ payload_json }) =>
+        decode(payload_json).pipe(Effect.map((entry) => stateAt(entry, nowMs))),
+      ).pipe(Effect.mapError(storage));
+      return { entries, next: rows.length > pageSize ? rows[pageSize - 1]!.cursor : null };
+    }),
+    add: Effect.fn("ThreadRecord.add")(
+      function* ({ threadId, entry }, author) {
+        yield* requireThread(threadId);
+        const [last] = yield* sql<{ position: number }>`
+          SELECT position FROM thread_record_revisions WHERE thread_id = ${threadId} AND is_current = 1
+          ORDER BY position DESC LIMIT 1
+        `.pipe(Effect.mapError(storage));
+        const now = yield* DateTime.now;
+        return yield* save(
+          {
+            ...entry,
+            id: NodeCrypto.randomUUID(),
+            threadId,
+            revision: 1,
+            position: (last?.position ?? 0) + 1,
+            author,
+            writtenAt: DateTime.formatIso(now),
+            state: author === "user" ? "active" : "proposed",
+          },
+          DateTime.toEpochMillis(now),
+        );
+      },
+      (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage })),
+    ),
+    revise: Effect.fn("ThreadRecord.revise")((input, author) => change(input, author, input.entry)),
+    retire: Effect.fn("ThreadRecord.retire")((input, author) => change(input, author)),
+    preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {
+      yield* requireThread(threadId);
+      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
+      return renderThreadRecord(entries.filter(({ state }) => state === "active"));
+    }),
+  });
+});
+
+export const layer = Layer.effect(ThreadRecord, make);

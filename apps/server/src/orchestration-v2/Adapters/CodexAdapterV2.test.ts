@@ -40,6 +40,7 @@ import * as CodexReplay from "effect-codex-app-server/replay";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import * as DateTime from "effect/DateTime";
+import { ThreadRecord } from "../../threadRecord/ThreadRecord.ts";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -4375,7 +4376,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("preserves Weave context on the wire and restores it after compaction", () =>
+  it.effect("restores Weave context and the current thread record after compaction", () =>
     Effect.gen(function* () {
       const nativeThreadId = "context-thread";
       const nativeTurnId = "context-turn";
@@ -4438,11 +4439,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               method: "thread/inject_items",
               params: {
                 threadId: nativeThreadId,
-                items: Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
-                  type: "message",
-                  role: "developer",
-                  content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-                })),
+                items: [
+                  ...Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
+                    type: "message",
+                    role: "developer",
+                    content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
+                  })),
+                  {
+                    type: "message",
+                    role: "user",
+                    content: [{ type: "input_text", text: "The current standing instruction." }],
+                  },
+                ],
               },
             },
           },
@@ -4524,6 +4532,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         Layer.mergeAll(
           IdAllocator.layer,
           McpProviderSessions.layer,
+          Layer.mock(ThreadRecord)({
+            preview: () =>
+              Effect.succeed({
+                text: "The current standing instruction.",
+                estimatedTokens: 11,
+                headerTokens: 0,
+                entries: [],
+              }),
+          }),
           NodeServices.layer,
           NodeCrypto.layer,
         ),

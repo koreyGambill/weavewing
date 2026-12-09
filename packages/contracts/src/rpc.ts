@@ -55,6 +55,17 @@ import {
   ThreadNotesError,
 } from "./threadNotes.ts";
 import {
+  ThreadRecordAddInput,
+  ThreadRecordEntry,
+  ThreadRecordError,
+  ThreadRecordPage,
+  ThreadRecordPreview,
+  ThreadRecordReadInput,
+  ThreadRecordRetireInput,
+  ThreadRecordReviseInput,
+  ThreadRecordTarget,
+} from "./threadRecord.ts";
+import {
   ThreadWorkspace,
   ThreadWorkspaceError,
   ThreadWorkspaceGetInput,
@@ -591,6 +602,11 @@ export const WS_METHODS = {
   threadNotesSettings: "threadNotes.settings",
   threadNotesUpdateSettings: "threadNotes.updateSettings",
   threadNotesSaveImage: "threadNotes.saveImage",
+  threadRecordRead: "threadRecord.read",
+  threadRecordAdd: "threadRecord.add",
+  threadRecordRevise: "threadRecord.revise",
+  threadRecordRetire: "threadRecord.retire",
+  threadRecordPreview: "threadRecord.preview",
   threadWorkspaceGet: "threadWorkspace.get",
   threadTrackMessage: "threadWorkspace.trackMessage",
   threadUpdateAsk: "threadWorkspace.updateAsk",
@@ -1740,6 +1756,36 @@ const WsThreadNotesGetRpc = Rpc.make(WS_METHODS.threadNotesGet, {
   success: ThreadNote,
   error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
 });
+
+const WsThreadRecordReadRpc = Rpc.make(WS_METHODS.threadRecordRead, {
+  payload: ThreadRecordReadInput,
+  success: ThreadRecordPage,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordAddRpc = Rpc.make(WS_METHODS.threadRecordAdd, {
+  payload: ThreadRecordAddInput,
+  success: ThreadRecordEntry,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordReviseRpc = Rpc.make(WS_METHODS.threadRecordRevise, {
+  payload: ThreadRecordReviseInput,
+  success: ThreadRecordEntry,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordRetireRpc = Rpc.make(WS_METHODS.threadRecordRetire, {
+  payload: ThreadRecordRetireInput,
+  success: ThreadRecordEntry,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordPreviewRpc = Rpc.make(WS_METHODS.threadRecordPreview, {
+  payload: ThreadRecordTarget,
+  success: ThreadRecordPreview,
+  error: ThreadRecordError,
+});
 const WsThreadNotesSaveRpc = Rpc.make(WS_METHODS.threadNotesSave, {
   payload: ThreadNotesSaveInput,
   success: ThreadNote,
@@ -2880,6 +2926,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadTimelineGetRpc,
   WsThreadUserTurnsGetRpc,
   WsThreadNotesGetRpc,
+  WsThreadRecordReadRpc,
+  WsThreadRecordAddRpc,
+  WsThreadRecordReviseRpc,
+  WsThreadRecordRetireRpc,
+  WsThreadRecordPreviewRpc,
   WsThreadNotesSaveRpc,
   WsThreadNotesSettingsRpc,
   WsThreadNotesUpdateSettingsRpc,

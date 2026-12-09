@@ -30,6 +30,7 @@ import {
   type ThreadQuestion,
 } from "@weave/contracts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
+import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -520,6 +521,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly threadRecord?: string;
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
@@ -1406,6 +1408,15 @@ function makeLocalCommandHarness(input: {
               questions: input.waitingWork?.questions ?? [],
               tasks: input.waitingWork?.tasks ?? [],
               asks: [],
+            }),
+        }),
+        Layer.mock(ThreadRecord)({
+          preview: () =>
+            Effect.succeed({
+              text: input.threadRecord ?? "",
+              entries: [],
+              headerTokens: 0,
+              estimatedTokens: 0,
             }),
         }),
         input.discovery === undefined
@@ -2482,6 +2493,20 @@ effectIt.effect.each([
         ),
       );
     else expect(text).not.toContain("Waiting on the user");
+  }),
+);
+
+effectIt.effect("includes the record preview text in the first prompt of a new conversation", () =>
+  Effect.gen(function* () {
+    const record = "Weavewing thread record\n\nKeep release notes short.";
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      threadRecord: record,
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      withInlineContext(record, "Continue the release."),
+    );
   }),
 );
 

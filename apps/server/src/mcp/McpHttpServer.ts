@@ -98,6 +98,8 @@ import * as ContextRewindHandlers from "./toolkits/contextRewind/handlers.ts";
 import { ContextRewindToolkit, ContextRewindTurnToolkit } from "./toolkits/contextRewind/tools.ts";
 import * as QuestionHandlers from "./toolkits/questions/handlers.ts";
 import { QuestionToolkit } from "./toolkits/questions/tools.ts";
+import * as ThreadRecordHandlers from "./toolkits/threadRecord/handlers.ts";
+import { ThreadRecordToolkit } from "./toolkits/threadRecord/tools.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as ReviewHandlers from "./toolkits/reviews/handlers.ts";
@@ -1355,6 +1357,11 @@ export const layerQuestionToolkit = toolkitRegistration(
   QuestionHandlers.layer,
 ).pipe(Layer.provide(questionToolsVisible.layer));
 
+export const layerThreadRecordToolkit = toolkitRegistration(
+  ThreadRecordToolkit,
+  ThreadRecordHandlers.layer,
+);
+
 const layerAnswerToolkit = toolkitRegistration(AnswerToolkit, AnswerHandlers.layer).pipe(
   Layer.provide(questionToolsVisible.layer),
 );
@@ -1490,6 +1497,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerReviewToolkit,
   layerQuestionToolkit,
+  layerThreadRecordToolkit,
   layerAnswerToolkit,
   layerContextRewindToolkit,
   layerContextRewindTurnToolkit,

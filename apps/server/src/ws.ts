@@ -6,6 +6,7 @@ import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import { OrchestrationDispatchCommandError } from "@weave/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -1547,6 +1548,7 @@ export const layerWsRpc = (
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
+      const threadRecord = yield* ThreadRecord.ThreadRecord;
       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
       const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
       const keybindings = yield* Keybindings.Keybindings;
@@ -3186,6 +3188,11 @@ export const layerWsRpc = (
         [WS_METHODS.threadTimelineGet]: (input) => threadTimeline.get(input),
         [WS_METHODS.threadUserTurnsGet]: (input) => threadTimeline.userTurns(input),
         [WS_METHODS.threadNotesGet]: (input) => threadNotes.get(input),
+        [WS_METHODS.threadRecordRead]: (input) => threadRecord.read(input),
+        [WS_METHODS.threadRecordAdd]: (input) => threadRecord.add(input, "user"),
+        [WS_METHODS.threadRecordRevise]: (input) => threadRecord.revise(input, "user"),
+        [WS_METHODS.threadRecordRetire]: (input) => threadRecord.retire(input, "user"),
+        [WS_METHODS.threadRecordPreview]: ({ threadId }) => threadRecord.preview(threadId),
         [WS_METHODS.threadNotesSave]: (input) => threadNotes.save(input),
         [WS_METHODS.threadNotesSettings]: () => threadNotes.settings(),
         [WS_METHODS.threadNotesUpdateSettings]: (input) => threadNotes.updateSettings(input),

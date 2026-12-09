@@ -1,0 +1,113 @@
+import * as Schema from "effect/Schema";
+
+import { IsoDateTime, MessageId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const THREAD_RECORD_MAX_ENTRIES = 24;
+export const THREAD_RECORD_MAX_TOKENS = 2_000;
+
+const EntryId = Schema.String.check(Schema.isUUID());
+const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
+const NonNegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const singleLine = (maxLength: number) =>
+  TrimmedNonEmptyString.check(Schema.isMaxLength(maxLength), Schema.isPattern(/^[^\r\n]+$/));
+
+export const ThreadRecordDraft = Schema.Struct({
+  kind: Schema.Literals(["instruction", "decision"]),
+  label: singleLine(120),
+  text: Schema.String.check(Schema.isMaxLength(4_000), Schema.isPattern(/\S/)),
+  appliesTo: singleLine(160),
+  until: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/),
+    ),
+  ),
+  source: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("message"), messageId: MessageId }),
+      Schema.Struct({ kind: Schema.Literal("question"), questionId: singleLine(96) }),
+    ]),
+  ),
+});
+export type ThreadRecordDraft = typeof ThreadRecordDraft.Type;
+
+export const ThreadRecordEntry = Schema.Struct({
+  ...ThreadRecordDraft.fields,
+  id: EntryId,
+  threadId: ThreadId,
+  revision: PositiveInteger,
+  position: PositiveInteger,
+  author: Schema.Literals(["user", "agent"]),
+  writtenAt: IsoDateTime,
+  inheritedFrom: Schema.optionalKey(Schema.Struct({ threadId: ThreadId, id: EntryId })),
+  state: Schema.Literals(["proposed", "active", "expired", "retired"]),
+});
+export type ThreadRecordEntry = typeof ThreadRecordEntry.Type;
+
+export const ThreadRecordTarget = Schema.Struct({ threadId: ThreadId });
+export const ThreadRecordReadInput = Schema.Struct({
+  ...ThreadRecordTarget.fields,
+  history: Schema.optionalKey(Schema.Boolean),
+  after: Schema.optionalKey(NonNegativeInteger),
+});
+export type ThreadRecordReadInput = typeof ThreadRecordReadInput.Type;
+export const ThreadRecordPage = Schema.Struct({
+  entries: Schema.Array(ThreadRecordEntry),
+  next: Schema.NullOr(PositiveInteger),
+});
+export type ThreadRecordPage = typeof ThreadRecordPage.Type;
+
+export const ThreadRecordAddInput = Schema.Struct({
+  ...ThreadRecordTarget.fields,
+  entry: ThreadRecordDraft,
+});
+export type ThreadRecordAddInput = typeof ThreadRecordAddInput.Type;
+export const ThreadRecordRetireInput = Schema.Struct({
+  ...ThreadRecordTarget.fields,
+  id: EntryId,
+  expectedRevision: PositiveInteger,
+});
+export type ThreadRecordRetireInput = typeof ThreadRecordRetireInput.Type;
+export const ThreadRecordReviseInput = Schema.Struct({
+  ...ThreadRecordRetireInput.fields,
+  entry: ThreadRecordDraft,
+});
+export type ThreadRecordReviseInput = typeof ThreadRecordReviseInput.Type;
+
+export const ThreadRecordPreview = Schema.Struct({
+  text: Schema.String,
+  estimatedTokens: NonNegativeInteger,
+  headerTokens: NonNegativeInteger,
+  entries: Schema.Array(
+    Schema.Struct({
+      entry: ThreadRecordEntry,
+      text: Schema.String,
+      estimatedTokens: NonNegativeInteger,
+    }),
+  ),
+});
+export type ThreadRecordPreview = typeof ThreadRecordPreview.Type;
+
+export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
+  "ThreadRecordError",
+  {
+    code: Schema.Literals(["not_found", "conflict", "permission", "limit", "invalid", "storage"]),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.code) {
+      case "not_found":
+        return "The thread or record entry is unavailable.";
+      case "conflict":
+        return "The entry changed. Read the record again before editing it.";
+      case "permission":
+        return "The user manages confirmed entries. Agents can edit or retire proposed entries.";
+      case "limit":
+        return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} current entries and ${THREAD_RECORD_MAX_TOKENS} estimated tokens. Shorten or retire entries before adding more.`;
+      case "invalid":
+        return "Enter a valid expiration timestamp.";
+      case "storage":
+        return "The thread record could not be stored or read.";
+    }
+  }
+}

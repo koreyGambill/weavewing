@@ -99,6 +99,7 @@ import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { ReviewToolkit } from "../../mcp/toolkits/reviews/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { QuestionToolkit } from "../../mcp/toolkits/questions/tools.ts";
+import { ThreadRecord } from "../../threadRecord/ThreadRecord.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { XwingToolkit } from "../../mcp/toolkits/xwing/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
@@ -12115,6 +12116,31 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             attachments: [],
           }),
         );
+        const recordHook = harness
+          .getOpenedOptions()
+          ?.hooks?.SessionStart?.find((hook) => hook.matcher === "compact")?.hooks[0];
+        assert.isDefined(recordHook);
+        if (recordHook !== undefined) {
+          const output = yield* Effect.promise(() =>
+            recordHook(
+              {
+                hook_event_name: "SessionStart",
+                source: "compact",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          );
+          assert.deepEqual(output, {
+            hookSpecificOutput: {
+              hookEventName: "SessionStart",
+              additionalContext: "A standing instruction.",
+            },
+          });
+        }
         yield* Queue.offer(
           harness.sdkMessages,
           claudeSdkFrame({
@@ -12192,6 +12218,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             NodeCrypto.layer,
             IdAllocator.layer,
             McpProviderSessions.layer,
+            Layer.mock(ThreadRecord)({
+              preview: () =>
+                Effect.succeed({
+                  text: "A standing instruction.",
+                  estimatedTokens: 8,
+                  headerTokens: 0,
+                  entries: [],
+                }),
+            }),
           ),
         ),
       ),
