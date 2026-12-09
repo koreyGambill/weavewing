@@ -236,7 +236,7 @@ async function mountGroupsFixture(stack: AsyncDisposableStack) {
   };
 }
 
-it("moves grouped threads and manages initiatives from the sidebar and palette", async () => {
+it("moves grouped threads between groups and onto Pinned", async () => {
   await using stack = new AsyncDisposableStack();
   const {
     grouped,
@@ -348,7 +348,12 @@ it("moves grouped threads and manages initiatives from the sidebar and palette",
   );
   expect(mutations).toHaveBeenCalledTimes(2);
 
-  _clock.mockRestore();
+  expect(imported).toHaveBeenCalledTimes(1);
+});
+
+it("manages initiatives from the sidebar and palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mutations } = await mountGroupsFixture(stack);
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("New initiative");
@@ -411,7 +416,7 @@ it("moves grouped threads and manages initiatives from the sidebar and palette",
   await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();
   await groupBy("Named groups");
 
-  expect(mutations).toHaveBeenCalledTimes(7);
+  expect(mutations).toHaveBeenCalledTimes(5);
 });
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
