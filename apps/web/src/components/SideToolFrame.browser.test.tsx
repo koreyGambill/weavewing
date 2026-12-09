@@ -216,7 +216,7 @@ it("keeps link controls and rows within the host and groups references from mess
   );
   await search.fill("missing");
   await expect.element(panel.getByText("No links match.")).toBeVisible();
-  await expect.element(strip.getByRole("button", { name: "Close search" })).not.toBeVisible();
+  expect(strip.getByRole("button", { name: "Close search" }).elements()).toHaveLength(0);
   const clear = strip.getByRole("button", { name: "Clear search" });
   expect(clear.elements()).toHaveLength(1);
   await clear.click();

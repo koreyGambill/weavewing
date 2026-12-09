@@ -145,7 +145,7 @@ it.each([
 
     container.style.width = "320px";
     await expect.element(actionButton.getByText(action, { exact: true })).not.toBeVisible();
-    await expect.element(chip).not.toBeVisible();
+    expect(chip.elements()).toHaveLength(0);
     const actionRect = actionButton.element().getBoundingClientRect();
     const projectButton = screen.getByRole("button", { name: "New thread in Test project" });
     await expect.element(projectButton).toBeVisible();

@@ -455,6 +455,12 @@ it.each([false, true])(
       </>,
     );
 
+    const folder = screen.getByRole("button", { name: /^active(?: [0-9]+)?$/ });
+    await expect.element(folder).toBeVisible();
+    if (folder.element().getAttribute("aria-expanded") === "false") {
+      await act(() => (folder.element() as HTMLElement).click());
+    }
+
     const titleText = screen.getByText(title, { exact: true });
     await expect.element(titleText).toBeVisible();
     const node = titleText.element();
