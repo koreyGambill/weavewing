@@ -158,6 +158,7 @@ export function fitTileTabs(input: {
     if (
       index === controls.length - 1 &&
       scrollViewport !== undefined &&
+      !fits(used - controls[index]! + tabAreaGap) &&
       fits(scrollViewport + tabChrome + tabAreaGap + grip + overflow + controls[index]!)
     ) {
       return {

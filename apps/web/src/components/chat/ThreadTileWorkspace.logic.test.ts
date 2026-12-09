@@ -160,10 +160,21 @@ describe("fitTileTabs", () => {
       widths.grip +
       widths.overflow +
       20;
-    const sizes = [full + 1, full, full - 1, minimum, minimum - 1];
+    const withoutNewTab = full - 20 + widths.tabAreaGap;
+    const sizes = [
+      full + 1,
+      full,
+      full - 1,
+      withoutNewTab,
+      withoutNewTab - 1,
+      minimum,
+      minimum - 1,
+    ];
     const expected = [
       [6, false],
       [6, false],
+      [7, false],
+      [7, false],
       [6, true],
       [6, true],
       [7, false],
@@ -174,6 +185,15 @@ describe("fitTileTabs", () => {
     };
     expect(sizes.map(fit)).toEqual(expected);
     expect(sizes.toReversed().map(fit)).toEqual(expected.toReversed());
+  });
+
+  it("folds a short strip directly when hiding new tab lets every tab fit", () => {
+    const dimensions = { ...widths, tabs: [90, 110], activeIndex: 0, scrollViewport: 192 };
+    const layouts = [258, 257, 252, 251, 240, 239].map((room) =>
+      fitTileTabs({ ...dimensions, room }),
+    );
+    expect(layouts.map((layout) => layout.scroll === true)).toEqual(Array(6).fill(false));
+    expect(layouts.map((layout) => layout.shown.length)).toEqual([2, 2, 2, 2, 2, 1]);
   });
 
   it("uses the final space for the menu after folding the grip and active icon", () => {
