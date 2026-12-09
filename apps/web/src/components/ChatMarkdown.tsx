@@ -1,3 +1,4 @@
+import { isWebUrl } from "../browser/webUrl";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@weave/shared/fileLinks";
 import {
@@ -227,6 +228,8 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   previewCodeFences?: boolean;
   offlinePreview?: boolean;
+  /** Accepts only web links and requires consent for each remote media load. */
+  untrustedContent?: boolean;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -483,6 +486,7 @@ function resolveFileLinkSources(
 function useChatMarkdownState({
   previewCodeFences = false,
   offlinePreview = false,
+  untrustedContent = false,
   text,
   inline = false,
   cwd,
@@ -699,7 +703,9 @@ function useChatMarkdownState({
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir)}`;
+  const fileLinksKey = untrustedContent
+    ? "[[],[]]"
+    : `${fileLinkSourcesKey(text, cwd, imageBaseDir)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
   const resolveThreadPullRequest = (
@@ -929,6 +935,7 @@ function useChatMarkdownState({
   const componentState = {
     previewCodeFences,
     offlinePreview,
+    untrustedContent,
     autoLoadRemoteMedia,
     canOperateHost,
     canOperatePreview,
@@ -1109,6 +1116,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
     const {
+      untrustedContent,
       canOperateHost,
       canOperatePreview,
       cwd,
@@ -1130,6 +1138,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    if (untrustedContent) {
+      return href && isWebUrl(href) ? (
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      ) : (
+        <span>{children}</span>
+      );
+    }
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
@@ -1394,8 +1411,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   code: function MarkdownCode({ node, children, className, ...props }) {
-    const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip, mathEnabled, inline } =
-      use(ChatMarkdownRendererContext);
+    const {
+      cwd,
+      imageBaseDir,
+      inlineCodeFileLinkMetaByText,
+      fileLinkChip,
+      mathEnabled,
+      inline,
+      untrustedContent,
+    } = use(ChatMarkdownRendererContext);
     const math = mathEnabled ? mathKind(className) : null;
     if (math) {
       return (
@@ -1406,7 +1430,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       );
     }
-    if (node?.properties?.dataInlineCode != null) {
+    if (!untrustedContent && node?.properties?.dataInlineCode != null) {
       const codeText = nodeToPlainText(children);
       const fileLinkMeta =
         inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
@@ -1434,6 +1458,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const {
       offlinePreview,
       autoLoadRemoteMedia,
+      untrustedContent,
       expandMedia,
       cwd,
       environmentId,
@@ -1473,6 +1498,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
+    if (untrustedContent && imageSource._tag === "WorkspaceFile") {
+      return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} />;
+    }
     if (offlinePreview && !/^data:image\//i.test(classifiedSrc)) {
       return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} />;
     }
@@ -1489,6 +1517,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return (
         <RemoteMediaGate
           autoLoad={autoLoadRemoteMedia}
+          requireExplicitConsent={untrustedContent}
           uri={imageSource._tag === "Direct" ? imageSource.uri : null}
           kind="audio"
           alt={altText}
@@ -1535,6 +1564,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         : (sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(directUri))?.fetchUrl ??
           null);
     if (
+      !untrustedContent &&
       sourceControlMedia &&
       cwd !== undefined &&
       environmentId !== null &&
@@ -1582,6 +1612,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         alt: altText,
         copyMarkdown,
         autoLoad: autoLoadRemoteMedia,
+        requireExplicitConsent: untrustedContent,
       };
       if (kind === "video") {
         return (
@@ -1991,7 +2022,7 @@ function ChatMarkdown({
               text={source}
               remarkPlugins={remarkPlugins}
               rehypePlugins={
-                parseRawHtml
+                parseRawHtml && !props.untrustedContent
                   ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
                   : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
               }

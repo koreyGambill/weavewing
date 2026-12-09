@@ -12,12 +12,19 @@ export function RemoteMediaGate(props: {
   readonly alt: string;
   readonly copyMarkdown?: string | undefined;
   readonly autoLoad?: boolean | undefined;
+  readonly requireExplicitConsent?: boolean;
   readonly children: ReactNode;
 }) {
-  const [, setLoaded] = useState(false);
+  const [loadedUri, setLoadedUri] = useState<string | null>(null);
   const { uri } = props;
   const host = uri === null ? null : remoteMediaHost(uri);
-  if (uri === null || host === null || props.autoLoad === true || loadedRemoteMedia.has(uri)) {
+  if (
+    uri === null ||
+    host === null ||
+    (props.requireExplicitConsent
+      ? loadedUri === uri
+      : props.autoLoad === true || loadedRemoteMedia.has(uri))
+  ) {
     return props.children;
   }
   const label = `Load ${props.kind} from ${host}`;
@@ -32,8 +39,8 @@ export function RemoteMediaGate(props: {
         // A linked image would otherwise follow its link on the same click.
         event.preventDefault();
         event.stopPropagation();
-        loadedRemoteMedia.add(uri);
-        setLoaded(true);
+        if (!props.requireExplicitConsent) loadedRemoteMedia.add(uri);
+        setLoadedUri(uri);
       }}
     >
       <ImageIcon aria-hidden className="size-3.5 shrink-0" />

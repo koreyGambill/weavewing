@@ -515,6 +515,17 @@ describe("ChatMarkdown remote media", () => {
     );
     await screen.rerender(
       <ChatMarkdown
+        cwd={undefined}
+        environmentId={EnvironmentId.make("automatic-media")}
+        text="![automatic](https://automatic.example/image.png)"
+        untrustedContent
+      />,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Load image from automatic.example" }))
+      .toBeInTheDocument();
+    await screen.rerender(
+      <ChatMarkdown
         cwd="/tmp/project"
         environmentId={EnvironmentId.make("manual-media")}
         text="![automatic](https://automatic.example/image.png)"

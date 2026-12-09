@@ -1,3 +1,4 @@
+import { isWebUrl } from "../../browser/webUrl";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
@@ -440,6 +441,7 @@ function PostMessage({
   const navigate = useNavigate();
   const utc = useSideToolPreferences((state) => state.utc);
   const thread = post.alert?.threadId;
+  const link = post.link && isWebUrl(post.link) ? post.link : undefined;
   const now = useNowMinute();
   const action = (value: PostAction) =>
     mutate({ type: "channel.post-action", channelId: channel.id, postId: post.id, action: value });
@@ -500,10 +502,10 @@ function PostMessage({
                 Open thread
               </MenuItem>
             ) : null}
-            {post.link ? (
+            {link ? (
               <MenuItem
                 onClick={() => {
-                  if (post.link) void readLocalApi()?.shell.openExternal(post.link);
+                  void readLocalApi()?.shell.openExternal(link);
                 }}
               >
                 Open link
@@ -588,21 +590,27 @@ function PostMessage({
             </Button>
           </>
         ) : (
-          <ChatMarkdown text={post.body} cwd={undefined} parseRawHtml={false} />
+          <ChatMarkdown
+            text={post.body}
+            cwd={undefined}
+            environmentId={environmentId}
+            parseRawHtml={false}
+            untrustedContent
+          />
         )
       ) : null}
-      {post.link ? (
+      {link ? (
         <a
           className="text-xs text-primary underline"
           onClick={(event) => {
             const api = readLocalApi();
-            if (!api || !post.link) return;
+            if (!api) return;
             event.preventDefault();
-            void api.shell.openExternal(post.link);
+            void api.shell.openExternal(link);
           }}
-          href={post.link}
+          href={link}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           {post.linkLabel ?? "Open link"}
         </a>

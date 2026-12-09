@@ -35,6 +35,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { RemoteMediaGate } from "./chat/RemoteMediaGate";
 import { environmentSession } from "~/state/session";
 import { threadListRead } from "~/state/threadWorkspace";
 import { openInbox } from "./inbox/openInbox";
@@ -1814,4 +1815,121 @@ it("shows feed attention marks and saves channel settings to the owning environm
       unreadDot: "list-only",
     },
   });
+});
+
+it("renders channel post file references without workspace chips or media loads", async () => {
+  const metadata = vi.fn(() => Effect.never);
+  const assets = vi.fn((_input: { resource: { _tag: string } }) => Effect.never);
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, metadata);
+  using _assets = answerRpc(WS_METHODS.assetsCreateUrl, assets);
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({
+      posts: [
+        {
+          ...alertPost,
+          body: "[Absolute file](/workspace/render/report.txt) [Relative file](./report.txt) `/workspace/render/report.txt`\n\n![Local image](/workspace/render/chart.png)",
+        },
+      ],
+      nextCursor: null,
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("post-files", 1)], 1280);
+  await using _app = stack;
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Channels" });
+  await expect.element(feed.getByText("Relative file", { exact: true })).toBeVisible();
+  await expect.element(feed.getByText("Absolute file", { exact: true })).toBeVisible();
+  await expect.element(feed.getByText("Image unavailable · Local image")).toBeVisible();
+  expect(feed.element().querySelectorAll("a, img")).toHaveLength(0);
+  expect(feed.element().querySelector("code")?.textContent).toBe("/workspace/render/report.txt");
+  expect(metadata).not.toHaveBeenCalled();
+  expect(assets.mock.calls.filter(([input]) => input.resource._tag === "media-file")).toHaveLength(
+    0,
+  );
+});
+
+it("renders channel post labels literally and opens only safe web links", async () => {
+  const title = "**Post** <b>title</b>";
+  const linkLabel = "**Report** <b>link</b>";
+  const channelName = "**Feed** <b>name</b>";
+  const channelId = "00000000-0000-4000-8000-000000000004" as Channel["id"];
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () =>
+    Stream.make([{ ...alertChannel, id: channelId, name: channelName }]),
+  );
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({
+      posts: [
+        {
+          ...alertPost,
+          channelId,
+          id: 43,
+          title: "Unsafe target",
+          link: "file:///workspace/render/report.txt",
+          linkLabel: "Local target",
+        },
+        { ...alertPost, channelId, title, link: "https://example.com/report", linkLabel },
+      ],
+      nextCursor: null,
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("post-labels", 1)], 1280);
+  await using _app = stack;
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Channels" });
+  await expect
+    .element(feed.getByRole("button", { name: "Actions for Unsafe target" }))
+    .toBeVisible();
+  const node = feed.element();
+  expect(node.textContent).toContain(channelName);
+  expect(node.textContent).toContain(title);
+  const links = [...node.querySelectorAll("article a")];
+  expect(
+    links.map((link) => ({
+      text: link.textContent,
+      href: link.getAttribute("href"),
+      target: link.target,
+      rel: link.rel,
+    })),
+  ).toEqual([
+    {
+      text: linkLabel,
+      href: "https://example.com/report",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    },
+  ]);
+  await feed.getByRole("button", { name: "Actions for Unsafe target" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Open link" }).query()).toBeNull();
+});
+
+it("requires channel post image consent even after the same URL was approved in chat", async () => {
+  const uri = "https://example.com/channel-chart.png";
+  await using chat = await render(
+    <RemoteMediaGate uri={uri} alt="Chat chart" kind="image">
+      <span>Chat media loaded</span>
+    </RemoteMediaGate>,
+  );
+  await chat.getByRole("button", { name: "Load image from example.com" }).click();
+  await expect.element(chat.getByText("Chat media loaded")).toBeVisible();
+  await chat.unmount();
+
+  const channelId = "00000000-0000-4000-8000-000000000005" as Channel["id"];
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () =>
+    Stream.make([{ ...alertChannel, id: channelId }]),
+  );
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({
+      posts: [{ ...alertPost, channelId, body: `![Report chart](${uri})` }],
+      nextCursor: null,
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("post-media", 1)], 1280);
+  await using _app = stack;
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Channels" });
+  const load = feed.getByRole("button", { name: "Load image from example.com" });
+  await expect.element(load).toBeVisible();
+  expect(feed.element().querySelector("img")).toBeNull();
 });
