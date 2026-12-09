@@ -368,7 +368,8 @@ const make = Effect.gen(function* () {
   const channelBacklogFull = Effect.fn("NotificationService.channelBacklogFull")(function* (
     id: string,
   ) {
-    const [row] = yield* sql`SELECT 1 FROM notifications
+    const [row] =
+      yield* sql`SELECT 1 FROM notifications INDEXED BY idx_notifications_channel_unacknowledged
       WHERE channel_id = ${id} AND read_at IS NULL AND dismissed_at IS NULL
         AND EXISTS (SELECT 1 FROM channels WHERE id = ${id} AND (must_acknowledge = 1 OR slug = 'alerts'))
       LIMIT 1 OFFSET ${MAX_UNACKNOWLEDGED - 1}`;

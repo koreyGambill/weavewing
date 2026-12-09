@@ -43,7 +43,9 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) 
         yield* sql`SELECT channel_sequence FROM notifications WHERE id = 'next'`,
         [{ channel_sequence: 2 }],
       );
-      const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT 1 FROM notifications
+      const plan = yield* sql<{
+        detail: string;
+      }>`EXPLAIN QUERY PLAN SELECT 1 FROM notifications INDEXED BY idx_notifications_channel_unacknowledged
         WHERE channel_id = 'fixture' AND read_at IS NULL AND dismissed_at IS NULL LIMIT 1 OFFSET 999`;
       assert.isTrue(
         plan.some(({ detail }) => detail.includes("idx_notifications_channel_unacknowledged")),
