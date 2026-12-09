@@ -12,7 +12,7 @@ import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmar
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { viewPagePaletteDefinitions } from "../views/viewPage.logic";
-import { VIEW_DEFINITIONS, useUnavailableViews } from "../views/viewRegistry";
+import { VIEW_DEFINITIONS, useUnavailableViews, viewDefinition } from "../views/viewRegistry";
 import { useInboxEnvironments } from "../state/inbox";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
@@ -64,6 +64,7 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   type DesktopWslState,
@@ -855,6 +856,10 @@ function OpenCommandPaletteDialog(props: {
     return surface?.kind === "file" && surface.attachment === undefined ? surface : null;
   });
   const openForgeLink = useOpenLink(previewPanelThreadRef);
+  const canReadThreadRecord = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationReadScope,
+  );
   const canReadActiveFiles = useEnvironmentScope(
     activeThread?.environmentId ?? null,
     AuthFilesystemReadScope,
@@ -2034,6 +2039,22 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         const { threadView } = useToolSidebarStore.getState();
         useThreadContextSidebarStore.getState().show(threadView);
+      },
+    });
+  }
+
+  if (activeThread !== null && canReadThreadRecord) {
+    const definition = viewDefinition("thread-record");
+    actionItems.push({
+      kind: "action",
+      value: "action:thread-record",
+      title: "Open thread record",
+      searchTerms: ["thread record", "standing instructions", "decisions", "compaction", "drafts"],
+      icon: <definition.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useThreadContextSidebarStore.getState().show(definition.id, {
+          thread: scopeThreadRef(activeThread.environmentId, activeThread.id),
+        });
       },
     });
   }

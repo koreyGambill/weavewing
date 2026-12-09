@@ -8,8 +8,9 @@ import {
 } from "@weave/contracts";
 import { PlusIcon } from "lucide-react";
 import { Fragment, useDeferredValue, useState } from "react";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   SideToolCopyButton,
@@ -86,12 +87,20 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
     preview.data?.entries.map(({ entry, estimatedTokens }) => [entry.id, estimatedTokens]),
   );
 
-  function finishWrite(saved: boolean, title: string) {
+  function finishWrite(result: AtomCommandResult<ThreadRecordEntry, unknown>, title: string) {
     setBusy(false);
     query.refresh();
-    if (saved) {
+    if (result._tag === "Success") {
       setEditor(null);
       toastManager.add(stackedThreadToast({ type: "success", title }));
+    } else {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not update thread record",
+          description: formatEnvironmentQueryError(result.cause),
+        }),
+      );
     }
   }
 
@@ -104,10 +113,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
           input: { threadId, id: entry.id, expectedRevision: entry.revision, entry: draft },
         })
       : await add({ environmentId, input: { threadId, entry: draft } });
-    finishWrite(
-      result._tag === "Success",
-      entry?.state === "proposed" ? "Draft confirmed" : "Entry saved",
-    );
+    finishWrite(result, entry?.state === "proposed" ? "Draft confirmed" : "Entry saved");
   }
 
   async function retireEntry(entry: ThreadRecordEntry) {
@@ -117,10 +123,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
       environmentId,
       input: { threadId, id: entry.id, expectedRevision: entry.revision },
     });
-    finishWrite(
-      result._tag === "Success",
-      entry.state === "proposed" ? "Draft rejected" : "Entry retired",
-    );
+    finishWrite(result, entry.state === "proposed" ? "Draft rejected" : "Entry retired");
   }
 
   return (
@@ -160,7 +163,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
               }}
             >
               <SelectTrigger aria-label="Filter record entries" size="sm">
-                <SelectValue />
+                <SelectValue>{filters[filter]}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {Object.entries(filters).map(([value, label]) => (

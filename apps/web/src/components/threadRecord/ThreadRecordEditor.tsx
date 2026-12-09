@@ -100,7 +100,9 @@ export function ThreadRecordEditor({
         <label htmlFor={id + "-kind"}>Kind</label>
         <Select value={kind} onValueChange={(value) => value !== null && setKind(value)}>
           <SelectTrigger id={id + "-kind"} size="sm">
-            <SelectValue />
+            <SelectValue>
+              {kind === "instruction" ? "Standing instruction" : "Decision"}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup>
             <SelectItem value="instruction">Standing instruction</SelectItem>
@@ -110,7 +112,14 @@ export function ThreadRecordEditor({
       </div>
       <label className="grid gap-1">
         Label
-        <Input name="label" defaultValue={entry?.label} maxLength={120} required size="compact" />
+        <Input
+          ref={(node) => node?.focus()}
+          name="label"
+          defaultValue={entry?.label}
+          maxLength={120}
+          required
+          size="compact"
+        />
       </label>
       <label className="grid gap-1">
         Entry text
