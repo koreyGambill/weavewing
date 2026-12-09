@@ -1602,6 +1602,8 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   const text = "A post with **Markdown**.\n\n";
   let post: ChannelPost | null = {
     ...alertPost,
+    link: "https://example.com/report",
+    alert: { ...alertPost.alert!, threadId: "channel-source" },
     body: text + "x".repeat(MAX_CHANNEL_BODY_BYTES - text.length),
   };
   using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
@@ -1623,13 +1625,40 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
         case "unflag":
           post = { ...post, flagged: input.action.type === "flag" };
           break;
+        case "snooze":
+        case "unsnooze":
+          if (post.alert) {
+            post = {
+              ...post,
+              alert: {
+                ...post.alert,
+                snoozedUntil: input.action.type === "snooze" ? input.action.until : null,
+              },
+            };
+          }
+          break;
+        case "dismiss":
+        case "restore":
+          if (post.alert) {
+            post = {
+              ...post,
+              alert: {
+                ...post.alert,
+                dismissedAt: input.action.type === "dismiss" ? channelTimestamp : null,
+              },
+            };
+          }
+          break;
         case "delete":
           post = null;
           break;
       }
     }),
   );
-  const { stack, screen } = await mountApp([threadWithHistory("channel", 1)], 1280);
+  const { stack, screen, router } = await mountApp(
+    [threadWithHistory("channel", 1), threadWithHistory("channel-source", 1)],
+    1280,
+  );
   await using _app = stack;
   const bell = screen.getByRole("button", { name: "Channels", exact: true });
   await vi.waitFor(() =>
@@ -1657,10 +1686,22 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
     }),
   );
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
-  const action = async (name: string) => {
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  const action = async (name: string | RegExp) => {
     await screen.getByRole("button", { name: "Actions for Backup failed" }).click();
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
+  await action("Copy");
+  await vi.waitFor(() => expect(clipboard.mock.calls[0]?.[0]).toMatch(/^Backup failed/));
+  await action("Open link");
+  expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
+  await action("Open thread");
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel-source`),
+  );
+  if (!useToolSidebarStore.getState().open) await bell.click();
+  await screen.getByRole("button", { name: "Show full" }).click();
   await action("Acknowledge");
   await expect.element(screen.getByText("Needs acknowledgment")).not.toBeInTheDocument();
   await action("Unacknowledge");
@@ -1673,6 +1714,24 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect.element(screen.getByRole("button", { name: "Show full" })).toBeVisible();
   await screen.getByRole("button", { name: "Show full" }).click();
   await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
+  const filter = async (name: string) => {
+    await feed.getByRole("button", { name: "Filter posts" }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await action(/^Snooze .*hour/);
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Backup failed" }))
+    .not.toBeInTheDocument();
+  await filter("Snoozed");
+  await action("Unsnooze");
+  await filter("All posts");
+  await action("Dismiss");
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Backup failed" }))
+    .not.toBeInTheDocument();
+  await filter("Dismissed");
+  await action("Restore");
+  await filter("All posts");
   await action("Delete");
   const confirmation = page.getByRole("dialog", { name: "Delete post?" });
   await expect.element(confirmation).toBeVisible();

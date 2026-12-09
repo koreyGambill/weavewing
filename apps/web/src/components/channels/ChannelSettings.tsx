@@ -141,6 +141,7 @@ export function ChannelSettings({
             <label className="flex items-center justify-between gap-2">
               Unread dot
               <select
+                aria-label="Unread dot"
                 value={settings.unreadDot}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
@@ -156,6 +157,7 @@ export function ChannelSettings({
             <label className="flex items-center justify-between gap-2">
               Notify
               <select
+                aria-label="Notify"
                 value={settings.notify}
                 onChange={(event) => {
                   const value = event.currentTarget.value;

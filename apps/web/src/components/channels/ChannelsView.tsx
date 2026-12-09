@@ -140,7 +140,11 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
   const opened = useRef(false);
   const latest = AsyncResult.getOrElse(result, () => null);
   const latestId = latest?.posts[0]?.id;
-  const newId = initialUnread > 0 ? latest?.posts[initialUnread - 1]?.id : undefined;
+  const [newLine, setNewLine] = useState<{ postId: number | undefined } | null>(null);
+  if (newLine === null && latest) {
+    const unread = latest.posts.filter((post) => !post.alert?.dismissedAt);
+    setNewLine({ postId: initialUnread > 0 ? unread[initialUnread - 1]?.id : undefined });
+  }
 
   const mutate = async (input: ChannelDispatchInput) => {
     const answer = await dispatch({ environmentId, input });
@@ -269,6 +273,17 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
             }
           }}
         >
+          {older.length === 0 && latest?.nextCursor != null ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                if (latest.nextCursor !== null) setOlder([latest.nextCursor]);
+              }}
+            >
+              Load older posts
+            </Button>
+          ) : null}
           {older.map((before, index) => (
             <OlderPosts
               key={before}
@@ -297,7 +312,7 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
                 filter={filter}
                 utc={utc}
                 search={search}
-                newId={newId}
+                newId={newLine?.postId}
                 canWrite={canWrite}
                 mutate={mutate}
               />
