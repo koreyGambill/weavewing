@@ -522,6 +522,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["sidebar long titles truncate ellipsis cut off full title multiline"],
   },
   {
+    id: "sidebar-dense-rows",
+    title: "Dense rows",
+    to: "/settings/general",
+    searchTerms: ["sidebar thread rows compact single line"],
+  },
+  {
     id: "sidebar-row-items",
     title: "Thread row items",
     to: "/settings/general",

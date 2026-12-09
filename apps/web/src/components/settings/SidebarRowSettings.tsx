@@ -98,6 +98,19 @@ export function SidebarRowSettings() {
         }
       />
       <SettingsRow
+        {...searchableSetting("sidebar-dense-rows")}
+        description="Show thread titles and row details on a compact line."
+        control={
+          <Switch
+            checked={settings.sidebarThreadDenseRows ?? false}
+            onCheckedChange={(checked) =>
+              updateClientSettings({ sidebarThreadDenseRows: Boolean(checked) })
+            }
+            aria-label="Dense rows"
+          />
+        }
+      />
+      <SettingsRow
         {...searchableSetting("sidebar-row-items")}
         description={
           detailsLine

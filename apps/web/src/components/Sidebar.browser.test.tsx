@@ -407,6 +407,13 @@ it("shows mutually exclusive row display options in the View menu", async () => 
   await expect.element(settingsWrap).not.toBeChecked();
   await userEvent.click(settingsWrap);
   await expect.element(settingsWrap).toBeChecked();
+  const settingsDense = screen.getByRole("switch", { name: "Dense rows" });
+  await expect.element(settingsDense).not.toBeChecked();
+  await userEvent.click(settingsDense);
+  await expect.element(settingsDense).toBeChecked();
+  await expect.element(settingsWrap).not.toBeChecked();
+  await userEvent.click(settingsWrap);
+  await expect.element(settingsDense).not.toBeChecked();
   await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
   await expect.element(wrap).toHaveAttribute("aria-checked", "true");
   await expect.element(dense).toHaveAttribute("aria-checked", "false");
