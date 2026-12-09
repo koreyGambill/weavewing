@@ -6,6 +6,9 @@ import {
   GroupMembershipId,
   type GroupCommand,
   type GroupCommandResult,
+  type GroupHistoryInput,
+  type GroupHistoryPage,
+  type GroupOpenGoals,
   type GroupProjection,
   type ProjectId,
   type ThreadId,
@@ -24,7 +27,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { GroupDecision } from "./GroupDecision.ts";
-import { readGroupProjection, recordGroupChange } from "./GroupStore.ts";
+import {
+  readGroupHistory,
+  readGroupProjection,
+  readOpenGoals,
+  recordGroupChange,
+} from "./GroupStore.ts";
 
 export class GroupService extends Context.Service<
   GroupService,
@@ -37,6 +45,8 @@ export class GroupService extends Context.Service<
       input: GroupImportInput,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
+    readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
+    readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
@@ -120,20 +130,39 @@ const make = Effect.gen(function* () {
               : yield* new GroupError({ reason: "command-id-conflict" });
           }
 
+          const before = yield* list();
+          const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
           const threadIds =
             input.type === "import"
               ? input.request.groups.flatMap((group) => group.threadIds)
-              : input.request.commands.flatMap((command) =>
-                  command.type === "membership.add" ? [command.threadId] : [],
-                );
-          const threads = new Map(
-            (yield* sql<{ readonly thread_id: ThreadId; readonly project_id: ProjectId }>`
-            SELECT thread_id, project_id FROM orchestration_v2_projection_threads
+              : input.request.commands.flatMap((command) => {
+                  if (command.type === "membership.add") return [command.threadId];
+                  if (command.type === "group.set-lead" && command.threadId !== null)
+                    return [command.threadId];
+                  if (command.type === "group.set-kind" && command.kind === "initiative") {
+                    const lead = priorLeads.get(command.groupId);
+                    if (lead?.environmentId === environmentId) return [lead.threadId];
+                  }
+                  return [];
+                });
+          const threadRows = yield* sql<{
+            readonly thread_id: ThreadId;
+            readonly project_id: ProjectId;
+            readonly parent_id: ThreadId | null;
+          }>`
+            SELECT thread_id, project_id, json_extract(payload_json, '$.lineage.parentThreadId') AS parent_id
+            FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
-          `).map(({ thread_id, project_id }) => [thread_id, project_id]),
+          `;
+          const threads = new Map(
+            threadRows.map(({ thread_id, project_id }) => [thread_id, project_id]),
           );
-
+          const topLevelThreads = new Set(
+            threadRows
+              .filter(({ parent_id }) => parent_id === null)
+              .map(({ thread_id }) => thread_id),
+          );
           const projectIds =
             input.type === "import"
               ? [
@@ -143,7 +172,9 @@ const make = Effect.gen(function* () {
                   ),
                 ]
               : input.request.commands.flatMap((command) =>
-                  command.type === "group.create" ? [command.homeProjectId] : [],
+                  command.type === "group.create" && command.homeProjectId !== undefined
+                    ? [command.homeProjectId]
+                    : [],
                 );
           const projects = new Set(
             (yield* sql<{ readonly project_id: ProjectId }>`
@@ -158,7 +189,6 @@ const make = Effect.gen(function* () {
               ? yield* Effect.fromResult(importCommands(input.request.groups, threads, projects))
               : input.request.commands;
 
-          const before = yield* list();
           const now = DateTime.formatIso(yield* DateTime.now);
           const decision = new GroupDecision(before, now);
           const liveThreads = new Set(threads.keys());
@@ -168,6 +198,7 @@ const make = Effect.gen(function* () {
               actor: input.type === "dispatch" ? input.actor : userActor,
               projects,
               threads: liveThreads,
+              topLevelThreads,
               membershipId:
                 command.type === "membership.add"
                   ? GroupMembershipId.make(yield* random.uuidV4())
@@ -183,6 +214,7 @@ const make = Effect.gen(function* () {
               before,
               after: decision.snapshot(),
               now,
+              actor: input.type === "dispatch" ? input.actor : userActor,
             }),
           };
         }),
@@ -193,6 +225,14 @@ const make = Effect.gen(function* () {
 
   return GroupService.of({
     list,
+    history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
+      readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),
+    ),
+    openGoals: Effect.fn("GroupService.openGoals")((leadThreadId: ThreadId) =>
+      readOpenGoals(sql, { environmentId, threadId: leadThreadId }).pipe(
+        Effect.mapError(storageError),
+      ),
+    ),
     dispatch: Effect.fn("GroupService.dispatch")(
       (request: GroupDispatchInput, actor: GroupMembershipActor = userActor) =>
         commit({ type: "dispatch", request, actor }),

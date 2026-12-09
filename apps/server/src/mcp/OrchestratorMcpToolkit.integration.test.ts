@@ -452,7 +452,13 @@ describe("orchestrator MCP toolkit", () => {
           yield* groups.dispatch({
             commandId: CommandId.make("create-group-for-mcp"),
             commands: [
-              { type: "group.create", groupId, homeProjectId: projectId, name: "Reliability" },
+              {
+                type: "group.create",
+                groupId,
+                kind: "initiative",
+                homeProjectId: projectId,
+                name: "Reliability",
+              },
             ],
           });
           const listed = yield* invoke("weave_group_list", {});
@@ -469,6 +475,40 @@ describe("orchestrator MCP toolkit", () => {
           });
           expect(read.structuredContent).toMatchObject({ groups: [{ id: groupId }] });
           expect((yield* groups.list()).groups[0]?.leadThread?.threadId).toBe(parentThreadId);
+          const goalId = GroupId.make("1f156f51-92c9-4acc-9966-79601d9c2b03");
+          const goal = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: goalId,
+            initiativeId: groupId,
+            name: "Trace slow requests",
+          });
+          expect(goal.isError).not.toBe(true);
+          const watched = yield* invoke("weave_thread_group_update", {
+            action: "add",
+            groupId: goalId,
+            relation: "watches",
+          });
+          expect(watched.isError).not.toBe(true);
+          const list = yield* invoke("weave_group_list", { leadThreadId: parentThreadId });
+          expect(list.structuredContent).toMatchObject({
+            openGoals: [
+              { goal: { id: goalId, status: null }, memberships: [{ relation: "watches" }] },
+            ],
+          });
+          const done = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: goalId,
+            status: "done",
+          });
+          expect(done.isError).not.toBe(true);
+          const history = yield* invoke("weave_group_list", {
+            history: { initiativeId: groupId, limit: 1 },
+          });
+          expect(history.structuredContent).toMatchObject({
+            history: {
+              entries: [{ changes: [{ entity: "group", after: { id: goalId, status: "done" } }] }],
+            },
+          });
           const denied = yield* invoke(
             "weave_thread_group_update",
             { groupId, action: "clear_lead", threadId: parentThreadId },

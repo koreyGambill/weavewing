@@ -1,4 +1,3 @@
-import type { EnvironmentId, GroupThreadSource } from "@weave/contracts";
 import {
   CommandId,
   MessageId,
@@ -43,7 +42,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { recordThreadGroupChanges } from "./groups/GroupStore.ts";
+import { recordThreadGroupChanges, type GroupCreationMembership } from "./groups/GroupStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -239,7 +238,7 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
-    readonly groupSource?: GroupThreadSource & { readonly environmentId: EnvironmentId };
+    readonly groupSource?: GroupCreationMembership;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: {
@@ -525,7 +524,7 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (
         storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
-        groupSource?: GroupThreadSource & { readonly environmentId: EnvironmentId },
+        groupSource?: GroupCreationMembership,
       ) {
         for (const { event } of storedEvents) {
           yield* projectionStore.apply(event);

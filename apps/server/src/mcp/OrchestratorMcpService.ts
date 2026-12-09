@@ -3,6 +3,7 @@ import type {
   GroupCommand,
   GroupCommandResult,
   OrchestratorMcpGroupListResult,
+  OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
@@ -310,6 +311,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
   readonly listGroups: (
     scope: McpInvocationScope,
+    input: OrchestratorMcpGroupListInput,
   ) => Effect.Effect<OrchestratorMcpGroupListResult, OrchestratorMcpFailure>;
   readonly updateThreadGroup: (
     scope: McpInvocationScope,
@@ -3319,6 +3321,12 @@ const make = Effect.gen(function* () {
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
+        if (input.goalId !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "A goal helper must run in the same environment as its initiative.",
+          );
+        }
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         if (input.context !== undefined) {
           return yield* failure(
@@ -3470,6 +3478,7 @@ const make = Effect.gen(function* () {
         creationSource: "mcp",
         commandId,
         parentThreadId: scope.thread.threadId,
+        ...(input.goalId === undefined ? {} : { goalId: input.goalId }),
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
         task,
@@ -4052,46 +4061,113 @@ const make = Effect.gen(function* () {
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
-    listGroups: Effect.fn("OrchestratorMcpService.listGroups")(function* (scope) {
+    listGroups: Effect.fn("OrchestratorMcpService.listGroups")(function* (scope, input) {
       yield* loadCaller(scope, []);
       const service = yield* requireGroups;
+      if (input.history !== undefined || input.leadThreadId !== undefined) {
+        const history =
+          input.history === undefined
+            ? undefined
+            : yield* service.history(input.history).pipe(Effect.mapError(threadManagementFailure));
+        const openGoals =
+          input.leadThreadId === undefined
+            ? undefined
+            : yield* service
+                .openGoals(input.leadThreadId)
+                .pipe(Effect.mapError(threadManagementFailure));
+        return {
+          groups: openGoals?.map(({ goal }) => summarizeGroup(goal)) ?? [],
+          ...(history === undefined ? {} : { history }),
+          ...(openGoals === undefined ? {} : { openGoals }),
+        };
+      }
       const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
       return { groups: snapshot.groups.map(summarizeGroup) };
     }),
     updateThreadGroup: Effect.fn("OrchestratorMcpService.updateThreadGroup")(
       function* (scope, input) {
-        const threadId = input.threadId ?? scope.thread?.threadId;
-        if (threadId === undefined) {
-          return yield* failure(
-            "target_required",
-            "Pass threadId when calling from outside a Weavewing thread.",
-          );
-        }
-        const { parent, target, limits } = yield* loadScopedThread(scope, threadId, ["runs"]);
-        yield* assertNotLinked(
-          { scope, caller: parent?.thread },
-          "change this environment's groups",
-        );
-        yield* assertLiveCallerForOtherThread(scope, parent, target);
-        yield* assertTargetWithinLimits(limits, target.thread);
         const service = yield* requireGroups;
+        const commands: GroupCommand[] = [];
+        const groupId = input.groupId;
+        if (
+          input.action === "create_goal" ||
+          input.action === "rename" ||
+          input.action === "set_status"
+        ) {
+          const { parent } = yield* loadCaller(scope, []);
+          yield* assertNotLinked(
+            { scope, caller: parent?.thread },
+            "change this environment's goals",
+          );
+          switch (input.action) {
+            case "create_goal":
+              commands.push({
+                type: "group.create",
+                groupId,
+                name: input.name,
+                kind: "goal",
+                parentId: input.initiativeId,
+              });
+              if (input.trackerLink !== undefined)
+                commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
+              break;
+            case "rename":
+              commands.push({ type: "group.rename", groupId, name: input.name });
+              break;
+            case "set_status":
+              commands.push({ type: "group.set-status", groupId, status: input.status });
+              break;
+          }
+        } else {
+          const threadId = input.threadId ?? scope.thread?.threadId;
+          if (threadId === undefined) {
+            return yield* failure(
+              "target_required",
+              "Pass threadId when calling from outside a Weavewing thread.",
+            );
+          }
+          const { parent, target, limits } = yield* loadScopedThread(scope, threadId, ["runs"]);
+          yield* assertNotLinked(
+            { scope, caller: parent?.thread },
+            "change this environment's groups",
+          );
+          yield* assertLiveCallerForOtherThread(scope, parent, target);
+          yield* assertTargetWithinLimits(limits, target.thread);
+          switch (input.action) {
+            case "add":
+              commands.push({
+                type: "membership.add",
+                groupId,
+                threadId,
+                ...(input.relation === undefined ? {} : { relation: input.relation }),
+              });
+              break;
+            case "set_relation":
+              commands.push({
+                type: "membership.set-relation",
+                groupId,
+                threadId,
+                relation: input.relation,
+              });
+              break;
+            case "remove":
+              commands.push({ type: "membership.remove", groupId, threadId });
+              break;
+            case "clear_lead":
+            case "set_lead":
+              commands.push({
+                type: "group.set-lead",
+                groupId,
+                threadId: input.action === "clear_lead" ? null : threadId,
+              });
+              break;
+          }
+        }
         const commandId = stableCommandId({
           scope,
           requestKey: yield* requestKey(input.clientRequestId),
           operation: "thread-group-update",
         });
-        const command: GroupCommand =
-          input.action === "add" || input.action === "remove"
-            ? {
-                type: input.action === "add" ? "membership.add" : "membership.remove",
-                groupId: input.groupId,
-                threadId,
-              }
-            : {
-                type: "group.set-lead",
-                groupId: input.groupId,
-                threadId: input.action === "clear_lead" ? null : threadId,
-              };
         const actor =
           scope.thread === undefined
             ? undefined
@@ -4101,7 +4177,7 @@ const make = Effect.gen(function* () {
                 environmentId: scope.environmentId,
               };
         return yield* service
-          .dispatch({ commandId, commands: [command] }, actor)
+          .dispatch({ commandId, commands }, actor)
           .pipe(
             Effect.mapError((cause) =>
               failure(
@@ -4114,11 +4190,18 @@ const make = Effect.gen(function* () {
     ),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const { parent, target, shell } = yield* loadReadableThread(scope, input.threadId);
-      const groups = Option.isNone(groupService)
+      const projection = Option.isNone(groupService)
         ? undefined
-        : (yield* groupService.value
+        : yield* groupService.value
             .list(input.threadId)
-            .pipe(Effect.mapError(threadManagementFailure))).groups.map(summarizeGroup);
+            .pipe(Effect.mapError(threadManagementFailure));
+      const groupMetadata =
+        projection === undefined
+          ? {}
+          : {
+              groups: projection.groups.map(summarizeGroup),
+              groupMemberships: projection.memberships,
+            };
       if (input.progressOnly === true) {
         const run = target.runs
           .filter((candidate) => candidate.status !== "rolled_back")
@@ -4155,7 +4238,7 @@ const make = Effect.gen(function* () {
           }
         }
         return {
-          ...(groups === undefined ? {} : { groups }),
+          ...groupMetadata,
           thread: threadDetail(
             scope,
             target,
@@ -4299,7 +4382,7 @@ const make = Effect.gen(function* () {
         }
       }
       return {
-        ...(groups === undefined ? {} : { groups }),
+        ...groupMetadata,
         thread,
         recentRuns,
         items,

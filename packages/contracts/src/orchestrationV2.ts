@@ -40,7 +40,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GroupThreadSource } from "./groups.ts";
+import { GroupId, GroupThreadSource } from "./groups.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -4139,6 +4139,7 @@ export const OrchestrationV2Command = Schema.Union([
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
+    goalId: Schema.optionalKey(GroupId),
     parentRunId: RunId,
     parentNodeId: NodeId,
     task: TrimmedNonEmptyString,

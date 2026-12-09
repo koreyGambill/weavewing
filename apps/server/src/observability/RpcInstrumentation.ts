@@ -175,6 +175,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.groupsDispatch]: "orchestration",
   [WS_METHODS.groupsImport]: "orchestration",
   [WS_METHODS.groupsSubscribe]: "orchestration",
+  [WS_METHODS.groupsHistory]: "orchestration",
+  [WS_METHODS.groupsOpenGoals]: "orchestration",
   [WS_METHODS.threadsChangeFolder]: "orchestration",
   [WS_METHODS.threadsHandoffToWorktree]: "orchestration",
   [WS_METHODS.shellOpenInEditor]: "workspace",

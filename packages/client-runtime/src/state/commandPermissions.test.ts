@@ -56,6 +56,8 @@ const grant = (allowed: boolean): AuthSessionState => ({
   scopes: allowed ? [AuthOrchestrationOperateScope] : [],
   permissions: allowed ? [AuthOrchestrationOperateScope] : [],
 });
+const withScopes = (scopes: NonNullable<AuthSessionState["scopes"]>) =>
+  AsyncResult.success({ ...grant(false), scopes, permissions: scopes });
 const runtime = Atom.runtime(
   Layer.succeed(EnvironmentRegistry, {
     run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
@@ -131,8 +133,6 @@ describe("command permissions", () => {
       const registry = yield* setup;
       const handoff = createCommandPermissions(runtime, WS_METHODS.threadsHandoffToWorktree);
       const input = { threadId: ThreadId.make("thread-1"), branch: "feature/handoff" };
-      const withScopes = (scopes: NonNullable<AuthSessionState["scopes"]>) =>
-        AsyncResult.success({ ...grant(false), scopes, permissions: scopes });
       // Operate alone moves threads but cannot make the worktree and branch.
       registry.set(sessions(env), withScopes([AuthOrchestrationOperateScope]));
       expect(registry.get(handoff.permissionAtom(env, input))).toBe(false);

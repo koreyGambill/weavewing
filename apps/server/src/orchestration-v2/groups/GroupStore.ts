@@ -1,14 +1,19 @@
 import {
   Group,
   GroupError,
+  GroupHistoryActor,
+  GroupHistoryChange,
+  GroupOpenGoals,
   GroupId,
   GroupMembership,
   GroupMembershipId,
   GroupProjection,
   GroupTrackerLinkId,
+  IsoDateTime,
   NonNegativeInt,
   type CommandId,
   type EnvironmentId,
+  type GroupHistoryInput,
   type GroupThreadSource,
   type OrchestrationV2DomainEvent,
   type ScopedThreadRef,
@@ -37,6 +42,20 @@ const GroupChange = Schema.Struct({
   deletedTrackerLinkIds: Schema.Array(GroupTrackerLinkId),
 });
 type GroupChange = typeof GroupChange.Type;
+
+const encodeActor = Schema.encodeEffect(Schema.fromJsonString(GroupHistoryActor));
+const encodeHistory = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Record(GroupId, Schema.Array(GroupHistoryChange))),
+);
+const decodeHistory = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    sequence: NonNegativeInt,
+    occurredAt: IsoDateTime,
+    actor: Schema.fromJsonString(GroupHistoryActor),
+    changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
+  }),
+);
+const decodeOpenGoals = Schema.decodeUnknownEffect(Schema.fromJsonString(GroupOpenGoals));
 
 const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeChange = Schema.encodeEffect(Schema.fromJsonString(GroupChange));
@@ -68,6 +87,100 @@ export const readGroupProjection = Effect.fn("GroupStore.readProjection")(functi
   `.pipe(NodeSqliteClient.readOnly);
   return yield* readSnapshot(snapshot);
 });
+
+/** Read the newest changes first, including after the initiative itself has been deleted. */
+export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
+  sql: SqlClient.SqlClient,
+  input: GroupHistoryInput,
+) {
+  const limit = input.limit ?? 30;
+  const path = '$."' + input.initiativeId + '"';
+  const rows = yield* sql`
+    SELECT sequence, occurred_at AS "occurredAt", actor_json AS actor,
+      json_extract(initiative_history_json, ${path}) AS changes
+    FROM orchestration_group_events
+    WHERE json_type(initiative_history_json, ${path}) IS NOT NULL
+      ${input.beforeSequence === undefined ? sql`` : sql`AND sequence < ${input.beforeSequence}`}
+    ORDER BY sequence DESC LIMIT ${limit + 1}
+  `.pipe(NodeSqliteClient.readOnly);
+  const entries = yield* Effect.forEach(rows.slice(0, limit), (row) => decodeHistory(row));
+  return {
+    entries,
+    nextBeforeSequence: rows.length > limit ? (entries.at(-1)?.sequence ?? null) : null,
+  };
+});
+
+/** Indexed lookup of the lead's open goals and their links in one read. */
+export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
+  sql: SqlClient.SqlClient,
+  lead: ScopedThreadRef,
+) {
+  const [row] = yield* sql<{ readonly goals: string }>`
+    SELECT json_group_array(json_object(
+      'goal', json(goal.payload_json),
+      'memberships', json((
+        SELECT json_group_array(json(membership.payload_json))
+        FROM orchestration_group_membership_projection AS membership
+        WHERE membership.group_id = goal.group_id
+      ))
+    )) AS goals
+    FROM orchestration_group_projection AS initiative
+    JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
+    WHERE initiative.kind = 'initiative'
+      AND initiative.lead_thread_id = ${lead.threadId}
+      AND initiative.lead_environment_id = ${lead.environmentId}
+      AND goal.kind = 'goal'
+      AND json_extract(goal.payload_json, '$.status') IS NULL
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${lead.threadId}
+          AND deleted_at IS NULL
+          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+      )
+  `.pipe(NodeSqliteClient.readOnly);
+  return yield* decodeOpenGoals(row!.goals);
+});
+
+function initiativeHistory(
+  before: GroupProjection,
+  after: ReturnType<GroupDecision["snapshot"]>,
+  change: GroupChange,
+) {
+  const previousGroups = new Map(before.groups.map((group) => [group.id, group]));
+  const previousMembers = new Map(before.memberships.map((member) => [member.id, member]));
+  const nextGroups = new Map(after.groups.map((group) => [group.id, group]));
+  const entries: Record<string, GroupHistoryChange[]> = {};
+  function addAncestors(
+    id: GroupId | undefined,
+    groups: ReadonlyMap<GroupId, Group>,
+    initiatives: Set<GroupId>,
+  ) {
+    for (
+      let group = id === undefined ? undefined : groups.get(id);
+      group !== undefined;
+      group = group.parentId === null ? undefined : groups.get(group.parentId)
+    ) {
+      if (group.kind === "initiative") initiatives.add(group.id);
+    }
+  }
+  function add(entry: GroupHistoryChange) {
+    const initiatives = new Set<GroupId>();
+    const beforeId = entry.entity === "group" ? entry.before?.id : entry.before?.groupId;
+    const afterId = entry.entity === "group" ? entry.after?.id : entry.after?.groupId;
+    addAncestors(beforeId, previousGroups, initiatives);
+    addAncestors(afterId, nextGroups, initiatives);
+    for (const id of initiatives) (entries[id] ??= []).push(entry);
+  }
+  for (const group of change.groups)
+    add({ entity: "group", before: previousGroups.get(group.id) ?? null, after: group });
+  for (const id of change.deletedGroupIds)
+    add({ entity: "group", before: previousGroups.get(id)!, after: null });
+  for (const member of change.memberships)
+    add({ entity: "membership", before: previousMembers.get(member.id) ?? null, after: member });
+  for (const id of change.deletedMembershipIds)
+    add({ entity: "membership", before: previousMembers.get(id)!, after: null });
+  return entries;
+}
 
 function groupChange(
   before: GroupProjection,
@@ -142,6 +255,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
     readonly before: GroupProjection;
     readonly after: ReturnType<GroupDecision["snapshot"]>;
     readonly now: string;
+    readonly actor: GroupHistoryActor;
   },
 ) {
   const change = groupChange(input.before, input.after);
@@ -152,31 +266,41 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
     return input.before.sequence;
   }
   const [row] = yield* sql<{ readonly sequence: number }>`
-    INSERT INTO orchestration_group_events (event_id, event_type, command_id, request_digest, occurred_at, payload_json)
-    VALUES (${SecureRandom.uuidV4Unsafe()}, ${input.type}, ${input.command?.id ?? null}, ${input.command?.requestDigest ?? null},
-      ${input.now}, ${yield* encodeChange(change)})
+    INSERT INTO orchestration_group_events
+      (event_id, event_type, command_id, request_digest, occurred_at, actor_json, payload_json, initiative_history_json)
+    VALUES (${SecureRandom.uuidV4Unsafe()}, ${input.type}, ${input.command?.id ?? null},
+      ${input.command?.requestDigest ?? null}, ${input.now}, ${yield* encodeActor(input.actor)},
+      ${yield* encodeChange(change)}, ${yield* encodeHistory(initiativeHistory(input.before, input.after, change))})
     RETURNING sequence
   `;
   yield* applyChange(sql, change);
   return row!.sequence;
 });
 
+/** An explicit group start or a goal assigned by the delegating lead. */
+export type GroupCreationMembership = { readonly environmentId: EnvironmentId } & (
+  | GroupThreadSource
+  | { readonly goalId: GroupId; readonly leadThreadId: ScopedThreadRef["threadId"] }
+);
+
 /** Decide membership changes at the commit point, where group and thread writes serialize. */
 export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChanges")(function* (
   sql: SqlClient.SqlClient,
   event: OrchestrationV2DomainEvent,
-  source?: GroupThreadSource & { readonly environmentId: EnvironmentId },
+  creation?: GroupCreationMembership,
 ) {
   if (event.type !== "thread.created" && event.type !== "thread.deleted") return;
   const created = event.type === "thread.created";
+  const source = creation !== undefined && "groupId" in creation ? creation : undefined;
+  const assignment = creation !== undefined && "goalId" in creation ? creation : undefined;
   // Rewind archives are internal copies of a transcript, invisible as new work.
   const parentId =
     created && event.payload.lineage.contextArchive === undefined
       ? (source?.parentThreadId ?? event.payload.lineage.parentThreadId)
       : null;
   const memberOf = created ? parentId : event.threadId;
-  if (memberOf === null && source === undefined) return;
-  if (source === undefined) {
+  if (memberOf === null && creation === undefined) return;
+  if (creation === undefined) {
     const rows = yield* sql`
       SELECT 1 FROM orchestration_group_membership_projection WHERE thread_id = ${memberOf} LIMIT 1
     `;
@@ -186,6 +310,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
   const before = yield* readGroupProjection(sql);
   const now = DateTime.formatIso(event.occurredAt);
   const decision = new GroupDecision(before, now);
+  let actor: GroupHistoryActor = { kind: "system" };
   if (created) {
     if (source !== undefined && !before.groups.some((group) => group.id === source.groupId)) {
       return yield* new GroupError({ reason: "group-not-found" });
@@ -197,8 +322,12 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       `;
       if (rows.length === 0) return yield* new GroupError({ reason: "thread-not-found" });
     }
+    const goals = new Set(
+      before.groups.filter((group) => group.kind === "goal").map((group) => group.id),
+    );
     for (const membership of before.memberships) {
       if (
+        goals.has(membership.groupId) ||
         membership.thread.threadId !== parentId ||
         (source !== undefined && membership.thread.environmentId !== source.environmentId)
       )
@@ -210,18 +339,46 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
         { kind: "thread", ...membership.thread },
       );
     }
-    if (source !== undefined) {
+    if (assignment !== undefined) {
+      const goal = before.groups.find((group) => group.id === assignment.goalId);
+      const initiative = before.groups.find((group) => group.id === goal?.parentId);
+      const { environmentId, leadThreadId } = assignment;
+      const leads = yield* sql`
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${leadThreadId} AND deleted_at IS NULL
+          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+      `;
+      if (
+        goal?.kind !== "goal" ||
+        goal.status !== null ||
+        initiative?.kind !== "initiative" ||
+        initiative.leadThread?.environmentId !== environmentId ||
+        initiative.leadThread.threadId !== leadThreadId ||
+        leads.length === 0
+      )
+        return yield* new GroupError({ reason: "goal-not-open-for-lead" });
+      actor = { kind: "thread", environmentId, threadId: leadThreadId };
       decision.addMember(
-        source.groupId,
-        { environmentId: source.environmentId, threadId: event.threadId },
+        goal.id,
+        { environmentId, threadId: event.threadId },
         GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
+        actor,
+      );
+    }
+    if (source !== undefined) {
+      actor =
         source.parentThreadId === undefined
           ? { kind: "user" }
           : {
               kind: "thread",
               environmentId: source.environmentId,
               threadId: source.parentThreadId,
-            },
+            };
+      decision.addMember(
+        source.groupId,
+        { environmentId: source.environmentId, threadId: event.threadId },
+        GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
+        actor,
       );
     }
   } else {
@@ -234,5 +391,6 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
     before,
     after: decision.snapshot(),
     now,
+    actor,
   });
 });

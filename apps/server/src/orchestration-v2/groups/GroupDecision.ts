@@ -6,6 +6,7 @@ import {
   type GroupId,
   type GroupMembership,
   type GroupMembershipActor,
+  type GroupMembershipRelation,
   type GroupProjection,
   type ProjectId,
   type ScopedThreadRef,
@@ -65,6 +66,22 @@ export class GroupDecision {
     });
   }
 
+  private kindPatch(kind: Group["kind"]): Pick<Group, "kind" | "status" | "statusChangedAt"> {
+    return {
+      kind,
+      status: kind === "initiative" ? "active" : null,
+      statusChangedAt: kind === "initiative" ? this.now : null,
+    };
+  }
+
+  private childrenOf(groupId: GroupId) {
+    return groupsInOrder([...this.groups.values()].filter((group) => group.parentId === groupId));
+  }
+
+  private goalParent(parentId: GroupId | null) {
+    return parentId !== null && this.groups.get(parentId)?.kind === "initiative";
+  }
+
   private members(groupId: GroupId) {
     return groupsInOrder(
       [...this.memberships.values()].filter((member) => member.groupId === groupId),
@@ -87,11 +104,21 @@ export class GroupDecision {
     id: MembershipId,
     addedBy: GroupMembershipActor,
     order?: number,
+    relation: GroupMembershipRelation = "member",
   ) {
     if (this.members(groupId).some((member) => sameThread(member.thread, thread))) return;
     this.placeMembers(
       groupId,
-      { id, groupId, thread, order: 0, addedBy, createdAt: this.now, updatedAt: this.now },
+      {
+        id,
+        groupId,
+        thread,
+        relation,
+        order: 0,
+        addedBy,
+        createdAt: this.now,
+        updatedAt: this.now,
+      },
       order,
     );
   }
@@ -119,29 +146,40 @@ export class GroupDecision {
       readonly actor: GroupMembershipActor;
       readonly projects: ReadonlySet<ProjectId>;
       readonly threads: ReadonlySet<ThreadId>;
+      readonly topLevelThreads: ReadonlySet<ThreadId>;
       readonly membershipId: MembershipId | undefined;
     },
   ): GroupError | undefined {
     const current = this.groups.get(command.groupId);
     if (command.type === "group.create") {
       if (current !== undefined) return new GroupError({ reason: "group-exists" });
-      if (!context.projects.has(command.homeProjectId))
-        return new GroupError({ reason: "project-not-found" });
       const parentId = command.parentId ?? null;
       if (parentId !== null && !this.groups.has(parentId))
         return new GroupError({ reason: "group-not-found" });
       const kind = command.kind ?? "group";
+      if (kind === "goal" && !this.goalParent(parentId)) {
+        return new GroupError({ reason: "goal-requires-initiative" });
+      }
+      const projectId =
+        command.homeProjectId ??
+        (kind === "goal" && parentId !== null
+          ? this.groups.get(parentId)?.homeProject.projectId
+          : undefined);
+      if (
+        projectId === undefined ||
+        (command.homeProjectId !== undefined && !context.projects.has(projectId))
+      ) {
+        return new GroupError({ reason: "project-not-found" });
+      }
       const group: Group = {
         id: command.groupId,
         name: command.name,
-        homeProject: { environmentId: context.environmentId, projectId: command.homeProjectId },
+        homeProject: { environmentId: context.environmentId, projectId },
         parentId,
-        kind,
+        ...this.kindPatch(kind),
         order: 0,
         notes: "",
         notesEditedAt: null,
-        status: kind === "initiative" ? "active" : null,
-        statusChangedAt: kind === "initiative" ? this.now : null,
         leadThread: null,
         briefRef: null,
         trackerLinks: [],
@@ -170,24 +208,48 @@ export class GroupDecision {
           update({ notes: command.notes, notesEditedAt: this.now });
         break;
       case "group.set-kind":
+        if (command.kind === "goal" && !this.goalParent(current.parentId)) {
+          return new GroupError({ reason: "goal-requires-initiative" });
+        }
+        if (
+          current.kind === "initiative" &&
+          command.kind !== "initiative" &&
+          this.childrenOf(current.id).some((child) => child.kind === "goal")
+        ) {
+          return new GroupError({ reason: "goal-requires-initiative" });
+        }
+        if (
+          command.kind === "initiative" &&
+          current.leadThread !== null &&
+          !context.topLevelThreads.has(current.leadThread.threadId)
+        )
+          return new GroupError({ reason: "lead-must-be-top-level" });
         if (current.kind !== command.kind) {
           update({
-            kind: command.kind,
-            status: command.kind === "initiative" ? "active" : null,
-            statusChangedAt: command.kind === "initiative" ? this.now : null,
+            ...this.kindPatch(command.kind),
+            ...(command.kind === "goal" ? { leadThread: null } : {}),
           });
         }
         break;
-      case "group.set-status":
-        if (current.kind !== "initiative")
-          return new GroupError({ reason: "status-requires-initiative" });
-        if (current.status !== command.status)
-          update({ status: command.status, statusChangedAt: this.now });
+      case "group.set-status": {
+        const status = command.status;
+        const valid =
+          current.kind === "initiative"
+            ? status === "active" || status === "paused" || status === "done"
+            : current.kind === "goal" &&
+              (status === null || status === "done" || status === "dropped");
+        if (!valid) return new GroupError({ reason: "invalid-status" });
+        if (current.status !== status) update({ status, statusChangedAt: this.now });
         break;
+      }
       case "group.set-lead": {
+        if (current.kind === "goal") return new GroupError({ reason: "goal-uses-initiative-lead" });
         if (command.threadId === null) {
           if (current.leadThread !== null) update({ leadThread: null });
           break;
+        }
+        if (current.kind === "initiative" && !context.topLevelThreads.has(command.threadId)) {
+          return new GroupError({ reason: "lead-must-be-top-level" });
         }
         const thread = { environmentId: context.environmentId, threadId: command.threadId };
         if (memberFor(current.id, thread) === undefined)
@@ -224,6 +286,9 @@ export class GroupDecision {
         if (command.parentId !== null && !this.groups.has(command.parentId)) {
           return new GroupError({ reason: "group-not-found" });
         }
+        if (current.kind === "goal" && !this.goalParent(command.parentId)) {
+          return new GroupError({ reason: "goal-requires-initiative" });
+        }
         for (
           let parent = command.parentId;
           parent !== null;
@@ -242,15 +307,19 @@ export class GroupDecision {
         break;
       }
       case "group.delete": {
-        const children = groupsInOrder(this.groups.values()).filter(
-          (group) => group.parentId === current.id,
-        );
+        const children = this.childrenOf(current.id);
         this.groups.delete(current.id);
         for (const member of this.members(current.id)) this.memberships.delete(member.id);
         this.placeGroups(this.siblings(current));
         let nextOrder = current.order;
         for (const child of children) {
-          const promoted = { ...child, parentId: current.parentId };
+          const promoted = {
+            ...child,
+            parentId: current.parentId,
+            ...(child.kind === "goal" && !this.goalParent(current.parentId)
+              ? this.kindPatch("group")
+              : {}),
+          };
           const siblings = this.siblings(promoted);
           const sameContainer =
             current.parentId !== null ||
@@ -264,13 +333,21 @@ export class GroupDecision {
       case "membership.add":
       case "membership.remove":
       case "membership.move":
+      case "membership.set-relation":
       case "membership.reorder": {
         const thread = { environmentId: context.environmentId, threadId: command.threadId };
         const member = memberFor(current.id, thread);
         if (command.type === "membership.add") {
           if (!context.threads.has(thread.threadId))
             return new GroupError({ reason: "thread-not-found" });
-          this.addMember(current.id, thread, context.membershipId!, context.actor, command.order);
+          this.addMember(
+            current.id,
+            thread,
+            context.membershipId!,
+            context.actor,
+            command.order,
+            command.relation,
+          );
           break;
         }
         if (command.type === "membership.remove") {
@@ -278,6 +355,16 @@ export class GroupDecision {
           break;
         }
         if (member === undefined) return new GroupError({ reason: "membership-not-found" });
+        if (command.type === "membership.set-relation") {
+          if (member.relation !== command.relation) {
+            this.memberships.set(member.id, {
+              ...member,
+              relation: command.relation,
+              updatedAt: this.now,
+            });
+          }
+          break;
+        }
         if (command.type === "membership.reorder" || command.toGroupId === current.id) {
           this.placeMembers(current.id, member, command.order ?? member.order);
           break;

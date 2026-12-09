@@ -1,6 +1,7 @@
 import {
   GroupCommandResult,
   OrchestratorMcpGroupListResult,
+  OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import {
@@ -94,7 +95,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start a child agent with `task`, after this thread's Workspace child preamble when set. Omit `context` for a fresh conversation, or select a thread, run, checkpoint or Workspace mark to fork. Reuse the returned `context.runId` for children sharing one point. `isolation:'worktree'` creates a separate checkout. Returns `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start a child agent with `task`, after this thread's Workspace child preamble when set. If the child should help with a goal you lead, find its id with `weave_group_list` and pass `goalId`. Omit `context` for a fresh conversation, or select a thread, run, checkpoint or Workspace mark to fork. Reuse the returned `context.runId` for children sharing one point. `isolation:'worktree'` creates a separate checkout. Returns `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -272,7 +273,8 @@ const ThreadListTool = Tool.make("weave_thread_list", {
 
 const GroupListTool = Tool.make("weave_group_list", {
   description:
-    "List groups and initiatives in this environment with their ids and parents. Use an id from this list in weave_thread_group_update.",
+    "Find a group, initiative, or goal by name in this environment. Pass leadThreadId for its open goals and linked threads, or history.initiativeId for an initiative's changes.",
+  parameters: OrchestratorMcpGroupListInput,
   success: OrchestratorMcpGroupListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -284,7 +286,7 @@ const GroupListTool = Tool.make("weave_group_list", {
 
 const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
   description:
-    "Add or remove one thread's group membership ('add' or 'remove'), or set or clear a group's lead ('set_lead' or 'clear_lead'). A lead must already be a member. Omit threadId for the current thread. Find group ids with weave_group_list.",
+    "Attach a helper or watch a thread on a goal. Use add with relation watches to follow a thread, or relation member for a helper. Also remove a membership, change its relation with set_relation, or set or clear a group's lead. Omit threadId for the current thread. Create a goal with create_goal, a fresh UUID groupId, initiativeId, name, and optional trackerLink. Use rename or set_status to edit a goal. Status is done, dropped, or null to derive it from linked threads.",
   parameters: OrchestratorMcpThreadGroupUpdateInput,
   success: GroupCommandResult,
   failure: OrchestratorMcpFailure,
@@ -341,7 +343,7 @@ const ThreadSendTool = Tool.make("weave_thread_send", {
 
 const ThreadWaitTool = Tool.make("weave_thread_wait", {
   description:
-    "Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+    "Wait for a thread's run to finish. For a goal watch, use weave_thread_group_update. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,

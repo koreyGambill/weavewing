@@ -41,6 +41,7 @@ const second = GroupId.make("00000000-0000-4000-8000-000000000002");
 const third = GroupId.make("00000000-0000-4000-8000-000000000003");
 const fourth = GroupId.make("00000000-0000-4000-8000-000000000004");
 const trackerLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000005");
+const goalId = GroupId.make("00000000-0000-4000-8000-000000000007");
 const anotherLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000006");
 const parentThread = ThreadId.make("group-parent-thread");
 const memberThread = ThreadId.make("group-member-thread");
@@ -395,10 +396,24 @@ it.effect(
       yield* service.dispatch({
         commandId: CommandId.make("seed-memberships"),
         commands: [
-          createGroup(first),
+          {
+            type: "group.create",
+            groupId: first,
+            name: "Initiative",
+            kind: "initiative",
+            homeProjectId: projectId,
+          },
           createGroup(second),
           createGroup(third),
-          { type: "membership.add", groupId: first, threadId: parentThread },
+          {
+            type: "group.create",
+            groupId: goalId,
+            kind: "goal",
+            parentId: first,
+            name: "Ship the API",
+          },
+          { type: "membership.add", groupId: goalId, threadId: parentThread, relation: "watches" },
+          { type: "membership.add", groupId: first, threadId: parentThread, relation: "watches" },
           { type: "membership.add", groupId: second, threadId: parentThread },
           { type: "group.set-lead", groupId: first, threadId: parentThread },
         ],
@@ -470,6 +485,13 @@ it.effect(
           },
         ],
       });
+      const invalidLead = yield* Effect.flip(
+        service.dispatch({
+          commandId: CommandId.make("invalid-goal-lead"),
+          commands: [{ type: "group.set-lead", groupId: first, threadId: native }],
+        }),
+      );
+      assert.equal(invalidLead.reason, "lead-must-be-top-level");
       const fork = ThreadId.make("group-fork");
       yield* engine.dispatch({
         type: "thread.fork",
@@ -497,6 +519,7 @@ it.effect(
       const result = yield* engine.dispatch({
         type: "delegated_task.request",
         commandId: CommandId.make("delegate-parent"),
+        goalId,
         parentThreadId: parentThread,
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId!,
@@ -511,11 +534,29 @@ it.effect(
       const delegate = result.storedEvents.find(({ event }) => event.type === "thread.created")!
         .event.threadId;
       for (const child of [native, fork, delegate]) {
-        assert.deepEqual(yield* groupIds(child), [first, second]);
+        assert.deepEqual(
+          yield* groupIds(child),
+          child === delegate ? [first, second, goalId] : [first, second],
+        );
         assert.isTrue(
           (yield* service.list(child)).memberships.every(
             ({ addedBy }) => addedBy.kind === "thread" && addedBy.threadId === parentThread,
           ),
+        );
+      }
+      const [open] = yield* service.openGoals(parentThread);
+      assert.equal(open?.goal.id, goalId);
+      assert.deepEqual(
+        open?.memberships.map(({ thread, relation }) => [thread.threadId, relation]),
+        [
+          [parentThread, "watches"],
+          [delegate, "member"],
+        ],
+      );
+      assert.deepEqual(yield* service.openGoals(delegate), []);
+      for (const child of [native, fork, delegate]) {
+        assert.isTrue(
+          (yield* service.list(child)).memberships.every(({ relation }) => relation === "member"),
         );
       }
       yield* engine.dispatch({
@@ -528,5 +569,108 @@ it.effect(
         environmentId,
         threadId: parentThread,
       });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "pages initiative history with actors, goal status transitions, and thread relations",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createThread(parentThread);
+      yield* createThread(memberThread);
+      yield* (yield* OrchestrationEffectWorkerV2).drain();
+      const groups = yield* Groups.GroupService;
+      const owner = { kind: "thread" as const, environmentId, threadId: parentThread };
+      const setup = yield* groups.dispatch({
+        commandId: CommandId.make("setup-goal-history"),
+        commands: [
+          {
+            type: "group.create",
+            groupId: first,
+            kind: "initiative",
+            homeProjectId: projectId,
+            name: "Reliability",
+          },
+          {
+            type: "group.create",
+            groupId: second,
+            kind: "initiative",
+            homeProjectId: projectId,
+            name: "Unrelated",
+          },
+          { type: "membership.add", groupId: first, threadId: parentThread },
+          { type: "group.set-lead", groupId: first, threadId: parentThread },
+          {
+            type: "group.create",
+            groupId: goalId,
+            parentId: first,
+            kind: "goal",
+            name: "Trace requests",
+          },
+          { type: "membership.add", groupId: goalId, threadId: memberThread },
+        ],
+      });
+      const unparented = yield* Effect.flip(
+        groups.dispatch({
+          commandId: CommandId.make("unparent-goal"),
+          commands: [{ type: "group.move", groupId: goalId, parentId: null, order: 0 }],
+        }),
+      );
+      assert.equal(unparented.reason, "goal-requires-initiative");
+      const invalid = yield* Effect.flip(
+        groups.dispatch({
+          commandId: CommandId.make("invalid-goal-status"),
+          commands: [{ type: "group.set-status", groupId: goalId, status: "paused" }],
+        }),
+      );
+      assert.equal(invalid.reason, "invalid-status");
+      const drop = yield* groups.dispatch(
+        {
+          commandId: CommandId.make("drop-goal"),
+          commands: [
+            {
+              type: "membership.set-relation",
+              groupId: goalId,
+              threadId: memberThread,
+              relation: "watches",
+            },
+            { type: "group.set-status", groupId: goalId, status: "dropped" },
+          ],
+        },
+        owner,
+      );
+      assert.deepEqual(yield* groups.openGoals(parentThread), []);
+      const history = yield* groups.history({ initiativeId: first, limit: 1 });
+      const entry = history.entries[0]!;
+      assert.equal(entry.sequence, drop.sequence);
+      assert.deepEqual(entry.actor, owner);
+      const goal = entry.changes.find((change) => change.entity === "group");
+      const member = entry.changes.find((change) => change.entity === "membership");
+      assert.equal(goal?.before?.status, null);
+      assert.equal(goal?.after?.status, "dropped");
+      assert.equal(member?.before?.relation, "member");
+      assert.equal(member?.after?.relation, "watches");
+      assert.equal(history.nextBeforeSequence, drop.sequence);
+      const previous = yield* groups.history({
+        initiativeId: first,
+        beforeSequence: drop.sequence,
+      });
+      assert.equal(previous.entries[0]?.sequence, setup.sequence);
+      assert.deepEqual(previous.entries[0]?.actor, { kind: "user" });
+      assert.equal(previous.nextBeforeSequence, null);
+      assert.isFalse(
+        previous.entries[0]?.changes.some(
+          (change) => change.entity === "group" && change.after?.id === second,
+        ),
+      );
+      yield* groups.dispatch({
+        commandId: CommandId.make("reopen-goal"),
+        commands: [{ type: "group.set-status", groupId: goalId, status: null }],
+      });
+      assert.deepEqual(
+        (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.id),
+        [goalId],
+      );
     }).pipe(Effect.provide(layer)),
 );

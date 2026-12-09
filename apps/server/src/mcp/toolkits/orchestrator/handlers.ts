@@ -185,15 +185,15 @@ const handlers = {
       return yield* service.listThreads(scope, input);
     }),
   ),
-  weave_group_list: McpToolAccess.reads(() =>
+  weave_group_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.listGroups(scope);
+      return yield* service.listGroups(scope, input);
     }),
   ),
   weave_thread_group_update: McpToolAccess.writesThreads(
-    (input) => [input.threadId],
+    (input) => ["threadId" in input ? input.threadId : undefined],
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;

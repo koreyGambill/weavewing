@@ -13,8 +13,11 @@ import { ScopedProjectRef, ScopedThreadRef } from "./environment.ts";
 export const GroupId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("GroupId"));
 export type GroupId = typeof GroupId.Type;
 
-export const GroupKind = Schema.Literals(["group", "initiative"]);
-export const GroupStatus = Schema.Literals(["active", "paused", "done"]);
+export const GroupKind = Schema.Literals(["group", "initiative", "goal"]);
+export const GroupStatus = Schema.Literals(["active", "paused", "done", "dropped"]);
+export const GoalStatus = Schema.NullOr(Schema.Literals(["done", "dropped"]));
+export const GroupMembershipRelation = Schema.Literals(["member", "watches"]);
+export type GroupMembershipRelation = typeof GroupMembershipRelation.Type;
 const GroupNotes = Schema.String.check(Schema.isMaxLength(2_000));
 const BriefRef = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
 export const GroupMembershipId = Schema.String.check(Schema.isUUID()).pipe(
@@ -34,9 +37,12 @@ const TrackerLinkFields = {
 };
 
 /** An uninterpreted reference to a tracker record. */
-export const GroupTrackerLink = Schema.Struct({
+export const GroupTrackerLinkInput = Schema.Struct({
   id: GroupTrackerLinkId,
   ...TrackerLinkFields,
+});
+export const GroupTrackerLink = Schema.Struct({
+  ...GroupTrackerLinkInput.fields,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -74,6 +80,7 @@ export const GroupMembership = Schema.Struct({
   id: GroupMembershipId,
   groupId: GroupId,
   thread: ScopedThreadRef,
+  relation: GroupMembershipRelation,
   order: NonNegativeInt,
   addedBy: GroupMembershipActor,
   createdAt: IsoDateTime,
@@ -105,7 +112,8 @@ export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("group.create"),
     ...GroupTarget,
-    homeProjectId: ProjectId,
+    /** A goal defaults to its initiative's home project. */
+    homeProjectId: Schema.optionalKey(ProjectId),
     name: TrimmedNonEmptyString,
     parentId: Schema.optionalKey(Schema.NullOr(GroupId)),
     kind: Schema.optionalKey(GroupKind),
@@ -118,7 +126,11 @@ export const GroupCommand = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("group.set-notes"), ...GroupTarget, notes: GroupNotes }),
   Schema.Struct({ type: Schema.Literal("group.set-kind"), ...GroupTarget, kind: GroupKind }),
-  Schema.Struct({ type: Schema.Literal("group.set-status"), ...GroupTarget, status: GroupStatus }),
+  Schema.Struct({
+    type: Schema.Literal("group.set-status"),
+    ...GroupTarget,
+    status: Schema.NullOr(GroupStatus),
+  }),
   Schema.Struct({
     type: Schema.Literal("group.set-lead"),
     ...GroupTarget,
@@ -132,7 +144,7 @@ export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("group.add-tracker-link"),
     ...GroupTarget,
-    link: Schema.Struct({ id: GroupTrackerLinkId, ...TrackerLinkFields }),
+    link: GroupTrackerLinkInput,
   }),
   Schema.Struct({
     type: Schema.Literal("group.remove-tracker-link"),
@@ -149,7 +161,13 @@ export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("membership.add"),
     ...MembershipTarget,
+    relation: Schema.optionalKey(GroupMembershipRelation),
     ...OptionalPosition,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("membership.set-relation"),
+    ...MembershipTarget,
+    relation: GroupMembershipRelation,
   }),
   Schema.Struct({ type: Schema.Literal("membership.remove"), ...MembershipTarget }),
   Schema.Struct({
@@ -192,6 +210,57 @@ export type GroupImportInput = typeof GroupImportInput.Type;
 export const GroupCommandResult = Schema.Struct({ sequence: NonNegativeInt });
 export type GroupCommandResult = typeof GroupCommandResult.Type;
 
+/** A group history event records the initiating user or agent, including automatic thread changes. */
+export const GroupHistoryActor = Schema.Union([
+  ...GroupMembershipActor.members,
+  Schema.Struct({ kind: Schema.Literal("system") }),
+]);
+export type GroupHistoryActor = typeof GroupHistoryActor.Type;
+
+export const GroupHistoryChange = Schema.Union([
+  Schema.Struct({
+    entity: Schema.Literal("group"),
+    before: Schema.NullOr(Group),
+    after: Schema.NullOr(Group),
+  }),
+  Schema.Struct({
+    entity: Schema.Literal("membership"),
+    before: Schema.NullOr(GroupMembership),
+    after: Schema.NullOr(GroupMembership),
+  }),
+]);
+export type GroupHistoryChange = typeof GroupHistoryChange.Type;
+
+export const GroupHistoryEntry = Schema.Struct({
+  sequence: NonNegativeInt,
+  occurredAt: IsoDateTime,
+  actor: GroupHistoryActor,
+  changes: Schema.Array(GroupHistoryChange),
+});
+
+export const GroupHistoryInput = Schema.Struct({
+  initiativeId: GroupId,
+  beforeSequence: Schema.optionalKey(NonNegativeInt),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type GroupHistoryInput = typeof GroupHistoryInput.Type;
+
+/** Newest first. Pass nextBeforeSequence as beforeSequence to continue. */
+export const GroupHistoryPage = Schema.Struct({
+  entries: Schema.Array(GroupHistoryEntry),
+  nextBeforeSequence: Schema.NullOr(NonNegativeInt),
+});
+export type GroupHistoryPage = typeof GroupHistoryPage.Type;
+
+export const GroupOpenGoalsInput = Schema.Struct({ leadThreadId: ThreadId });
+export const GroupOpenGoals = Schema.Array(
+  Schema.Struct({
+    goal: Group,
+    memberships: Schema.Array(GroupMembership),
+  }),
+);
+export type GroupOpenGoals = typeof GroupOpenGoals.Type;
+
 export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
   reason: Schema.Literals([
     "group-not-found",
@@ -201,8 +270,12 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "link-exists",
     "membership-not-found",
     "lead-must-be-member",
+    "lead-must-be-top-level",
+    "goal-uses-initiative-lead",
+    "goal-not-open-for-lead",
     "cycle",
-    "status-requires-initiative",
+    "invalid-status",
+    "goal-requires-initiative",
     "command-id-conflict",
     "storage",
   ]),
@@ -222,12 +295,20 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "A tracker link already has this id.";
       case "membership-not-found":
         return "The thread is no longer in this group.";
+      case "goal-not-open-for-lead":
+        return "The goal must be open and belong to an initiative led by this thread.";
+      case "goal-uses-initiative-lead":
+        return "A goal belongs to its initiative's lead.";
+      case "lead-must-be-top-level":
+        return "An initiative's lead must be a top-level thread.";
       case "lead-must-be-member":
         return "Add the thread to the group before setting it as lead.";
       case "cycle":
         return "A group cannot move inside itself or one of its descendants.";
-      case "status-requires-initiative":
-        return "Set the group kind to initiative before changing its status.";
+      case "invalid-status":
+        return "Initiatives use active, paused, or done. Goals use done, dropped, or a derived status.";
+      case "goal-requires-initiative":
+        return "A goal must belong directly to an initiative.";
       case "command-id-conflict":
         return "This command id has already been used for a different group change.";
       case "storage":

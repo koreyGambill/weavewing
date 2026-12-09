@@ -1,4 +1,14 @@
-import { Group, GroupId } from "./groups.ts";
+import {
+  GoalStatus,
+  Group,
+  GroupHistoryInput,
+  GroupHistoryPage,
+  GroupId,
+  GroupMembership,
+  GroupMembershipRelation,
+  GroupOpenGoals,
+  GroupTrackerLinkInput,
+} from "./groups.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -191,6 +201,11 @@ export type OrchestratorMcpTaskContextSource = typeof OrchestratorMcpTaskContext
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  goalId: Schema.optionalKey(
+    GroupId.annotate({
+      description: "An open goal you lead in this environment. The child joins it as a helper.",
+    }),
+  ),
   target: Schema.optional(OrchestratorMcpTarget),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
@@ -631,20 +646,66 @@ const GroupSummary = Schema.Struct({
   order: Group.fields.order,
   status: Group.fields.status,
 });
-export const OrchestratorMcpGroupListResult = Schema.Struct({ groups: Schema.Array(GroupSummary) });
+export const OrchestratorMcpGroupListInput = Schema.Struct({
+  history: Schema.optionalKey(GroupHistoryInput),
+  leadThreadId: Schema.optionalKey(ThreadId),
+});
+export type OrchestratorMcpGroupListInput = typeof OrchestratorMcpGroupListInput.Type;
+
+export const OrchestratorMcpGroupListResult = Schema.Struct({
+  groups: Schema.Array(GroupSummary),
+  history: Schema.optionalKey(GroupHistoryPage),
+  openGoals: Schema.optionalKey(GroupOpenGoals),
+});
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
 
-export const OrchestratorMcpThreadGroupUpdateInput = Schema.Struct({
+const GroupUpdateFields = {
   groupId: GroupId,
-  action: Schema.Literals(["add", "remove", "set_lead", "clear_lead"]),
-  threadId: Schema.optionalKey(ThreadId),
   clientRequestId: Schema.optionalKey(TrimmedNonEmptyString),
-});
+};
+const ThreadGroupUpdateFields = {
+  ...GroupUpdateFields,
+  threadId: Schema.optionalKey(ThreadId),
+};
+
+export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
+  Schema.Struct({
+    ...ThreadGroupUpdateFields,
+    action: Schema.Literal("add"),
+    relation: Schema.optionalKey(GroupMembershipRelation),
+  }),
+  Schema.Struct({
+    ...ThreadGroupUpdateFields,
+    action: Schema.Literal("set_relation"),
+    relation: GroupMembershipRelation,
+  }),
+  Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("remove") }),
+  Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("set_lead") }),
+  Schema.Struct({ ...ThreadGroupUpdateFields, action: Schema.Literal("clear_lead") }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("create_goal"),
+    initiativeId: GroupId,
+    name: TrimmedNonEmptyString,
+    trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("rename"),
+    name: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("set_status"),
+    status: GoalStatus,
+  }),
+]);
 export type OrchestratorMcpThreadGroupUpdateInput =
   typeof OrchestratorMcpThreadGroupUpdateInput.Type;
 
 export const OrchestratorMcpThreadReadResult = Schema.Struct({
   groups: Schema.optionalKey(Schema.Array(GroupSummary)),
+  groupMemberships: Schema.optionalKey(Schema.Array(GroupMembership)),
   progress: Schema.optional(OrchestratorMcpThreadProgress),
   thread: OrchestratorMcpThreadDetail,
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),
