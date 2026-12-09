@@ -13,7 +13,12 @@ export function RecordBudget({ budget }: { budget: ThreadRecordPreview["budget"]
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<div className={over ? "text-destructive" : "text-muted-foreground"} />}
+        render={
+          <span
+            tabIndex={0}
+            className={over ? "block text-destructive" : "block text-muted-foreground"}
+          />
+        }
       >
         <meter
           value={Math.min(estimatedTokens, maxTokens)}

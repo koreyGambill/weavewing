@@ -11,7 +11,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "../../AppRoot";
 import "../../index.css";
 import "../ChatView";
@@ -377,7 +377,14 @@ it("fits the entry controls, confirmed token meter, and table in a 300 px panel"
   const table = panel.getByRole("table", { name: "Record entries" });
   await expect.element(meter).toBeVisible();
   const budget = meter.element().parentElement!;
-  expect(budget.title).toBe("Estimated tokens for confirmed entries");
+  await userEvent.keyboard("{Shift}");
+  await act(() => budget.focus());
+  expect(document.activeElement).toBe(budget);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(
+      "Estimated tokens for confirmed entries",
+    ),
+  );
   expect(budget.textContent).toContain("354 / 2,000 tokens");
   await expect.element(table).toBeVisible();
   await vi.waitFor(() => {
