@@ -496,7 +496,7 @@ function ChannelFeed({
         {guidance ? (
           <p
             aria-label="Guidance for agents"
-            className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground wrap-anywhere"
+            className="shrink-0 border-b bg-background px-3 py-2 text-xs text-muted-foreground wrap-anywhere"
           >
             {guidance}
           </p>
