@@ -2,29 +2,11 @@ import { Channel, type ChannelPost } from "@weave/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { neutralizeUntrustedMarkdown, parseMarkdownDocument } from "../../lib/markdownDocument";
-import {
-  feedAttention,
-  feedWebUrl,
-  isMissingChannelSubscription,
-  postMatchesFeedFilter,
-} from "./feed.logic";
+import { feedAttention, isMissingChannelSubscription, postMatchesFeedFilter } from "./feed.logic";
 
 const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
 
 describe("Feed post boundaries", () => {
-  it.each([
-    "file:///etc/passwd",
-    "/etc/passwd",
-    "content://documents/report",
-    "javascript:alert(1)",
-    "data:text/html,test",
-    "//example.test",
-  ])("rejects opening %s", (url) => expect(feedWebUrl(url)).toBeNull());
-
-  it.each(["http://example.test/report", "https://example.test/report"])("opens %s", (url) =>
-    expect(feedWebUrl(url)).toBe(url),
-  );
-
   it.each([
     'Before <img src="https://example.test/track"> after',
     '<video src="file:///private/report"/>',
@@ -34,7 +16,9 @@ describe("Feed post boundaries", () => {
     "![track][image]\n\n[image]: https://example.test/track",
     String.raw`\\![track](https://example.test/track)`,
   ])("prevents active content in %s", (body) => {
-    const document = parseMarkdownDocument(neutralizeUntrustedMarkdown(body));
+    const sanitized = neutralizeUntrustedMarkdown(body);
+    expect(sanitized).not.toBeNull();
+    const document = parseMarkdownDocument(sanitized ?? "");
     expect(JSON.stringify(document)).not.toMatch(/"type":"(?:html|image|imageReference)"/);
   });
 

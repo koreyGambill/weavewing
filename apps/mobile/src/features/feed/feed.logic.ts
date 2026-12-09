@@ -23,16 +23,6 @@ export function isMissingChannelSubscription(error: string) {
   return error.includes("Unknown request tag: channels.subscribe");
 }
 
-export function feedWebUrl(value: string | undefined) {
-  if (!value || !/^https?:\/\//i.test(value)) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 export type FeedFilter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
 export function postMatchesFeedFilter(post: ChannelPost, filter: FeedFilter, now: number) {

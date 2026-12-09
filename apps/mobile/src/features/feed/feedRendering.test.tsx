@@ -13,10 +13,12 @@ import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
+const failedQueries = vi.hoisted(() => new Set<number>());
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   server.clear();
+  failedQueries.clear();
   vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -82,7 +84,19 @@ vi.mock("react-native", () => ({
   },
   Linking: { openURL: vi.fn() },
   Platform: { OS: "ios" },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: ({
+    children,
+    accessibilityElementsHidden,
+    pointerEvents,
+  }: {
+    children?: ReactNode;
+    accessibilityElementsHidden?: boolean;
+    pointerEvents?: string;
+  }) => (
+    <div aria-hidden={accessibilityElementsHidden} data-pointer-events={pointerEvents}>
+      {children}
+    </div>
+  ),
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
 }));
@@ -165,6 +179,8 @@ vi.mock("../../state/feed", async () => {
         channelId: Channel["id"];
         before?: number;
       };
+      if (before !== undefined && failedQueries.has(before))
+        return AsyncResult.fail(new Error("Offline"));
       return AsyncResult.success(
         server.get(before) ?? {
           posts: before === undefined ? [channelId === alertChannel.id ? alertPost : post] : [],
@@ -220,7 +236,7 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
   );
   expect(feed).toContain("Channel &lt;b&gt;name&lt;/b&gt;");
   expect(timeline).toContain("Post **title**");
-  expect(timeline).toContain("Link &lt;b&gt;label&lt;/b&gt;");
+  expect(timeline).toContain("Link &lt;b&gt;label&lt;/b&gt; · example.test");
   expect(timeline).toContain('data-markdown="Markdown **body**');
 });
 
@@ -262,6 +278,8 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   expect(markdown?.length).toBeLessThan(post.body.length);
   expect(markdown?.endsWith("\n```")).toBe(true);
   expect(preview?.getAttribute("data-selectable")).toBe("false");
+  expect(preview?.closest('[data-pointer-events="none"]')).not.toBeNull();
+  expect(preview?.closest('[aria-hidden="true"]')).toBeNull();
   expect(container.textContent).toContain("Needs acknowledgment");
   expect(container.textContent).not.toContain("Settings");
   expect(container.textContent).not.toContain("Actions");
@@ -374,9 +392,17 @@ it("refreshes bridged posts after flagging and deletion during a gap and drops t
   expect(button("New posts, back to latest")).toBeDefined();
   await click("Delete post", 8);
   expect(row(8)).toBeNull();
-  expect(row(6)?.textContent).toContain("Flagged");
-  server.set(undefined, page([20], null));
+  failedQueries.add(9);
+  failedQueries.add(10);
   await render(4);
+  expect(row(8)).toBeNull();
+  expect(row(6)?.textContent).toContain("Flagged");
+  failedQueries.clear();
+  server.set(9, page([7], null));
+  await render(5);
+  expect(row(6)).toBeNull();
+  server.set(undefined, page([20], null));
+  await render(6);
   expect(element.querySelectorAll("[data-post]")).toHaveLength(1);
   expect(row(20)).not.toBeNull();
   await act(async () => root.unmount());

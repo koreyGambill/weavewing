@@ -7,6 +7,7 @@ import {
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelPostsInput,
+  type ChannelPostsPage,
   type EnvironmentId,
 } from "@weave/contracts";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
@@ -23,7 +24,8 @@ import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { openFeedLink } from "./openFeedLink";
-import { feedWebUrl, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
+import { parseFeedDestination, revealFeedLinkControls } from "../../lib/feedLinkDestination";
+import { postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
@@ -153,10 +155,26 @@ function TimelineList({
     registry.refresh(headAtom);
     for (const { atom } of pages) registry.refresh(atom);
   }, [headAtom, pages, registry, revision]);
+  const [lastPages, setLastPages] = useState<{
+    snapshot: typeof pages;
+    good: ReadonlyMap<number, ChannelPostsPage>;
+  } | null>(null);
+  const good =
+    lastPages?.snapshot === pages
+      ? lastPages.good
+      : new Map(
+          pages.flatMap(({ before, result }) => {
+            const page = AsyncResult.getOrElse(result, () => null) ?? lastPages?.good.get(before);
+            return page ? [[before, page] as const] : [];
+          }),
+        );
+  if (lastPages?.snapshot !== pages) setLastPages({ snapshot: pages, good });
   const older = pages.map(
     ({ before, result }) =>
-      AsyncResult.getOrElse(result, () => null) ??
-      bridges.find((bridge) => bridge.before === before)?.initialPage,
+      good.get(before) ??
+      (AsyncResult.isInitial(result)
+        ? bridges.find((bridge) => bridge.before === before)?.initialPage
+        : undefined),
   );
   const lastPage = pages.at(-1) ?? { atom: headAtom, result: headResult };
   const cursor = pages.length ? older.at(-1)?.nextCursor : received?.nextCursor;
@@ -277,7 +295,8 @@ function TimelineList({
               else next.add(post.id);
               return next;
             });
-          const url = feedWebUrl(post.link);
+          const destination = parseFeedDestination(post.link);
+          const linkLabel = post.linkLabel ?? "Open link";
           const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
           return (
             <View className="gap-2">
@@ -330,12 +349,12 @@ function TimelineList({
                     tone="text"
                     onPress={() => copyTextWithHaptic(`${post.title}\n${post.body}`)}
                   />
-                  {url ? (
+                  {destination ? (
                     <Button
-                      label={post.linkLabel ?? "Open link"}
+                      label={`${revealFeedLinkControls(linkLabel)} · ${destination.host}`}
                       size="compact"
                       tone="text"
-                      onPress={() => openFeedLink(url)}
+                      onPress={() => openFeedLink(destination, [linkLabel])}
                     />
                   ) : null}
                   {openThread ? (
