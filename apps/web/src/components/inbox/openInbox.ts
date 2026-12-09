@@ -7,5 +7,5 @@ interface NotificationTarget {
 
 /** Opens the Alerts feed for a legacy notification entry point. */
 export function openInbox(notification?: NotificationTarget): void {
-  openChannels(null, notification?.environmentId);
+  openChannels(null, notification?.environmentId, notification?.id);
 }

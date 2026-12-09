@@ -7,7 +7,9 @@ import { useToolSidebarStore } from "../../toolSidebarStore";
 export const useChannelSelection = create<{
   key: string | null;
   alertEnvironment: string | null;
-}>()(() => ({ key: null, alertEnvironment: null }));
+  notificationId: string | null;
+  postId: number | null;
+}>()(() => ({ key: null, alertEnvironment: null, notificationId: null, postId: null }));
 
 /** The rail remembers whether to show channels below the bell. */
 export const useChannelRail = create<{ expanded: boolean; toggle: () => void }>()(
@@ -21,7 +23,12 @@ export const useChannelRail = create<{ expanded: boolean; toggle: () => void }>(
 );
 
 /** Opens the Channels dock, optionally on a particular feed or waiting list. */
-export function openChannels(key: string | null = null, alertEnvironment: string | null = null) {
-  useChannelSelection.setState({ key, alertEnvironment });
+export function openChannels(
+  key: string | null = null,
+  alertEnvironment: string | null = null,
+  notificationId: string | null = null,
+  postId: number | null = null,
+) {
+  useChannelSelection.setState({ key, alertEnvironment, notificationId, postId });
   useToolSidebarStore.getState().dispatch({ type: "show", view: "inbox" });
 }

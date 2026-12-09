@@ -1,3 +1,9 @@
+import { ChannelError, MAX_CHANNEL_BODY_BYTES } from "@weave/contracts";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@weave/client-runtime/state/runtime";
+import { Textarea } from "../ui/textarea";
 import type { Channel, ChannelDispatchInput } from "@weave/contracts";
 import { useState } from "react";
 import { Button } from "../ui/button";
@@ -202,6 +208,112 @@ export function ChannelSettings({
                 </Button>
               ) : null}
             </div>
+          </form>
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+/** Creates an empty channel or publishes a post and displays the server's validation errors. */
+export function ChannelWriteDialog({
+  mode,
+  alerts,
+  close,
+  submit,
+}: {
+  mode: "create" | "post";
+  alerts: boolean;
+  close: () => void;
+  submit: (
+    title: string,
+    body: string,
+    importance?: "urgent" | "important",
+  ) => Promise<AtomCommandResult<unknown, unknown>>;
+}) {
+  const creating = mode === "create";
+  const heading = creating ? "New channel" : "New post";
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [urgent, setUrgent] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>{heading}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            className="grid gap-3"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!title.trim() || pending) return;
+              setPending(true);
+              setError(null);
+              const result = await submit(
+                title.trim(),
+                body,
+                !creating && alerts ? (urgent ? "urgent" : "important") : undefined,
+              );
+              if (result._tag === "Success") {
+                close();
+                return;
+              }
+              const failure = squashAtomCommandFailure(result);
+              setError(
+                failure instanceof ChannelError && failure.reason === "channel-limit"
+                  ? "This environment has reached its 100-channel limit."
+                  : failure instanceof Error
+                    ? failure.message
+                    : String(failure),
+              );
+              setPending(false);
+            }}
+          >
+            <label>
+              {creating ? "Name" : "Title"}
+              <Input
+                value={title}
+                required
+                maxLength={creating ? 128 : 120}
+                onChange={(event) => setTitle(event.currentTarget.value)}
+              />
+            </label>
+            {!creating ? (
+              <label>
+                Body
+                <Textarea
+                  value={body}
+                  maxLength={MAX_CHANNEL_BODY_BYTES}
+                  onChange={(event) => setBody(event.currentTarget.value)}
+                />
+              </label>
+            ) : null}
+            {!creating && alerts ? (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={urgent}
+                  onChange={(event) => setUrgent(event.currentTarget.checked)}
+                />{" "}
+                Urgent (P0)
+              </label>
+            ) : null}
+            {error ? (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            ) : null}
+            <Button type="submit" disabled={pending || !title.trim()}>
+              {creating ? "Create channel" : "Publish post"}
+            </Button>
           </form>
         </DialogPanel>
       </DialogPopup>

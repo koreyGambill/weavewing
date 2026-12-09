@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { BROWSER_SURFACE_Z_INDEX } from "../browser/browserSurfaceStore";
 import {
+  ChannelError,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
@@ -11,6 +12,9 @@ import {
   type AuthEnvironmentScope,
   type Channel,
   type ChannelPost,
+  type ChannelPostsInput,
+  type ChannelList,
+  type ChannelPostInput,
   type ChannelDispatchInput,
   type ThreadRecordEntry,
   type ThreadRecordReadInput,
@@ -47,6 +51,7 @@ import {
   ENVIRONMENT_ID,
   acknowledgePendingCommand,
   answerRpc,
+  answerStream,
   dispatchedCommands,
   installFakeEnvironment,
   threadWithHistory,
@@ -1932,4 +1937,163 @@ it("requires channel post image consent even after the same URL was approved in 
   const load = feed.getByRole("button", { name: "Load image from example.com" });
   await expect.element(load).toBeVisible();
   expect(feed.element().querySelector("img")).toBeNull();
+});
+
+it("creates an empty channel and shows typed creation failures and list-only defaults", async () => {
+  const created: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000010" as Channel["id"],
+    name: "New feed",
+    slug: "new-feed",
+    kind: "feed",
+    unreadCount: 0,
+    unacknowledgedCount: 0,
+    settings: {
+      ...alertChannel.settings,
+      unreadDot: "list-only",
+      mustAcknowledge: false,
+      raiseBell: false,
+    },
+  };
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) => {
+    if (input.type !== "channel.create") return Effect.void;
+    const reason =
+      input.name === "Alerts"
+        ? "channel-name-reserved"
+        : input.name === "Existing"
+          ? "channel-name-taken"
+          : input.name === "Over capacity"
+            ? "channel-limit"
+            : null;
+    return reason
+      ? Effect.fail(new ChannelError({ reason }))
+      : Effect.promise(() => list.emit([alertChannel, created]));
+  });
+  const { stack, screen } = await mountApp([threadWithHistory("create-channel", 1)], 1280);
+  await using _app = stack;
+  await list.emit([alertChannel]);
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  const panel = screen.getByRole("region", { name: "Channels" });
+  await panel.getByRole("button", { name: "Channels actions" }).click();
+  await page.getByRole("menuitem", { name: "New channel" }).click();
+  const dialog = page.getByRole("dialog", { name: "New channel" });
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  const create = dialog.getByRole("button", { name: "Create channel" });
+  for (const [value, error] of [
+    ["Existing", "A channel already uses that name."],
+    ["Alerts", "That name is reserved for the built-in Alerts channel."],
+    ["Over capacity", "This environment has reached its 100-channel limit."],
+  ]) {
+    await name.fill(value!);
+    await create.click();
+    await expect.element(dialog.getByRole("alert")).toHaveTextContent(error!);
+  }
+  await name.fill(created.name);
+  await create.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(panel.getByText("No posts in this channel yet.")).toBeVisible();
+  const settings = async () => {
+    await panel.getByRole("button", { name: "Channels actions" }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    return page.getByRole("dialog", { name: "Channel settings" });
+  };
+  const alerts = await settings();
+  await expect.element(alerts.getByRole("textbox", { name: "Name" })).toBeDisabled();
+  expect(alerts.getByRole("button", { name: "Delete channel" }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await panel.getByRole("button", { name: "Switch channel" }).click();
+  await page.getByRole("menuitem", { name: /^New feed/ }).click();
+  const feed = await settings();
+  await expect.element(feed.getByLabelText("Unread dot")).toHaveValue("list-only");
+});
+
+it("shows the posting rate limit without discarding a channel draft", async () => {
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  const post = vi.fn((_input: ChannelPostInput) =>
+    Effect.fail(new ChannelError({ reason: "rate-limited" })),
+  );
+  using _post = answerRpc(WS_METHODS.channelsPost, post);
+  const { stack, screen } = await mountApp([threadWithHistory("publish-channel", 1)], 1280);
+  await using _app = stack;
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await screen.getByRole("button", { name: "Channels actions" }).click();
+  await page.getByRole("menuitem", { name: "New post" }).click();
+  const dialog = page.getByRole("dialog", { name: "New post" });
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await title.fill("Backups need attention");
+  await dialog.getByRole("button", { name: "Publish post" }).click();
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("This author has reached the channel posting rate limit. Try again later.");
+  await expect.element(title).toHaveValue("Backups need attention");
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Alerts", importance: "important" }),
+  );
+});
+
+it("places the server read marker in older scrollback and refreshes that page on revision", async () => {
+  const feed: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000011" as Channel["id"],
+    name: "History",
+    kind: "feed",
+    readThroughPostId: 10,
+    postsRevision: 1,
+  };
+  const fixture = (id: number, title: string): ChannelPost => ({
+    ...alertPost,
+    id,
+    title,
+    channelId: feed.id,
+  });
+  let older = fixture(11, "First unread report");
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, ({ before }: ChannelPostsInput) =>
+    Effect.sync(() =>
+      before
+        ? { posts: [older, fixture(10, "Read report")], nextCursor: null }
+        : { posts: [fixture(30, "Newest report")], nextCursor: 30 },
+    ),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const { stack, screen } = await mountApp([threadWithHistory("history", 1)], 1280);
+  await using _app = stack;
+  await list.emit([feed]);
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await screen.getByRole("button", { name: "Load older posts" }).click();
+  const line = screen.getByText("New", { exact: true });
+  await expect.element(line).toBeVisible();
+  expect(line.element().nextElementSibling?.textContent).toContain(older.title);
+  older = fixture(11, "Revised unread report");
+  await list.emit([{ ...feed, postsRevision: 2, readThroughPostId: 30 }]);
+  await expect
+    .element(screen.getByRole("button", { name: `Actions for ${older.title}` }))
+    .toBeVisible();
+  expect(line.element().nextElementSibling?.textContent).toContain(older.title);
+});
+
+it("opens the exact Alerts post by desktop notification ID", async () => {
+  const id = "notification:exact";
+  const read = vi.fn((input: ChannelPostsInput) =>
+    Effect.succeed({
+      posts: input.notificationId === id ? [{ ...alertPost, title: "The exact notification" }] : [],
+      nextCursor: null,
+    }),
+  );
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using _posts = answerRpc(WS_METHODS.channelsPosts, read);
+  const { stack, screen } = await mountApp([threadWithHistory("notification-target", 1)], 1280);
+  await using _app = stack;
+  await act(() => openInbox({ environmentId: ENVIRONMENT_ID, id }));
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for The exact notification" }))
+    .toBeVisible();
+  expect(read).toHaveBeenCalledWith({ channelId: alertChannel.id, notificationId: id, limit: 1 });
 });

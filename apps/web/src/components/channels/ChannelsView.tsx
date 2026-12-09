@@ -12,7 +12,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useRef, useState } from "react";
 
-import { channelDispatch, channelPosts, channelsAtom } from "../../state/channels";
+import { channelDispatch, channelPost, channelPosts, channelsAtom } from "../../state/channels";
 import { useEnvironmentScope } from "../../state/session";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -30,7 +30,7 @@ import {
   useSideToolPreferences,
 } from "../SideToolFrame";
 import { Button } from "../ui/button";
-import { ChannelSettings, ConfirmDelete } from "./ChannelSettings";
+import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
@@ -110,43 +110,57 @@ export function ChannelsMark() {
 /** Hosts the selected channel and its scrollback in the side tool. */
 export function ChannelsView() {
   const entries = useAtomValue(channelsAtom);
-  const { key, alertEnvironment } = useChannelSelection();
+  const { key, alertEnvironment, notificationId, postId } = useChannelSelection();
   const threads = useAtomValue(waitingThreadsAtom);
   if (key === "waiting") return <WaitingThreadsList threads={threads} />;
-  const entry =
-    entries.find((item) => item.key === key) ??
-    entries.find(
-      (item) => item.channel.kind === "alerts" && item.environmentId === alertEnvironment,
-    ) ??
-    entries[0];
+  const entry = alertEnvironment
+    ? entries.find(
+        (item) => item.channel.kind === "alerts" && item.environmentId === alertEnvironment,
+      )
+    : (entries.find((item) => item.key === key) ?? entries[0]);
   if (!entry) return <SideToolEmpty>No channels available.</SideToolEmpty>;
-  return <ChannelFeed key={entry.key} entry={entry} entries={entries} />;
+  return (
+    <ChannelFeed
+      key={entry.key}
+      entry={entry}
+      entries={entries}
+      notificationId={notificationId}
+      postId={postId}
+    />
+  );
 }
 
-function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry[] }) {
+function ChannelFeed({
+  entry,
+  entries,
+  notificationId,
+  postId,
+}: {
+  entry: Entry;
+  entries: readonly Entry[];
+  notificationId: string | null;
+  postId: number | null;
+}) {
   const { environmentId, channel } = entry;
   const query = channelPosts({ environmentId, input: { channelId: channel.id, limit: 50 } });
   const result = useAtomValue(query);
   const commandAllowed = useAtomValue(channelDispatch.permissionAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canWrite = commandAllowed && canOperate;
-  const dispatch = useAtomCommand(channelDispatch);
+  const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
+  const publish = useAtomCommand(channelPost, { reportFailure: false });
+  const canPost = useAtomValue(channelPost.permissionAtom(environmentId));
+  const [writeDialog, setWriteDialog] = useState<"create" | "post" | null>(null);
   const utc = useSideToolPreferences((state) => state.utc);
   const setUtc = useSideToolPreferences((state) => state.setUtc);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [older, setOlder] = useState<readonly number[]>([]);
-  const [initialUnread] = useState(channel.unreadCount);
+  const [readThrough] = useState(channel.readThroughPostId ?? null);
   const opened = useRef(false);
   const latest = AsyncResult.getOrElse(result, () => null);
   const latestId = latest?.posts[0]?.id;
-  const [newLine, setNewLine] = useState<{ postId: number | undefined } | null>(null);
-  if (newLine === null && latest) {
-    const unread = latest.posts.filter((post) => !post.alert?.dismissedAt);
-    setNewLine({ postId: initialUnread > 0 ? unread[initialUnread - 1]?.id : undefined });
-  }
-
   const mutate = async (input: ChannelDispatchInput) => {
     const answer = await dispatch({ environmentId, input });
     reportGroupMutation(answer, "Could not update channel");
@@ -173,7 +187,12 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
             <MenuItem
               key={item.key}
               onClick={() =>
-                useChannelSelection.setState({ key: item.key, alertEnvironment: null })
+                useChannelSelection.setState({
+                  key: item.key,
+                  alertEnvironment: null,
+                  notificationId: null,
+                  postId: null,
+                })
               }
             >
               <ChannelName entry={item} />
@@ -197,7 +216,12 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
               variant="ghost-toggle"
               aria-pressed={item.key === entry.key}
               onClick={() =>
-                useChannelSelection.setState({ key: item.key, alertEnvironment: null })
+                useChannelSelection.setState({
+                  key: item.key,
+                  alertEnvironment: null,
+                  notificationId: null,
+                  postId: null,
+                })
               }
             >
               <ChannelName entry={item} />
@@ -240,6 +264,19 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
           actions={
             <>
               <SideToolUtcToggle utc={utc} onChange={setUtc} />
+              {canWrite || canPost ? (
+                <Menu>
+                  <MenuTrigger render={<Button size="sm" variant="ghost" />}>Create</MenuTrigger>
+                  <MenuPopup>
+                    {canWrite ? (
+                      <MenuItem onClick={() => setWriteDialog("create")}>New channel</MenuItem>
+                    ) : null}
+                    {canPost ? (
+                      <MenuItem onClick={() => setWriteDialog("post")}>New post</MenuItem>
+                    ) : null}
+                  </MenuPopup>
+                </Menu>
+              ) : null}
               {canWrite ? (
                 <Button size="sm" variant="ghost" onClick={() => setSettingsOpen(true)}>
                   Settings
@@ -252,79 +289,113 @@ function ChannelFeed({ entry, entries }: { entry: Entry; entries: readonly Entry
               {canWrite ? (
                 <MenuItem onClick={() => setSettingsOpen(true)}>Settings</MenuItem>
               ) : null}
+              {canWrite ? (
+                <MenuItem onClick={() => setWriteDialog("create")}>New channel</MenuItem>
+              ) : null}
+              {canPost ? (
+                <MenuItem onClick={() => setWriteDialog("post")}>New post</MenuItem>
+              ) : null}
               <MenuItem onClick={() => setUtc(!utc)}>
                 {utc ? "Show local time" : "Show UTC"}
               </MenuItem>
             </>
           }
         />
-        <div
-          ref={onFeedMounted}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          onScroll={(event) => {
-            if (event.currentTarget.scrollTop > 16) return;
-            const cursor = Number(
-              event.currentTarget.querySelector<HTMLElement>("[data-channel-load-older]")?.dataset
-                .channelLoadOlder,
-            );
-            if (Number.isInteger(cursor) && cursor > 0) {
-              setOlder((current) => (current.includes(cursor) ? current : [cursor, ...current]));
-            } else if (older.length === 0 && latest?.nextCursor != null) {
-              setOlder([latest.nextCursor]);
-            }
-          }}
-        >
-          {older.length === 0 && latest?.nextCursor != null ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                if (latest.nextCursor !== null) setOlder([latest.nextCursor]);
-              }}
-            >
-              Load older posts
-            </Button>
-          ) : null}
-          {older.map((before, index) => (
-            <OlderPosts
-              key={before}
-              entry={entry}
-              before={before}
-              filter={filter}
-              utc={utc}
-              search={search}
-              first={index === 0}
-              canWrite={canWrite}
-              mutate={mutate}
-              onOlder={(cursor) => setOlder((current) => [cursor, ...current])}
-            />
-          ))}
-          {latest ? (
-            latest.posts.length === 0 ? (
-              <SideToolEmpty>
-                {entries.length === 1 && channel.kind === "alerts"
-                  ? "No feeds yet. Alerts is empty."
-                  : "No posts in this channel yet."}
-              </SideToolEmpty>
-            ) : (
-              <PostList
+        {notificationId !== null || postId !== null ? (
+          <ChannelPostTarget
+            entry={entry}
+            notificationId={notificationId}
+            postId={postId}
+            canWrite={canWrite}
+            mutate={mutate}
+            utc={utc}
+          />
+        ) : (
+          <div
+            ref={onFeedMounted}
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+            onScroll={(event) => {
+              if (event.currentTarget.scrollTop > 16) return;
+              const cursor = Number(
+                event.currentTarget.querySelector<HTMLElement>("[data-channel-load-older]")?.dataset
+                  .channelLoadOlder,
+              );
+              if (Number.isInteger(cursor) && cursor > 0) {
+                setOlder((current) => (current.includes(cursor) ? current : [cursor, ...current]));
+              } else if (older.length === 0 && latest?.nextCursor != null) {
+                setOlder([latest.nextCursor]);
+              }
+            }}
+          >
+            {older.length === 0 && latest?.nextCursor != null ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  if (latest.nextCursor !== null) setOlder([latest.nextCursor]);
+                }}
+              >
+                Load older posts
+              </Button>
+            ) : null}
+            {older.map((before, index) => (
+              <OlderPosts
+                key={before}
                 entry={entry}
-                posts={latest.posts}
+                before={before}
+                readThrough={readThrough}
                 filter={filter}
                 utc={utc}
                 search={search}
-                newId={newLine?.postId}
+                first={index === 0}
                 canWrite={canWrite}
                 mutate={mutate}
+                onOlder={(cursor) => setOlder((current) => [cursor, ...current])}
               />
-            )
-          ) : (
-            <SideToolEmpty>
-              {AsyncResult.isFailure(result) ? "Could not load posts." : "Loading posts…"}
-            </SideToolEmpty>
-          )}
-        </div>
+            ))}
+            {latest ? (
+              latest.posts.length === 0 ? (
+                <SideToolEmpty>
+                  {entries.length === 1 && channel.kind === "alerts"
+                    ? "No feeds yet. Alerts is empty."
+                    : "No posts in this channel yet."}
+                </SideToolEmpty>
+              ) : (
+                <PostList
+                  entry={entry}
+                  posts={latest.posts}
+                  filter={filter}
+                  utc={utc}
+                  search={search}
+                  readThrough={readThrough}
+                  hasOlder={latest.nextCursor !== null}
+                  canWrite={canWrite}
+                  mutate={mutate}
+                />
+              )
+            ) : (
+              <SideToolEmpty>
+                {AsyncResult.isFailure(result) ? "Could not load posts." : "Loading posts…"}
+              </SideToolEmpty>
+            )}
+          </div>
+        )}
       </div>
+      {writeDialog ? (
+        <ChannelWriteDialog
+          mode={writeDialog}
+          alerts={channel.kind === "alerts"}
+          close={() => setWriteDialog(null)}
+          submit={(title, body, importance) =>
+            writeDialog === "create"
+              ? dispatch({ environmentId, input: { type: "channel.create", name: title } })
+              : publish({
+                  environmentId,
+                  input: { name: channel.name, title, body, ...(importance ? { importance } : {}) },
+                })
+          }
+        />
+      ) : null}
       {settingsOpen ? (
         <ChannelSettings channel={channel} mutate={mutate} close={() => setSettingsOpen(false)} />
       ) : null}
@@ -344,11 +415,13 @@ type PostListProps = {
 function OlderPosts({
   before,
   first,
+  readThrough,
   onOlder,
   ...props
 }: PostListProps & {
   before: number;
   first: boolean;
+  readThrough: number | null;
   onOlder: (before: number) => void;
 }) {
   const result = useAtomValue(
@@ -378,18 +451,31 @@ function OlderPosts({
           Load older posts
         </Button>
       ) : null}
-      <PostList {...props} posts={page.posts} />
+      <PostList
+        {...props}
+        posts={page.posts}
+        readThrough={readThrough}
+        hasOlder={page.nextCursor !== null}
+      />
+      {readThrough !== null &&
+      before > readThrough &&
+      page.posts[0] &&
+      page.posts[0].id <= readThrough ? (
+        <NewLine />
+      ) : null}
     </>
   );
 }
 
 function PostList({
   posts,
-  newId,
+  readThrough,
+  hasOlder = false,
   ...props
 }: PostListProps & {
   posts: readonly ChannelPost[];
-  newId?: number | undefined;
+  readThrough?: number | null;
+  hasOlder?: boolean;
 }) {
   const query = props.search.trim().toLowerCase();
   const now = useNowMinute();
@@ -412,17 +498,81 @@ function PostList({
       props.utc ? { timeZone: "UTC" } : undefined,
     ),
   );
+  const newId =
+    readThrough !== undefined && (!hasOlder || posts.some((post) => post.id <= (readThrough ?? 0)))
+      ? visible.find((post) => post.id > (readThrough ?? 0))?.id
+      : undefined;
   return visible.map((post, index) => (
     <div key={post.id} className="min-w-0">
       {days[index] !== days[index - 1] ? (
         <div className="border-b px-3 py-1 text-xs text-muted-foreground">{days[index]}</div>
       ) : null}
-      {post.id === newId ? (
-        <div className="border-t border-warning px-3 text-xs text-warning">New</div>
-      ) : null}
+      {post.id === newId ? <NewLine /> : null}
       <PostMessage {...props} post={post} />
     </div>
   ));
+}
+
+function NewLine() {
+  return <div className="border-t border-warning px-3 text-xs text-warning">New</div>;
+}
+
+function ChannelPostTarget({
+  entry,
+  notificationId,
+  postId,
+  canWrite,
+  mutate,
+  utc,
+}: Pick<PostListProps, "entry" | "canWrite" | "mutate" | "utc"> & {
+  notificationId: string | null;
+  postId: number | null;
+}) {
+  const result = useAtomValue(
+    channelPosts({
+      environmentId: entry.environmentId,
+      input: {
+        channelId: entry.channel.id,
+        ...(notificationId !== null ? { notificationId } : postId !== null ? { postId } : {}),
+        limit: 1,
+      },
+    }),
+  );
+  const page = AsyncResult.getOrElse(result, () => null);
+  const post = page?.posts[0];
+  const now = useNowMinute();
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <Button size="sm" variant="ghost" onClick={() => openChannels(entry.key)}>
+        Back to feed
+      </Button>
+      {post ? (
+        <PostList
+          entry={entry}
+          posts={[post]}
+          filter={
+            post.alert?.dismissedAt
+              ? "dismissed"
+              : (post.alert?.snoozedUntil ?? "") > now
+                ? "snoozed"
+                : "all"
+          }
+          search=""
+          utc={utc}
+          canWrite={canWrite}
+          mutate={mutate}
+        />
+      ) : (
+        <SideToolEmpty>
+          {AsyncResult.isFailure(result)
+            ? "Could not load post."
+            : page
+              ? "This post is unavailable."
+              : "Loading post…"}
+        </SideToolEmpty>
+      )}
+    </div>
+  );
 }
 
 function PostMessage({

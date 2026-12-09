@@ -16,7 +16,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
 
-const subscription = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+const channelList = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "channels-list",
   tag: WS_METHODS.channelsSubscribe,
   idleTtlMs: 0,
@@ -28,7 +28,7 @@ export const channelsAtom = Atom.make((get) =>
     .flatMap((environmentId) => {
       const session = get(environmentSession.sessionStateAtom(environmentId));
       if (!sessionHasScope(session, AuthOrchestrationReadScope)) return [];
-      const result = get(subscription({ environmentId, input: {} }));
+      const result = get(channelList({ environmentId, input: {} }));
       return AsyncResult.getOrElse(result, () => []).map((channel) => ({
         channel,
         environmentId,
@@ -41,6 +41,20 @@ export const channelsAtom = Atom.make((get) =>
     ),
 );
 
+/** Folds alert attention across connected environments for the collapsed side-panel control. */
+export const channelAlertSignalAtom = Atom.make((get) => {
+  let urgent = 0;
+  let important = 0;
+  for (const { channel } of get(channelsAtom)) {
+    urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
+    important += channel.unacknowledgedAlerts?.important ?? 0;
+  }
+  return {
+    unread: urgent + important,
+    severity: urgent ? ("critical" as const) : important ? ("warning" as const) : null,
+  };
+});
+
 const postRevision = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
 
 const channelRevision = Atom.family((key: `${EnvironmentId}:${Channel["id"]}`) =>
@@ -48,7 +62,7 @@ const channelRevision = Atom.family((key: `${EnvironmentId}:${Channel["id"]}`) =
     const entry = get(channelsAtom).find((item) => item.key === key);
     if (!entry) return null;
     const revision = get(postRevision(entry.environmentId));
-    return `${revision}:${entry.channel.latestPostAt}:${entry.channel.unacknowledgedCount}`;
+    return `${revision}:${entry.channel.postsRevision ?? entry.channel.latestPostAt}`;
   }),
 );
 
@@ -71,4 +85,10 @@ export const channelDispatch = createEnvironmentRpcCommand(connectionAtomRuntime
       const revision = postRevision(environmentId);
       registry.set(revision, registry.get(revision) + 1);
     }),
+});
+
+/** Publishes a report in a channel on its owning environment. */
+export const channelPost = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "channels-post",
+  tag: WS_METHODS.channelsPost,
 });

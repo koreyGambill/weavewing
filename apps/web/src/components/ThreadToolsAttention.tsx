@@ -1,9 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { createContext, use, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
-import { useInboxSignal } from "../state/inbox";
+import { channelAlertSignalAtom } from "../state/channels";
 import { sidebarWorkspaceGet } from "../state/threadWorkspace";
 import {
   summarizeThreadTools,
@@ -54,10 +55,10 @@ const attentionToneClass: Record<ThreadToolsAttentionTone, string> = {
   todo: "bg-muted-foreground",
 };
 
-/** What needs the user in the selected thread and the inbox, for the hidden sidebar's toggle. */
+/** What needs the user in the selected thread and Alerts, for the hidden sidebar's toggle. */
 export function useThreadToolsAttention() {
   const signals = useThreadToolSignals(useSelectedThreadRef());
-  const inbox = useInboxSignal();
+  const inbox = useAtomValue(channelAlertSignalAtom);
   return threadToolsAttention(signals, inbox);
 }
 

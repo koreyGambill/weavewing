@@ -9,7 +9,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
 import type {
   EnvironmentId,
-  Notification as InboxNotification,
+  NotificationSeverity,
   OrchestrationV2ThreadShell,
   ThreadId,
 } from "@weave/contracts";
@@ -42,6 +42,9 @@ import {
   unlockNotificationAudio,
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
+import { channelPosts, channelsAtom } from "../state/channels";
+import { openChannels } from "./channels/channelNavigation";
+import { createChannelNotificationObserver } from "./channels/channelNotifications";
 import { openInbox } from "./inbox/openInbox";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
@@ -263,13 +266,18 @@ export function startThreadNotifications(
   };
 
   // Critical alerts whatever the focus; warnings alert only away from the app, toasting inside it.
-  const presentInbox = (environmentId: EnvironmentId, item: InboxNotification) => {
+  const presentChannelNotification = (item: {
+    title: string;
+    body?: string;
+    severity: NotificationSeverity;
+    tag: string;
+    open: () => void;
+  }) => {
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const critical = item.severity === "critical";
+    const info = item.severity === "info";
     const looking = document.visibilityState === "visible" && document.hasFocus();
-    const openNotification = () => {
-      openInbox({ environmentId, id: item.id });
-    };
+    const label = critical ? "Critical notification" : info ? "Channel post" : "Warning";
     if (critical && hasNotificationSound(mode)) {
       void playNotificationSound("input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -277,9 +285,9 @@ export function startThreadNotifications(
     }
     if (looking && inAppNotificationsEnabled) {
       const toastId: ToastId = toastManager.add({
-        type: critical ? "error" : "warning",
+        type: critical ? "error" : info ? "info" : "warning",
         title: item.title,
-        description: critical ? "Critical notification" : "Warning",
+        description: label,
         data: {
           hideCopyButton: true,
           leadingIcon: (
@@ -295,7 +303,7 @@ export function startThreadNotifications(
           children: "Open Channels",
           onClick: () => {
             toastManager.close(toastId);
-            openNotification();
+            item.open();
           },
         },
       });
@@ -308,16 +316,16 @@ export function startThreadNotifications(
     )
       return;
     try {
-      const notification = new Notification(`${critical ? "Critical" : "Warning"}: ${item.title}`, {
+      const notification = new Notification(`${label}: ${item.title}`, {
         body: item.body?.slice(0, 200) ?? "",
-        tag: `inbox:${environmentId}:${item.id}`,
+        tag: item.tag,
         silent: true,
       });
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        openNotification();
+        item.open();
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -453,8 +461,18 @@ export function startThreadNotifications(
             (result) => {
               const inbox = AsyncResult.getOrElse(result, () => null);
               if (!inbox) return;
-              for (const item of gate.observe(inbox.items, Date.now()))
-                presentInbox(environmentId, item);
+              for (const item of gate.observe(
+                inbox.items.filter((item) => item.source.kind !== "report"),
+                Date.now(),
+              )) {
+                presentChannelNotification({
+                  title: item.title,
+                  ...(item.body ? { body: item.body } : {}),
+                  severity: item.severity,
+                  tag: `inbox:${environmentId}:${item.id}`,
+                  open: () => openInbox({ environmentId, id: item.id }),
+                });
+              }
             },
             { immediate: true },
           );
@@ -493,6 +511,58 @@ export function startThreadNotifications(
       if (!watched.has(environmentId)) watched.set(environmentId, watchEnvironment(environmentId));
     }
   };
+
+  const watchedChannels = new Map<string, () => void>();
+  const syncChannelNotifications = () => {
+    const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
+    const eligible =
+      notificationMode !== "off" || inAppNotificationsEnabled
+        ? registry
+            .get(channelsAtom)
+            .filter(
+              ({ channel }) =>
+                channel.settings.unreadDot !== "muted" && channel.settings.notify !== "never",
+            )
+        : [];
+    for (const [key, stop] of watchedChannels) {
+      if (eligible.some((entry) => entry.key === key)) continue;
+      stop();
+      watchedChannels.delete(key);
+    }
+    for (const { key, environmentId, channel } of eligible) {
+      if (watchedChannels.has(key)) continue;
+      const observe = createChannelNotificationObserver();
+      const stop = registry.subscribe(
+        channelPosts({ environmentId, input: { channelId: channel.id, limit: 50 } }),
+        (result) => {
+          const snapshot = AsyncResult.getOrElse(result, () => null);
+          const current = registry.get(channelsAtom).find((entry) => entry.key === key)?.channel;
+          if (!snapshot || !current) return;
+          for (const post of observe(current, snapshot.posts)) {
+            const severity =
+              post.alert?.importance === "urgent" || post.outcome === "fail"
+                ? "critical"
+                : post.alert || post.outcome === "warn"
+                  ? "warning"
+                  : "info";
+            presentChannelNotification({
+              title: post.title,
+              body: post.body,
+              severity,
+              tag: `channel:${key}:${post.id}`,
+              open: () => openChannels(key, null, null, post.id),
+            });
+          }
+        },
+        { immediate: true },
+      );
+      watchedChannels.set(key, stop);
+    }
+  };
+  const stopChannelList = registry.subscribe(channelsAtom, syncChannelNotifications, {
+    immediate: true,
+  });
+  const stopChannelSettings = subscribeClientSettings(syncChannelNotifications);
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
@@ -565,6 +635,9 @@ export function startThreadNotifications(
     unsubscribeRoute();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
+    stopChannelSettings();
+    stopChannelList();
+    for (const stop of watchedChannels.values()) stop();
     stopModeListeners();
     closeToasts(() => true);
   };
