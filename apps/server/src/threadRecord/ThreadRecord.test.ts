@@ -24,6 +24,25 @@ import * as ThreadRecord from "./ThreadRecord.ts";
 
 const layer = ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 const decodeEntry = Schema.decodeUnknownEffect(ThreadRecordEntry);
+
+it.effect("keeps a pending native restore after reopening and skips stale acknowledgements", () =>
+  Effect.gen(function* () {
+    const key = {
+      providerThreadId: ProviderThreadId.make("native-restore-record"),
+      nativeThreadId: "native-restore",
+    };
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* record.markNativeRestore(key, "compaction-1");
+    yield* record.markNativeRestore(key, "compaction-2");
+    yield* record.acknowledgeNativeRestore(key, "compaction-1");
+    const pending = yield* Effect.gen(function* () {
+      return yield* (yield* ThreadRecord.ThreadRecord).pendingNativeRestore(key);
+    }).pipe(Effect.provide(Layer.fresh(ThreadRecord.layer)));
+    expect(pending).toBe("compaction-2");
+    yield* record.acknowledgeNativeRestore(key, "compaction-2");
+    expect(yield* record.pendingNativeRestore(key)).toBeNull();
+  }).pipe(Effect.provide(layer)),
+);
 const draft: ThreadRecordDraft = {
   kind: "instruction",
   label: "Release reports",

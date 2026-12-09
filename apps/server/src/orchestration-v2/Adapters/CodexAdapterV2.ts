@@ -2171,19 +2171,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
-          function* (threadId: string, appThreadId: ThreadId | undefined) {
+          function* (threadId: string, owner?: ProviderAdapter.ProviderAdapterV2TurnInput) {
+            const key =
+              owner === undefined
+                ? undefined
+                : {
+                    providerThreadId: owner.providerThread.id,
+                    nativeThreadId: threadId,
+                  };
+            const pending =
+              threadRecord === undefined || key === undefined
+                ? null
+                : yield* threadRecord.pendingNativeRestore(key);
+            if (pending === null && !(yield* Ref.get(threadsAwaitingContextRestore)).has(threadId))
+              return;
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
             const record =
-              threadRecord === undefined || appThreadId === undefined
+              threadRecord === undefined || owner === undefined
                 ? ""
-                : yield* threadRecord.preview(appThreadId).pipe(
-                    Effect.map(({ text }) => text),
-                    Effect.catch((cause) =>
-                      Effect.logWarning("Could not read the Codex thread record", cause).pipe(
-                        Effect.as(""),
-                      ),
-                    ),
-                  );
+                : (yield* threadRecord.preview(owner.threadId)).text;
             const items = Object.entries(context ?? {}).map(([key, entry]) =>
               entry.kind === "untrusted"
                 ? {
@@ -2202,28 +2208,32 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
                   },
             );
-            if (record === "" && items.length === 0) return;
-            yield* client.request("thread/inject_items", {
-              threadId,
-              items:
-                record === ""
-                  ? items
-                  : [
-                      ...items,
-                      {
-                        type: "message",
-                        role: "user",
-                        content: [{ type: "input_text", text: record }],
-                      },
-                    ],
+            if (record !== "" || items.length > 0)
+              yield* client.request("thread/inject_items", {
+                threadId,
+                items:
+                  record === ""
+                    ? items
+                    : [
+                        ...items,
+                        {
+                          type: "message",
+                          role: "user",
+                          content: [{ type: "input_text", text: record }],
+                        },
+                      ],
+              });
+            if (pending !== null && threadRecord !== undefined && key !== undefined) {
+              yield* threadRecord.acknowledgeNativeRestore(key, pending);
+            }
+            yield* Ref.update(threadsAwaitingContextRestore, (current) => {
+              if (!current.has(threadId)) return current;
+              const next = new Set(current);
+              next.delete(threadId);
+              return next;
             });
           },
           Effect.timeout("10 seconds"),
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to restore Codex additional context after compaction.", {
-              cause,
-            }),
-          ),
         );
         const events = yield* Queue.unbounded<
           ProviderAdapter.ProviderAdapterV2Event,
@@ -5890,6 +5900,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             if (payload.item.type === "contextCompaction") {
+              if (threadRecord !== undefined && context.subagent === null) {
+                yield* threadRecord
+                  .markNativeRestore(
+                    {
+                      providerThreadId: context.providerThread.id,
+                      nativeThreadId: payload.threadId,
+                    },
+                    payload.item.id,
+                  )
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("Could not save the pending Codex thread record restore", {
+                        cause,
+                      }),
+                    ),
+                  );
+              }
               yield* emitCompactionItem(
                 context,
                 payload.item.id,
@@ -7693,25 +7720,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const key of calls?.keys() ?? []) {
               if (key.startsWith(`${payload.turn.id}\u0000`)) calls?.delete(key);
             }
-            const compacted = yield* Ref.modify(threadsAwaitingContextRestore, (current) => {
-              if (!current.has(payload.threadId)) return [false, current] as const;
-              const next = new Set(current);
-              next.delete(payload.threadId);
-              return [true, next] as const;
-            });
+            const compacted = (yield* Ref.get(threadsAwaitingContextRestore)).has(payload.threadId);
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (compacted) {
               const threadId = payload.threadId;
-              const appThreadId =
+              const owner =
                 context === undefined
-                  ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput.threadId
+                  ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput
                   : context.subagent === null
-                    ? context.input.threadId
+                    ? context.input
                     : undefined;
               const restored = yield* Deferred.make<void>();
               contextRestores.set(threadId, restored);
               // Fork requests off the notification reader so it can read their responses.
-              yield* restoreAdditionalContext(threadId, appThreadId).pipe(
+              yield* restoreAdditionalContext(threadId, owner).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "Failed to restore Codex additional context after compaction.",
+                    { cause },
+                  ),
+                ),
                 Effect.ensuring(
                   Effect.gen(function* () {
                     if (contextRestores.get(threadId) === restored)
@@ -8059,6 +8087,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             const restored = contextRestores.get(threadId);
             if (restored !== undefined) yield* Deferred.await(restored);
+            yield* restoreAdditionalContext(threadId, turnInput);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const configuredReasoningSummary = yield* client

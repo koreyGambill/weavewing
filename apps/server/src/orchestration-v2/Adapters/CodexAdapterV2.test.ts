@@ -4376,171 +4376,304 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("restores Weave context and the current thread record after compaction", () =>
-    Effect.gen(function* () {
-      const nativeThreadId = "context-thread";
-      const nativeTurnId = "context-turn";
-      // An explicit Standard must reach Codex, or Codex falls back to Daybreak.
-      const modelSelection = {
-        ...CODEX_TEST_MODEL_SELECTION,
-        options: [{ id: "cyberAccessProgram", value: "standard" }],
-      };
-      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
-        nativeThreadId,
-        codexInput: [{ type: "text", text: "work" }],
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        modelSelection,
-        hasWeaveMcp: true,
-        cyberAccess: { defaultProgram: "daybreakBlue" },
-      });
-      assert.include(
-        params.additionalContext?.weave_orchestration_01?.value ?? "",
-        "delegate_task",
-      );
-      const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
-      const transcript = makeCodexReplayTranscript({
-        scenario: "restore-context",
-        entries: [
-          ...entries.slice(0, 5),
-          {
-            type: "expect_outbound",
-            label: "context turn",
-            frame: { id: 3, method: "turn/start", params },
-          },
-          ...entries.slice(6),
-          {
-            type: "emit_inbound",
-            label: "compacted",
-            frame: {
-              method: "item/completed",
-              params: {
-                threadId: nativeThreadId,
-                turnId: nativeTurnId,
-                item: { type: "contextCompaction", id: "compact-context" },
+  it.effect.each(["success", "rejected"] as const)(
+    "restores Weave context after compaction when the first injection is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "context-thread";
+        const nativeTurnId = "context-turn";
+        // An explicit Standard must reach Codex, or Codex falls back to Daybreak.
+        const modelSelection = {
+          ...CODEX_TEST_MODEL_SELECTION,
+          options: [{ id: "cyberAccessProgram", value: "standard" }],
+        };
+        const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId,
+          codexInput: [{ type: "text", text: "work" }],
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          modelSelection,
+          hasWeaveMcp: true,
+          cyberAccess: { defaultProgram: "daybreakBlue" },
+        });
+        assert.include(
+          params.additionalContext?.weave_orchestration_01?.value ?? "",
+          "delegate_task",
+        );
+        const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
+        const recordText = "The current standing instruction.";
+        const restoreParams = {
+          threadId: nativeThreadId,
+          items: [
+            ...Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
+            })),
+            { type: "message", role: "user", content: [{ type: "input_text", text: recordText }] },
+          ],
+        };
+        const transcript = makeCodexReplayTranscript({
+          scenario: "restore-context",
+          entries: [
+            ...entries.slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "context turn",
+              frame: { id: 3, method: "turn/start", params },
+            },
+            ...entries.slice(6),
+            {
+              type: "emit_inbound",
+              label: "compacted",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: { type: "contextCompaction", id: "compact-context" },
+                },
               },
             },
-          },
-          {
-            type: "emit_inbound",
-            label: "done",
-            frame: {
-              method: "turn/completed",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+            {
+              type: "emit_inbound",
+              label: "done",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
               },
             },
-          },
-          {
-            type: "expect_outbound",
-            label: "restore context",
-            frame: {
-              id: 4,
-              method: "thread/inject_items",
-              params: {
-                threadId: nativeThreadId,
-                items: [
-                  ...Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
-                    type: "message",
-                    role: "developer",
-                    content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-                  })),
+            {
+              type: "expect_outbound",
+              label: "restore context",
+              frame: {
+                id: 4,
+                method: "thread/inject_items",
+                params: restoreParams,
+              },
+            },
+            ...(outcome === "success"
+              ? [{ type: "emit_inbound" as const, label: "restored", frame: { id: 4, result: {} } }]
+              : [
                   {
-                    type: "message",
-                    role: "user",
-                    content: [{ type: "input_text", text: "The current standing instruction." }],
+                    type: "emit_inbound" as const,
+                    label: "restore rejected",
+                    frame: { id: 4, error: { code: -32603, message: "Injection failed" } },
+                  },
+                  {
+                    type: "expect_outbound" as const,
+                    label: "retry restore",
+                    frame: { id: 5, method: "thread/inject_items", params: restoreParams },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "retry restored",
+                    frame: { id: 5, result: {} },
+                  },
+                  {
+                    type: "expect_outbound" as const,
+                    label: "next turn",
+                    frame: { id: 6, method: "turn/start", params },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "next turn started",
+                    frame: {
+                      id: 6,
+                      result: {
+                        turn: makeCodexReplayTurn({ id: "next-turn", status: "inProgress" }),
+                      },
+                    },
+                  },
+                ]),
+          ],
+        });
+        // Codex queues items injected mid-turn as pending input and samples again.
+        const wireOrder: Array<string> = [];
+        const restoreRequested = yield* Deferred.make<void>();
+        const pending = yield* Ref.make<string | null>(null);
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          undefined,
+          (method) =>
+            method === "thread/inject_items"
+              ? Effect.sync(() => wireOrder.push(method)).pipe(
+                  Effect.andThen(Deferred.succeed(restoreRequested, undefined)),
+                )
+              : Effect.void,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed(false),
+          (method) =>
+            Effect.sync(() => {
+              if (method === "item/completed" || method === "turn/completed")
+                wireOrder.push(method);
+            }),
+          Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+            {
+              slug: modelSelection.model,
+              name: modelSelection.model,
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "cyberAccessProgram",
+                    label: "Cyber Access",
+                    type: "select",
+                    options: [
+                      { id: "standard", label: "Standard" },
+                      { id: "daybreakBlue", label: "Daybreak Blue", isDefault: true },
+                    ],
+                    currentValue: "daybreakBlue",
                   },
                 ],
               },
             },
-          },
-          { type: "emit_inbound", label: "restored", frame: { id: 4, result: {} } },
-        ],
-      });
-      // Codex queues items injected mid-turn as pending input and samples again.
-      const wireOrder: Array<string> = [];
-      const restoreRequested = yield* Deferred.make<void>();
-      const harness = yield* makeCodexReplayHarness(
-        transcript,
-        undefined,
-        (method) =>
-          method === "thread/inject_items"
-            ? Effect.sync(() => wireOrder.push(method)).pipe(
-                Effect.andThen(Deferred.succeed(restoreRequested, undefined)),
-              )
-            : Effect.void,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        Effect.succeed(false),
-        (method) =>
-          Effect.sync(() => {
-            if (method === "item/completed" || method === "turn/completed") wireOrder.push(method);
+          ]),
+        ).pipe(
+          Effect.provide(
+            Layer.mock(ThreadRecord)({
+              preview: () =>
+                Effect.succeed({
+                  text: recordText,
+                  estimatedTokens: 11,
+                  headerTokens: 0,
+                  entries: [],
+                }),
+              markNativeRestore: (_key, ref) => Ref.set(pending, ref),
+              pendingNativeRestore: () => Ref.get(pending),
+              acknowledgeNativeRestore: (_key, ref) =>
+                Ref.update(pending, (value) => (value === ref ? null : value)),
+            }),
+          ),
+        );
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: harness.threadId,
+          providerSessionId: "context-session",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        const turn = {
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("context-attempt"),
+            text: "work",
           }),
-        Effect.succeed<ReadonlyArray<ServerProviderModel>>([
-          {
-            slug: modelSelection.model,
-            name: modelSelection.model,
-            isCustom: false,
-            capabilities: {
-              optionDescriptors: [
-                {
-                  id: "cyberAccessProgram",
-                  label: "Cyber Access",
-                  type: "select",
-                  options: [
-                    { id: "standard", label: "Standard" },
-                    { id: "daybreakBlue", label: "Daybreak Blue", isDefault: true },
-                  ],
-                  currentValue: "daybreakBlue",
-                },
-              ],
-            },
-          },
-        ]),
-      );
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test"),
-        threadId: harness.threadId,
-        providerSessionId: "context-session",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer test",
-        browserToolsAvailable: true,
+          modelSelection,
+        };
+        yield* harness.runtime.startTurn(turn);
+        yield* harness.firstTerminal;
+        yield* Deferred.await(restoreRequested);
+        if (outcome === "rejected") {
+          yield* harness.runtime.startTurn({
+            ...turn,
+            attemptId: RunAttemptId.make("context-retry-attempt"),
+            runId: RunId.make("context-retry-run"),
+            runOrdinal: 2,
+            providerTurnOrdinal: 2,
+          });
+          assert.isNull(yield* Ref.get(pending));
+        }
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        assert.deepEqual(
+          wireOrder,
+          [
+            "item/completed",
+            "turn/completed",
+            "thread/inject_items",
+            ...(outcome === "rejected" ? ["thread/inject_items"] : []),
+          ],
+          "restored Weave context while the compacting native turn was still running",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect("restores a recorded compaction before the first turn of a reopened adapter", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "reopened-record";
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId: "reopened-turn",
+        prompt: "Continue",
       });
-      yield* harness.runtime.startTurn({
-        ...makeCodexTestTurnInput({
+      const restored = yield* Deferred.make<string>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "reopened-thread-record",
+          entries: [
+            ...preamble.slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "restore pending record",
+              frame: {
+                id: 3,
+                method: "thread/inject_items",
+                params: {
+                  threadId: nativeThreadId,
+                  items: [
+                    {
+                      type: "message",
+                      role: "user",
+                      content: [{ type: "input_text", text: "A confirmed rule." }],
+                    },
+                  ],
+                },
+              },
+            },
+            { type: "emit_inbound", label: "record restored", frame: { id: 3, result: {} } },
+            ...preamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 4)),
+          ],
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mock(ThreadRecord)({
+            pendingNativeRestore: () => Effect.succeed("previous-compaction"),
+            preview: () =>
+              Effect.succeed({
+                text: "A confirmed rule.",
+                estimatedTokens: 6,
+                headerTokens: 0,
+                entries: [],
+              }),
+            acknowledgeNativeRestore: (_key, ref) =>
+              Deferred.succeed(restored, ref).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("context-attempt"),
-          text: "work",
+          attemptId: RunAttemptId.make("reopened-record-attempt"),
+          text: "Continue",
         }),
-        modelSelection,
-      });
-      yield* harness.firstTerminal;
-      yield* Deferred.await(restoreRequested);
-      assert.equal(harness.terminalEvents()[0]?.status, "completed");
-      assert.deepEqual(
-        wireOrder,
-        ["item/completed", "turn/completed", "thread/inject_items"],
-        "restored Weave context while the compacting native turn was still running",
       );
+      assert.equal(yield* Deferred.await(restored), "previous-compaction");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,
           McpProviderSessions.layer,
-          Layer.mock(ThreadRecord)({
-            preview: () =>
-              Effect.succeed({
-                text: "The current standing instruction.",
-                estimatedTokens: 11,
-                headerTokens: 0,
-                entries: [],
-              }),
-          }),
           NodeServices.layer,
           NodeCrypto.layer,
         ),
