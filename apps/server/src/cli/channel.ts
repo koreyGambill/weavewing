@@ -20,8 +20,11 @@ import { reportThreadErrors, ThreadUsageError, withThreadTools } from "./thread.
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const outputFlag = Flag.Literals("output", ["pretty", "json", "plain"]).pipe(
   Flag.withAlias("o"),
-  Flag.withDefault(process.stdout.isTTY ? "pretty" : "json"),
+  Flag.optional,
+  Flag.withDescription("Choose human-readable, newline-delimited JSON, or identifiers only."),
 );
+const currentOutput = (output: Option.Option<"pretty" | "json" | "plain">) =>
+  Option.getOrElse(output, () => (process.stdout.isTTY ? "pretty" : "json"));
 const print = Effect.fn("cli.channel.print")(function* (
   output: "pretty" | "json" | "plain",
   value: unknown,
@@ -48,10 +51,11 @@ const list = Command.make("list", { ...projectLocationFlags, output: outputFlag 
         );
         for (const channel of channels) {
           const { slug, name, unreadCount, unacknowledgedCount } = channel;
+          const needsAcknowledgement = channel.settings.mustAcknowledge;
           yield* print(
-            flags.output,
-            { slug, name, unreadCount, unacknowledgedCount },
-            `${slug}\t${name}\t${unreadCount} unread\t${unacknowledgedCount} unacknowledged`,
+            currentOutput(flags.output),
+            { slug, name, unreadCount, ...(needsAcknowledgement ? { unacknowledgedCount } : {}) },
+            `${slug}\t${name}\t${unreadCount} unread${needsAcknowledgement ? `\t${unacknowledgedCount} unacknowledged` : ""}`,
             slug,
           );
         }
@@ -63,15 +67,30 @@ const list = Command.make("list", { ...projectLocationFlags, output: outputFlag 
 const read = Command.make("read", {
   ...projectLocationFlags,
   name: Argument.String("name"),
-  limit: Flag.Int("limit").pipe(Flag.optional),
-  before: Flag.Int("before").pipe(Flag.optional),
-  postId: Flag.Int("post-id").pipe(Flag.optional),
+  limit: Flag.Int("limit").pipe(
+    Flag.withDescription("Maximum number of posts to show (1 to 10)."),
+    Flag.optional,
+  ),
+  before: Flag.Int("before").pipe(
+    Flag.withDescription("Page to posts older than this cursor."),
+    Flag.optional,
+  ),
+  postId: Flag.Int("post-id").pipe(
+    Flag.withDescription("Read one post with its full body."),
+    Flag.optional,
+  ),
   output: outputFlag,
-  unacknowledged: Flag.Boolean("unacked").pipe(Flag.withDefault(false)),
-  flagged: Flag.Boolean("flagged").pipe(Flag.withDefault(false)),
+  unacknowledged: Flag.Boolean("unacked").pipe(
+    Flag.withDescription("Show unacknowledged posts only."),
+    Flag.withDefault(false),
+  ),
+  flagged: Flag.Boolean("flagged").pipe(
+    Flag.withDescription("Show flagged posts only."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription(
-    "Read up to 10 posts, newest first. Use --before to continue or --post-id for a full report.",
+    "Read up to 10 posts, newest first. For example, weave channel read builds --limit 5.",
   ),
   Command.withHandler((flags) =>
     withThreadTools(
@@ -97,16 +116,12 @@ const read = Command.make("read", {
               new ThreadUsageError({ detail: "The server returned an invalid channel report." }),
           ),
         );
+        const output = currentOutput(flags.output);
         for (const post of page.posts) {
-          yield* print(
-            flags.output,
-            post,
-            `${post.id}  ${post.title}\n${post.body}`,
-            String(post.id),
-          );
+          yield* print(output, post, `${post.id}  ${post.title}\n${post.body}`, String(post.id));
         }
         if (page.nextCursor !== null) {
-          if (flags.output === "json") {
+          if (output === "json") {
             yield* Console.log(yield* encodeJson({ kind: "next", before: page.nextCursor }));
           } else {
             yield* Console.error(`Read older posts with --before ${page.nextCursor}.`);
@@ -142,20 +157,40 @@ const readBody = Effect.fn("cli.channel.readBody")(function* (path: string) {
 const post = Command.make("post", {
   ...projectLocationFlags,
   name: Argument.String("name"),
-  title: Flag.String("title"),
+  title: Flag.String("title").pipe(Flag.withDescription("Set the title of the report.")),
   output: outputFlag,
-  body: Flag.String("body").pipe(Flag.optional),
+  body: Flag.String("body").pipe(
+    Flag.withDescription("Set the Markdown body directly."),
+    Flag.optional,
+  ),
   bodyFile: Flag.String("body-file").pipe(
     Flag.optional,
     Flag.withDescription("Read the report body from a file, or use - for standard input."),
   ),
-  outcome: Flag.Literals("outcome", ["none", "ok", "warn", "fail"]).pipe(Flag.optional),
-  dedupeKey: Flag.String("dedupe-key").pipe(Flag.optional),
-  priority: Flag.Literals("priority", ["P0", "P1"]).pipe(Flag.optional),
-  link: Flag.String("link").pipe(Flag.optional),
-  linkLabel: Flag.String("link-label").pipe(Flag.optional),
+  outcome: Flag.Literals("outcome", ["none", "ok", "warn", "fail"]).pipe(
+    Flag.withDescription("Set the outcome of an ordinary report."),
+    Flag.optional,
+  ),
+  dedupeKey: Flag.String("dedupe-key").pipe(
+    Flag.withDescription("Update a matching alert from this author within a day."),
+    Flag.optional,
+  ),
+  priority: Flag.Literals("priority", ["P0", "P1"]).pipe(
+    Flag.withDescription("Set the urgency when posting to Alerts."),
+    Flag.optional,
+  ),
+  link: Flag.String("link").pipe(
+    Flag.withDescription("Attach an HTTP or HTTPS source link."),
+    Flag.optional,
+  ),
+  linkLabel: Flag.String("link-label").pipe(
+    Flag.withDescription("Set the label for the source link."),
+    Flag.optional,
+  ),
 }).pipe(
-  Command.withDescription("Post a report to a channel, creating the feed if needed."),
+  Command.withDescription(
+    'Post a report, creating the feed if needed. For example, weave channel post builds --title "Build finished" --outcome ok.',
+  ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       if (Option.isSome(flags.body) && Option.isSome(flags.bodyFile)) {
@@ -202,7 +237,7 @@ const post = Command.make("post", {
             ChannelPost,
           );
           yield* print(
-            flags.output,
+            currentOutput(flags.output),
             result,
             `Posted ${result.id} to ${input.name}.`,
             String(result.id),

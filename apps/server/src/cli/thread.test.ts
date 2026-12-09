@@ -14,6 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -596,13 +598,16 @@ it.live("channel post, list and read use the authenticated local MCP connection"
           } else {
             calls.push(rpc.params);
             const structuredContent =
-              rpc.params.name === "weave_channel_post"
+              rpc.params.name === "weave_channel_post" || rpc.params.name === "weave_channel_alert"
                 ? post
                 : rpc.params.arguments.name === undefined
                   ? { channels: [channel] }
                   : {
                       reports: frameChannelReports(
-                        JSON.stringify({ posts: [post], nextCursor: null }),
+                        JSON.stringify({
+                          posts: [post],
+                          nextCursor: rpc.params.arguments.before === undefined ? null : 8,
+                        }),
                         "fixture",
                       ),
                     };
@@ -656,6 +661,54 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     assert.include(created, '"title":"Inventory"');
     assert.strictEqual(slug, "reports");
     assert.strictEqual(report, "1  Inventory\n26 units");
+    yield* run([
+      "post",
+      "Reports",
+      "--title",
+      "Pipe",
+      "--body-file",
+      "-",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      Effect.provide(
+        Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode("From stdin")) }),
+      ),
+    );
+    yield* run([
+      "post",
+      "Alerts",
+      "--title",
+      "Build broken",
+      "--priority",
+      "P0",
+      "--dedupe-key",
+      "build",
+      "--base-dir",
+      baseDir,
+    ]);
+    yield* run([
+      "read",
+      "Reports",
+      "--before",
+      "10",
+      "--post-id",
+      "1",
+      "-o",
+      "json",
+      "--base-dir",
+      baseDir,
+    ]);
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), '{"kind":"next","before":8}');
+    yield* run(["list", "-o", "json", "--base-dir", baseDir]);
+    assert.notInclude(String((yield* TestConsole.logLines).at(-1)), "unacknowledgedCount");
+    for (const args of [
+      ["post", "Reports", "--title", "Bad", "--body", "x".repeat(16385)],
+      ["post", "Reports", "--title", "Bad", "--body", "inline", "--body-file", bodyFile],
+      ["list", "-o", "invalid"],
+    ]) {
+      yield* run([...args, "--base-dir", baseDir]).pipe(Effect.flip);
+    }
     assert.deepStrictEqual(calls, [
       {
         name: "weave_channel_post",
@@ -666,6 +719,31 @@ it.live("channel post, list and read use the authenticated local MCP connection"
         name: "weave_channel_read",
         arguments: { name: "Reports", limit: 1, unacknowledged: false, flagged: true },
       },
+      {
+        name: "weave_channel_post",
+        arguments: { name: "Reports", title: "Pipe", body: "From stdin" },
+      },
+      {
+        name: "weave_channel_alert",
+        arguments: {
+          name: "Alerts",
+          title: "Build broken",
+          importance: "urgent",
+          dedupeKey: "build",
+          body: "",
+        },
+      },
+      {
+        name: "weave_channel_read",
+        arguments: {
+          name: "Reports",
+          before: 10,
+          postId: 1,
+          unacknowledged: false,
+          flagged: false,
+        },
+      },
+      { name: "weave_channel_read", arguments: {} },
     ]);
   }).pipe(
     Effect.scoped,
