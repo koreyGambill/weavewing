@@ -376,6 +376,8 @@ export const writesEnvironment = <P, A, E, R>(
      * everything already here as it was.
      */
     readonly linkedCallers?: "allowed";
+    /** Refuses the call before it goes to a linked environment, which refuses linked callers anyway. */
+    readonly hereOnly?: string;
   },
 ) => {
   const check = orchestratingCaller.pipe(
@@ -390,9 +392,13 @@ export const writesEnvironment = <P, A, E, R>(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
     // Linked work never reaches a link at all; that is checked as the call goes.
     () =>
-      orchestratingCaller.pipe(
-        Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
-      ),
+      options?.hereOnly === undefined
+        ? orchestratingCaller.pipe(
+            Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+          )
+        : Effect.fail(
+            new OrchestratorMcpFailure({ code: "invalid_request", message: options.hereOnly }),
+          ),
   );
 };
 

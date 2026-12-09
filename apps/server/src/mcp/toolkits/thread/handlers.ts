@@ -738,19 +738,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   weave_thread_organize: McpToolAccess.either(
     (input) => input.action === "settle_delegates" && input.scope === "project",
-    McpToolAccess.writesEnvironment((input) =>
-      Effect.gen(function* () {
-        const { threads, projection } = yield* readThread(input.threadId);
-        const { sequence } = yield* threads
-          .settleDelegates({
-            type: "thread.settle-delegates",
-            commandId: yield* newCommandId(),
-            threadId: projection.thread.id,
-            scope: "project",
-          })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence };
-      }),
+    McpToolAccess.writesEnvironment(
+      (input) =>
+        Effect.gen(function* () {
+          const { threads, projection } = yield* readThread(input.threadId);
+          const { sequence } = yield* threads
+            .settleDelegates({
+              type: "thread.settle-delegates",
+              commandId: yield* newCommandId(),
+              threadId: projection.thread.id,
+              scope: "project",
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence };
+        }),
+      {
+        hereOnly:
+          "settle_delegates with scope project settles only this machine's projects. On a linked machine, pass the threadId there of a thread this machine started, without scope project.",
+      },
     ),
     writesThread((input) =>
       Effect.gen(function* () {

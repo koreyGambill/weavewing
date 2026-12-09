@@ -1138,6 +1138,16 @@ it.effect(
       );
       expect(fullAccess.isError).toBe(false);
       expect(fullAccess.structuredContent).toEqual({ sequence: 22 });
+
+      // A linked machine refuses project settlement from a link, so it is refused before it goes.
+      const linkedProject = yield* organize(
+        { action: "settle_delegates", scope: "project", threadId, environmentId: "laptop" },
+        clientScope("full-access"),
+      );
+      expect(declaredFailure(linkedProject)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("settles only this machine's projects"),
+      });
     }).pipe(
       Effect.provide(
         layerThreadToolkit.pipe(
