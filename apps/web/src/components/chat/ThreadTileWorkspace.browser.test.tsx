@@ -75,6 +75,7 @@ async function setup(
   leader = false,
   layouts: readonly SavedTileLayout[] = [],
   sharedTitlebar = false,
+  focusSurfaceOnActivate = false,
 ) {
   savedLayouts.layouts = layouts;
   savedLayouts.save.mockClear();
@@ -157,7 +158,16 @@ async function setup(
           previewSessions: {},
           desktopByTabId: {},
           terminalLabelsById: new Map(),
-          onActivate: (surface) => store.activateSurface(threadRef, surface.id),
+          onActivate: (surface) => {
+            store.activateSurface(threadRef, surface.id);
+            if (focusSurfaceOnActivate) {
+              const editor = document.querySelector<HTMLElement>(
+                `[data-tile-content="${CSS.escape(surface.id)}"] textarea`,
+              )!;
+              editor.focus();
+              expect(document.activeElement).toBe(editor);
+            }
+          },
           onCloseSurface: (surface) => store.closeSurface(threadRef, surface.id),
           onCloseOtherSurfaces: noop,
           onCloseSurfacesToRight: noop,
@@ -1446,6 +1456,24 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   await right.click();
   await expect.element(right).not.toBeInTheDocument();
   expect(document.activeElement).toBe(active);
+});
+
+it("keeps focus claimed by tile content after selecting its tab from overflow", async () => {
+  await using fixture = await setup(true, false, false, [], false, true);
+  overflowTile(fixture);
+  fixture.store.applyTileAction(fixture.threadRef, {
+    type: "activate",
+    groupId: "conversation-group",
+    tabId: "diff",
+  });
+  const editor = page.getByRole("textbox", { name: "Editor diff", exact: true });
+  await expect.element(editor).toBeVisible();
+  const count = page.getByRole("button", { name: /more tabs? to the right, show all tabs/ });
+  await count.click();
+  const diff = page.getByRole("menuitemradio", { name: /diff$/ });
+  await diff.click();
+  await expect.element(diff).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
 });
 
 it("reveals a tab opened while the strip is already scrolling", async () => {

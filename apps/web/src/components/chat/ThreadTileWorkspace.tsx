@@ -590,7 +590,12 @@ export function ThreadTileWorkspace(props: {
     anchor?: { readonly getBoundingClientRect: () => DOMRect };
   } | null>(null);
   const skipActionsFinalFocusRef = useRef(false);
-  const overflowTabFocus = useRef<HTMLElement | null>(null);
+  const overflowTabSelected = useRef(false);
+  const focusedTabContent = (tabId: string) => {
+    const active = document.activeElement;
+    const content = rootRef.current?.querySelector(`[data-tile-content="${CSS.escape(tabId)}"]`);
+    return active instanceof HTMLElement && content?.contains(active) ? active : null;
+  };
   const [renamingTab, setRenamingTab] = useState<{ groupId: string; tabId: string } | null>(null);
   const [closeConfirm, setCloseConfirm] = useState<{
     groupId: string;
@@ -1209,7 +1214,7 @@ export function ThreadTileWorkspace(props: {
   const tabMenuItems = (
     group: TileGroup,
     tabIds: readonly string[],
-    reveal?: (tabId: string) => void,
+    selectTab?: (tabId: string) => void,
   ) =>
     tabIds.map((tabId, index) => {
       const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
@@ -1228,15 +1233,14 @@ export function ThreadTileWorkspace(props: {
         <MessagesSquare />
       );
       const label = <span className="min-w-0 flex-1 truncate">{title(tabId)}</span>;
-      if (reveal) {
+      if (selectTab) {
         return (
           <MenuRadioItem
             key={tabId}
             value={tabId}
             closeOnClick
             onClick={() => {
-              activate(group, tabId);
-              reveal(tabId);
+              selectTab(tabId);
             }}
           >
             <span className="flex items-center gap-2">
@@ -2215,8 +2219,9 @@ export function ThreadTileWorkspace(props: {
                                 <TooltipPopup>{scrollLabel}</TooltipPopup>
                               </Tooltip>
                               <Menu
+                                modal={false}
                                 onOpenChange={(open) => {
-                                  if (open) overflowTabFocus.current = null;
+                                  if (open) overflowTabSelected.current = false;
                                 }}
                               >
                                 <Tooltip>
@@ -2237,11 +2242,18 @@ export function ThreadTileWorkspace(props: {
                                   </TooltipTrigger>
                                   <TooltipPopup>Show all tabs</TooltipPopup>
                                 </Tooltip>
-                                <MenuPopup finalFocus={() => overflowTabFocus.current ?? true}>
+                                <MenuPopup finalFocus={() => !overflowTabSelected.current}>
                                   <MenuRadioGroup value={group.activeTabId}>
                                     {tabMenuItems(group, group.tabs, (tabId) => {
-                                      overflowTabFocus.current = revealTab(tabId);
-                                      overflowTabFocus.current?.focus({ preventScroll: true });
+                                      overflowTabSelected.current = true;
+                                      activate(group, tabId);
+                                      const content = focusedTabContent(tabId);
+                                      const tab = revealTab(tabId);
+                                      queueMicrotask(() => {
+                                        if (!focusedTabContent(tabId)) {
+                                          (content ?? tab)?.focus({ preventScroll: true });
+                                        }
+                                      });
                                     })}
                                   </MenuRadioGroup>
                                 </MenuPopup>
