@@ -4771,18 +4771,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId),
                               )
                             : undefined;
-                        const isCard =
-                          sidebarThreadTitleWrap ||
-                          section === "active" ||
-                          section === "pinned" ||
-                          section === "working";
-                        const rowVariant = folderRow
-                          ? "card"
-                          : isCard
-                            ? denseRows && section !== "working"
-                              ? "dense"
-                              : "card"
-                            : "slim";
+                        const rowVariant =
+                          groupBy !== "project" &&
+                          denseRows &&
+                          (section === "active" || section === "pinned")
+                            ? "dense"
+                            : "card";
                         return (
                           <SortableThreadRow
                             key={rowId}

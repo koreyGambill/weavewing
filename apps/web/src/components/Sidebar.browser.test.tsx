@@ -25,7 +25,11 @@ import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import * as scratchProject from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  updateClientSettings,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
@@ -423,61 +427,153 @@ it("shows mutually exclusive row display options in the View menu", async () => 
   await expect.element(dense).toHaveAttribute("aria-checked", "false");
 });
 
-it.each([false, true])(
-  "gives project-grouped titles room with wrapping set to %s",
-  async (wrap) => {
-    const activeProject = project("active");
-    const title =
-      "Review the project layout and verify the sidebar title wraps across ordinary words";
-    const thread = { ...threadShell(activeProject.id, 0), title };
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+it("keeps thread titles readable across grouping, display, and shelf combinations", async () => {
+  const activeProject = project("Project with a long workspace name");
+  const longTitle =
+    "Review the project layout and verify that the sidebar title wraps across ordinary words";
+  const threads = [
+    { ...threadShell(activeProject.id, 0), title: `Active: ${longTitle}` },
+    {
+      ...threadShell(activeProject.id, 1),
+      title: `Snoozed: ${longTitle}`,
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+      snoozedAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      ...threadShell(activeProject.id, 2),
+      title: `Settled: ${longTitle}`,
+      settledOverride: "settled" as const,
+      settledAt: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        activeProject.environmentId,
+        {
+          scratchWorkspaceRoot: null,
+          shellThreadFamilies: false,
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
 
-    using restore = new DisposableStack();
-    const previousSettings = getClientSettings();
-    restore.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadTitleWrap: wrap });
-    const groupByKey = "weave:sidebar:group-by";
-    const previousGroupBy = localStorage.getItem(groupByKey);
+  using restore = new DisposableStack();
+  const previousSettings = getClientSettings();
+  restore.defer(() => __setClientSettingsForTests(previousSettings));
+  for (const [key, value] of [
+    ["weave:client-settings:v1", DEFAULT_CLIENT_SETTINGS],
+    ["weave:sidebar:group-by", "none"],
+    ["weave:sidebar:snoozed-expanded", true],
+    ["weave:sidebar:settled-expanded", true],
+    [
+      "weave:sidebar:thread-groups:v1",
+      {
+        ...EMPTY_SIDEBAR_THREAD_GROUPS,
+        groups: [
+          {
+            id: "planning",
+            name: "Matrix planning",
+            collapsed: false,
+            threadKeys: [
+              scopedThreadKey(scopeThreadRef(threads[0]!.environmentId, threads[0]!.id)),
+            ],
+          },
+        ],
+      },
+    ],
+  ] as const) {
+    const previous = localStorage.getItem(key);
     restore.defer(() => {
-      if (previousGroupBy === null) localStorage.removeItem(groupByKey);
-      else localStorage.setItem(groupByKey, previousGroupBy);
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
     });
-    localStorage.setItem(groupByKey, JSON.stringify("project"));
+    localStorage.setItem(key, JSON.stringify(value));
+  }
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 
-    await using screen = await render(
-      <>
-        <style>{appCss}</style>
-        <SidebarProvider style={{ height: 700, minHeight: 700 }}>
-          <SidebarFrame collapsible="none">
-            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-          </SidebarFrame>
-        </SidebarProvider>
-      </>,
-    );
+  await using screen = await render(
+    <>
+      <style>{appCss}</style>
+      <SidebarProvider
+        style={{ height: 700, minHeight: 700, "--sidebar-width": "300px" } as React.CSSProperties}
+      >
+        <SidebarFrame collapsible="none">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarFrame>
+      </SidebarProvider>
+    </>,
+  );
 
-    const folder = screen.getByRole("button", { name: /^active(?: [0-9]+)?$/ });
-    await expect.element(folder).toBeVisible();
-    if (folder.element().getAttribute("aria-expanded") === "false") {
-      await act(() => (folder.element() as HTMLElement).click());
+  const view = screen.getByRole("button", { name: /^View:/ });
+  const dense = screen.getByRole("menuitemcheckbox", { name: "Dense rows" });
+  for (const grouping of ["Ungrouped", "Named groups", "Project"]) {
+    if (grouping !== "Ungrouped") {
+      await view.click();
+      await screen.getByRole("menuitemradio", { name: grouping, exact: true }).click();
     }
-
-    const titleText = screen.getByText(title, { exact: true });
-    await expect.element(titleText).toBeVisible();
-    const node = titleText.element();
-    const row = node.closest("[data-sidebar-row]")!;
-    expect(row.getAttribute("data-sidebar-parent")).toMatch(/^folder:/);
-    expect(node.getBoundingClientRect().width).toBeGreaterThanOrEqual(120);
-    expect(row.getBoundingClientRect().height).toBeLessThan(120);
-    const lines = document.createRange();
-    lines.selectNodeContents(node);
-    const lineTops = new Set(Array.from(lines.getClientRects(), (rect) => rect.top));
-    if (wrap) expect(lineTops.size).toBeGreaterThan(1);
-    else expect(lineTops.size).toBe(1);
-    expect(row).toHaveAttribute("data-testid", "sidebar-row-card");
-  },
-);
+    if (grouping === "Project") {
+      const folder = screen.getByRole("button", { name: /^Project with a long workspace name/ });
+      if (folder.element().getAttribute("aria-expanded") === "false") {
+        await act(() => (folder.element() as HTMLElement).click());
+      }
+      await view.click();
+      await expect.element(dense).toBeDisabled();
+      await userEvent.keyboard("{Escape}");
+    }
+    for (const display of ["standard", "wrap", "dense"]) {
+      await act(() =>
+        updateClientSettings({
+          sidebarThreadTitleWrap: display === "wrap",
+          sidebarThreadDenseRows: display === "dense",
+        }),
+      );
+      for (const [index, thread] of threads.entries()) {
+        const cell = `${grouping} / ${display} / ${thread.title.split(":")[0]}`;
+        const title = screen.getByText(thread.title, { exact: true });
+        const liveTitle = () =>
+          title.elements().find((element) => element.closest("[data-sidebar-row]"))!;
+        await vi.waitFor(() =>
+          expect(getComputedStyle(liveTitle()).whiteSpace).toBe(
+            display === "wrap" ? "normal" : "nowrap",
+          ),
+        );
+        const node = liveTitle();
+        const row = node.closest("[data-sidebar-row]")!;
+        expect.soft(node, cell).toBeVisible();
+        expect
+          .soft(node.getBoundingClientRect().width, cell)
+          .toBeGreaterThanOrEqual(index === 0 ? 120 : 100);
+        expect.soft(row.getBoundingClientRect().height, cell).toBeLessThan(140);
+        if (grouping === "Project" && display === "dense") {
+          expect.soft(row, cell).toHaveAttribute("data-testid", "sidebar-row-card");
+        }
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = new Set(Array.from(range.getClientRects(), (rect) => rect.top));
+        if (display === "wrap") {
+          expect.soft(lines.size, cell).toBeGreaterThan(1);
+          for (const word of thread.title.matchAll(/\S+/g)) {
+            range.setStart(node.firstChild!, word.index);
+            range.setEnd(node.firstChild!, word.index + word[0].length);
+            const fragments = Array.from(range.getClientRects());
+            const wordWidth = fragments.reduce((width, rect) => width + rect.width, 0);
+            if (wordWidth <= node.clientWidth) {
+              expect
+                .soft(new Set(fragments.map((rect) => rect.top)).size, `${cell}: ${word[0]}`)
+                .toBe(1);
+            }
+          }
+        } else {
+          expect.soft(lines.size, cell).toBe(1);
+        }
+      }
+    }
+  }
+});
 
 it("lays wrapped snoozed and settled titles out in standard thread cards", async () => {
   await page.viewport(1280, 800);
