@@ -42,6 +42,14 @@ import {
   useTerminalThemeMatches,
 } from "../../terminalThemeRules";
 
+const desktop = vi.hoisted(() => ({ enabled: false }));
+vi.mock("../../env", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../env")>()),
+  get isElectron() {
+    return desktop.enabled;
+  },
+}));
+
 const tabTitles = vi.hoisted(() => new Map<string, string>());
 vi.mock("../SurfaceTabContent", () => ({
   SurfaceIcon: () => null,
@@ -1356,8 +1364,7 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
   ).toBe("diff");
 });
 
-it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", async () => {
-  await using fixture = await setup(true);
+function overflowTile(fixture: Fixture) {
   const { threadRef, store } = fixture;
   const { tile, resize } = fourTabTile(fixture);
   const groupId = "conversation-group";
@@ -1371,6 +1378,25 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   const first = getTileGroups(fixture.layout()).find((group) => group.id === groupId)!.tabs[0]!;
   store.applyTileAction(threadRef, { type: "activate", groupId, tabId: first });
   resize(1 / 3);
+
+  return tile;
+}
+
+it("keeps a compact window drag target beside the scrolling Electron tab strip", async () => {
+  desktop.enabled = true;
+  using _desktop = { [Symbol.dispose]: () => (desktop.enabled = false) };
+  await using fixture = await setup(true);
+  const tile = overflowTile(fixture);
+  await expect.element(page.getByRole("button", { name: "Scroll tabs right" })).toBeVisible();
+  const drag = tile().querySelector("[data-tile-window-drag]")!;
+  const viewport = tile().querySelector('[role="tablist"]')!.parentElement!;
+  expect(drag.getBoundingClientRect().width).toBeGreaterThan(0);
+  expect(viewport.clientWidth).toBeGreaterThan(2 * drag.getBoundingClientRect().width);
+});
+
+it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", async () => {
+  await using fixture = await setup(true);
+  const tile = overflowTile(fixture);
 
   const right = page.getByRole("button", { name: "Scroll tabs right" });
   const left = page.getByRole("button", { name: "Scroll tabs left" });

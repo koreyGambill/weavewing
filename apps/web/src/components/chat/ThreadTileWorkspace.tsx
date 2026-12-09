@@ -2516,7 +2516,11 @@ export function ThreadTileWorkspace(props: {
                           {isElectron && topEdgeTile && (
                             <div
                               aria-hidden="true"
-                              className="drag-region min-w-0 flex-1 self-stretch cursor-default"
+                              data-tile-window-drag
+                              className={cn(
+                                "drag-region self-stretch cursor-default",
+                                fit.scroll ? "w-3 shrink-0" : "min-w-0 flex-1",
+                              )}
                               draggable={false}
                             />
                           )}
