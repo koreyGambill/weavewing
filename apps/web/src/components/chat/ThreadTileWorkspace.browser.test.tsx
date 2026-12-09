@@ -19,7 +19,7 @@ import {
 } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -41,8 +41,6 @@ import {
   terminalThemeMatchKey,
   useTerminalThemeMatches,
 } from "../../terminalThemeRules";
-
-vi.mock(import("../../env"), async (original) => ({ ...(await original()), isElectron: true }));
 
 const tabTitles = vi.hoisted(() => new Map<string, string>());
 vi.mock("../SurfaceTabContent", () => ({
@@ -264,7 +262,7 @@ async function setup(
         { button: "right" },
       );
       await userEvent.hover(screen.getByRole("menuitem", { name: "Switch tab", exact: true }));
-      await userEvent.click(screen.getByRole("menuitem", { name, exact: true }));
+      await userEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(name + "$") }));
     } else {
       await userEvent.click(screen.getByRole("tab", { name, exact: true }));
     }
@@ -1362,7 +1360,7 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
 
   await userEvent.click(menu);
   await screen.getByRole("menuitem", { name: "Switch tab" }).click();
-  await screen.getByRole("menuitem", { name: "diff", exact: true }).click();
+  await screen.getByRole("menuitemradio", { name: /diff$/ }).click();
   expect(
     getTileGroups(layout()).find((group) => group.id === "conversation-group")?.activeTabId,
   ).toBe("diff");
@@ -1387,6 +1385,7 @@ function overflowTile(fixture: Fixture, ratio = 1 / 3) {
 }
 
 it("keeps a compact window drag target beside the scrolling Electron tab strip", async () => {
+  using _bridge = stubGlobal("desktopBridge", {});
   await using fixture = await setup(true, false, false, [], true);
   const tile = overflowTile(fixture, 0.48);
   await expect.element(page.getByRole("button", { name: "Scroll tabs right" })).toBeVisible();

@@ -23,7 +23,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Check,
   Columns2,
   ArrowRightFromLine,
   ArrowRightLeft,
@@ -1233,36 +1232,28 @@ export function ThreadTileWorkspace(props: {
         <MessagesSquare />
       );
       const label = <span className="min-w-0 flex-1 truncate">{title(tabId)}</span>;
-      if (selectTab) {
-        return (
-          <MenuRadioItem
-            key={tabId}
-            value={tabId}
-            closeOnClick
-            onClick={() => {
-              selectTab(tabId);
-            }}
-          >
-            <span className="flex items-center gap-2">
-              <span
-                className="shrink-0 text-right tabular-nums text-muted-foreground"
-                style={{ width: `${String(tabIds.length).length + 1}ch` }}
-              >
-                {index + 1}.
-              </span>
-              {icon}
-              {label}
-              <MenuRadioItemIndicator />
-            </span>
-          </MenuRadioItem>
-        );
-      }
       return (
-        <MenuItem key={tabId} onClick={() => activate(group, tabId)}>
-          {icon}
-          {label}
-          {tabId === group.activeTabId && <Check aria-label="Active tab" />}
-        </MenuItem>
+        <MenuRadioItem
+          key={tabId}
+          value={tabId}
+          closeOnClick
+          onClick={() => {
+            if (selectTab) selectTab(tabId);
+            else activate(group, tabId);
+          }}
+        >
+          <span className="flex items-center gap-2">
+            <span
+              className="shrink-0 text-right tabular-nums text-muted-foreground"
+              style={{ width: `${String(tabIds.length).length + 1}ch` }}
+            >
+              {index + 1}.
+            </span>
+            {icon}
+            {label}
+            <MenuRadioItemIndicator />
+          </span>
+        </MenuRadioItem>
       );
     });
   const panel = props.panels;
@@ -2100,6 +2091,7 @@ export function ThreadTileWorkspace(props: {
             const group = displayGroups.find((entry) => entry.id === id)!;
             const appearance = tileAppearance.get(id);
             const topEdgeTile = topEdgeTiles.has(id);
+            const windowDrag = topEdgeTile && window.desktopBridge !== undefined;
             const leftEdge = topEdgeTile && rect.x === 0;
             const groupNumber = groups.findIndex((entry) => entry.id === id) + 1;
             const others = shownGroups.filter((entry) => entry.id !== id);
@@ -2158,6 +2150,7 @@ export function ThreadTileWorkspace(props: {
                 }}
               >
                 <FittedTileBar
+                  windowDrag={windowDrag}
                   tabIds={group.tabs}
                   activeTabId={group.activeTabId}
                   controls={compact ? COMPACT_TILE_CONTROLS : TILE_CONTROL_PRIORITY}
@@ -2599,7 +2592,7 @@ export function ThreadTileWorkspace(props: {
                               </TooltipPopup>
                             </Tooltip>
                           </div>
-                          {isElectron && topEdgeTile && (
+                          {windowDrag && (
                             <div
                               aria-hidden="true"
                               data-tile-window-drag
@@ -2884,7 +2877,9 @@ export function ThreadTileWorkspace(props: {
                                   Switch tab
                                 </MenuSubTrigger>
                                 <MenuSubPopup>
-                                  {tabMenuItems(group, fullActions ? group.tabs : foldedTabs)}
+                                  <MenuRadioGroup value={group.activeTabId}>
+                                    {tabMenuItems(group, fullActions ? group.tabs : foldedTabs)}
+                                  </MenuRadioGroup>
                                 </MenuSubPopup>
                               </MenuSub>
                             )}
@@ -3501,6 +3496,7 @@ type TileBarFit = {
  * they resize, so dragging a split re-renders the header only when what fits changes.
  */
 function FittedTileBar(props: {
+  windowDrag: boolean;
   tabIds: readonly string[];
   activeTabId: string;
   controls: readonly TileControlKey[];
@@ -3530,7 +3526,7 @@ function FittedTileBar(props: {
   }));
   const tabKey = props.tabIds.join("\n");
   const controlKey = props.controls.join(" ");
-  const { activeTabId } = props;
+  const { activeTabId, windowDrag } = props;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- fits tabs to the measured header before paint, so no frame shows them overflowing
   useLayoutEffect(() => {
     const list = area?.querySelector<HTMLElement>('[role="tablist"]');
@@ -3539,7 +3535,7 @@ function FittedTileBar(props: {
     const tabIds = tabKey ? tabKey.split("\n") : [];
     const controls = (controlKey ? controlKey.split(" ") : []) as TileControlKey[];
     const tabs = [...list.querySelectorAll<HTMLElement>(":scope > [data-fit-tab]")];
-    const titles = tabs.map((tab) => tab.querySelector<HTMLElement>("[data-fit-title]")!);
+    const titles = tabs.map((tab) => tab.querySelector<HTMLElement>("[data-fit-title]"));
     const maxTab = tabs[0]
       ? Number.parseFloat(getComputedStyle(tabs[0]).maxWidth) || Infinity
       : Infinity;
@@ -3606,7 +3602,7 @@ function FittedTileBar(props: {
         scrollViewport:
           2 * tabOverflowEdgeRem(tabIds.length) * rootFontSize +
           2 * minTab +
-          (area.querySelector("[data-tile-window-drag]") ? 0.75 * rootFontSize : 0),
+          (windowDrag ? 0.75 * rootFontSize : 0),
       };
       const next = fitTileTabs(input);
       const scroll = next.scroll === true;
@@ -3636,8 +3632,8 @@ function FittedTileBar(props: {
     update();
     // Only boxes a fit cannot resize, so applying one inside the callback never loops: the bar
     // for its width, and each title's off-flow copy for its natural width.
-    return observeResize([bar, ...titles], update);
-  }, [area, tabKey, activeTabId, controlKey]);
+    return observeResize([bar, ...titles.filter((title) => title !== null)], update);
+  }, [area, tabKey, activeTabId, controlKey, windowDrag]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a fit can hide the focused tab or control; focus stays in the header so the workspace keeps its keys
   useLayoutEffect(() => {
     const bar = area?.parentElement;
