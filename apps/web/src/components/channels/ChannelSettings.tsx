@@ -9,16 +9,26 @@ import { Textarea } from "../ui/textarea";
 import type { Channel, ChannelDispatchInput } from "@weave/contracts";
 import { useId, useState } from "react";
 import { Button } from "../ui/button";
-import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 
 /** Confirms permanent deletion of a channel or post. */
 export function ConfirmDelete({
   title,
+  name,
   close,
   remove,
 }: {
   title: string;
+  name: string;
   close: () => void;
   remove: () => Promise<boolean>;
 }) {
@@ -33,25 +43,26 @@ export function ConfirmDelete({
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="wrap-anywhere">
+            “{name}” will be deleted permanently.
+          </DialogDescription>
         </DialogHeader>
-        <DialogPanel>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={pending}
-              onClick={async () => {
-                setPending(true);
-                if (await remove()) close();
-                else setPending(false);
-              }}
-            >
-              Delete
-            </Button>
-          </div>
-        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={pending}
+            onClick={async () => {
+              setPending(true);
+              if (await remove()) close();
+              else setPending(false);
+            }}
+          >
+            Delete
+          </Button>
+        </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
@@ -110,6 +121,7 @@ export function ChannelSettings({
     return (
       <ConfirmDelete
         title="Delete channel?"
+        name={channel.name}
         close={() => setDeleting(false)}
         remove={async () => {
           const removed = await mutate({ type: "channel.delete", channelId: channel.id });

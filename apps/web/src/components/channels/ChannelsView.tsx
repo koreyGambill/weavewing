@@ -964,6 +964,7 @@ const PostMessage = memo(function PostMessage({
       {deleting ? (
         <ConfirmDelete
           title="Delete post?"
+          name={post.title}
           close={() => setDeleting(false)}
           remove={() => action({ type: "delete" })}
         />

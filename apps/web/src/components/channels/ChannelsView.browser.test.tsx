@@ -1,0 +1,158 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  WS_METHODS,
+  type Channel,
+  type ChannelDispatchInput,
+  type ChannelPost,
+  type ChannelPostsInput,
+} from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/components/ChatView";
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import { useToolSidebarStore } from "~/toolSidebarStore";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { act, render } from "../../../test/render";
+import { openChannels, useChannelSelection } from "./channelNavigation";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, unknown> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+const feed: Channel = {
+  id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
+  kind: "feed",
+  slug: "backups",
+  name: "Backups",
+  latestPostAt: "2026-12-01T10:00:00.000Z",
+  unreadCount: 0,
+  unreadHasIssues: false,
+  unacknowledgedCount: 0,
+  postsRevision: 1,
+  settings: {
+    unreadDot: "list-only",
+    notify: "every-post",
+    historyDays: 90,
+    raiseBell: false,
+    mustAcknowledge: false,
+  },
+};
+
+function post(id: number, fields?: Partial<ChannelPost>): ChannelPost {
+  return {
+    id: id as ChannelPost["id"],
+    channelId: feed.id,
+    author: { kind: "system", id: "reporter" },
+    createdAt: "2026-12-01T10:00:00.000Z",
+    title: `Backup report ${id}`,
+    body: "",
+    outcome: "none",
+    flagged: false,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ...fields,
+  };
+}
+
+/** Mounts the app with the Feed open on `channels`, answering posts from `posts`. */
+async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPost[]) {
+  const stack = new AsyncDisposableStack();
+  try {
+    const dispatched: ChannelDispatchInput[] = [];
+    const postQueries: ChannelPostsInput[] = [];
+    stack.use(
+      answerRpc(WS_METHODS.channelsSubscribe, () =>
+        Stream.concat(Stream.make(channels), Stream.never),
+      ),
+    );
+    stack.use(
+      answerRpc(WS_METHODS.channelsPosts, (input: ChannelPostsInput) =>
+        Effect.sync(() => {
+          postQueries.push(input);
+          return {
+            posts: posts.filter(
+              (item) =>
+                item.channelId === input.channelId &&
+                (!input.unacknowledged || item.acknowledgedAt === null) &&
+                (!input.flagged || item.flagged),
+            ),
+            nextCursor: null,
+          };
+        }),
+      ),
+    );
+    stack.use(
+      answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) =>
+        Effect.sync(() => {
+          dispatched.push(input);
+        }),
+      ),
+    );
+    const { innerWidth, innerHeight } = window;
+    stack.defer(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1280, 800);
+    useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+    useChannelSelection.setState(useChannelSelection.getInitialState());
+    const thread = threadWithHistory("feed-host", 1);
+    stack.use(installFakeEnvironment([thread]));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    stack.use(await render(<AppRoot router={router} />, { router: false }));
+    await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
+    await act(() => {
+      openChannels(`${ENVIRONMENT_ID}:${channels[0]!.id}`);
+      useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
+    });
+    const feedRegion = page.getByRole("region", { name: "Feed" });
+    return { stack: stack.move(), dispatched, postQueries, feed: feedRegion };
+  } finally {
+    await stack.disposeAsync();
+  }
+}
+
+it("names the post in its delete confirmation", async () => {
+  const mounted = await mountFeed([feed], [post(1, { title: "Nightly backup" })]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Actions for Nightly backup" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete post?" });
+  await expect
+    .element(dialog)
+    .toHaveAccessibleDescription("“Nightly backup” will be deleted permanently.");
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.post-action",
+      channelId: feed.id,
+      postId: 1,
+      action: { type: "delete" },
+    }),
+  );
+});
