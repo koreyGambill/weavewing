@@ -1888,8 +1888,8 @@ it("renders channel post labels literally and opens only safe web links", async 
     links.map((link) => ({
       text: link.textContent,
       href: link.getAttribute("href"),
-      target: link.target,
-      rel: link.rel,
+      target: link.getAttribute("target"),
+      rel: link.getAttribute("rel"),
     })),
   ).toEqual([
     {
