@@ -154,7 +154,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
                   openMenu({ x: event.clientX, y: event.clientY });
                 }
           }
-          className="flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-2 text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <ChevronDownIcon
             aria-hidden
