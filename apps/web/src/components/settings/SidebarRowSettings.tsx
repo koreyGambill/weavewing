@@ -12,6 +12,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { PROJECT_FOLDER_ROW_HINT, useSidebarGrouping } from "../../hooks/useSidebarGrouping";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
   FIXED_THREAD_ROW_ITEMS,
@@ -45,6 +46,7 @@ function isPlacement(value: unknown): value is SidebarRowPlacement {
 /** The details line, title wrapping, and where each thread row item shows. */
 export function SidebarRowSettings() {
   const settings = useClientSettings();
+  const [groupBy] = useSidebarGrouping();
   const detailsLine = sidebarRowDetailsLineEnabled(settings);
   const items = orderedThreadRowItems(settings.sidebarRowItemOrder);
   const ids = items.map((item) => item.id);
@@ -99,9 +101,14 @@ export function SidebarRowSettings() {
       />
       <SettingsRow
         {...searchableSetting("sidebar-dense-rows")}
-        description="Show thread titles and row details on a compact line."
+        description={
+          groupBy === "project"
+            ? PROJECT_FOLDER_ROW_HINT
+            : "Show thread titles and row details on a compact line."
+        }
         control={
           <Switch
+            disabled={groupBy === "project"}
             checked={settings.sidebarThreadDenseRows ?? false}
             onCheckedChange={(checked) =>
               updateClientSettings({ sidebarThreadDenseRows: Boolean(checked) })

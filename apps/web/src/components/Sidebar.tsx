@@ -151,6 +151,7 @@ import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { PROJECT_FOLDER_ROW_HINT, useSidebarGrouping } from "../hooks/useSidebarGrouping";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useEnvironmentIdentities,
@@ -440,7 +441,6 @@ const SETTLED_SHELF_EXPANDED_KEY = "weave:sidebar:settled-expanded";
 // Per device: groups hold scoped thread keys and need no server support.
 const THREAD_GROUPS_KEY = "weave:sidebar:thread-groups:v1";
 const SNOOZED_SHELF_EXPANDED_KEY = "weave:sidebar:snoozed-expanded";
-const GROUP_BY_KEY = "weave:sidebar:group-by";
 // Entries are `${groupBy}:${section key}`, so each grouping remembers its own closed sections.
 const GROUP_BY_COLLAPSED_KEY = "weave:sidebar:group-by-collapsed";
 const THREAD_NUMBERS_KEY = "weave:sidebar:thread-numbers";
@@ -1265,16 +1265,10 @@ function SidebarThreadDetailSwitches() {
 
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
-  // The old Labs switch for project folders now only picks the default grouping.
-  const legacyProjectFolders = useClientSettings((settings) => settings.boringSidebarEnabled);
   const sidebarThreadSmallText = useClientSettings((settings) => settings.sidebarThreadSmallText);
   const sidebarThreadTitleWrap = useClientSettings((settings) => settings.sidebarThreadTitleWrap);
   const sidebarThreadHideLabels = useClientSettings((settings) => settings.sidebarThreadHideLabels);
-  const [groupBy, setGroupBy] = useLocalStorage(
-    GROUP_BY_KEY,
-    legacyProjectFolders ? "project" : "named",
-    SidebarGroupBy,
-  );
+  const [groupBy, setGroupBy] = useSidebarGrouping();
   const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
   const [labelEditorThread, setLabelEditorThread] = useState<ScopedThreadRef | null>(null);
   const boringSidebarEnabled = groupBy === "project";
@@ -4467,9 +4461,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             checked={denseRows}
                             disabled={groupBy === "project"}
                             aria-description={
-                              groupBy === "project"
-                                ? "Project folders use standard rows."
-                                : undefined
+                              groupBy === "project" ? PROJECT_FOLDER_ROW_HINT : undefined
                             }
                             onCheckedChange={(checked) =>
                               updateClientSettings({ sidebarThreadDenseRows: Boolean(checked) })

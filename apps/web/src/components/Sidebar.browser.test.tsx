@@ -425,6 +425,9 @@ it("shows mutually exclusive row display options in the View menu", async () => 
   await userEvent.click(screen.getByRole("menuitemradio", { name: "Project", exact: true }));
   await userEvent.click(screen.getByRole("button", { name: /^View: grouped by project/ }));
   await expect.element(dense).toHaveAttribute("aria-checked", "false");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settingsDense).toBeDisabled();
+  await expect.element(screen.getByText("Project folders use standard rows.")).toBeVisible();
 });
 
 it("keeps thread titles readable across grouping, display, and shelf combinations", async () => {
