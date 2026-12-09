@@ -120,6 +120,7 @@ export const initiativeLeadPredicate = (sql: SqlClient.SqlClient) => sql`
 export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
   sql: SqlClient.SqlClient,
   lead: ScopedThreadRef,
+  goalId?: GroupId,
 ) {
   const [row] = yield* sql<{ readonly goals: string }>`
     SELECT json_group_array(json_object(
@@ -136,6 +137,7 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       AND initiative.lead_thread_id = ${lead.threadId}
       AND initiative.lead_environment_id = ${lead.environmentId}
       AND goal.kind = 'goal'
+      ${goalId === undefined ? sql`` : sql`AND goal.group_id = ${goalId}`}
       AND json_extract(goal.payload_json, '$.status') IS NULL
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
@@ -145,6 +147,17 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       )
   `.pipe(NodeSqliteClient.readOnly);
   return yield* decodeOpenGoals(row!.goals);
+});
+
+/** Preflight and commit share the same eligibility rules. */
+export const requireOpenGoalForLead = Effect.fn("GroupStore.requireOpenGoalForLead")(function* (
+  sql: SqlClient.SqlClient,
+  lead: ScopedThreadRef,
+  goalId: GroupId,
+) {
+  if ((yield* readOpenGoals(sql, lead, goalId)).length === 0) {
+    return yield* new GroupError({ reason: "goal-not-open-for-lead" });
+  }
 });
 
 function initiativeHistory(
@@ -356,26 +369,11 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       );
     }
     if (assignment !== undefined) {
-      const goal = before.groups.find((group) => group.id === assignment.goalId);
-      const initiative = before.groups.find((group) => group.id === goal?.parentId);
-      const { environmentId, leadThreadId } = assignment;
-      const leads = yield* sql`
-        SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${leadThreadId} AND deleted_at IS NULL
-          AND ${initiativeLeadPredicate(sql)}
-      `;
-      if (
-        goal?.kind !== "goal" ||
-        goal.status !== null ||
-        initiative?.kind !== "initiative" ||
-        initiative.leadThread?.environmentId !== environmentId ||
-        initiative.leadThread.threadId !== leadThreadId ||
-        leads.length === 0
-      )
-        return yield* new GroupError({ reason: "goal-not-open-for-lead" });
+      const { environmentId, leadThreadId, goalId } = assignment;
+      yield* requireOpenGoalForLead(sql, { environmentId, threadId: leadThreadId }, goalId);
       actor = { kind: "thread", environmentId, threadId: leadThreadId };
       decision.addMember(
-        goal.id,
+        goalId,
         { environmentId, threadId: event.threadId },
         GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
         actor,

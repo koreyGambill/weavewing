@@ -1,3 +1,4 @@
+import { GroupId } from "@weave/contracts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -3093,6 +3094,15 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     assert.deepEqual(yield* fs.readFile(storedPath), new Uint8Array([1, 2, 3, 4]));
     assert.deepEqual(yield* fs.readFile(pendingPath), new Uint8Array([1, 2, 3, 4]));
 
+    const missingGroup = yield* ThreadMessageIntake.launchThread({
+      ...input,
+      commandId: CommandId.make("intake-no-group"),
+      threadId: ThreadId.make("intake-no-group"),
+      groupSource: { groupId: GroupId.make("41a5fe71-b603-40cd-b856-ec366335b7ad") },
+    }).pipe(Effect.flip);
+    assert.ok(missingGroup._tag === "ThreadLaunchError");
+    assert.propertyVal(missingGroup.cause, "_tag", "OrchestratorCommandRejectedError");
+    assert.equal((yield* claimedFiles).length, 1);
     const missingProject = yield* ThreadMessageIntake.launchThread({
       ...input,
       commandId: CommandId.make("intake-no-project"),

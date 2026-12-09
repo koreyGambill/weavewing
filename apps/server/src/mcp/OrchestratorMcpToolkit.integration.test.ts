@@ -509,6 +509,16 @@ describe("orchestrator MCP toolkit", () => {
               entries: [{ changes: [{ entity: "group", after: { id: goalId, status: "done" } }] }],
             },
           });
+          const closedAssignment = yield* invoke("delegate_task", {
+            task: "Help with the completed goal",
+            goalId,
+            isolation: "worktree",
+          });
+          expect(closedAssignment.isError).toBe(true);
+          expect(closedAssignment.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("invalid_request"),
+          });
           const initiativeRename = yield* invoke("weave_thread_group_update", {
             groupId,
             action: "rename",

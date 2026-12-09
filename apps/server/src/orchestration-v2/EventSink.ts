@@ -1,6 +1,7 @@
 import {
   CommandId,
   type GroupCommandResult,
+  GroupError,
   MessageId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -86,6 +87,7 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
   }
 }
 
+const isGroupError = Schema.is(GroupError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
@@ -257,7 +259,7 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error | EventSinkRunNotRunningError
+    EventSinkV2Error | EventSinkRunNotRunningError | GroupError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -1374,7 +1376,7 @@ const layerBase: Layer.Layer<
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError((cause) =>
-            isEventSinkRunNotRunningError(cause)
+            isEventSinkRunNotRunningError(cause) || isGroupError(cause)
               ? cause
               : new EventSinkWriteError({
                   commandId: input.commandId,

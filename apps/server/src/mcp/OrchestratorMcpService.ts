@@ -11,6 +11,7 @@ import { assertNotLinked } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
   CommandId,
+  GroupError,
   type RunId,
   isProviderAvailable,
   MessageId,
@@ -340,6 +341,7 @@ export class OrchestratorMcpService extends Context.Service<
   OrchestratorMcpServiceShape
 >()("weave/mcp/OrchestratorMcpService") {}
 
+const isGroupError = Schema.is(GroupError);
 const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
@@ -3379,6 +3381,19 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      if (input.goalId !== undefined && !isRetryOfAcceptedDelegation) {
+        const groups = yield* requireGroups;
+        yield* groups
+          .validateGoalAssignment(input.goalId, scope.thread.threadId)
+          .pipe(
+            Effect.mapError((cause) =>
+              failure(
+                cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+                cause.message,
+              ),
+            ),
+          );
+      }
       const target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
@@ -3504,10 +3519,12 @@ const make = Effect.gen(function* () {
         Effect.mapError((error) =>
           error._tag === "ThreadManagementProviderInstanceDisabledError"
             ? threadManagementFailure(error)
-            : failure(
-                "orchestration_error",
-                `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-              ),
+            : error._tag === "OrchestratorCommandRejectedError" && isGroupError(error.cause)
+              ? failure("invalid_request", error.cause.message)
+              : failure(
+                  "orchestration_error",
+                  `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                ),
         ),
       );
       const taskEvent = result.storedEvents.find(
