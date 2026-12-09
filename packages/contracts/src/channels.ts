@@ -173,6 +173,7 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "channel-not-found",
     "channel-name-taken",
     "channel-limit",
+    "unacknowledged-limit",
     "rate-limited",
     "channel-name-reserved",
     "post-not-found",
@@ -183,6 +184,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
 }) {
   override get message(): string {
     switch (this.reason) {
+      case "unacknowledged-limit":
+        return "Acknowledge existing posts before posting more to this channel.";
       case "channel-limit":
         return "This environment has reached its channel limit.";
       case "rate-limited":

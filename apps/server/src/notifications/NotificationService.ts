@@ -168,6 +168,7 @@ const slugForChannelName = (name: string) =>
     .replace(/^-|-$/g, "");
 const MAX_POSTS = 500;
 const MAX_CHANNELS = 100;
+const MAX_UNACKNOWLEDGED = 1000;
 const FEED_POSTS_PER_HOUR = 60;
 
 function channelBody(body: string | null) {
@@ -346,6 +347,16 @@ const make = Effect.gen(function* () {
       yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts()), items: visible });
   });
 
+  const channelBacklogFull = Effect.fn("NotificationService.channelBacklogFull")(function* (
+    id: string,
+  ) {
+    const [row] = yield* sql`SELECT 1 FROM notifications
+      WHERE channel_id = ${id} AND read_at IS NULL AND dismissed_at IS NULL
+        AND EXISTS (SELECT 1 FROM channels WHERE id = ${id} AND must_acknowledge = 1)
+      LIMIT 1 OFFSET ${MAX_UNACKNOWLEDGED - 1}`;
+    return row !== undefined;
+  });
+
   const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
     source: NotificationSource,
     limit = RATE_LIMIT_PER_HOUR,
@@ -454,6 +465,11 @@ const make = Effect.gen(function* () {
   const raise = Effect.fn("NotificationService.raise")(
     function* (raw: RaiseInput) {
       const input = yield* validate(raw);
+      if (yield* channelBacklogFull(ALERTS_ID)) {
+        return yield* new NotificationInvalidError({
+          detail: "Acknowledge existing alerts before posting more.",
+        });
+      }
       yield* reserveRaise(input.source);
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
@@ -816,6 +832,9 @@ const make = Effect.gen(function* () {
             return yield* new ChannelError({ reason: "invalid-input" });
           }
           if (existing === undefined) yield* requireChannelCapacity();
+          else if (yield* channelBacklogFull(existing.id)) {
+            return yield* new ChannelError({ reason: "unacknowledged-limit" });
+          }
           yield* reserveRaise(
             source,
             isAlert ? RATE_LIMIT_PER_HOUR : FEED_POSTS_PER_HOUR,
