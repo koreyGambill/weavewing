@@ -184,6 +184,13 @@ import { MinimizedTileStack } from "./MinimizedTileStack";
 import { WorkspaceStripControls } from "../WorkspaceTitlebar";
 import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
+import {
+  EMPTY_TILE_PREFERENCES,
+  TILE_PREFERENCES,
+  tabNamesKey,
+  tabThemesKey,
+  tileThemesKey,
+} from "./tileTabPreferences";
 import { useViewDragStore } from "../../views/viewDragStore";
 import { migrateViewTarget, workTab } from "../ToolSidebar.logic";
 import { isViewArea, viewSurface } from "../../views/viewTiles.logic";
@@ -258,9 +265,6 @@ const TILE_AREA_ICONS = {
   Device: Smartphone,
   "Side chat": MessageSquarePlus,
 } satisfies Record<TileAreaLabel, typeof MessagesSquare>;
-
-const TILE_THEMES = Schema.Record(Schema.String, Schema.String);
-const EMPTY_TILE_THEMES: typeof TILE_THEMES.Type = {};
 
 const DOCKED_RESIZE_CORNERS = [
   { name: "bottom-right", column: 1, row: 1, cursor: "cursor-nwse-resize", dx: 1, dy: 1 },
@@ -630,19 +634,19 @@ export function ThreadTileWorkspace(props: {
   const environmentThemes = useAtomValue(environmentThemeDefinitionsAtom);
   const themes = [...BUILT_IN_THEMES, ...customThemes, ...environmentThemes];
   const [tileThemes, setTileThemes] = useLocalStorage(
-    `weave:tile-themes:${workspaceKey}`,
-    EMPTY_TILE_THEMES,
-    TILE_THEMES,
+    tileThemesKey(props.threadRef),
+    EMPTY_TILE_PREFERENCES,
+    TILE_PREFERENCES,
   );
   const [tabThemes, setTabThemes] = useLocalStorage(
-    `weave:tab-themes:${workspaceKey}`,
-    EMPTY_TILE_THEMES,
-    TILE_THEMES,
+    tabThemesKey(props.threadRef),
+    EMPTY_TILE_PREFERENCES,
+    TILE_PREFERENCES,
   );
   const [tabNames, setTabNames] = useLocalStorage(
-    `weave:tab-names:${workspaceKey}`,
-    EMPTY_TILE_THEMES,
-    TILE_THEMES,
+    tabNamesKey(props.threadRef),
+    EMPTY_TILE_PREFERENCES,
+    TILE_PREFERENCES,
   );
   const [themeRules] = useTerminalThemeRules();
   const terminalThemeMatches = useTerminalThemeMatches();

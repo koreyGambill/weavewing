@@ -5,7 +5,11 @@ import { useEffect, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
+import {
+  selectThreadRightPanelState,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { DeferEnvironmentQueries } from "../../state/query";
 import { getTileGroups } from "../../threadTileLayout";
 import { useUnavailableViews, viewDefinition } from "../../views/viewRegistry";
@@ -20,6 +24,7 @@ import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
 import { resolveViewLayout, SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
 import { SIDE_AREA_SETTLE_MS } from "../ToolSidebar";
 import { Button } from "../ui/button";
+import { moveTabPreferences } from "./tileTabPreferences";
 
 // The workspace whose selection last rested; a view tile in it loads at once.
 let settledWorkspaceKey: string | null = null;
@@ -139,9 +144,15 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             slots: { actions, setDetails },
             ...(tab ? { workTab: tab } : {}),
             onWorkTabChange: (next) => {
-              useRightPanelStore.getState().selectWorkTab(owner, surface.id, next);
+              const store = useRightPanelStore.getState();
               // The tab's tile has its own id, so its content mounts anew; focus follows the tab.
               const id = viewSurface("work-map", owner, surface.threadRef ?? null, next).id;
+              // With no tile of its own open, this tile takes the tab's id, keeping its name and theme.
+              const renamed = !selectThreadRightPanelState(store.byThreadKey, owner).surfaces.some(
+                (entry) => entry.id === id,
+              );
+              store.selectWorkTab(owner, surface.id, next);
+              if (renamed) moveTabPreferences(owner, surface.id, id);
               requestWorkspaceFocus({
                 area: "document",
                 selector: `[data-tile-content="${id}"] [data-work-tab="${next}"][aria-selected="true"]`,

@@ -11,6 +11,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
 import "~/index.css";
+import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import {
@@ -24,6 +25,12 @@ import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useViewDragStore } from "~/views/viewDragStore";
 import { canPromoteToTile, viewDefinition } from "~/views/viewRegistry";
+import {
+  EMPTY_TILE_PREFERENCES,
+  TILE_PREFERENCES,
+  tabNamesKey,
+  tabThemesKey,
+} from "./tileTabPreferences";
 import {
   ENVIRONMENT_ID,
   answerRpc,
@@ -422,17 +429,41 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
     "view:timeline",
   ]);
 
-  // Switching the Activity tile to Map renames it in place and keeps focus on its tab.
+  // Switching the Activity tile to Map renames it in place, keeping its name, theme and focus.
+  const names = tabNamesKey(refOf(here));
+  const themes = tabThemesKey(refOf(here));
+  stack.defer(() => {
+    localStorage.removeItem(names);
+    localStorage.removeItem(themes);
+  });
+  for (const [key, value] of [
+    [names, "Runs board"],
+    [themes, "theme-1"],
+  ] as const)
+    writeLocalStorageValue(
+      key,
+      { "view:timeline": value },
+      EMPTY_TILE_PREFERENCES,
+      TILE_PREFERENCES,
+    );
+  await expect
+    .element(tileTabs.getByRole("tab", { name: "Runs board", exact: true }))
+    .toBeVisible();
   const workTabsIn = (id: string) =>
     page.elementLocator(
       document.querySelector<HTMLElement>(`[data-tile-content="${id}"] [aria-label="Work tabs"]`)!,
     );
   await userEvent.click(workTabsIn("view:timeline").getByRole("tab", { name: "Map" }));
-  await expect.element(tileTabs.getByRole("tab", { name: "Work map", exact: true })).toBeVisible();
   expect(state().surfaces.map((surface) => surface.id)).toEqual([
     "view:pull-requests",
     "view:work-map",
   ]);
+  await expect
+    .element(tileTabs.getByRole("tab", { name: "Runs board", exact: true }))
+    .toBeVisible();
+  expect(readLocalStorageValue(themes, EMPTY_TILE_PREFERENCES, TILE_PREFERENCES)).toEqual({
+    "view:work-map": "theme-1",
+  });
   await expect.element(workTabsIn("view:work-map").getByRole("tab", { name: "Map" })).toHaveFocus();
   // Pull requests already has its tile, so that tile takes focus and Map stays as it is.
   await act(() =>
