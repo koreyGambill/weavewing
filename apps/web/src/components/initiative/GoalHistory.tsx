@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { useSideToolPreferences } from "../SideToolFrame";
 import { groupHistory, useGroupProjection } from "./state";
 
 type Change = GroupHistoryPage["entries"][number]["changes"][number];
@@ -48,10 +49,10 @@ export function GoalHistory({
 }: {
   environmentId: EnvironmentId;
   initiativeId: GroupId;
-  threads: ReadonlyArray<{ id: string; title: string }>;
+  threads: ReadonlyArray<{ environmentId: EnvironmentId; id: string; title: string }>;
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
-  const [utc, setUtc] = useState(false);
+  const { utc, setUtc } = useSideToolPreferences();
   const beforeSequence = cursors.at(-1);
   const options = {
     environmentId,
@@ -61,7 +62,11 @@ export function GoalHistory({
   const query = useEnvironmentQuery(canRead ? groupHistory(options) : null);
   const groups = useGroupProjection(canRead ? environmentId : null).data?.groups ?? [];
   const names = new Map(groups.map((group) => [group.id, group.name]));
-  const threadNames = new Map(threads.map((thread) => [thread.id, thread.title]));
+  const threadNames = new Map(
+    threads
+      .filter((thread) => thread.environmentId === environmentId)
+      .map((thread) => [thread.id, thread.title]),
+  );
   const next = query.data?.nextBeforeSequence;
   if (!canRead)
     return <p className="p-3 text-xs text-muted-foreground">History requires read access.</p>;
@@ -85,6 +90,14 @@ export function GoalHistory({
       <ol className="divide-y divide-border">
         {query.data?.entries.map((entry) => {
           const date = new Date(entry.occurredAt);
+          const actor =
+            entry.actor.kind === "user"
+              ? "You"
+              : entry.actor.kind === "system"
+                ? "System"
+                : (entry.actor.environmentId === environmentId &&
+                    threadNames.get(entry.actor.threadId)) ||
+                  "Agent thread";
           const descriptions = entry.changes.flatMap((change) =>
             describe(change, names, threadNames),
           );
@@ -92,6 +105,7 @@ export function GoalHistory({
             <li key={entry.sequence} className="flex flex-wrap justify-between gap-x-4 py-2">
               <span>
                 {descriptions.length ? descriptions.join(" · ") : "Group details changed"}
+                <span className="block text-muted-foreground">{actor}</span>
               </span>
               <Tooltip>
                 <TooltipTrigger

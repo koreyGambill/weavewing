@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   GroupId,
@@ -40,6 +41,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { useSideToolPreferences } from "../SideToolFrame";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -344,4 +346,31 @@ it("shows page loading and missing states and edits initiative status and metada
   await expect
     .element(page.getByText("Initiatives are turned off.", { exact: true }))
     .toBeVisible();
+});
+
+it("renders read-only initiative history with the shared UTC preference and actor", async () => {
+  using fixture = setup({
+    scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope),
+  });
+  const previousUtc = useSideToolPreferences.getState().utc;
+  using _utc = { [Symbol.dispose]: () => useSideToolPreferences.getState().setUtc(previousUtc) };
+  useSideToolPreferences.getState().setUtc(false);
+  await using _app = await openApp(fixture.pageUrl);
+  await expect
+    .element(page.getByRole("heading", { name: "Improve navigation" }), { timeout: 5000 })
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add goal" })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Edit initiative" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("combobox", { name: "Initiative status" }))
+    .not.toBeInTheDocument();
+  const history = page.getByRole("region", { name: "Initiative history" });
+  await history.getByRole("button", { name: "History", exact: true }).click();
+  await expect.element(history.getByText("Helper thread", { exact: true })).toBeVisible();
+  await history.getByRole("button", { name: "UTC" }).click();
+  expect(useSideToolPreferences.getState().utc).toBe(true);
+  await history.getByRole("button", { name: "Older" }).click();
+  await expect.element(history.getByText("System", { exact: true })).toBeVisible();
 });
