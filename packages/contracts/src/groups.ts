@@ -31,7 +31,7 @@ export type GroupTrackerLinkId = typeof GroupTrackerLinkId.Type;
 export const GroupName = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
 export const MAX_GROUP_TRACKER_LINKS = 50;
 const TrackerLinkText = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
-const TrackerLinkUrl = TrackerLinkText.check(
+export const TrackerLinkUrl = TrackerLinkText.check(
   Schema.makeFilter(
     (value) => {
       try {

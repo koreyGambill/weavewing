@@ -1,3 +1,4 @@
+import { ChannelDispatchInput, ChannelError, ChannelList, ChannelPost, ChannelPostInput, ChannelPostsInput, ChannelPostsPage } from "./channels.ts";
 import {
   GroupCommandResult,
   GroupDispatchInput,
@@ -626,6 +627,10 @@ export const WS_METHODS = {
   threadArtifactRead: "threadWorkspace.artifactRead",
   threadArtifactList: "threadWorkspace.artifactList",
   threadListUpdate: "threadWorkspace.update",
+  channelsSubscribe: "channels.subscribe",
+  channelsPosts: "channels.posts",
+  channelsPost: "channels.post",
+  channelsDispatch: "channels.dispatch",
   groupsDispatch: "groups.dispatch",
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
@@ -1823,6 +1828,28 @@ const WsThreadNotesSaveImageRpc = Rpc.make(WS_METHODS.threadNotesSaveImage, {
   error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
 });
 
+const WsChannelsSubscribeRpc = Rpc.make(WS_METHODS.channelsSubscribe, {
+  payload: Schema.Struct({}),
+  success: ChannelList,
+  error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsChannelsPostsRpc = Rpc.make(WS_METHODS.channelsPosts, {
+  payload: ChannelPostsInput,
+  success: ChannelPostsPage,
+  error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
+});
+const WsChannelsPostRpc = Rpc.make(WS_METHODS.channelsPost, {
+  payload: ChannelPostInput,
+  success: ChannelPost,
+  error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
+});
+const WsChannelsDispatchRpc = Rpc.make(WS_METHODS.channelsDispatch, {
+  payload: ChannelDispatchInput,
+  success: Schema.Void,
+  error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
+});
+
 const WsGroupsDispatchRpc = Rpc.make(WS_METHODS.groupsDispatch, {
   payload: GroupDispatchInput,
   success: GroupCommandResult,
@@ -2982,6 +3009,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadTrackMessageRpc,
   WsThreadUpdateAskRpc,
   WsThreadAsksReadRpc,
+  WsChannelsSubscribeRpc,
+  WsChannelsPostsRpc,
+  WsChannelsPostRpc,
+  WsChannelsDispatchRpc,
   WsGroupsDispatchRpc,
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
