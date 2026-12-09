@@ -140,7 +140,7 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
   };
   visit(root);
   const ranges = [...edits];
-  for (const match of source.matchAll(/!(?=\[)|<(?=\s*\/?\s*[a-z!?])/gi)) {
+  for (const match of source.matchAll(/!\[|<(?=\s*\/?\s*[a-z!?])/gi)) {
     const start = match.index;
     if (ranges.some((range) => range.start <= start && start < range.end)) continue;
     if (match[0] === "<") {
@@ -150,7 +150,11 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
       if (!leadsBlock && inlineCode.some((range) => range.start <= start && start < range.end))
         continue;
     }
-    edits.push({ start, end: start + 1, content: match[0] === "<" ? "&#60;" : "&#33;" });
+    if (match[0] === "<") edits.push({ start, end: start + 1, content: "&#60;" });
+    // Escaping the bracket too keeps a parser that skipped the image from reading a link.
+    else if (ranges.some((range) => range.start === start + 1))
+      edits.push({ start, end: start + 1, content: "&#33;" });
+    else edits.push({ start, end: start + 2, content: "&#33;&#91;" });
   }
   return applyMarkdownEdits(
     markdown,

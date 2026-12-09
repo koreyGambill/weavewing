@@ -40,6 +40,23 @@ it.each(hostileMarkdown)("blocks media in the native parser for %s", async (mark
   expect(JSON.stringify(ast)).not.toMatch(/"type":"(?:Image|Video)"/);
 });
 
+it.each([
+  "[^1]: ```\n    ![x](file:///etc/passwd)\n    ```\n",
+  "[^1]: ~~~\n    ![x](javascript:alert(1))\n    ~~~\n",
+])("leaves no non-http link in the native parser for %s", async (markdown) => {
+  const clean = neutralizeUntrustedMarkdown(markdown);
+  expect(clean).not.toBeNull();
+  const ast = await parseMarkdown(markdownWithTableBreaks(clean ?? ""), flags);
+  const links: string[] = [];
+  const collect = (node: { type?: string; url?: string; children?: readonly unknown[] }) => {
+    if (node.type === "Link") links.push(node.url ?? "");
+    node.children?.forEach((child) => collect(child as typeof node));
+  };
+  collect(ast);
+  expect(links.filter((url) => !/^https?:\/\//i.test(url))).toEqual([]);
+  expect(JSON.stringify(ast)).toContain("x");
+});
+
 it("preserves comparisons, code, and autolinks", () => {
   const markdown = "x < 5 and `Array<string>` and `!items[0]` and <https://example.test>";
   expect(neutralizeUntrustedMarkdown(markdown)).toBe(markdown);
