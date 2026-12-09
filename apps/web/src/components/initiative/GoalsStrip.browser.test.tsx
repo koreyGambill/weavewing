@@ -230,6 +230,11 @@ async function openApp(url: string) {
   return Object.assign(screen, { appRouter: router });
 }
 
+async function goalAction(name: string, action: string) {
+  await page.getByRole("button", { name: `Actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 it("explains missing read access without opening the projection stream", async () => {
   using fixture = setup({
     scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
@@ -249,6 +254,28 @@ it("shares one scope-guarded stream across the app", async () => {
   const strip = page.getByRole("region", { name: "Initiative goals" });
   await expect.element(strip.getByRole("heading", { name: "First goal" })).toBeVisible();
   expect(fixture.subscribe).toHaveBeenCalledTimes(1);
+});
+
+it("releases a focused goal after marking it done and can reopen it", async () => {
+  using fixture = setup();
+  await using app = await openApp(
+    `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+  );
+  const strip = page.getByRole("region", { name: "Initiative goals" });
+  await expect.element(strip.getByRole("heading", { name: "First goal" })).toBeVisible();
+  expect(fixture.subscribe).toHaveBeenCalledTimes(1);
+  await expect.element(strip.getByText("not started", { exact: true })).toBeVisible();
+  await goalAction("First goal", "Mark done");
+  await expect.element(strip.getByRole("heading", { name: "Other goal" })).toBeVisible();
+  await strip.getByRole("button", { name: "Done", exact: true }).click();
+  await goalAction("First goal", "Reopen");
+  await expect.element(strip.getByRole("heading", { name: "First goal" })).not.toBeInTheDocument();
+  await strip.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.element(strip.getByRole("heading", { name: "Other goal" })).toBeVisible();
+  expect(fixture.commands.map(({ type }) => type)).toEqual([
+    "group.set-status",
+    "group.set-status",
+  ]);
 });
 
 it("shows page loading and missing states and edits initiative status and metadata in the app shell", async () => {

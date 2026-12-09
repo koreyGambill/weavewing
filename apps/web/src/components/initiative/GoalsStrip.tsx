@@ -120,6 +120,10 @@ function LeadGoalsStrip({
   const canEdit = useCanEditGoals(environmentId);
   const pressing = mostPressing(rows);
   const active = rows.filter(({ status }) => status.kind !== "done" && status.kind !== "dropped");
+  const openSelectedGoal = active.some(({ goal }) => goal.id === selectedGoal)
+    ? selectedGoal
+    : undefined;
+  if (selectedGoal !== openSelectedGoal) setSelectedGoal(openSelectedGoal);
   const visible = rows
     .filter(({ status }) =>
       showDone

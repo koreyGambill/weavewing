@@ -65,3 +65,7 @@ it("picks attention, then blockers, then the latest update without changing row 
   expect(mostPressing(rows.slice(3))).toBe(rows[4]);
   expect(rows[0]?.status.kind).toBe("blocked");
 });
+
+it("leaves a goal with no linked threads as not started", () => {
+  expect(goalStatus(open, idle, []).kind).toBe("not started");
+});
