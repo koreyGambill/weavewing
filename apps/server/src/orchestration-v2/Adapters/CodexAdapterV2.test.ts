@@ -1,3 +1,4 @@
+import { NotificationService } from "../../notifications/NotificationService.ts";
 import { historyResponseItems } from "@weave/provider-core/server/handoffBudget";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
@@ -3448,6 +3449,112 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
       assert.lengthOf(harness.terminalEvents(), 1);
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("loads current guidance for Codex turns and skips it for delegated children", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "channel-guidance-thread";
+      const prompt = "Continue the task.";
+      const notes = yield* Ref.make<ReadonlyArray<{ slug: string; guidance: string }>>([]);
+      const reads = yield* Ref.make(0);
+      const captured: unknown[] = [];
+      const entries = Array.from({ length: 4 }, (_, i) => {
+        const nativeTurnId = `guidance-turn-${i}`;
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+        return [
+          ...(i === 0
+            ? preamble
+            : preamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 3 + i))),
+          {
+            type: "emit_inbound" as const,
+            label: `${nativeTurnId} completed`,
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ];
+      }).flat();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({ scenario: "channel-guidance", entries }),
+        undefined,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method !== "turn/start" || !Predicate.isObject(params)) return;
+            assert.isTrue(Predicate.isObject(params.additionalContext));
+            if (Predicate.isObject(params.additionalContext))
+              captured.push(params.additionalContext.weave_channel_guidance);
+          }),
+      ).pipe(
+        Effect.provide(
+          Layer.mock(NotificationService)({
+            channelGuidance: () =>
+              Ref.update(reads, (n) => n + 1).pipe(Effect.andThen(Ref.get(notes))),
+          }),
+        ),
+      );
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("guidance-env"),
+        threadId: harness.threadId,
+        providerSessionId: "guidance-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer fixture-token",
+        browserToolsAvailable: true,
+      });
+      const parent = ThreadId.make("guidance-parent");
+      for (const [index, guidance] of [
+        "",
+        "Post builds.",
+        "Post failures.",
+        "Do not publish.",
+      ].entries()) {
+        yield* Ref.set(notes, guidance === "" ? [] : [{ slug: "builds", guidance }]);
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`guidance-attempt-${index}`),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          runOrdinal: index + 1,
+          providerTurnOrdinal: index + 1,
+          appThread:
+            index !== 3
+              ? turn.appThread
+              : {
+                  ...turn.appThread,
+                  lineage: {
+                    parentThreadId: parent,
+                    relationshipToParent: "subagent",
+                    rootThreadId: parent,
+                  },
+                },
+        });
+        yield* harness.awaitTerminal(index + 1);
+      }
+      assert.strictEqual(yield* Ref.get(reads), 3);
+      assert.lengthOf(captured, 4);
+      assert.isUndefined(captured[0]);
+      assert.include(JSON.stringify(captured[1]), "Post builds.");
+      assert.include(JSON.stringify(captured[2]), "Post failures.");
+      assert.isUndefined(captured[3]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

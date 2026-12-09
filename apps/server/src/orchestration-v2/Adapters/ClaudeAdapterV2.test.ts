@@ -12096,72 +12096,93 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("loads current channel guidance on every Claude prompt submission", () =>
-    Effect.gen(function* () {
-      const entries = yield* Ref.make([{ slug: "builds", guidance: "Post finished builds." }]);
-      const harness = yield* makeWakeHarness.pipe(
-        Effect.provide(
-          Layer.mock(NotificationService)({ channelGuidance: () => Ref.get(entries) }),
-        ),
-      );
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.set({
-        environmentId: EnvironmentId.make("guidance-env"),
-        threadId: harness.threadId,
-        providerSessionId: "guidance-session",
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer fixture-token",
-        browserToolsAvailable: false,
-      });
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
+  it.effect.each([false, true])(
+    "refreshes or skips channel guidance on Claude prompt submission (delegated: %s)",
+    (delegated) =>
+      Effect.gen(function* () {
+        const entries = yield* Ref.make([{ slug: "builds", guidance: "Post finished builds." }]);
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provide(
+            Layer.mock(NotificationService)({ channelGuidance: () => Ref.get(entries) }),
+          ),
+        );
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("guidance-env"),
+          threadId: harness.threadId,
+          providerSessionId: "guidance-session",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-token",
+          browserToolsAvailable: false,
+        });
+        const turn = makeClaudeTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
           attemptId: RunAttemptId.make("guidance-attempt"),
           text: "Perform the work.",
           attachments: [],
-        }),
-      );
-      const hook = harness.getOpenedOptions()?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
-      if (!hook) return yield* Effect.die("Expected the owner-guidance hook");
-      const prompt = () =>
-        Effect.promise(() =>
-          hook(
-            {
-              hook_event_name: "UserPromptSubmit",
-              prompt: "Perform the work.",
-              session_id: WAKE_NATIVE_SESSION,
-              transcript_path: "/transcript.jsonl",
-              cwd: "/workspace",
-            },
-            undefined,
-            { signal: new AbortController().signal },
-          ),
+        });
+        const parentThreadId = ThreadId.make("guidance-parent");
+        yield* harness.runtime.startTurn(
+          delegated
+            ? {
+                ...turn,
+                appThread: {
+                  ...turn.appThread,
+                  lineage: {
+                    parentThreadId,
+                    relationshipToParent: "subagent",
+                    rootThreadId: parentThreadId,
+                  },
+                },
+              }
+            : turn,
         );
-      const hookOutput = (note: string) => ({
-        hookSpecificOutput: {
-          hookEventName: "UserPromptSubmit" as const,
-          additionalContext: `Owner's notes on when to post to each channel. Use weave_channel_post for feeds and weave_notify for Alerts.\nbuilds "${note}"`,
-        },
-      });
-      assert.deepEqual(yield* prompt(), hookOutput("Post finished builds."));
-      yield* Ref.set(entries, [{ slug: "builds", guidance: "Only failures." }]);
-      assert.deepEqual(yield* prompt(), hookOutput("Only failures."));
-      yield* Ref.set(entries, []);
-      assert.deepEqual(yield* prompt(), {});
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          IdAllocator.layer,
-          McpProviderSessions.layer,
+        assert.isDefined(harness.getOpenedOptions()?.mcpServers?.weave);
+        const hook = harness.getOpenedOptions()?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+        if (delegated) {
+          assert.isUndefined(hook);
+          return;
+        }
+        if (!hook) return yield* Effect.die("Expected the owner-guidance hook");
+        const prompt = () =>
+          Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "UserPromptSubmit",
+                prompt: "Perform the work.",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          );
+        const hookOutput = (note: string) => ({
+          hookSpecificOutput: {
+            hookEventName: "UserPromptSubmit" as const,
+            additionalContext: `Owner's notes on when to post to each channel. Use weave_channel_post for feeds and weave_notify for Alerts.\nbuilds "${note}"`,
+          },
+        });
+        assert.deepEqual(yield* prompt(), hookOutput("Post finished builds."));
+        yield* Ref.set(entries, [{ slug: "builds", guidance: "Only failures." }]);
+        assert.deepEqual(yield* prompt(), hookOutput("Only failures."));
+        yield* Ref.set(entries, []);
+        assert.deepEqual(yield* prompt(), {});
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect(

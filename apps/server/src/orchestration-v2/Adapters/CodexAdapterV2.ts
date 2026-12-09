@@ -8095,7 +8095,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               modelSelection: turnInput.modelSelection,
               hasWeaveMcp: mcpSession !== undefined,
               channelGuidance:
-                mcpSession === undefined ? "" : yield* readChannelGuidance(notifications),
+                mcpSession === undefined || isDelegatedAppThread(turnInput.appThread)
+                  ? ""
+                  : yield* readChannelGuidance(notifications),
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               questionToolsAvailable: mcpSession?.capabilities?.has("questions") ?? false,

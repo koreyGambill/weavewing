@@ -13496,6 +13496,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onElicitation,
             onStop,
             ...(notifications === undefined ||
+            isDelegatedAppThread(turnInput.appThread) ||
             mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] === undefined
               ? {}
               : {
