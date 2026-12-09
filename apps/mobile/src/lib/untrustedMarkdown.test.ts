@@ -37,6 +37,20 @@ const hostileMarkdown = [
   "> <!-- a -->\n>     ![x](https://example.test/a.png)",
   "- <!-- a -->\n\n      ![x](https://example.test/a.png)",
   "- a\n  - <!-- a -->\n        ![x](https://example.test/a.png)",
+  '\uFEFF```\n<video src="https://example.test/clip.mp4">\n```',
+  "\uFEFF~~~\n[c](file:///etc/passwd)\n~~~",
+  "|a|\n|-|\n```\n![x](https://example.test/a.png)\n```",
+  "|a|\n|-|\n~~~\n[c](file:///etc/passwd)\n~~~",
+  "> |a|\n> |-|\n> ```\n> ![x](https://example.test/a.png)\n> ```",
+  "- |a|\n  |-|\n  ```\n  ![x](https://example.test/a.png)\n  ```",
+  "[^a]: javascript:alert(1)\n\n[^a]",
+  "[^a]: intent://x\n\ntext[^a]",
+  "www.x.test/[c](javascript:alert(1))",
+  "https://x.test/[c](intent://x)",
+  "https://x.test/[c][r]\n\n[r]: file:///x",
+  "|a|b|\n|-|-|\n|[c](javascript:alert(1)//|y)|z|",
+  "ftp://example.test/x",
+  "x@y.test1. a",
 ];
 
 const nonHttpLinks = (node: {
@@ -128,4 +142,16 @@ it("previews a long single paragraph without showing its Markdown delimiters", a
   const ast = await parseMarkdown(preview, flags);
   expect(JSON.stringify(ast)).toContain("Words Words");
   expect(JSON.stringify(ast)).not.toContain("*");
+});
+
+it.each([
+  ["See the note[^1].\n\n[^1]: Details", "Details"],
+  ["Mirror at ftp://mirror.example.test/pub", "mirror.example.test"],
+  ["Contact ops@example.test.", "example.test"],
+])("keeps %j as Markdown without a link that forces plain text", async (markdown, text) => {
+  const clean = neutralizeUntrustedMarkdown(markdown);
+  expect(clean).not.toBeNull();
+  const ast = await parseMarkdown(markdownWithTableBreaks(clean ?? ""), flags);
+  expect(nonHttpLinks(ast)).toEqual([]);
+  expect(JSON.stringify(ast)).toContain(text);
 });

@@ -88,7 +88,8 @@ function markdownText(node: MarkdownNode): string {
 
 export function neutralizeUntrustedMarkdown(markdown: string): string | null {
   try {
-    return cleanUntrustedMarkdown(markdown);
+    // The native parser reads a leading BOM as text, so a fence after it is not code there.
+    return cleanUntrustedMarkdown(markdown.replace(/^\uFEFF/, ""));
   } catch {
     return null;
   }
@@ -107,11 +108,23 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
     if ("children" in node) node.children.forEach(collectDefinitions);
   };
   collectDefinitions(root);
-  const visit = (node: MarkdownNode, inFootnote = false) => {
+  const visit = (node: MarkdownNode, inFootnote = false, previous?: MarkdownNode) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
       if (node.type === "inlineCode") inlineCode.push({ start, end });
+      // The native parser has no footnotes, so it would read one as a link or its definition.
+      if (node.type === "footnoteDefinition" || node.type === "footnoteReference")
+        edits.push({ start, end: start + 1, content: "&#91;" });
+      // Link syntax remark left as text, such as inside a bare URL or a split table cell.
+      if (node.type === "text") {
+        for (const match of source.slice(start, end).matchAll(/\](?=[([])/g))
+          edits.push({
+            start: start + match.index,
+            end: start + match.index + 1,
+            content: "&#93;",
+          });
+      }
       const url =
         node.type === "link"
           ? node.url
@@ -119,10 +132,13 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
             ? (definitions.get(node.identifier) ?? "")
             : undefined;
       // Only a fence stays code for the native parser once an HTML block before it is
-      // rewritten as text, and that parser reads footnote bodies as ordinary Markdown.
+      // rewritten as text, that parser reads footnote bodies as ordinary Markdown, and it
+      // reads a fence right after a table as another table row.
       const content =
         node.type === "code"
-          ? !inFootnote && /^ {0,3}(?:`{3,}|~{3,})/.test(source.slice(start, end))
+          ? !inFootnote &&
+            previous?.type !== "table" &&
+            /^ {0,3}(?:`{3,}|~{3,})/.test(source.slice(start, end))
             ? source.slice(start, end)
             : plainMarkdown(source.slice(start, end))
           : node.type === "html"
@@ -138,15 +154,22 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
       }
     }
     if ("children" in node) {
-      for (const child of node.children)
-        visit(child, inFootnote || node.type === "footnoteDefinition");
+      node.children.forEach((child, index) =>
+        visit(child, inFootnote || node.type === "footnoteDefinition", node.children[index - 1]),
+      );
     }
   };
   visit(root);
   const ranges = [...edits];
-  for (const match of source.matchAll(/!\[|<(?=\s*\/?\s*[a-z!?])/gi)) {
+  for (const match of source.matchAll(/!\[|<(?=\s*\/?\s*[a-z!?])|@|(?<=\bftp):(?=\/\/)/gi)) {
     const start = match.index;
     if (ranges.some((range) => range.start <= start && start < range.end)) continue;
+    // The native parser links bare addresses and ftp URLs that remark leaves as text.
+    if (match[0] === "@" || match[0] === ":") {
+      if (!inlineCode.some((range) => range.start <= start && start < range.end))
+        edits.push({ start, end: start + 1, content: match[0] === "@" ? "&#64;" : "&#58;" });
+      continue;
+    }
     if (match[0] === "<") {
       if (/^<https?:\/\//i.test(source.slice(start, start + 9))) continue;
       const lineStart = source.lastIndexOf("\n", start - 1) + 1;
