@@ -19,6 +19,7 @@ import {
 const environmentId = EnvironmentId.make("home");
 const projectId = ProjectId.make("project");
 const time = "2026-01-01T00:00:00.000Z";
+const encodeGroupImport = Schema.encodeSync(Schema.fromJsonString(GroupImportInput));
 
 function group(id: number, overrides: Partial<Group> = {}): Group {
   return {
@@ -105,7 +106,7 @@ it("retries a pending legacy import with its original command and group IDs", ()
   const projects = [{ id: projectId, environmentId }];
   const groups = [{ id: "old", name: "Planning", threadKeys: ["home:a"], collapsed: true }];
   const planned = planLegacyGroupImport(groups, projects, environmentId, null)!;
-  const stored = Schema.encodeSync(Schema.fromJsonString(GroupImportInput))(planned.input);
+  const stored = encodeGroupImport(planned.input);
   const replay = planLegacyGroupImport(
     [{ ...groups[0]!, threadKeys: ["home:b"] }],
     projects,
