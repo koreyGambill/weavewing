@@ -104,3 +104,16 @@ it.each(["bаnk.example", "bank\u{1D41A}.example"])(
     }
   },
 );
+
+it("keeps the end of a long host in the title and the whole host in the message", () => {
+  const label = "a".repeat(63);
+  const host = `accounts.good.example.${label}.${label}.${label}.evil.test`;
+  const url = `https://${host}/${"p".repeat(120)}/ServiceLogin?continue=https://mail.good.example/mail/`;
+  openFeedLink(url);
+  const { title, paragraphs, press } = confirmation();
+  expect(title).toMatch(/^….{1,47}\.evil\.test$/);
+  expect(paragraphs[0]).toContain(`https://${host}/`);
+  expect(paragraphs[1]).toContain("shortened");
+  press("Open");
+  expect(Linking.openURL).toHaveBeenCalledWith(url);
+});

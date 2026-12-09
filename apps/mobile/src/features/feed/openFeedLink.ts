@@ -2,6 +2,7 @@ import { Alert, Linking } from "react-native";
 import { parseFeedDestination, type FeedDestination } from "../../lib/feedLinkDestination";
 
 const SHOWN_URL_LIMIT = 300;
+const TITLE_HOST_LIMIT = 48;
 
 /** Opens an http or https link from a post body after the user confirms its host and URL. */
 export function openFeedLink(value: string) {
@@ -20,10 +21,13 @@ function open(url: string) {
 }
 
 function confirmFeedDestination({ url, host, warning }: FeedDestination) {
-  const shortened = url.length > SHOWN_URL_LIMIT;
-  const shown = shortened ? `${url.slice(0, 180)}…${url.slice(-100)}` : url;
+  // The site that owns a host is named by its last labels, so neither cut may hide them:
+  // the message keeps the whole authority, and a long title keeps the host's end.
+  const head = Math.max(180, url.indexOf("/", url.indexOf("//") + 2) + 1);
+  const shortened = url.length > Math.max(SHOWN_URL_LIMIT, head + 100);
+  const shown = shortened ? `${url.slice(0, head)}…${url.slice(-100)}` : url;
   Alert.alert(
-    host,
+    host.length > TITLE_HOST_LIMIT ? `…${host.slice(1 - TITLE_HOST_LIMIT)}` : host,
     [warning, shown, shortened ? "The address is shortened here; Open uses all of it." : null]
       .filter(Boolean)
       .join("\n\n"),
