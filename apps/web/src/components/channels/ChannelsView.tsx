@@ -334,9 +334,12 @@ function ChannelFeed({
     return result;
   };
 
+  // Without required acknowledgment every post is unacknowledged, so the filter selects nothing.
   const filters = [
     { value: "all", label: "All posts" },
-    { value: "unacknowledged", label: "Unacknowledged" },
+    ...(channel.settings.mustAcknowledge || filter === "unacknowledged"
+      ? ([{ value: "unacknowledged", label: "Unacknowledged" }] as const)
+      : []),
     { value: "flagged", label: "Flagged" },
     ...(channel.kind === "alerts"
       ? ([
@@ -641,7 +644,8 @@ function PostList({
       if (props.filter === "snoozed") return snoozed;
       if (snoozed) return false;
       if (props.filter === "flagged") return post.flagged;
-      if (props.filter === "unacknowledged") return post.acknowledgedAt === null;
+      if (props.filter === "unacknowledged")
+        return props.entry.channel.settings.mustAcknowledge && post.acknowledgedAt === null;
       return true;
     })
     .toReversed();

@@ -156,3 +156,22 @@ it("names the post in its delete confirmation", async () => {
     }),
   );
 });
+
+it("offers the Unacknowledged filter only on channels that require acknowledgment", async () => {
+  const acknowledged: Channel = {
+    ...feed,
+    id: "00000000-0000-4000-8000-000000000002" as Channel["id"],
+    slug: "deploys",
+    name: "Deploys",
+    settings: { ...feed.settings, mustAcknowledge: true },
+  };
+  const mounted = await mountFeed([feed, acknowledged], [post(1)]);
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Backup report 1")).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await expect.element(page.getByRole("menuitemradio", { name: "Flagged" })).toBeVisible();
+  expect(page.getByRole("menuitemradio", { name: "Unacknowledged" }).query()).toBeNull();
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${acknowledged.id}`));
+  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await expect.element(page.getByRole("menuitemradio", { name: "Unacknowledged" })).toBeVisible();
+});
