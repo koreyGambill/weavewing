@@ -1,3 +1,4 @@
+import { renderChannelGuidance } from "../../provider/ChannelGuidance.ts";
 import { NotificationService } from "../../notifications/NotificationService.ts";
 import { historyResponseItems } from "@weave/provider-core/server/handoffBudget";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
@@ -3469,26 +3470,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const notes = yield* Ref.make<ReadonlyArray<{ slug: string; guidance: string }>>([]);
       const reads = yield* Ref.make(0);
       const captured: unknown[] = [];
-      const entries = Array.from({ length: 4 }, (_, i) => {
-        const nativeTurnId = `guidance-turn-${i}`;
-        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
-        return [
-          ...(i === 0
-            ? preamble
-            : preamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 3 + i))),
-          {
-            type: "emit_inbound" as const,
-            label: `${nativeTurnId} completed`,
-            frame: {
-              method: "turn/completed",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+      const notesByTurn = ["", "Post builds.", "Post failures.", "Do not publish."];
+      const turnEntries = yield* Effect.forEach(notesByTurn, (guidance, i) =>
+        Effect.gen(function* () {
+          const nativeTurnId = `guidance-turn-${i}`;
+          const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+          const id = 3 + i;
+          const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId,
+            codexInput: [{ type: "text", text: prompt }],
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            hasWeaveMcp: true,
+            channelGuidance:
+              i === 0 || i === 3 ? "" : renderChannelGuidance([{ slug: "builds", guidance }]),
+          });
+          const response = preamble.slice(6, 7).map((entry) => withReplayRequestId(entry, id));
+          return [
+            ...(i === 0 ? preamble.slice(0, 5) : []),
+            {
+              type: "expect_outbound" as const,
+              label: "turn/start",
+              frame: { id, method: "turn/start", params },
+            },
+            ...response,
+            ...preamble.slice(7),
+            {
+              type: "emit_inbound" as const,
+              label: `${nativeTurnId} completed`,
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
               },
             },
-          },
-        ];
-      }).flat();
+          ];
+        }),
+      );
+      const entries = turnEntries.flat();
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({ scenario: "channel-guidance", entries }),
         undefined,
