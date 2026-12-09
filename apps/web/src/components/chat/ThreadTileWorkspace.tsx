@@ -549,7 +549,10 @@ export function ThreadTileWorkspace(props: {
     shift: boolean;
     position: number;
   } | null>(null);
-  const [draggedEdgeIds, setDraggedEdgeIds] = useState<string[]>([]);
+  const [draggedEdges, setDraggedEdges] = useState<{ ids: string[]; shift: boolean }>({
+    ids: [],
+    shift: false,
+  });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tracks a modifier pressed while the pointer rests over a divider
   useEffect(() => {
     const update = (event: KeyboardEvent) => {
@@ -877,7 +880,7 @@ export function ThreadTileWorkspace(props: {
       ? dividerSegmentAt(hoveredGrid.segmentLines, hoveredEdges.position)
       : undefined;
   const highlightedEdgeIds = resizing
-    ? draggedEdgeIds
+    ? draggedEdges.ids
     : hoveredEdges?.shift
       ? alignedTileDividers(
           geometry.splits,
@@ -1652,6 +1655,7 @@ export function ThreadTileWorkspace(props: {
         : undefined;
     const startingEdges = segment ? [segment] : edges;
     const selected = new Set(startingEdges.map(({ id }) => id));
+    setDraggedEdges({ ids: edges.map(({ id }) => id), shift: false });
     const changes = new Map<string, number>();
     const currentSplits = () =>
       splits.map((line) => ({ ...line, ratio: changes.get(line.id) ?? line.ratio }));
@@ -1668,8 +1672,15 @@ export function ThreadTileWorkspace(props: {
         lines = linked
           ? rejoinTileDividers(splits, currentSplits(), startingEdges)
           : currentSplits().filter(({ id }) => selected.has(id));
-        setDraggedEdgeIds(linked ? lines.map(({ id }) => id) : []);
       }
+      const ids = lines.map(({ id }) => id);
+      setDraggedEdges((current) =>
+        current.shift === shift &&
+        current.ids.length === ids.length &&
+        current.ids.every((id, index) => id === ids[index])
+          ? current
+          : { ids, shift },
+      );
       const delta = {
         x: (lastPoint.x - anchor.x) / bounds.width,
         y: (lastPoint.y - anchor.y) / bounds.height,
@@ -1746,7 +1757,7 @@ export function ThreadTileWorkspace(props: {
           } else apply(latest);
         } else apply(latest);
       }
-      setDraggedEdgeIds([]);
+      setDraggedEdges({ ids: [], shift: false });
       setResizeOverride(null);
       setResizing(false);
     };
@@ -3132,7 +3143,8 @@ export function ThreadTileWorkspace(props: {
                     line.axis === "horizontal"
                       ? "inset-y-0 left-1/2 w-0.5 -translate-x-1/2"
                       : "inset-x-0 top-1/2 h-0.5 -translate-y-1/2",
-                    adjusting || (highlighted && (resizing || hoveredEdges?.shift))
+                    adjusting ||
+                      (highlighted && (resizing ? draggedEdges.shift : hoveredEdges?.shift))
                       ? "opacity-100"
                       : highlighted
                         ? "opacity-40"

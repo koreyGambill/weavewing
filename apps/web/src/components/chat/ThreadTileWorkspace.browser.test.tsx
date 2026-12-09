@@ -1038,6 +1038,7 @@ it.each([
     }
 
     pointer("pointerdown", edge, 0);
+    await vi.waitFor(() => expect(getComputedStyle(edge.firstElementChild!).opacity).toBe("0.4"));
     pointer("pointermove", canvas, 0.05);
     await vi.waitFor(() => expect(values()).toEqual([55, 50]));
     await userEvent.keyboard("{Shift>}");
@@ -1046,7 +1047,7 @@ it.each([
     pointer("pointermove", canvas, 0.1, true);
     await vi.waitFor(() => expect(values()).toEqual([60, 60]));
     await userEvent.keyboard("{/Shift}");
-    await vi.waitFor(() => expect(highlighted()).toEqual([false, false]));
+    await vi.waitFor(() => expect(highlighted()).toEqual([true, false]));
     pointer("pointermove", canvas, 0.13);
     pointer("pointerup", canvas, 0.13);
     await vi.waitFor(() => expect(values()).toEqual([63, 60]));
