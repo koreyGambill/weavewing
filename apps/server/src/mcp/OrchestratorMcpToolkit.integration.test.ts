@@ -530,7 +530,7 @@ describe("orchestrator MCP toolkit", () => {
           expect(closedAssignment.isError).toBe(true);
           expect(closedAssignment.content[0]).toMatchObject({
             type: "text",
-            text: expect.stringContaining("invalid_request"),
+            text: expect.stringContaining("The goal must be open in this environment."),
           });
           const initiativeRename = yield* invoke("weave_thread_group_update", {
             groupId,
@@ -587,22 +587,33 @@ describe("orchestrator MCP toolkit", () => {
             action: "set_lead",
           });
           expect(reclaimed.isError).not.toBe(true);
+          const linkedInvocation = {
+            ...invocation,
+            client: {
+              sessionId: "linked-client",
+              label: "Another environment",
+              access: "approval-required" as const,
+              linked: true,
+            },
+          };
           const denied = yield* invoke(
             "weave_thread_group_update",
             { groupId: goalId, action: "rename", name: "From a linked environment" },
-            {
-              ...invocation,
-              client: {
-                sessionId: "linked-client",
-                label: "Another environment",
-                access: "approval-required",
-                linked: true,
-              },
-            },
+            linkedInvocation,
           );
           expect(denied.content[0]).toMatchObject({
             type: "text",
             text: expect.stringContaining("cannot change this environment's goals"),
+          });
+          const fencedAssignment = yield* invoke(
+            "delegate_task",
+            { task: "Help with this goal locally", goalId },
+            linkedInvocation,
+          );
+          expect(fencedAssignment.isError).toBe(true);
+          expect(fencedAssignment.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("cannot assign a goal in this environment"),
           });
           const removed = yield* invoke("weave_thread_group_update", { groupId, action: "remove" });
           expect(removed.isError).not.toBe(true);
@@ -1085,6 +1096,23 @@ describe("orchestrator MCP toolkit", () => {
             ?.state,
         ).toBe("acknowledged");
 
+        if (label === "distinct") {
+          const stoppedEdit = yield* invoke(
+            "weave_thread_group_update",
+            { groupId: goalId, action: "set_notes", notes: "Do not persist this." },
+            {
+              ...invocation,
+              thread: { ...invocation.thread!, threadId: localChild(delegated.childThreadId) },
+            },
+          );
+          expect(stoppedEdit.isError).toBe(true);
+          expect(stoppedEdit.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining(
+              "The calling provider no longer owns an active thread run.",
+            ),
+          });
+        }
         const messageReadsBeforeCapabilities = messageReads.length;
         const tableReadsBeforeCapabilities = projectionTableReads.length;
         const capabilities = yield* invoke("orchestrator_capabilities", {}).pipe(
