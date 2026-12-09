@@ -532,6 +532,11 @@ export const McpToolUseCase = Schema.Struct({
   rewindSummary: Schema.optional(
     Schema.Struct({ turns: Schema.Number, replyExcerpt: Schema.String }),
   ),
+  /**
+   * Another thread sent `prompt`: Weave's origin tag for this sender, rendered by this checkout,
+   * goes ahead of it, as on the same machine.
+   */
+  origin: Schema.optional(Contracts.ThreadTurnOrigin),
   expect: McpToolUseExpect,
   /** Model calls this case may need. Overrides `--max-steps`. */
   maxSteps: Schema.optional(Schema.Number),
@@ -3383,6 +3388,14 @@ const main = Effect.gen(function* () {
       item.idleCheckinTaskId === undefined
         ? item
         : { ...item, prompt: idleCheckinPrompt(ScheduledTaskId.make(item.idleCheckinTaskId)) },
+    )
+    .map((item) =>
+      item.origin === undefined
+        ? item
+        : {
+            ...item,
+            prompt: renderTurnOriginText(item.origin, item.prompt, item.origin.environmentId),
+          },
     )
     .map((item) =>
       item.rewindSummary === undefined
