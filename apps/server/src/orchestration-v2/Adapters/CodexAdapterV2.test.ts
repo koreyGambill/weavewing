@@ -4548,9 +4548,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               preview: () =>
                 Effect.succeed({
                   text: recordText,
+                  header: "",
                   estimatedTokens: 11,
                   headerTokens: 0,
                   entries: [],
+                  budget: { maxTokens: 2_000, estimatedTokens: 11 },
                 }),
               markNativeRestore: (_key, ref) => Ref.set(pending, ref),
               pendingNativeRestore: () => Ref.get(pending),
@@ -4657,9 +4659,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             preview: () =>
               Effect.succeed({
                 text: "A confirmed rule.",
+                header: "",
                 estimatedTokens: 6,
                 headerTokens: 0,
                 entries: [],
+                budget: { maxTokens: 2_000, estimatedTokens: 6 },
               }),
             acknowledgeNativeRestore: (_key, ref) =>
               Deferred.succeed(restored, ref).pipe(Effect.asVoid),

@@ -25,6 +25,46 @@ import * as ThreadRecord from "./ThreadRecord.ts";
 const layer = ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 const decodeEntry = Schema.decodeUnknownEffect(ThreadRecordEntry);
 
+it.effect("serves filtered record pages and the exact preview rows used by the client", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-client-views");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const first = yield* record.add({ threadId, entry: draft }, "user");
+    const draftOnly = yield* record.add(
+      { threadId, entry: { ...draft, label: "Deploy" } },
+      "agent",
+    );
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+    const expiring = yield* record.add({ threadId, entry: { ...draft, until } }, "user");
+    const retiring = yield* record.add({ threadId, entry: draft }, "user");
+    yield* record.retire(
+      { threadId, id: retiring.id, expectedRevision: retiring.revision },
+      "user",
+    );
+    yield* TestClock.adjust("1 second");
+
+    const current = yield* record.read({ threadId, view: "current", search: "DEPLOY" });
+    expect(current.entries).toEqual([draftOnly]);
+    expect(current.entryEstimates?.[draftOnly.id]).toBeGreaterThan(0);
+    expect((yield* record.read({ threadId, view: "expired" })).entries.map(({ id }) => id)).toEqual(
+      [expiring.id],
+    );
+    expect((yield* record.read({ threadId, view: "retired" })).entries.map(({ id }) => id)).toEqual(
+      [retiring.id],
+    );
+    expect(yield* record.read({ threadId, view: "pending-count" })).toEqual({
+      entries: [],
+      next: null,
+      pendingCount: 1,
+    });
+    const preview = yield* record.preview(threadId);
+    expect(preview.entries.map(({ entry }) => entry.id)).toEqual([first.id]);
+    expect(preview.header + preview.entries.map(({ text }) => text).join("")).toBe(preview.text);
+    expect(preview.budget).toEqual({ maxTokens: 2_000, estimatedTokens: preview.estimatedTokens });
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps a pending native restore after reopening and skips stale acknowledgements", () =>
   Effect.gen(function* () {
     const key = {

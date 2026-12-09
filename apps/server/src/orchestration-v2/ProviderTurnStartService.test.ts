@@ -1428,9 +1428,11 @@ function makeLocalCommandHarness(input: {
           preview: () =>
             Effect.succeed({
               text: input.threadRecord ?? "",
+              header: "",
               entries: [],
               headerTokens: 0,
               estimatedTokens: 0,
+              budget: { maxTokens: 2_000, estimatedTokens: 0 },
             }),
           promptDeliveryState: ({ replayCompactions }) =>
             Effect.succeed({

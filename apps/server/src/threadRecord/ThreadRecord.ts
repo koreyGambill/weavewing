@@ -25,7 +25,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { renderThreadRecord } from "./renderThreadRecord.ts";
+import { estimateRecordEntryTokens, renderThreadRecord } from "./renderThreadRecord.ts";
 
 type Author = ThreadRecordEntry["author"];
 
@@ -289,20 +289,57 @@ const make = Effect.gen(function* () {
         );
       }
     }),
-    read: Effect.fn("ThreadRecord.read")(function* ({ threadId, history, after = 0 }) {
+    read: Effect.fn("ThreadRecord.read")(function* ({
+      threadId,
+      history,
+      after = 0,
+      view,
+      search,
+    }) {
       yield* requireThread(threadId);
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (view === "pending-count") {
+        const [row] = yield* sql<{ count: number }>`
+          SELECT count(*) AS count FROM thread_record_revisions
+          WHERE thread_id = ${threadId} AND is_current = 1 AND retired = 0
+            AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
+            AND json_extract(payload_json, '$.state') = 'proposed'
+        `.pipe(Effect.mapError(storage));
+        return { entries: [], next: null, pendingCount: row?.count ?? 0 };
+      }
       const cursor = history === true ? sql`sequence` : sql`position`;
       const current = history === true ? sql`1 = 1` : sql`is_current = 1`;
+      const states = {
+        current: sql`retired = 0 AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})`,
+        expired: sql`retired = 0 AND expires_at_ms <= ${nowMs}`,
+        retired: sql`retired = 1`,
+      };
+      const matches =
+        search === undefined
+          ? sql`1 = 1`
+          : sql`instr(lower(json_extract(payload_json, '$.label') || char(10)
+            || json_extract(payload_json, '$.text') || char(10)
+            || json_extract(payload_json, '$.appliesTo')), lower(${search})) > 0`;
       const rows = yield* sql<{ cursor: number; payload_json: string }>`
         SELECT ${cursor} AS cursor, payload_json FROM thread_record_revisions
         WHERE thread_id = ${threadId} AND ${current} AND ${cursor} > ${after}
+          AND ${view === undefined ? sql`1 = 1` : states[view]} AND ${matches}
         ORDER BY ${cursor} LIMIT ${pageSize + 1}
       `.pipe(Effect.mapError(storage));
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const entries = yield* Effect.forEach(rows.slice(0, pageSize), ({ payload_json }) =>
         decode(payload_json).pipe(Effect.map((entry) => stateAt(entry, nowMs))),
       ).pipe(Effect.mapError(storage));
-      return { entries, next: rows.length > pageSize ? rows[pageSize - 1]!.cursor : null };
+      return {
+        entries,
+        next: rows.length > pageSize ? rows[pageSize - 1]!.cursor : null,
+        ...(view === undefined
+          ? {}
+          : {
+              entryEstimates: Object.fromEntries(
+                entries.map((entry) => [entry.id, estimateRecordEntryTokens(entry)]),
+              ),
+            }),
+      };
     }),
     add: Effect.fn("ThreadRecord.add")(
       function* ({ threadId, id, entry }, author) {
@@ -381,7 +418,11 @@ const make = Effect.gen(function* () {
     preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {
       yield* requireThread(threadId);
       const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
-      return renderThreadRecord(entries.filter(({ state }) => state === "active"));
+      const delivered = renderThreadRecord(entries.filter(({ state }) => state === "active"));
+      return {
+        ...delivered,
+        budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
+      };
     }),
   });
 });

@@ -12105,9 +12105,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 Ref.get(recordText).pipe(
                   Effect.map((text) => ({
                     text,
+                    header: "",
                     estimatedTokens: 8,
                     headerTokens: 0,
                     entries: [],
+                    budget: { maxTokens: 2_000, estimatedTokens: 8 },
                   })),
                 ),
             }),

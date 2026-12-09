@@ -49,11 +49,15 @@ export const ThreadRecordReadInput = Schema.Struct({
   ...ThreadRecordTarget.fields,
   history: Schema.optionalKey(Schema.Boolean),
   after: Schema.optionalKey(NonNegativeInteger),
+  view: Schema.optionalKey(Schema.Literals(["current", "expired", "retired", "pending-count"])),
+  search: Schema.optionalKey(Schema.String),
 });
 export type ThreadRecordReadInput = typeof ThreadRecordReadInput.Type;
 export const ThreadRecordPage = Schema.Struct({
   entries: Schema.Array(ThreadRecordEntry),
   next: Schema.NullOr(PositiveInteger),
+  entryEstimates: Schema.optionalKey(Schema.Record(EntryId, NonNegativeInteger)),
+  pendingCount: Schema.optionalKey(NonNegativeInteger),
 });
 export type ThreadRecordPage = typeof ThreadRecordPage.Type;
 
@@ -80,7 +84,12 @@ export type ThreadRecordReviseInput = typeof ThreadRecordReviseInput.Type;
 export const ThreadRecordPreview = Schema.Struct({
   text: Schema.String,
   estimatedTokens: NonNegativeInteger,
+  header: Schema.String,
   headerTokens: NonNegativeInteger,
+  budget: Schema.Struct({
+    maxTokens: PositiveInteger,
+    estimatedTokens: NonNegativeInteger,
+  }),
   entries: Schema.Array(
     Schema.Struct({
       entry: ThreadRecordEntry,
