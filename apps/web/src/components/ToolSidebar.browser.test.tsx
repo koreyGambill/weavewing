@@ -1121,7 +1121,7 @@ it.each([
   [1280, false],
   [390, true],
 ] as const)(
-  "keeps restored Related in view through late links at %i with user scroll: %s",
+  "keeps restored Related filtered to threads through late links at %i with user scroll: %s",
   async (width, userScroll) => {
     const marks = Array.from({ length: 30 }, (_, i) => ({
       url: `https://example.com/page-${i}`,
@@ -1151,11 +1151,18 @@ it.each([
     );
     await using _app = stack;
     const panel = screen.getByRole("complementary", { name: "Side panel" });
-    const heading = panel.getByRole("button", { name: "Delegated, forked and messaged threads" });
-    await expect.element(heading).toBeInViewport({ ratio: 1 });
-    const scroller = panel.getByRole("region", { name: "Links", exact: true }).element();
-    const above = panel.getByRole("region", { name: "Pull requests, tickets, links and files" });
+    const related = panel.getByText(
+      "Threads this one delegates to, forks or messages appear here.",
+    );
+    const filter = panel.getByRole("button", { name: "Link filters" });
+    await expect.element(related).toBeInViewport({ ratio: 1 });
+    await filter.click();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Thread", exact: true }))
+      .toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{Escape}");
 
+    const scroller = panel.getByRole("region", { name: "Links", exact: true }).element();
     if (userScroll) {
       await act(() => {
         scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
@@ -1163,19 +1170,16 @@ it.each([
       });
     }
     await act(() => releaseMarks(marks));
+    await expect.element(related).toBeInViewport({ ratio: 1 });
+    await expect.element(panel.getByText("Synthetic link 29")).not.toBeInTheDocument();
+
+    await filter.click();
+    await page.getByRole("menuitemradio", { name: "All services" }).click();
     await expect.element(panel.getByText("Synthetic link 29")).toBeInTheDocument();
-    if (userScroll) {
-      await new Promise<void>((resolve) => {
-        const observer = new ResizeObserver(() => {
-          observer.disconnect();
-          resolve();
-        });
-        observer.observe(above.element());
-      });
-      expect(scroller.scrollTop).toBe(0);
-      return;
-    }
-    await expect.element(heading).toBeInViewport({ ratio: 1 });
+    await filter.click();
+    await page.getByRole("menuitemradio", { name: "Thread", exact: true }).click();
+    await expect.element(panel.getByText("Synthetic link 29")).not.toBeInTheDocument();
+    await expect.element(related).toBeInViewport({ ratio: 1 });
   },
 );
 

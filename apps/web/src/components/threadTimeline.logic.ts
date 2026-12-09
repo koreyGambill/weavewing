@@ -194,6 +194,24 @@ export function layoutTimeline(
   };
 }
 
+/** Keep each rendered bar beside the model recorded for that run. */
+export function groupTimelineBars(
+  bars: ReadonlyArray<TimelineBar>,
+  timeline: Pick<ThreadTimeline, "runs" | "models">,
+): Map<string, TimelineBar[]> {
+  const groups = new Map<string, TimelineBar[]>();
+  for (const bar of bars) {
+    const run = timeline.runs[bar.run];
+    if (!run) continue;
+    const model = timeline.models[run.model] || "";
+    const group = groups.get(model);
+    if (group) group.push(bar);
+    else groups.set(model, [bar]);
+  }
+  if (!groups.size) groups.set("", []);
+  return groups;
+}
+
 /** Zooms narrower than the whole timeline; none when it already fits the smallest. */
 export function availableZooms(wholeSpanMs: number) {
   return TIMELINE_ZOOMS.filter((zoom) => zoom.ms < wholeSpanMs);

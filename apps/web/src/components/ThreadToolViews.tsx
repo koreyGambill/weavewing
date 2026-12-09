@@ -5,14 +5,10 @@ import { AuthOrchestrationReadScope, ThreadId, type ScopedThreadRef } from "@wea
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
-  CheckIcon,
   ChevronLeftIcon,
-  CopyIcon,
   FilesIcon,
-  LightbulbIcon,
   LinkIcon,
   MoreHorizontalIcon,
-  NetworkIcon,
   RefreshCwIcon,
 } from "lucide-react";
 import * as Option from "effect/Option";
@@ -24,7 +20,6 @@ import { persist } from "zustand/middleware";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { SidebarSearchField } from "./sidebar/SidebarSearchField";
 import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
-import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { getClientSettings } from "../hooks/useSettings";
 import { useRenderedAppearance } from "../hooks/useTheme";
@@ -33,15 +28,27 @@ import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { cn } from "../lib/utils";
 import { formatElapsedDurationLabel } from "../timestampFormat";
 import {
-  markTimestamp,
-  linksCopyText,
   matchesToolFilter,
-  visibleMarks,
+  selectLinks,
+  type LinksTab,
   type LinkSort,
 } from "./threadToolFilters.logic";
+import { Tabs } from "@base-ui/react/tabs";
+import { useToolSidebarStore } from "../toolSidebarStore";
+import {
+  formatSideToolTime,
+  SideToolCopyButton,
+  SideToolEmpty,
+  SideToolSearch,
+  SideToolStrip,
+  SideToolTable,
+  SideToolTabs,
+  SideToolTime,
+  SideToolUtcToggle,
+  useSideToolCopy,
+} from "./SideToolFrame";
 import {
   conversationFileLinks,
   formatFileLinkRange,
@@ -49,7 +56,6 @@ import {
   type FileLinkRange,
 } from "../conversationFileLinks";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
-import { createPortal } from "react-dom";
 import {
   useProject,
   useQuietThreadProjection,
@@ -79,7 +85,6 @@ import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyMedia } from "./ui/empty";
 import {
   Menu,
-  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -89,8 +94,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "./ui/menu";
-import { stackedThreadToast, toastManager } from "./ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useThreadEnvironmentUsage } from "./xwing/ThreadEnvironments";
 import { XwingEnvironmentsPanel } from "./xwing/XwingEnvironmentsPanel";
 import { FileRemoteMenuSection } from "./files/FileRemoteActions";
@@ -167,45 +170,21 @@ export function SectionHeading({ children }: { children: ReactNode }) {
 
 const useLinkPreferences = create(
   persist<{
-    local: boolean;
     utc: boolean;
-    service: boolean;
-    description: boolean;
-    hour24: boolean;
     sort: LinkSort;
-    toggle: (key: "local" | "utc" | "service" | "description" | "hour24") => void;
+    setUtc: (utc: boolean) => void;
     setSort: (sort: LinkSort) => void;
   }>(
     (set) => ({
-      local: true,
       utc: false,
-      service: true,
-      description: true,
-      hour24: false,
       sort: "newest",
-      toggle: (key) => set((state) => ({ [key]: !state[key] })),
+      setUtc: (utc) => set({ utc }),
       setSort: (sort) => set({ sort }),
     }),
-    // The retired Marks panel's key, so its column choices carry over.
+    // Preserve the time zone and sort choices from the Marks panel.
     { name: "weave-workspace-mark-columns" },
   ),
 );
-
-function useRowCopy() {
-  const [copied, setCopied] = useState<string | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
-    target: "link",
-    onCopy: setCopied,
-    onError: (error) =>
-      toastManager.add(
-        stackedThreadToast({ type: "error", title: "Could not copy", description: error.message }),
-      ),
-  });
-  return {
-    copy: (value: string, key = value) => copyToClipboard(value, key),
-    isCopied: (key: string) => isCopied && copied === key,
-  };
-}
 
 export function ToolFilterInput({
   label,
@@ -234,12 +213,14 @@ export function ToolFilterInput({
 
 /** A row's copy button and ⋯ menu, shown on hover, focus or while the menu is open. */
 function RowActions({
+  visible = false,
   label,
   copied,
   onCopy,
   copyLabel,
   children,
 }: {
+  visible?: boolean;
   label: string;
   copied: boolean;
   onCopy: () => void;
@@ -247,22 +228,20 @@ function RowActions({
   children: ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 items-center opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-tiny"
-              aria-label={`${copyLabel}: ${label}`}
-              onClick={onCopy}
-            />
-          }
-        >
-          {copied ? <CheckIcon /> : <CopyIcon />}
-        </TooltipTrigger>
-        <TooltipPopup>{copied ? "Copied" : copyLabel}</TooltipPopup>
-      </Tooltip>
+    <div
+      className={
+        visible
+          ? "flex shrink-0 items-center"
+          : "flex shrink-0 items-center opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100"
+      }
+    >
+      <SideToolCopyButton
+        label={`${copyLabel}: ${label}`}
+        tooltip={copyLabel}
+        size={visible ? "icon-sm" : "icon-tiny"}
+        copied={copied}
+        onCopy={onCopy}
+      />
       <Menu>
         <MenuTrigger
           render={<Button variant="ghost" size="icon-tiny" aria-label={`Actions for ${label}`} />}
@@ -278,12 +257,34 @@ function RowActions({
 const rowClass =
   "group/row flex min-w-0 items-start gap-1 rounded-md px-1.5 py-1 hover:bg-muted/40 focus-within:bg-muted/40";
 
+type LinkRow = Parameters<typeof selectLinks>[0][number] & {
+  key: string;
+  link: ReactNode;
+  title: ReactNode;
+  state: ReactNode;
+  copyText: string;
+  copyLabel?: string;
+  copyValue?: string;
+  onCopy?: () => void;
+  menu: ReactNode;
+};
+
+const linkTabs = [
+  { value: "all", label: "All" },
+  { value: "ticket", label: "Tickets" },
+  { value: "pull-request", label: "Pull requests" },
+  { value: "file", label: "Files" },
+] as const;
+
+const linkClass = "font-mono text-primary [overflow-wrap:anywhere] hover:underline";
+
+/** Links, files, and related threads for the current tool target. */
 export function ThreadLinks({
   threadRef,
-  actions,
+  followsPanelReveal,
 }: {
   threadRef: ScopedThreadRef;
-  actions: HTMLDivElement | null;
+  followsPanelReveal: boolean;
 }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const shell = useThreadShell(threadRef);
@@ -322,21 +323,57 @@ export function ThreadLinks({
   });
   const theme = useRenderedAppearance();
   const preferences = useLinkPreferences();
-  const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<LinksTab>("all");
   const [service, setService] = useState("all");
-  const { copy, isCopied } = useRowCopy();
-  const showsFiles = service === "all" || service === "Files";
-  const fileLinkRoot = shell?.worktreePath ?? project?.workspaceRoot;
-  const files = conversationFileLinks(linkableMessages, fileLinkRoot).filter(
-    (file) =>
-      showsFiles &&
-      matchesToolFilter([file.displayPath, ...file.ranges.map(formatFileLinkRange)], filter),
+  const requestedSection = useToolSidebarStore((state) =>
+    followsPanelReveal ? state.revealSection : null,
   );
-  const filesFromPartialHistory = showsFiles && (history.hasMoreHistory || history.error !== null);
+  const revealRelated = requestedSection === "links:threads";
+  const revealLinks = requestedSection === "links:links";
+  const selectedTab = revealRelated || revealLinks ? "all" : tab;
+  const selectedService = revealRelated ? "Thread" : revealLinks ? "all" : service;
+  const { copy, isCopied } = useSideToolCopy();
+  const fileLinkRoot = shell?.worktreePath ?? project?.workspaceRoot;
+  const files = conversationFileLinks(linkableMessages, fileLinkRoot);
   const openFileLink = (file: ConversationFileLink, range?: FileLinkRange) =>
     useRightPanelStore
       .getState()
       .openFile(threadRef, file.panelPath, range, getClientSettings().linkTileDestination);
+
+  const shells = useThreadRelationshipShells(threadRef);
+  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const messagedBy = new Set(
+    projection?.messages.flatMap((message) => [
+      ...(message.origin &&
+      "threadId" in message.origin &&
+      message.origin.environmentId === threadRef.environmentId
+        ? [message.origin.threadId]
+        : []),
+      ...(message.notification?.source.kind === "thread_reply" &&
+      (message.notification.source.environmentId === undefined ||
+        message.notification.source.environmentId === threadRef.environmentId)
+        ? [message.notification.source.threadId]
+        : []),
+    ]),
+  );
+  const talkedWith = talkedWithThreads({
+    threadId: threadRef.threadId,
+    self: shell,
+    shells,
+    messagedBy,
+    transfers: projection?.contextTransfers ?? [],
+  });
+  const related = withDelegates(
+    talkedWith.map(({ entry, relation }) => ({
+      id: entry.id,
+      title: entry.title,
+      branch: entry.branch ?? null,
+      relation,
+      role: relation === "Delegated to" ? (entry.delegateRole ?? null) : null,
+    })),
+    projection?.subagents ?? [],
+  );
   const ticketStates = workspace.data?.items.flatMap((item) => item.linkStates ?? []) ?? [];
   const tickets = [
     ...new Set(
@@ -344,31 +381,10 @@ export function ThreadLinks({
         item.links.filter((link) => link.type === "ticket").map((link) => link.target),
       ) ?? [],
     ),
-  ]
-    .map((ticket) => ({
-      ticket,
-      state: ticketStates.find((link) => link.type === "ticket" && link.target === ticket),
-    }))
-    .filter(
-      ({ ticket, state }) =>
-        (service === "all" || service === "Ticket") &&
-        matchesToolFilter([ticket, state?.title, state?.label, state?.url], filter),
-    );
-  const pullRequests = (shell?.pullRequests ?? []).filter(
-    (pullRequest) =>
-      (service === "all" || service === "Pull request") &&
-      matchesToolFilter(
-        [
-          `${pullRequest.repository}#${pullRequest.number}`,
-          pullRequest.url,
-          pullRequest.snapshot?.title,
-          pullRequest.snapshot?.state,
-        ],
-        filter,
-      ),
-  );
+  ];
+  const pullRequests = shell?.pullRequests ?? [];
   const directPrKeys = new Set(
-    (shell?.pullRequests ?? []).flatMap((pr) => [
+    pullRequests.flatMap((pr) => [
       pr.url,
       `${pr.host.toLowerCase()}/${pr.repository.toLowerCase()}#${pr.number}`,
     ]),
@@ -402,77 +418,427 @@ export function ThreadLinks({
           pr.repository && pr.number !== undefined
             ? `${pr.repository}#${pr.number}`
             : pr.url.replace(/^https?:\/\/[^/]+\//u, "");
-        if (
-          (service === "all" || service === "Pull request") &&
-          matchesToolFilter([name, pr.url, pr.title, pr.state, envLabel], filter)
-        ) {
-          items.push({
-            url: pr.url,
-            name,
-            ...(pr.title ? { title: pr.title } : {}),
-            ...(pr.state ? { state: pr.state } : {}),
-            environmentLabel: envLabel,
-          });
-        }
+        items.push({
+          url: pr.url,
+          name,
+          ...(pr.title ? { title: pr.title } : {}),
+          ...(pr.state ? { state: pr.state } : {}),
+          environmentLabel: envLabel,
+        });
       }
     }
     return items;
   })();
-  const allMarks = marks.data ?? [];
-  const rows = visibleMarks(allMarks, {
-    filter,
-    service,
+  const linkRows: LinkRow[] = [
+    ...tickets.map((ticket): LinkRow => {
+      const state = ticketStates.find((link) => link.type === "ticket" && link.target === ticket);
+      return {
+        key: `ticket:${ticket}`,
+        kind: "ticket",
+        service: "Ticket",
+        label: ticket,
+        link: state?.url ? (
+          <ExternalToolLink href={state.url}>{ticket}</ExternalToolLink>
+        ) : (
+          <span className="font-mono">{ticket}</span>
+        ),
+        title: state?.title ?? "Ticket details unavailable",
+        state: (
+          <Badge
+            size="sm"
+            variant={
+              state?.state === "closed" ? "success" : state?.state === "open" ? "info" : "outline"
+            }
+          >
+            {state?.label ?? "Unavailable"}
+          </Badge>
+        ),
+        search: [state?.title, state?.label, state?.url],
+        copyText: [ticket, state?.label, state?.url].filter(Boolean).join(" "),
+        copyValue: ticket,
+        copyLabel: "Copy ticket ID",
+        menu: (
+          <>
+            <MenuItem onClick={() => copy(ticket, `ticket:${ticket}`)}>Copy ticket ID</MenuItem>
+            {state?.url ? <MenuItem onClick={() => copy(state.url!)}>Copy link</MenuItem> : null}
+            {state?.title ? (
+              <MenuItem onClick={() => copy(`${ticket} ${state.title}`)}>
+                Copy ID and title
+              </MenuItem>
+            ) : null}
+          </>
+        ),
+      };
+    }),
+    ...pullRequests.map((pr): LinkRow => {
+      const name = `${pr.repository}#${pr.number}`;
+      const snapshot = pr.snapshot;
+      const state = snapshot?.isDraft && snapshot.state === "open" ? "draft" : snapshot?.state;
+      return {
+        key: pr.url,
+        kind: "pull-request",
+        service: "Pull request",
+        label: name,
+        link: <ExternalToolLink href={pr.url}>{name}</ExternalToolLink>,
+        title: snapshot?.title,
+        added: pr.linkedAt,
+        state: <PullRequestLinkState state={state} />,
+        search: [pr.url, snapshot?.title, state],
+        copyText: [pr.url, snapshot?.title].filter(Boolean).join(" "),
+        copyValue: pr.url,
+        menu: (
+          <>
+            <MenuItem onClick={() => copy(pr.url)}>Copy link</MenuItem>
+            <MenuItem onClick={() => copy(name)}>Copy {name}</MenuItem>
+            {snapshot ? (
+              <MenuItem onClick={() => copy(snapshot.headBranch)}>Copy branch</MenuItem>
+            ) : null}
+            <MenuItem render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
+              Open pull request
+            </MenuItem>
+          </>
+        ),
+      };
+    }),
+    ...touchedEnvironmentPullRequests.map((pr): LinkRow => ({
+      key: pr.url,
+      kind: "pull-request",
+      service: "Pull request",
+      label: pr.name,
+      link: <ExternalToolLink href={pr.url}>{pr.name}</ExternalToolLink>,
+      title: pr.title,
+      state: (
+        <>
+          <PullRequestLinkState state={pr.state} />
+          {pr.environmentLabel ? (
+            <div className="mt-0.5">
+              <Badge size="sm" variant="outline">
+                {pr.environmentLabel}
+              </Badge>
+            </div>
+          ) : null}
+        </>
+      ),
+      search: [pr.url, pr.title, pr.state, pr.environmentLabel],
+      copyText: [pr.url, pr.title].filter(Boolean).join(" "),
+      copyValue: pr.url,
+      menu: (
+        <>
+          <MenuItem onClick={() => copy(pr.url)}>Copy link</MenuItem>
+          <MenuItem render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
+            Open pull request
+          </MenuItem>
+        </>
+      ),
+    })),
+    ...(marks.data ?? []).map((mark): LinkRow => {
+      const environmentId = mark.link?.xwingEnvironmentId;
+      const label = mark.name ?? mark.url.replace(/^xwing-environment:/, "Xwing ");
+      const openEnvironment = () =>
+        useThreadContextSidebarStore.getState().show("details", {
+          thread: threadRef,
+          environmentId,
+          section: "details:environments",
+        });
+      const copyText = [
+        formatSideToolTime(mark.timestamp, preferences.utc) + (preferences.utc ? " UTC" : ""),
+        mark.service,
+        mark.url,
+        mark.description,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return {
+        key: `mark:${mark.url}`,
+        kind: "mark",
+        service: mark.service,
+        label,
+        link: mark.contextSource ? (
+          <Link
+            to="/$environmentId/$threadId"
+            params={buildThreadRouteParams({
+              environmentId: threadRef.environmentId,
+              threadId: mark.contextSource.threadId,
+            })}
+            className={linkClass}
+          >
+            {label}
+          </Link>
+        ) : environmentId ? (
+          <button type="button" className={`${linkClass} text-left`} onClick={openEnvironment}>
+            {label}
+          </button>
+        ) : (
+          <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
+        ),
+        title: mark.description,
+        added: mark.timestamp,
+        state: (
+          <Badge size="sm" variant="outline">
+            {mark.service}
+          </Badge>
+        ),
+        search: [mark.url, mark.description, formatSideToolTime(mark.timestamp, preferences.utc)],
+        copyText,
+        copyValue: mark.url,
+        menu: (
+          <>
+            <MenuItem onClick={() => copy(mark.url)}>Copy link</MenuItem>
+            <MenuItem onClick={() => copy(copyText)}>Copy with details</MenuItem>
+            {mark.description ? (
+              <MenuItem onClick={() => copy(mark.description)}>Copy description</MenuItem>
+            ) : null}
+            {environmentId ? (
+              <MenuItem onClick={openEnvironment}>Open in Details</MenuItem>
+            ) : mark.contextSource ? null : (
+              <MenuItem render={<a href={mark.url} target="_blank" rel="noreferrer" />}>
+                Open link
+              </MenuItem>
+            )}
+          </>
+        ),
+      };
+    }),
+    ...files.map((file): LinkRow => ({
+      key: `file:${file.key}`,
+      kind: "file",
+      service: "File",
+      label: file.basename,
+      link: (
+        <div className="flex items-start gap-1.5">
+          <PierreEntryIcon
+            pathValue={file.basename}
+            kind="file"
+            theme={theme}
+            className="mt-0.5 size-3.5 shrink-0"
+          />
+          <button
+            type="button"
+            className={`${linkClass} text-left`}
+            onClick={() => openFileLink(file)}
+          >
+            {file.basename}
+          </button>
+        </div>
+      ),
+      title: (
+        <>
+          <div>{file.displayPath}</div>
+          {file.ranges.length ? (
+            <div className="mt-0.5 flex flex-wrap gap-1">
+              {file.ranges.map((range) => {
+                const label = formatFileLinkRange(range);
+                return (
+                  <Button
+                    key={label}
+                    variant="outline"
+                    size="micro"
+                    aria-label={`Open ${file.basename} at line ${label}`}
+                    onClick={() => openFileLink(file, range)}
+                  >
+                    {label}
+                  </Button>
+                );
+              })}
+            </div>
+          ) : null}
+        </>
+      ),
+      added: file.addedAt,
+      state: (
+        <Badge size="sm" variant="outline">
+          File
+        </Badge>
+      ),
+      search: [file.displayPath, ...file.ranges.map(formatFileLinkRange)],
+      copyText: fileLinkCopyText(file),
+      copyValue: file.filePath,
+      copyLabel: "Copy path",
+      menu: (
+        <>
+          <MenuItem onClick={() => copy(file.filePath, `file:${file.key}`)}>Copy path</MenuItem>
+          {file.ranges.length ? (
+            <MenuItem onClick={() => copy(fileLinkCopyText(file))}>Copy path and lines</MenuItem>
+          ) : null}
+          <MenuItem onClick={() => openFileLink(file)}>Open file</MenuItem>
+          <FileRemoteMenuSection
+            environmentId={threadRef.environmentId}
+            cwd={fileLinkRoot}
+            path={file.panelPath}
+            ranges={file.ranges}
+            formatRange={formatFileLinkRange}
+            threadRef={threadRef}
+          />
+        </>
+      ),
+    })),
+    ...related.map((entry): LinkRow => {
+      const ref = scopeThreadRef(threadRef.environmentId, ThreadId.make(entry.id));
+      const target = threadChipCopyTarget(ref, entry.title, configuredHostedAppUrl());
+      return {
+        key: `thread:${entry.id}`,
+        kind: "thread",
+        service: "Thread",
+        label: entry.title,
+        link: (
+          <Link
+            to="/$environmentId/$threadId"
+            params={buildThreadRouteParams(ref)}
+            className={linkClass}
+          >
+            {entry.title}
+          </Link>
+        ),
+        title: <DelegateRoleChip role={entry.role} />,
+        state: (
+          <Badge size="sm" variant="outline">
+            {entry.relation}
+          </Badge>
+        ),
+        search: [entry.id, entry.relation, entry.role, entry.branch],
+        copyText: target.value,
+        copyLabel: "Copy thread link",
+        onCopy: () => void copyThreadReference(target),
+        menu: (
+          <>
+            <MenuItem onClick={() => void copyThreadReference(target)}>Copy thread link</MenuItem>
+            <MenuItem onClick={() => copy(entry.id)}>Copy thread ID</MenuItem>
+            {entry.branch ? (
+              <MenuItem onClick={() => copy(entry.branch!)}>Copy branch</MenuItem>
+            ) : null}
+          </>
+        ),
+      };
+    }),
+  ];
+  const services = [
+    "Thread",
+    ...new Set(linkRows.map((row) => row.service).filter((value) => value !== "Thread")),
+  ].toSorted();
+  const shown = selectLinks(linkRows, {
+    tab: selectedTab,
+    service: selectedService,
+    search,
     sort: preferences.sort,
-    hour24: preferences.hour24,
   });
-  const services = [...new Set(allMarks.map((mark) => mark.service))].toSorted();
-  const nothing =
-    !tickets.length &&
-    !pullRequests.length &&
-    !touchedEnvironmentPullRequests.length &&
-    !rows.length &&
-    !files.length;
-  const filtered = filter.trim() !== "" || service !== "all";
+  const filtered = search.trim() !== "" || selectedService !== "all" || selectedTab !== "all";
   const copyLabel = filtered ? "Copy shown links" : "Copy all links";
-  const markLine = (mark: (typeof rows)[number]) =>
-    [
-      preferences.local ? markTimestamp(mark.timestamp, false, preferences.hour24) : "",
-      preferences.utc ? `${markTimestamp(mark.timestamp, true, preferences.hour24)} UTC` : "",
-      preferences.service ? mark.service : "",
-      mark.url,
-      preferences.description ? mark.description : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-  const copyAll = () =>
-    copy(
-      linksCopyText({
-        tickets: tickets.map(({ ticket, state }) => ({
-          ticket,
-          ...(state?.label ? { label: state.label } : {}),
-          ...(state?.url ? { url: state.url } : {}),
-        })),
-        pullRequests: [
-          ...pullRequests.map((pullRequest) => ({
-            url: pullRequest.url,
-            ...(pullRequest.snapshot?.title ? { title: pullRequest.snapshot.title } : {}),
-          })),
-          ...touchedEnvironmentPullRequests.map((pullRequest) => ({
-            url: pullRequest.url,
-            ...(pullRequest.title ? { title: pullRequest.title } : {}),
-          })),
-        ],
-        marks: [...rows.map(markLine), ...files.map(fileLinkCopyText)],
-      }),
-      "all",
-    );
+  const showsFileHistory =
+    (selectedTab === "all" || selectedTab === "file") &&
+    (selectedService === "all" || selectedService === "File") &&
+    (history.hasMoreHistory || history.error !== null);
+  const clearReveal = () => {
+    if (requestedSection === "links:threads" || requestedSection === "links:links")
+      useToolSidebarStore.getState().consumeRevealSection(requestedSection);
+  };
+
+  const loading =
+    (selectedTab === "ticket" && workspace.isPending) ||
+    (selectedTab === "all" &&
+      selectedService === "all" &&
+      (marks.isPending || workspace.isPending));
+
+  if (!canRead) return <SideToolEmpty>This connection cannot read links.</SideToolEmpty>;
   return (
-    <div className="space-y-3 text-xs">
-      {actions
-        ? createPortal(
+    <Tabs.Root
+      value={selectedTab}
+      onValueChange={(value) => {
+        const next = linkTabs.find((entry) => entry.value === value);
+        if (!next) return;
+        clearReveal();
+        setTab(next.value);
+        setService("all");
+      }}
+    >
+      <SideToolStrip
+        name="Links"
+        views={
+          <SideToolTabs
+            label="Link types"
+            tabs={linkTabs.map((entry) => ({
+              ...entry,
+              count:
+                entry.value === "all"
+                  ? linkRows.length
+                  : linkRows.filter((row) => row.kind === entry.value).length,
+            }))}
+          />
+        }
+        search={<SideToolSearch label="Filter links" value={search} onChange={setSearch} />}
+        filter={
+          <Menu>
+            <ToolFilterMenuTrigger
+              label="Link filters"
+              tooltip="Service and sort"
+              active={selectedService !== "all"}
+            />
+            <MenuPopup align="end">
+              {selectedTab === "all" ? (
+                <>
+                  <MenuGroup>
+                    <MenuGroupLabel>Service</MenuGroupLabel>
+                    <MenuRadioGroup
+                      value={selectedService}
+                      onValueChange={(value) => {
+                        clearReveal();
+                        setService(String(value));
+                      }}
+                    >
+                      <MenuRadioItem value="all">
+                        <CheckedLabel>All services</CheckedLabel>
+                      </MenuRadioItem>
+                      {services.map((name) => (
+                        <MenuRadioItem key={name} value={name}>
+                          <CheckedLabel>{name}</CheckedLabel>
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuGroup>
+                  <MenuSeparator />
+                </>
+              ) : null}
+              <MenuGroup>
+                <MenuGroupLabel>Sort links</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={preferences.sort}
+                  onValueChange={(next) => {
+                    if (
+                      next === "newest" ||
+                      next === "oldest" ||
+                      next === "service" ||
+                      next === "link"
+                    )
+                      preferences.setSort(next);
+                  }}
+                >
+                  <MenuRadioItem value="newest">
+                    <CheckedLabel>Newest first</CheckedLabel>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="oldest">
+                    <CheckedLabel>Oldest first</CheckedLabel>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="service">
+                    <CheckedLabel>By service</CheckedLabel>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="link">
+                    <CheckedLabel>By link</CheckedLabel>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
+        }
+        actions={
+          <>
+            <SideToolUtcToggle utc={preferences.utc} onChange={preferences.setUtc} />
+            <SideToolCopyButton
+              label={copyLabel}
+              copied={isCopied("all")}
+              disabled={!shown.length}
+              onCopy={() => copy(shown.map((row) => row.copyText).join("\n"), "all")}
+            />
             <ToolHeaderButton
               label="Refresh links"
-              disabled={!canRead}
               onClick={() => {
                 marks.refresh();
                 workspace.refresh();
@@ -480,506 +846,115 @@ export function ThreadLinks({
               }}
             >
               <RefreshCwIcon />
-            </ToolHeaderButton>,
-            actions,
-          )
-        : null}
-      {!canRead ? (
-        <p className="text-muted-foreground">This connection cannot read links.</p>
-      ) : (
-        <div className="space-y-2">
-          <ToolFilterInput label="Filter links" value={filter} onChange={setFilter} />
-          <div className="flex items-center justify-end gap-1">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={copyLabel}
-                    disabled={nothing}
-                    onClick={copyAll}
-                  />
+            </ToolHeaderButton>
+          </>
+        }
+      />
+      <Tabs.Panel value={selectedTab}>
+        {shown.length ? (
+          <SideToolTable
+            label="Thread links"
+            headings={{
+              link: "Link",
+              title: "Title",
+              state: "State",
+              added: "Added",
+              actions: <span className="sr-only">Actions</span>,
+            }}
+          >
+            {shown.map((row) => (
+              <tr key={row.key}>
+                <td className="w-1/4">{row.link}</td>
+                <td className="w-full text-muted-foreground [overflow-wrap:anywhere]">
+                  {row.title ?? "–"}
+                </td>
+                <td>{row.state ?? "–"}</td>
+                <td className="text-muted-foreground">
+                  {row.added ? <SideToolTime value={row.added} utc={preferences.utc} /> : "–"}
+                </td>
+                <td>
+                  <RowActions
+                    visible
+                    label={row.label}
+                    copyLabel={row.copyLabel ?? "Copy link"}
+                    copied={isCopied(row.key)}
+                    onCopy={() =>
+                      row.onCopy ? row.onCopy() : copy(row.copyValue ?? row.copyText, row.key)
+                    }
+                  >
+                    {row.menu}
+                  </RowActions>
+                </td>
+              </tr>
+            ))}
+          </SideToolTable>
+        ) : (
+          <SideToolEmpty icon={<LinkIcon />}>
+            {loading
+              ? "Loading links…"
+              : selectedService === "Thread" && !search.trim()
+                ? "Threads this one delegates to, forks or messages appear here."
+                : filtered
+                  ? "No links match."
+                  : "Tickets, pull requests, links and files appear here."}
+          </SideToolEmpty>
+        )}
+        {showsFileHistory ? (
+          <div className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground">
+            <span>Files from loaded messages</span>
+            {history.hasMoreHistory ? (
+              <Button
+                variant="ghost-muted"
+                size="micro"
+                disabled={history.loading}
+                onClick={() =>
+                  void loadEarlierHistory({
+                    environmentId: threadRef.environmentId,
+                    input: { threadId: threadRef.threadId },
+                  })
                 }
               >
-                {isCopied("all") ? <CheckIcon /> : <CopyIcon />}
-              </TooltipTrigger>
-              <TooltipPopup>{isCopied("all") ? "Copied" : copyLabel}</TooltipPopup>
-            </Tooltip>
-            <Menu>
-              <ToolFilterMenuTrigger
-                label="Link filters"
-                tooltip="Service, sort and columns"
-                active={service !== "all"}
-              />
-              <MenuPopup align="end">
-                <MenuGroup>
-                  <MenuGroupLabel>Service</MenuGroupLabel>
-                  <MenuRadioGroup
-                    value={service}
-                    onValueChange={(next) => setService(String(next))}
-                  >
-                    {["all", "Ticket", "Pull request", "Files", ...services].map((name) => (
-                      <MenuRadioItem key={name} value={name}>
-                        <CheckedLabel>{name === "all" ? "All" : name}</CheckedLabel>
-                      </MenuRadioItem>
-                    ))}
-                  </MenuRadioGroup>
-                </MenuGroup>
-                <MenuSeparator />
-                <MenuGroup>
-                  <MenuGroupLabel>Sort links</MenuGroupLabel>
-                  <MenuRadioGroup
-                    value={preferences.sort}
-                    onValueChange={(next) => {
-                      if (
-                        next === "newest" ||
-                        next === "oldest" ||
-                        next === "service" ||
-                        next === "link"
-                      )
-                        preferences.setSort(next);
-                    }}
-                  >
-                    <MenuRadioItem value="newest">
-                      <CheckedLabel>Newest first</CheckedLabel>
-                    </MenuRadioItem>
-                    <MenuRadioItem value="oldest">
-                      <CheckedLabel>Oldest first</CheckedLabel>
-                    </MenuRadioItem>
-                    <MenuRadioItem value="service">
-                      <CheckedLabel>By service</CheckedLabel>
-                    </MenuRadioItem>
-                    <MenuRadioItem value="link">
-                      <CheckedLabel>By link</CheckedLabel>
-                    </MenuRadioItem>
-                  </MenuRadioGroup>
-                </MenuGroup>
-                <MenuSeparator />
-                <MenuGroup>
-                  <MenuGroupLabel>Show</MenuGroupLabel>
-                  {(
-                    [
-                      ["local", "Local time"],
-                      ["utc", "UTC"],
-                      ["service", "Service"],
-                      ["description", "Description"],
-                      ["hour24", "24-hour clock"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <MenuCheckboxItem
-                      key={key}
-                      checked={preferences[key]}
-                      onCheckedChange={() => preferences.toggle(key)}
-                    >
-                      {label}
-                    </MenuCheckboxItem>
-                  ))}
-                </MenuGroup>
-              </MenuPopup>
-            </Menu>
+                {history.loading ? "Loading…" : "Load earlier"}
+              </Button>
+            ) : null}
+            {history.error !== null ? <p role="status">{history.error}</p> : null}
           </div>
-        </div>
-      )}
-      {tickets.length ? (
-        <section className="space-y-1">
-          <SectionHeading>Ticket</SectionHeading>
-          {tickets.map(({ ticket, state }) => (
-            <div key={ticket} className={cn(rowClass, "flex-col items-stretch")}>
-              <div className="flex min-w-0 items-center gap-1.5">
-                <a
-                  href={state?.url ?? ticket}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="min-w-0 truncate font-medium text-primary hover:underline"
-                >
-                  {ticket}
-                </a>
-                <Badge
-                  size="sm"
-                  variant={
-                    state?.state === "closed"
-                      ? "success"
-                      : state?.state === "open"
-                        ? "info"
-                        : "outline"
-                  }
-                >
-                  {state?.label ?? "Unavailable"}
-                </Badge>
-                <span className="flex-1" />
-                <RowActions
-                  label={ticket}
-                  copyLabel="Copy ticket ID"
-                  copied={isCopied(`ticket:${ticket}`)}
-                  onCopy={() => copy(ticket, `ticket:${ticket}`)}
-                >
-                  <MenuItem onClick={() => copy(ticket, `ticket:${ticket}`)}>
-                    Copy ticket ID
-                  </MenuItem>
-                  <MenuItem
-                    disabled={!state?.url}
-                    onClick={() => state?.url && copy(state.url, `ticket-url:${ticket}`)}
-                  >
-                    Copy link
-                  </MenuItem>
-                  {state?.title ? (
-                    <MenuItem
-                      onClick={() => copy(`${ticket} ${state.title}`, `ticket-title:${ticket}`)}
-                    >
-                      Copy ID and title
-                    </MenuItem>
-                  ) : null}
-                  <MenuItem
-                    render={<a href={state?.url ?? ticket} target="_blank" rel="noreferrer" />}
-                  >
-                    Open ticket
-                  </MenuItem>
-                </RowActions>
-              </div>
-              <p className="break-words leading-5 text-muted-foreground">
-                {state?.title ?? "Ticket details unavailable"}
-              </p>
-            </div>
-          ))}
-        </section>
-      ) : null}
-      {pullRequests.length || touchedEnvironmentPullRequests.length ? (
-        <section className="space-y-1">
-          <SectionHeading>Pull requests</SectionHeading>
-          {pullRequests.map((pullRequest) => {
-            const name = `${pullRequest.repository}#${pullRequest.number}`;
-            return (
-              <div
-                key={`${pullRequest.host}/${name}`}
-                className={cn(rowClass, "flex-col items-stretch")}
-              >
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <a
-                    href={pullRequest.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="min-w-0 truncate font-medium text-primary hover:underline"
-                  >
-                    {name}
-                  </a>
-                  {pullRequest.snapshot ? (
-                    <Badge
-                      size="sm"
-                      variant={
-                        pullRequest.snapshot.state === "merged"
-                          ? "success"
-                          : pullRequest.snapshot.state === "open"
-                            ? pullRequest.snapshot.isDraft
-                              ? "outline"
-                              : "info"
-                            : "secondary"
-                      }
-                    >
-                      {pullRequest.snapshot.isDraft && pullRequest.snapshot.state === "open"
-                        ? "draft"
-                        : pullRequest.snapshot.state}
-                    </Badge>
-                  ) : null}
-                  <span className="flex-1" />
-                  <RowActions
-                    label={name}
-                    copyLabel="Copy link"
-                    copied={isCopied(pullRequest.url)}
-                    onCopy={() => copy(pullRequest.url)}
-                  >
-                    <MenuItem onClick={() => copy(pullRequest.url)}>Copy link</MenuItem>
-                    <MenuItem onClick={() => copy(name, `pr-name:${name}`)}>Copy {name}</MenuItem>
-                    {pullRequest.snapshot ? (
-                      <MenuItem
-                        onClick={() => copy(pullRequest.snapshot!.headBranch, `pr-branch:${name}`)}
-                      >
-                        Copy branch
-                      </MenuItem>
-                    ) : null}
-                    <MenuItem
-                      render={<a href={pullRequest.url} target="_blank" rel="noreferrer" />}
-                    >
-                      Open pull request
-                    </MenuItem>
-                  </RowActions>
-                </div>
-                {pullRequest.snapshot ? (
-                  <p className="break-words leading-5 text-muted-foreground">
-                    {pullRequest.snapshot.title}
-                  </p>
-                ) : null}
-              </div>
-            );
-          })}
-          {touchedEnvironmentPullRequests.map((pullRequest) => (
-            <div key={pullRequest.url} className={cn(rowClass, "flex-col items-stretch")}>
-              <div className="flex min-w-0 items-center gap-1.5">
-                <a
-                  href={pullRequest.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="min-w-0 truncate font-medium text-primary hover:underline"
-                >
-                  {pullRequest.name}
-                </a>
-                {pullRequest.state ? (
-                  <Badge
-                    size="sm"
-                    variant={
-                      pullRequest.state === "merged"
-                        ? "success"
-                        : pullRequest.state === "open"
-                          ? "info"
-                          : "secondary"
-                    }
-                  >
-                    {pullRequest.state}
-                  </Badge>
-                ) : null}
-                {pullRequest.environmentLabel ? (
-                  <Badge size="sm" variant="outline">
-                    {pullRequest.environmentLabel}
-                  </Badge>
-                ) : null}
-                <span className="flex-1" />
-                <RowActions
-                  label={pullRequest.name}
-                  copyLabel="Copy link"
-                  copied={isCopied(pullRequest.url)}
-                  onCopy={() => copy(pullRequest.url)}
-                >
-                  <MenuItem onClick={() => copy(pullRequest.url)}>Copy link</MenuItem>
-                  <MenuItem render={<a href={pullRequest.url} target="_blank" rel="noreferrer" />}>
-                    Open pull request
-                  </MenuItem>
-                </RowActions>
-              </div>
-              {pullRequest.title ? (
-                <p className="break-words leading-5 text-muted-foreground">{pullRequest.title}</p>
-              ) : null}
-            </div>
-          ))}
-        </section>
-      ) : null}
-      {rows.length ? (
-        <section className="space-y-1">
-          <SectionHeading>From the conversation</SectionHeading>
-          {rows.map((mark) => {
-            const environmentId =
-              mark.link?.type === "xwing_environment" ? mark.link.xwingEnvironmentId : null;
-            const label = mark.name ?? mark.url.replace(/^xwing-environment:/, "Xwing ");
-            const meta = [
-              preferences.service ? mark.service : "",
-              preferences.local ? markTimestamp(mark.timestamp, false, preferences.hour24) : "",
-              preferences.utc
-                ? `${markTimestamp(mark.timestamp, true, preferences.hour24)} UTC`
-                : "",
-            ].filter(Boolean);
-            return (
-              <div key={mark.url} className={rowClass}>
-                <div className="min-w-0 flex-1">
-                  {mark.contextSource ? (
-                    <Link
-                      to="/$environmentId/$threadId"
-                      params={buildThreadRouteParams({
-                        environmentId: threadRef.environmentId,
-                        threadId: mark.contextSource.threadId,
-                      })}
-                      className="block truncate text-primary hover:underline"
-                    >
-                      {label}
-                    </Link>
-                  ) : environmentId ? (
-                    <button
-                      type="button"
-                      className="block max-w-full truncate text-left text-primary hover:underline"
-                      onClick={() =>
-                        useThreadContextSidebarStore.getState().show("details", {
-                          thread: threadRef,
-                          environmentId,
-                          section: "details:environments",
-                        })
-                      }
-                    >
-                      {label}
-                    </button>
-                  ) : (
-                    <a
-                      href={mark.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block truncate text-primary hover:underline"
-                    >
-                      {label}
-                    </a>
-                  )}
-                  {meta.length ? (
-                    <p className="truncate text-3xs text-muted-foreground">{meta.join(" · ")}</p>
-                  ) : null}
-                  {preferences.description && mark.description ? (
-                    <p className="break-words text-muted-foreground">{mark.description}</p>
-                  ) : null}
-                </div>
-                <RowActions
-                  label={label}
-                  copyLabel="Copy link"
-                  copied={isCopied(mark.url)}
-                  onCopy={() => copy(mark.url)}
-                >
-                  <MenuItem onClick={() => copy(mark.url)}>Copy link</MenuItem>
-                  <MenuItem onClick={() => copy(markLine(mark), `line:${mark.url}`)}>
-                    Copy with details
-                  </MenuItem>
-                  {mark.description ? (
-                    <MenuItem onClick={() => copy(mark.description, `description:${mark.url}`)}>
-                      Copy description
-                    </MenuItem>
-                  ) : null}
-                  {environmentId ? (
-                    <MenuItem
-                      onClick={() =>
-                        useThreadContextSidebarStore.getState().show("details", {
-                          thread: threadRef,
-                          environmentId,
-                          section: "details:environments",
-                        })
-                      }
-                    >
-                      Open in Details
-                    </MenuItem>
-                  ) : mark.contextSource ? null : (
-                    <MenuItem render={<a href={mark.url} target="_blank" rel="noreferrer" />}>
-                      Open link
-                    </MenuItem>
-                  )}
-                </RowActions>
-              </div>
-            );
-          })}
-        </section>
-      ) : null}
-      {files.length || filesFromPartialHistory ? (
-        <section className="space-y-1">
-          <SectionHeading>
-            Files <span className="tabular-nums">{files.length}</span>
-          </SectionHeading>
-          {filesFromPartialHistory ? (
-            <div className="flex items-center gap-1 px-1.5 text-3xs text-muted-foreground">
-              <span>From loaded messages</span>
-              {history.hasMoreHistory ? (
-                <Button
-                  variant="ghost-muted"
-                  size="micro"
-                  disabled={history.loading}
-                  onClick={() =>
-                    void loadEarlierHistory({
-                      environmentId: threadRef.environmentId,
-                      input: { threadId: threadRef.threadId },
-                    })
-                  }
-                >
-                  {history.loading ? "Loading…" : "Load earlier"}
-                </Button>
-              ) : null}
-              {history.error !== null ? (
-                <p role="status" className="min-w-0 text-muted-foreground">
-                  {history.error}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-          {files.map((file) => (
-            <div key={file.key} className={rowClass}>
-              <PierreEntryIcon
-                pathValue={file.basename}
-                kind="file"
-                theme={theme}
-                className="mt-0.5 size-3.5 shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        className="block max-w-full truncate text-left text-primary hover:underline"
-                        onClick={() => openFileLink(file)}
-                      />
-                    }
-                  >
-                    {file.basename}
-                  </TooltipTrigger>
-                  <TooltipPopup>{file.displayPath}</TooltipPopup>
-                </Tooltip>
-                <p className="break-all text-3xs text-muted-foreground">{file.displayPath}</p>
-                {file.ranges.length ? (
-                  <div className="mt-0.5 flex flex-wrap gap-1">
-                    {file.ranges.map((range) => {
-                      const label = formatFileLinkRange(range);
-                      return (
-                        <Button
-                          key={label}
-                          variant="outline"
-                          size="micro"
-                          aria-label={`Open ${file.basename} at line ${label}`}
-                          onClick={() => openFileLink(file, range)}
-                        >
-                          {label}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </div>
-              <RowActions
-                label={file.basename}
-                copyLabel="Copy path"
-                copied={isCopied(`file:${file.filePath}`)}
-                onCopy={() => copy(file.filePath, `file:${file.filePath}`)}
-              >
-                <MenuItem onClick={() => copy(file.filePath, `file:${file.filePath}`)}>
-                  Copy path
-                </MenuItem>
-                {file.ranges.length ? (
-                  <MenuItem
-                    onClick={() => copy(fileLinkCopyText(file), `file-lines:${file.filePath}`)}
-                  >
-                    Copy path and lines
-                  </MenuItem>
-                ) : null}
-                <MenuItem onClick={() => openFileLink(file)}>Open file</MenuItem>
-                <FileRemoteMenuSection
-                  environmentId={threadRef.environmentId}
-                  cwd={fileLinkRoot}
-                  path={file.panelPath}
-                  ranges={file.ranges}
-                  formatRange={formatFileLinkRange}
-                  threadRef={threadRef}
-                />
-              </RowActions>
-            </div>
-          ))}
-        </section>
-      ) : null}
-      {marks.error ? <p role="alert">Could not load links.</p> : null}
-      {nothing && canRead ? (
-        filtered ? (
-          <p className="px-1.5 text-muted-foreground">No links match.</p>
-        ) : (
-          <Empty size="compact">
-            <EmptyMedia variant="icon">
-              <LinkIcon />
-            </EmptyMedia>
-            <EmptyDescription>
-              {marks.isPending
-                ? "Loading links…"
-                : "The ticket, pull requests, and links and files from the conversation appear here."}
-            </EmptyDescription>
-          </Empty>
-        )
-      ) : null}
-    </div>
+        ) : null}
+        {marks.error ? (
+          <p role="alert" className="px-2 py-1 text-xs">
+            Could not load links.
+          </p>
+        ) : null}
+      </Tabs.Panel>
+    </Tabs.Root>
+  );
+}
+
+function ExternalToolLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className={linkClass}>
+      {children}
+    </a>
+  );
+}
+
+function PullRequestLinkState({ state }: { state?: string | undefined }) {
+  if (!state) return null;
+  return (
+    <Badge
+      size="sm"
+      variant={
+        state === "merged"
+          ? "success"
+          : state === "open"
+            ? "info"
+            : state === "draft"
+              ? "outline"
+              : "secondary"
+      }
+    >
+      {state}
+    </Badge>
   );
 }
 
@@ -1010,7 +985,7 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
   const setOpen = (id: string | null) =>
     useThreadContextSidebarStore.getState().selectArtifact(threadRef, id);
   const [filter, setFilter] = useState("");
-  const { copy, isCopied } = useRowCopy();
+  const { copy, isCopied } = useSideToolCopy();
   const nowMinute = useNowMinute();
   if (open !== null)
     return (
@@ -1117,122 +1092,6 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
           </Empty>
         )
       ) : null}
-    </div>
-  );
-}
-
-export function ThreadRelated({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const shell = useThreadShell(threadRef);
-  const shells = useThreadRelationshipShells(threadRef);
-  const projection = useQuietThreadProjection(threadRef)?.projection;
-  const [filter, setFilter] = useState("");
-  const { copy } = useRowCopy();
-  const messagedBy = new Set(
-    projection?.messages.flatMap((message) => [
-      ...(message.origin &&
-      "threadId" in message.origin &&
-      message.origin.environmentId === threadRef.environmentId
-        ? [message.origin.threadId]
-        : []),
-      ...(message.notification?.source.kind === "thread_reply" &&
-      (message.notification.source.environmentId === undefined ||
-        message.notification.source.environmentId === threadRef.environmentId)
-        ? [message.notification.source.threadId]
-        : []),
-    ]),
-  );
-  const talkedWith = talkedWithThreads({
-    threadId: threadRef.threadId,
-    self: shell,
-    shells,
-    messagedBy,
-    transfers: projection?.contextTransfers ?? [],
-  });
-  const rows = withDelegates(
-    talkedWith.map(({ entry, relation }) => ({
-      id: entry.id,
-      title: entry.title,
-      branch: entry.branch ?? null,
-      relation,
-      role: relation === "Delegated to" ? (entry.delegateRole ?? null) : null,
-    })),
-    projection?.subagents ?? [],
-  );
-  const shown = rows.filter((row) =>
-    matchesToolFilter([row.title, row.relation, row.branch], filter),
-  );
-  const refOf = (threadId: string) =>
-    scopeThreadRef(threadRef.environmentId, ThreadId.make(threadId));
-  return (
-    <div className="space-y-4 text-xs">
-      {rows.length ? (
-        <ToolFilterInput label="Filter related threads" value={filter} onChange={setFilter} />
-      ) : null}
-      <section className="space-y-1">
-        <SectionHeading>Talked with</SectionHeading>
-        {shown.map((entry) => (
-          <div key={entry.id} className={rowClass}>
-            <Link
-              to="/$environmentId/$threadId"
-              params={buildThreadRouteParams(refOf(entry.id))}
-              className="min-w-0 flex-1"
-            >
-              <span className="flex items-center gap-1.5 text-3xs text-muted-foreground">
-                <span className="shrink-0">{entry.relation}</span>
-                <DelegateRoleChip role={entry.role} />
-              </span>
-              <span className="block break-words text-primary hover:underline">{entry.title}</span>
-            </Link>
-            <RowActions
-              label={entry.title}
-              copyLabel="Copy thread link"
-              copied={false}
-              onCopy={() =>
-                void copyThreadReference(
-                  threadChipCopyTarget(refOf(entry.id), entry.title, configuredHostedAppUrl()),
-                )
-              }
-            >
-              <MenuItem
-                onClick={() =>
-                  void copyThreadReference(
-                    threadChipCopyTarget(refOf(entry.id), entry.title, configuredHostedAppUrl()),
-                  )
-                }
-              >
-                Copy thread link
-              </MenuItem>
-              <MenuItem onClick={() => copy(entry.id, `id:${entry.id}`)}>Copy thread ID</MenuItem>
-              {entry.branch ? (
-                <MenuItem onClick={() => entry.branch && copy(entry.branch, `branch:${entry.id}`)}>
-                  Copy branch
-                </MenuItem>
-              ) : null}
-            </RowActions>
-          </div>
-        ))}
-        {!rows.length ? (
-          <Empty size="compact">
-            <EmptyMedia variant="icon">
-              <NetworkIcon />
-            </EmptyMedia>
-            <EmptyDescription>
-              Threads this one delegates to, forks or messages appear here.
-            </EmptyDescription>
-          </Empty>
-        ) : !shown.length ? (
-          <p className="px-1.5 text-muted-foreground">No threads match.</p>
-        ) : null}
-      </section>
-      <section className="space-y-2">
-        <SectionHeading>Suggested</SectionHeading>
-        <Empty size="compact">
-          <EmptyMedia variant="icon">
-            <LightbulbIcon />
-          </EmptyMedia>
-          <EmptyDescription>Agent-suggested related threads will appear here.</EmptyDescription>
-        </Empty>
-      </section>
     </div>
   );
 }

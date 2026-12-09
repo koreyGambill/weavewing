@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import type { OrchestrationV2ProjectedTurnItem } from "@weave/contracts";
 import { parseComposerContextHref } from "@weave/shared/composerContextReferences";
 import { chatMarkdownLinkSources } from "@weave/shared/markdownPipeline";
@@ -31,6 +32,8 @@ export interface ConversationFileLink {
   readonly panelPath: string;
   readonly displayPath: string;
   readonly basename: string;
+  /** The earliest loaded message that links this file. */
+  readonly addedAt?: string | undefined;
   /** Distinct cited ranges in line order. */
   readonly ranges: ReadonlyArray<FileLinkRange>;
 }
@@ -38,6 +41,7 @@ export interface ConversationFileLink {
 export interface LinkableMessage {
   readonly type: "user_message" | "assistant_message";
   readonly text: string;
+  readonly startedAt?: DateTime.Utc | null | undefined;
 }
 
 type TurnItem = OrchestrationV2ProjectedTurnItem["item"];
@@ -168,22 +172,29 @@ export function conversationFileLinks(
 ): ReadonlyArray<ConversationFileLink> {
   const cached = resultCache.get(messages);
   if (cached !== undefined && cached.cwd === cwd) return cached.files;
-  const byKey = new Map<string, { link: MessageFileLink; ranges: Map<string, FileLinkRange> }>();
+  const byKey = new Map<
+    string,
+    { link: MessageFileLink; ranges: Map<string, FileLinkRange>; addedAt?: string }
+  >();
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    for (const link of messageFileLinks(messages[index]!, cwd)) {
+    const message = messages[index]!;
+    for (const link of messageFileLinks(message, cwd)) {
       const entry = byKey.get(link.key) ?? { link, ranges: new Map<string, FileLinkRange>() };
+      if (message.startedAt) entry.addedAt = DateTime.formatIso(message.startedAt);
+      else delete entry.addedAt;
       if (link.range) {
         entry.ranges.set(`${link.range.line}-${link.range.endLine ?? ""}`, link.range);
       }
       byKey.set(link.key, entry);
     }
   }
-  const files = [...byKey.values()].map(({ link, ranges }) => ({
+  const files = [...byKey.values()].map(({ link, ranges, addedAt }) => ({
     key: link.key,
     filePath: link.filePath,
     panelPath: link.panelPath,
     displayPath: link.displayPath,
     basename: link.basename,
+    ...(addedAt ? { addedAt } : {}),
     ranges: [...ranges.values()].toSorted(
       (left, right) => left.line - right.line || (left.endLine ?? 0) - (right.endLine ?? 0),
     ),

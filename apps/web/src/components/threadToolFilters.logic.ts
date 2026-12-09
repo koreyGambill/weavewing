@@ -1,5 +1,3 @@
-import type { ThreadMark } from "@weave/contracts";
-
 /** Every word of the filter appears somewhere in the row's fields, ignoring case. */
 export function matchesToolFilter(
   fields: ReadonlyArray<string | null | undefined>,
@@ -13,70 +11,42 @@ export function matchesToolFilter(
     .every((word) => haystack.includes(word));
 }
 
-export function markTimestamp(value: string, utc: boolean, hour24: boolean): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const part = (local: number, universal: number) => (utc ? universal : local);
-  const pad = (number: number) => String(number).padStart(2, "0");
-  const hour = part(date.getHours(), date.getUTCHours());
-  return `${part(date.getFullYear(), date.getUTCFullYear())}-${pad(part(date.getMonth(), date.getUTCMonth()) + 1)}-${pad(part(date.getDate(), date.getUTCDate()))} ${pad(hour24 ? hour : hour % 12 || 12)}:${pad(part(date.getMinutes(), date.getUTCMinutes()))}${hour24 ? "" : hour < 12 ? " AM" : " PM"}`;
+export type LinkSort = "newest" | "oldest" | "service" | "link";
+export type LinksTab = "all" | "ticket" | "pull-request" | "file";
+
+interface LinkFields {
+  readonly kind: Exclude<LinksTab, "all"> | "mark" | "thread";
+  readonly service: string;
+  readonly label: string;
+  readonly added?: string | undefined;
+  readonly search: ReadonlyArray<string | null | undefined>;
 }
 
-export type LinkSort = "newest" | "oldest" | "service" | "link";
-
-/** Links from the conversation after the filter box, the service filter and the sort. */
-export function visibleMarks<
-  Mark extends Pick<ThreadMark, "url" | "service" | "timestamp" | "description" | "name">,
->(
-  marks: ReadonlyArray<Mark>,
-  options: {
-    readonly filter: string;
-    readonly service: string;
-    readonly sort: LinkSort;
-    readonly hour24: boolean;
-  },
-): Mark[] {
-  return marks
+/** Search and filter intersect with the tab, then sort the visible rows together. */
+export function selectLinks<Row extends LinkFields>(
+  rows: ReadonlyArray<Row>,
+  options: { tab: LinksTab; service: string; search: string; sort: LinkSort },
+): Row[] {
+  return rows
     .filter(
-      (mark) =>
-        (options.service === "all" || mark.service === options.service) &&
-        matchesToolFilter(
-          [
-            mark.url,
-            mark.name,
-            mark.service,
-            mark.description,
-            markTimestamp(mark.timestamp, false, options.hour24),
-            markTimestamp(mark.timestamp, true, options.hour24),
-          ],
-          options.filter,
-        ),
+      (row) =>
+        (options.tab === "all" || row.kind === options.tab) &&
+        (options.service === "all" || row.service === options.service) &&
+        matchesToolFilter([row.label, row.service, row.added, ...row.search], options.search),
     )
     .toSorted((left, right) => {
       switch (options.sort) {
-        case "newest":
-          return right.timestamp.localeCompare(left.timestamp);
-        case "oldest":
-          return left.timestamp.localeCompare(right.timestamp);
-        case "service":
-          return left.service.localeCompare(right.service) || left.url.localeCompare(right.url);
         case "link":
-          return left.url.localeCompare(right.url);
+          return left.label.localeCompare(right.label);
+        case "service":
+          return left.service.localeCompare(right.service) || left.label.localeCompare(right.label);
+        case "newest":
+        case "oldest":
+          if (!left.added || !right.added) return Number(!left.added) - Number(!right.added);
+          return (
+            (Date.parse(right.added) - Date.parse(left.added)) *
+            (options.sort === "newest" ? 1 : -1)
+          );
       }
     });
-}
-
-/** The text "Copy shown links" puts on the clipboard: one line per ticket, pull request and link, in view order. */
-export function linksCopyText(shown: {
-  readonly tickets: ReadonlyArray<{ ticket: string; label?: string; url?: string }>;
-  readonly pullRequests: ReadonlyArray<{ url: string; title?: string }>;
-  readonly marks: ReadonlyArray<string>;
-}): string {
-  return [
-    ...shown.tickets.map(({ ticket, label, url }) =>
-      [ticket, label, url].filter(Boolean).join(" "),
-    ),
-    ...shown.pullRequests.map(({ url, title }) => [url, title].filter(Boolean).join(" ")),
-    ...shown.marks,
-  ].join("\n");
 }

@@ -8,7 +8,6 @@ import {
   ThreadEnvironments,
   ThreadInspect,
   ThreadLinks,
-  ThreadRelated,
 } from "../components/ThreadToolViews";
 import { GatedThreadQuestionsPanel } from "../components/questions/ThreadQuestionsPanel";
 import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
@@ -96,38 +95,14 @@ function ThreadViewContent({
       );
     case "links":
       return (
-        <ViewSectionGroup
+        <ThreadLinks
+          key={`${threadRef.environmentId}:${threadRef.threadId}`}
+          threadRef={threadRef}
           followsPanelReveal={host === "panel"}
-          order={["links:links", "links:threads"]}
-        >
-          <ViewSection id="links:links" title="Pull requests, tickets, links and files">
-            {(actions) => (
-              <Padded>
-                <ThreadLinks threadRef={threadRef} actions={actions} />
-              </Padded>
-            )}
-          </ViewSection>
-          <ViewSection id="links:threads" title="Delegated, forked and messaged threads">
-            {() => (
-              <Padded>
-                <ThreadRelated threadRef={threadRef} />
-              </Padded>
-            )}
-          </ViewSection>
-        </ViewSectionGroup>
+        />
       );
     case "activity":
-      return (
-        <ViewSectionGroup followsPanelReveal={host === "panel"} order={["activity:runs"]}>
-          <ViewSection id="activity:runs" title="Runs">
-            {(actions) => (
-              <Padded>
-                <ThreadTimelineView threadRef={threadRef} actions={actions} />
-              </Padded>
-            )}
-          </ViewSection>
-        </ViewSectionGroup>
-      );
+      return <ThreadTimelineView threadRef={threadRef} />;
     case "details":
       return (
         <ViewSectionGroup

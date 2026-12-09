@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,6 +13,21 @@ const cwd = "/repo";
 const reply = (text: string): LinkableMessage => ({ type: "assistant_message", text });
 
 describe("conversationFileLinks", () => {
+  it("uses the first loaded reference for the date and keeps ranges from later messages", () => {
+    const first = DateTime.makeUnsafe("2026-12-01T08:30:00Z");
+    const second = DateTime.makeUnsafe("2026-12-02T08:30:00Z");
+    const [file] = conversationFileLinks(
+      [
+        { ...reply("[first](src/a.ts:2)"), startedAt: first },
+        { ...reply("[second](src/a.ts:7)"), startedAt: second },
+      ],
+      cwd,
+    );
+
+    expect(file?.addedAt).toBe("2026-12-01T08:30:00.000Z");
+    expect(file?.ranges).toEqual([{ line: 2 }, { line: 7 }]);
+  });
+
   it("lists each resolved file once, most recently linked first, with its cited ranges", () => {
     const links = conversationFileLinks(
       [

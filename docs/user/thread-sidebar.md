@@ -113,7 +113,7 @@ The thread's five views open in the side panel on the right:
 
 - **Checklist**: the agent's checklist, your follow-up flags, and tracked answers.
 - **Artifacts**: documents agents publish, with their questions.
-- **Links**: the ticket, pull requests, web links and files, then the threads this
+- **Links**: the ticket, pull requests, web links, files and the threads this
   one delegated to, forked, messaged or heard from.
 - **Activity**: when the thread and its delegates ran.
 - **Details**: workspace, branch, scripts and automations, then its environments, then
@@ -285,10 +285,11 @@ piece and in a thread's **Links** view.
 
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every
-shown link at once. On mobile, Links also lists the tickets on the thread's
-checklist with their state and title, and **Tickets** in the service menu shows only
-them. A link's **Copy with details** copies its time in
-UTC, service, URL and description on one line, and an open artifact starts on its
+shown link at once. On web and desktop, select **Thread** in the service filter
+to find related threads, or use the **UTC** toggle to switch the list's time zone.
+A web or desktop link's **Copy with details** uses the selected time zone.
+On mobile, **Tickets** in the service menu shows only checklist tickets.
+An open artifact starts on its
 latest version; **Older**, **Newer** and **Latest** step through its earlier versions. Answer the
 questions in a Markdown artifact's latest version, tap **Save answers**, then
 **Add to composer** and send your message; earlier versions are read only.
@@ -335,12 +336,11 @@ opening it in the mobile app returns to the message. Removing the bookmark remov
 **Follow-up behavior** in Settings, which decides what a message sent while an
 agent is busy does.
 
-**Runs** in Activity shows when the thread and everything it delegated ran: one row per
-thread, with its delegates and side chats indented beneath it, on a shared clock.
-Use it to see where a long task spent its time and which work ran in parallel.
-Hover a bar for its model, duration and how long it waited to start; click it to
-open that thread. On a thread that ran for days, pick a shorter window from the
-section's header. Delegates in a linked environment and plain forks are not shown.
+**Activity** shows when the thread, its delegates and side chats ran on a shared
+clock. Search by thread name, role or model to see where a long task spent its time
+and what ran in parallel. Hover a bar for its duration and how long it waited to
+start, or click it to open that thread. Use **Time window** on a long timeline to
+zoom in. Activity covers child threads in the same environment.
 
 **Environments** in Details shows Xwing environments used by the thread
 and its delegated children. Open an environment to see its repositories and apps,

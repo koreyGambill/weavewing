@@ -75,3 +75,20 @@ that calls no hook. Lint misses some bailouts, notably `try` with `finally` and
 compiles every file and fails on any skip. Async handlers rarely need `try`: an
 atom command settles into a result, so cleanup can follow the `await`. `useStableCallback` still
 marks handlers that leave a large component, as described above.
+
+## Side tools
+
+Use the shared [side tool frame](../../apps/web/src/components/SideToolFrame.tsx) so people
+can find the same controls in every tool.
+
+- Give the tool one compact strip with its name, tabs for multiple views, search and filter
+  together on the same line, then actions. Keep the strip on one line in narrow hosts and
+  let it scroll horizontally when necessary.
+- Render a single view directly. Put multiple views in the strip's tabs so each is reachable
+  without opening a collapsible section.
+- Align list values in columns under a header row. Give each row a copy action and use the
+  shared empty state when there are no rows.
+- Use one timestamp format throughout the tool. A UTC toggle switches the displayed time
+  zone for the whole tool.
+- Record a decision when removing or reshaping an existing pattern. Explain what changes and
+  why so a rewrite preserves the choices it inherits.

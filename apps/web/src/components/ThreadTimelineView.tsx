@@ -11,27 +11,38 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { formatDuration } from "@weave/shared/orchestrationTiming";
 import { ChartGanttIcon, ZoomInIcon } from "lucide-react";
 import { useState, type PointerEvent } from "react";
-import { createPortal } from "react-dom";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useClientSettings } from "../hooks/useSettings";
 import { tickTextContent } from "../lib/tickTextContent";
 import { cn } from "../lib/utils";
+import { useQuietThreadProjection, useQuietThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { threadTimelineGet } from "../state/threadInsights";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatDayAwareTimestamp } from "../timestampFormat";
 import {
   availableZooms,
+  groupTimelineBars,
   layoutTimeline,
   runEnd,
   summarizeTimeline,
   type TimelineBar,
-  type TimelineLaneLayout,
 } from "./threadTimeline.logic";
-import { CheckedLabel } from "./ToolFilterMenuTrigger";
+import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
+import { DelegateRoleChip } from "./chat/DelegateRoleChip";
+import { matchesToolFilter } from "./threadToolFilters.logic";
+import { ThreadGlyph } from "./ThreadGlyph";
+import {
+  formatSideToolTime,
+  SideToolCopyButton,
+  SideToolEmpty,
+  SideToolSearch,
+  SideToolStrip,
+  SideToolTable,
+  SideToolTime,
+  SideToolUtcToggle,
+  useSideToolCopy,
+} from "./SideToolFrame";
 import { Button } from "./ui/button";
-import { Empty, EmptyDescription, EmptyMedia } from "./ui/empty";
 import {
   Menu,
   MenuGroup,
@@ -78,17 +89,10 @@ const STATUS_LABEL: Partial<Record<string, string>> = {
   rolled_back: "Rolled back",
 };
 
-type Hover =
-  | { readonly kind: "run"; readonly run: number; readonly element: HTMLElement }
-  | { readonly kind: "lane"; readonly lane: TimelineLaneLayout; readonly element: HTMLElement };
+type Hover = { readonly run: number; readonly element: HTMLElement };
 
-export function ThreadTimelineView({
-  threadRef,
-  actions,
-}: {
-  threadRef: ScopedThreadRef;
-  actions: HTMLDivElement | null;
-}) {
+/** Activity for the selected thread and its child threads. */
+export function ThreadTimelineView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
     canRead
@@ -99,27 +103,15 @@ export function ThreadTimelineView({
       : null,
   );
   const timeline = query.data;
-  if (!canRead)
-    return <p className="text-xs text-muted-foreground">This connection cannot read runs.</p>;
-  if (query.error && !timeline)
-    return <p className="text-xs text-muted-foreground">{query.error}</p>;
-  if (!timeline) return null;
-  if (!timeline.runs.length)
-    return (
-      <Empty size="compact">
-        <EmptyMedia variant="icon">
-          <ChartGanttIcon />
-        </EmptyMedia>
-        <EmptyDescription>Runs of this thread and its delegates appear here.</EmptyDescription>
-      </Empty>
-    );
+  if (!canRead) return <SideToolEmpty>This connection cannot read runs.</SideToolEmpty>;
+  if (query.error && !timeline) return <SideToolEmpty>{query.error}</SideToolEmpty>;
+  if (!timeline) return <SideToolEmpty>Loading runs…</SideToolEmpty>;
   return (
     <TimelineChart
       key={`${threadRef.environmentId}:${threadRef.threadId}`}
       threadRef={threadRef}
       timeline={timeline}
       answeredAt={query.dataUpdatedAt}
-      actions={actions}
     />
   );
 }
@@ -128,17 +120,32 @@ function TimelineChart({
   threadRef,
   timeline,
   answeredAt,
-  actions,
 }: {
   threadRef: ScopedThreadRef;
   timeline: ThreadTimeline;
   /** When this answer arrived; it can be later than the minute tick, which a just-started run is. */
   answeredAt: number;
-  actions: HTMLDivElement | null;
 }) {
   const now = Math.max(minuteTickMs(useNowMinute()), answeredAt);
   const [zoom, onZoom] = useState<number | null>(null);
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const [search, setSearch] = useState("");
+  const [relationFilter, setRelationFilter] = useState("all");
+  const [utc, setUtc] = useState(false);
+  const { copy, isCopied } = useSideToolCopy();
+  const shells = useQuietThreadShells();
+  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const shellsById = new Map(
+    shells
+      .filter((shell) => shell.environmentId === threadRef.environmentId)
+      .map((shell) => [shell.id, shell]),
+  );
+  const projectedRoles = new Map(
+    projection?.subagents.flatMap((subagent) =>
+      subagent.childThreadId && subagent.delegateRole && !subagent.remoteChild
+        ? [[subagent.childThreadId, subagent.delegateRole] as const]
+        : [],
+    ),
+  );
   const navigate = useNavigate();
   const [hover, setHover] = useState<Hover | null>(null);
   const whole = layoutTimeline(timeline, { now, windowMs: null });
@@ -146,8 +153,29 @@ function TimelineChart({
   const windowMs = zooms.some((option) => option.ms === zoom) ? zoom : null;
   const layout = windowMs === null ? whole : layoutTimeline(timeline, { now, windowMs });
   const live = timeline.runs.some((run) => run.durationMs === null);
-  const time = (ms: number) =>
-    formatDayAwareTimestamp(new Date(ms).toISOString(), timestampFormat, now);
+  const time = (ms: number) => formatSideToolTime(ms, utc);
+  const rows = layout.lanes.flatMap((lane) => {
+    const id = ThreadId.make(lane.threadId);
+    const shell = shellsById.get(id);
+    const role = shell?.delegateRole ?? projectedRoles.get(id);
+    const relation =
+      lane.relation === "self" && (shell?.delegatedFrom || role)
+        ? "delegate"
+        : lane.relation === "self" && shell?.lineage.relationshipToParent === "subagent"
+          ? "subagent"
+          : lane.relation;
+    const label = RELATIONS.find((entry) => entry.relation === relation)?.label;
+    if (relationFilter !== "all" && relationFilter !== relation) return [];
+    return Array.from(groupTimelineBars(lane.bars, timeline), ([model, bars]) => ({
+      lane,
+      role,
+      model,
+      bars,
+      relation,
+      label,
+      seed: shell?.glyphSeed,
+    })).filter(({ model }) => matchesToolFilter([lane.title, role, label, model], search));
+  });
   const threadOf = (lane: number) =>
     scopeThreadRef(
       threadRef.environmentId,
@@ -160,116 +188,190 @@ function TimelineChart({
   };
   const onPointerOver = (event: PointerEvent) => {
     const found = runAt(event.target);
-    if (!found) return setHover((current) => (current?.kind === "run" ? null : current));
-    if (hover?.kind !== "run" || hover.run !== found.run)
-      setHover({ kind: "run", run: found.run, element: found.element });
+    if (!found) return setHover(null);
+    if (hover?.run !== found.run) setHover({ run: found.run, element: found.element });
   };
+  const showRows = timeline.runs.length > 0 && rows.length > 0;
+
   return (
-    <div className="space-y-3 text-xs">
-      {actions && zooms.length
-        ? createPortal(
-            <Menu>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <MenuTrigger
-                      render={
-                        <Button
-                          variant={windowMs === null ? "ghost" : "secondary"}
-                          size="icon-sm"
-                          aria-label="Time window"
-                        />
-                      }
-                    />
-                  }
-                >
-                  <ZoomInIcon />
-                </TooltipTrigger>
-                <TooltipPopup>Time window</TooltipPopup>
-              </Tooltip>
-              <MenuPopup align="end">
-                <MenuGroup>
-                  <MenuGroupLabel>Time window</MenuGroupLabel>
-                  <MenuRadioGroup
-                    value={String(windowMs ?? "all")}
-                    onValueChange={(next) => onZoom(next === "all" ? null : Number(next))}
+    <div className="space-y-2 text-xs">
+      <SideToolStrip
+        name="Activity"
+        summary={
+          <p className="shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
+            Wall{" "}
+            <span
+              ref={tickTextContent(
+                (ms) => formatSpan(summarizeTimeline(timeline, ms).wallMs),
+                live,
+              )}
+            />
+            {" · Agent "}
+            <span
+              ref={tickTextContent(
+                (ms) => formatSpan(summarizeTimeline(timeline, ms).agentMs),
+                live,
+              )}
+            />
+            {" · "}
+            {timeline.totals.runs.toLocaleString()} {timeline.totals.runs === 1 ? "run" : "runs"}
+          </p>
+        }
+        search={<SideToolSearch label="Search runs" value={search} onChange={setSearch} />}
+        filter={
+          <Menu>
+            <ToolFilterMenuTrigger label="Filter runs" active={relationFilter !== "all"} />
+            <MenuPopup align="end">
+              <MenuRadioGroup
+                value={relationFilter}
+                onValueChange={(value) => setRelationFilter(String(value))}
+              >
+                <MenuRadioItem value="all">
+                  <CheckedLabel>All runs</CheckedLabel>
+                </MenuRadioItem>
+                {RELATIONS.map(({ relation, label }) => (
+                  <MenuRadioItem key={relation} value={relation}>
+                    <CheckedLabel>{label}</CheckedLabel>
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        }
+        actions={
+          <>
+            <SideToolUtcToggle utc={utc} onChange={setUtc} />
+            {zooms.length ? (
+              <Menu>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <MenuTrigger
+                        render={
+                          <Button
+                            variant={windowMs === null ? "ghost" : "secondary"}
+                            size="icon-sm"
+                            aria-label="Time window"
+                          />
+                        }
+                      />
+                    }
                   >
-                    <MenuRadioItem value="all">
-                      <CheckedLabel>Whole thread</CheckedLabel>
-                    </MenuRadioItem>
-                    {zooms.map((option) => (
-                      <MenuRadioItem key={option.ms} value={String(option.ms)}>
-                        <CheckedLabel>{option.label}</CheckedLabel>
+                    <ZoomInIcon />
+                  </TooltipTrigger>
+                  <TooltipPopup>Time window</TooltipPopup>
+                </Tooltip>
+                <MenuPopup align="end">
+                  <MenuGroup>
+                    <MenuGroupLabel>Time window</MenuGroupLabel>
+                    <MenuRadioGroup
+                      value={String(windowMs ?? "all")}
+                      onValueChange={(next) => onZoom(next === "all" ? null : Number(next))}
+                    >
+                      <MenuRadioItem value="all">
+                        <CheckedLabel>Whole thread</CheckedLabel>
                       </MenuRadioItem>
-                    ))}
-                  </MenuRadioGroup>
-                </MenuGroup>
-              </MenuPopup>
-            </Menu>,
-            actions,
-          )
-        : null}
-      <dl className="grid grid-cols-3 gap-2">
-        {(
-          [
-            ["Wall", (ms: number) => formatSpan(summarizeTimeline(timeline, ms).wallMs)],
-            ["Agent", (ms: number) => formatSpan(summarizeTimeline(timeline, ms).agentMs)],
-            ["Runs", () => String(timeline.totals.runs)],
-          ] as const
-        ).map(([label, format]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-3xs text-muted-foreground">{label}</dt>
-            <dd ref={tickTextContent(format, live)} className="truncate font-medium tabular-nums" />
-          </div>
-        ))}
-      </dl>
-      <p
-        ref={tickTextContent((ms) => modelLine(summarizeTimeline(timeline, ms).models), live)}
-        className="text-3xs text-muted-foreground empty:hidden"
+                      {zooms.map((option) => (
+                        <MenuRadioItem key={option.ms} value={String(option.ms)}>
+                          <CheckedLabel>{option.label}</CheckedLabel>
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuGroup>
+                </MenuPopup>
+              </Menu>
+            ) : null}
+          </>
+        }
       />
-      <div>
-        <div className="flex justify-between gap-2 text-3xs text-muted-foreground tabular-nums">
-          <span className="truncate">{time(layout.start)}</span>
-          <span className="shrink-0">
-            {time(layout.end) === time(layout.start)
-              ? `+${formatDuration(layout.spanMs)}`
-              : time(layout.end)}
-          </span>
-        </div>
-        <div
-          className="mt-1 space-y-1.5"
-          onPointerOver={onPointerOver}
-          onPointerLeave={() => setHover(null)}
-          onClick={(event) => {
-            const found = runAt(event.target);
-            const run = found ? timeline.runs[found.run] : undefined;
-            if (run)
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(threadOf(run.lane)),
-              });
+      {showRows ? (
+        <SideToolTable
+          label="Thread activity"
+          headings={{
+            run: "Run",
+            role: "Role",
+            model: "Model",
+            timeline: (
+              <div className="flex min-w-36 justify-between gap-2 tabular-nums">
+                <SideToolTime value={layout.start} utc={utc} />
+                {time(layout.end) === time(layout.start) ? (
+                  `+${formatDuration(layout.spanMs)}`
+                ) : (
+                  <SideToolTime value={layout.end} utc={utc} />
+                )}
+              </div>
+            ),
+            actions: <span className="sr-only">Actions</span>,
           }}
         >
-          {layout.lanes.map((lane) => (
-            <div key={lane.lane} style={{ paddingLeft: `${Math.min(lane.depth, 6) * 8}px` }}>
-              <Link
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(threadOf(lane.lane))}
-                className="block truncate text-3xs leading-4 text-foreground/80 hover:underline focus-visible:underline"
-                onFocus={(event) => setHover({ kind: "lane", lane, element: event.currentTarget })}
-                onBlur={() => setHover(null)}
-              >
-                {lane.title || "Untitled thread"}
-              </Link>
-              <div className="relative h-2 overflow-hidden rounded-sm bg-muted/50">
-                {lane.bars.map((bar) => (
-                  <BarMark key={bar.run} bar={bar} relation={lane.relation} />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+          {rows.map(({ lane, role, model, bars, relation, label, seed }) => {
+            const key = `${lane.lane}:${model}`;
+            const title = lane.title || "Untitled thread";
+            const route = {
+              to: "/$environmentId/$threadId" as const,
+              params: buildThreadRouteParams(threadOf(lane.lane)),
+            };
+            return (
+              <tr key={key}>
+                <td className="w-full">
+                  <div
+                    className="flex min-w-24 items-start gap-1.5"
+                    style={{ paddingLeft: `${Math.min(lane.depth, 4) * 4}px` }}
+                  >
+                    <ThreadGlyph threadId={lane.threadId} seed={seed} className="size-4" />
+                    <div>
+                      <Link
+                        {...route}
+                        className="break-words font-medium hover:underline focus-visible:underline"
+                      >
+                        {title}
+                      </Link>
+                      {lane.relation !== "self" || relation !== "self" ? (
+                        <div className="text-3xs text-muted-foreground">{label}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                </td>
+                <td className="text-muted-foreground">
+                  <DelegateRoleChip role={role} />
+                  {role ? null : "–"}
+                </td>
+                <td className="text-muted-foreground [overflow-wrap:anywhere]">{model || "–"}</td>
+                <td className="w-2/5">
+                  <div
+                    className="relative h-2 overflow-hidden rounded-sm bg-muted/50"
+                    onPointerOver={onPointerOver}
+                    onPointerLeave={() => setHover(null)}
+                    onClick={(event) => {
+                      if (runAt(event.target)) void navigate(route);
+                    }}
+                  >
+                    {bars.map((bar) => (
+                      <BarMark key={bar.run} bar={bar} relation={relation} />
+                    ))}
+                  </div>
+                </td>
+                <td>
+                  <SideToolCopyButton
+                    label={`Copy activity: ${title}${model ? `, ${model}` : ""}`}
+                    tooltip="Copy activity"
+                    copied={isCopied(key)}
+                    onCopy={() =>
+                      copy([title, label, role, model].filter(Boolean).join(" · "), key)
+                    }
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </SideToolTable>
+      ) : (
+        <SideToolEmpty icon={<ChartGanttIcon />}>
+          {timeline.runs.length
+            ? "No runs match."
+            : "Runs of this thread and its delegates appear here."}
+        </SideToolEmpty>
+      )}
       {layout.hiddenLanes > 0 || layout.omittedRuns > 0 ? (
         <p className="text-3xs text-muted-foreground">
           {[
@@ -280,26 +382,24 @@ function TimelineChart({
             .join(" · ")}
         </p>
       ) : null}
-      <ul className="flex flex-wrap gap-x-3 gap-y-1 text-3xs text-muted-foreground">
-        {[
-          ...RELATIONS.map(({ label, fill }) => [label, fill] as const),
-          ["Failed", "bg-destructive"] as const,
-          ["Stopped", "bg-muted-foreground/40"] as const,
-        ].map(([label, fill]) => (
-          <li key={label} className="flex items-center gap-1">
-            <span className={cn("size-2 rounded-xs", fill)} />
-            {label}
-          </li>
-        ))}
-      </ul>
+      {showRows ? (
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 px-2 pb-1 text-3xs text-muted-foreground">
+          {[
+            ...RELATIONS.map(({ label, fill }) => [label, fill] as const),
+            ["Failed", "bg-destructive"] as const,
+            ["Stopped", "bg-muted-foreground/40"] as const,
+          ].map(([label, fill]) => (
+            <li key={label} className="flex items-center gap-1">
+              <span className={cn("size-2 rounded-xs", fill)} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <Tooltip open={hover !== null} onOpenChange={(open) => (open ? undefined : setHover(null))}>
         {hover ? (
           <TooltipPopup anchor={hover.element} side="bottom">
-            {hover.kind === "run" ? (
-              <RunDetails timeline={timeline} run={hover.run} time={time} />
-            ) : (
-              <LaneDetails timeline={timeline} lane={hover.lane} now={now} />
-            )}
+            <RunDetails timeline={timeline} run={hover.run} time={time} />
           </TooltipPopup>
         ) : null}
       </Tooltip>
@@ -359,38 +459,6 @@ function RunDetails({
       </p>
     </div>
   );
-}
-
-function LaneDetails({
-  timeline,
-  lane,
-  now,
-}: {
-  timeline: ThreadTimeline;
-  lane: TimelineLaneLayout;
-  now: number;
-}) {
-  const agentMs = lane.bars.reduce((sum, bar) => {
-    const run = timeline.runs[bar.run];
-    return run ? sum + runEnd(run, now) - run.startedAt : sum;
-  }, 0);
-  return (
-    <div className="space-y-0.5">
-      <p className="font-medium">{lane.title || "Untitled thread"}</p>
-      <p className="text-muted-foreground">
-        {RELATIONS.find((entry) => entry.relation === lane.relation)?.label} · {lane.bars.length}{" "}
-        {lane.bars.length === 1 ? "run" : "runs"} · {formatSpan(agentMs)}
-      </p>
-    </div>
-  );
-}
-
-function modelLine(models: ReadonlyArray<{ readonly model: string; readonly ms: number }>) {
-  const shown = models
-    .slice(0, 3)
-    .map((entry) => `${entry.model || "Unknown"} ${formatSpan(entry.ms)}`);
-  if (models.length > shown.length) shown.push(`${models.length - shown.length} more`);
-  return shown.join(" · ");
 }
 
 function formatSpan(ms: number) {
