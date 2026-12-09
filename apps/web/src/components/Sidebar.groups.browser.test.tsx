@@ -14,6 +14,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { randomUUID } from "~/lib/utils";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
@@ -110,7 +111,19 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       dispatch: ({ commands }) => {
         mutations(commands);
         let members = [...snapshot.memberships];
+        let groups = [...snapshot.groups];
         for (const command of commands) {
+          if (command.type === "group.create") {
+            groups = [
+              ...groups,
+              {
+                ...group(command.groupId, command.name),
+                kind: command.kind ?? "group",
+                status: command.kind === "initiative" ? "active" : null,
+              },
+            ];
+            continue;
+          }
           if (
             command.type !== "membership.add" &&
             command.type !== "membership.reorder" &&
@@ -126,7 +139,7 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
             members.push(membership(command.groupId, thread, command.order ?? members.length));
           }
         }
-        snapshot = { ...snapshot, sequence: snapshot.sequence + 1, memberships: members };
+        snapshot = { ...snapshot, sequence: snapshot.sequence + 1, groups, memberships: members };
         return snapshot;
       },
     },
@@ -265,6 +278,26 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   );
   expect(mutations).toHaveBeenCalledTimes(2);
 
+  _clock.mockRestore();
+  await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill("New initiative");
+  await palette.getByRole("option", { name: "New initiative", exact: true }).click();
+  const name = page.getByRole("textbox", { name: "Initiative name" });
+  await name.fill("Airfield");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect
+    .element(page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" }))
+    .toBeVisible();
+  expect(mutations).toHaveBeenLastCalledWith([
+    expect.objectContaining({
+      type: "group.create",
+      kind: "initiative",
+      name: "Airfield",
+      homeProjectId: PROJECT_ID,
+    }),
+  ]);
+
   await expect.element(page.getByText("Finish rollout")).toBeVisible();
   const chip = page.getByRole("button", { name: "Also here +1", exact: true });
   await expect.element(chip).toBeVisible();
@@ -297,5 +330,5 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await expect.element(page.getByRole("button", { name: "Demo +1", exact: true })).toBeVisible();
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
-  expect(mutations).toHaveBeenCalledTimes(2);
+  expect(mutations).toHaveBeenCalledTimes(3);
 });

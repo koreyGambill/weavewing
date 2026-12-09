@@ -149,7 +149,8 @@ import { primaryServerSettingsAtom, serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
-import { CommandId, GroupId } from "@weave/contracts";
+import { CommandId } from "@weave/contracts";
+import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import { useInitiatives } from "../hooks/useInitiatives";
 import {
   groupEnvironment,
@@ -374,6 +375,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
   const composerHandleRef = useRef<ChatComposerHandle | null>(null);
+  const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
 
   return (
     <ComposerHandleContext value={composerHandleRef}>
@@ -404,8 +406,12 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           setOpen={setOpen}
           openChildSearch={openChildSearch}
           initialContext={state.restoredSearch}
+          onCreateGroup={setGroupCreation}
         />
       </CommandDialog>
+      {groupCreation ? (
+        <GroupNameDialog target={groupCreation} onClose={() => setGroupCreation(null)} />
+      ) : null}
     </ComposerHandleContext>
   );
 }
@@ -425,6 +431,7 @@ function CommandPaletteDialog(props: {
     context: CommandPaletteReturnContext,
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
+  readonly onCreateGroup: (target: GroupCreationTarget) => void;
 }) {
   const composerHandleRef = useComposerHandleContext();
 
@@ -486,6 +493,7 @@ function CommandPaletteDialog(props: {
           setOpen={props.setOpen}
           openChildSearch={props.openChildSearch}
           initialContext={props.initialContext}
+          onCreateGroup={props.onCreateGroup}
         />
       )}
     </CommandDialogPopup>
@@ -526,6 +534,7 @@ function OpenCommandPaletteDialog(props: {
     context: CommandPaletteReturnContext,
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
+  readonly onCreateGroup: (target: GroupCreationTarget) => void;
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -1372,22 +1381,9 @@ function OpenCommandPaletteDialog(props: {
         searchTerms: [kind, "create"],
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          const name = window.prompt(`Name the ${kind}`)?.trim();
-          if (!name) return;
-          await dispatchGroup({
-            environmentId: targetProject.environmentId,
-            input: {
-              commandId: CommandId.make(randomUUID()),
-              commands: [
-                {
-                  type: "group.create",
-                  groupId: GroupId.make(randomUUID()),
-                  homeProjectId: targetProject.id,
-                  kind,
-                  name,
-                },
-              ],
-            },
+          props.onCreateGroup({
+            kind,
+            project: scopeProjectRef(targetProject.environmentId, targetProject.id),
           });
         },
       });

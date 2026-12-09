@@ -2,7 +2,7 @@ import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef, type Group, GroupId } from "@weave/contracts";
+import { type EnvironmentId, type ScopedProjectRef, type Group } from "@weave/contracts";
 import type { EnvironmentServerConfig } from "@weave/client-runtime/connection";
 import {
   dropThreadContext,
@@ -151,6 +151,7 @@ import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useInitiatives } from "../hooks/useInitiatives";
+import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import { useServerThreadGroups } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { PROJECT_FOLDER_ROW_HINT, useSidebarGrouping } from "../hooks/useSidebarGrouping";
@@ -1245,6 +1246,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const sidebarThreadHideLabels = useClientSettings((settings) => settings.sidebarThreadHideLabels);
   const [groupBy, setGroupBy] = useSidebarGrouping();
   const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
+  const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
   const [labelEditorThread, setLabelEditorThread] = useState<ScopedThreadRef | null>(null);
   const boringSidebarEnabled = groupBy === "project";
   const [threadOrder, setThreadOrder] = useLocalStorage(
@@ -1755,17 +1757,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "new-group":
           case "new-initiative": {
             const kind = clicked.value === "new-group" ? "group" : "initiative";
-            const name = window.prompt(`Name the ${kind}`)?.trim();
-            if (!name) return;
-            void serverGroups.send(group.environmentId, [
-              {
-                type: "group.create",
-                groupId: GroupId.make(randomUUID()),
-                homeProjectId: group.id,
-                kind,
-                name,
-              },
-            ]);
+            setGroupCreation({ kind, project: scopeProjectRef(group.environmentId, group.id) });
             return;
           }
           case "copy-path":
@@ -4238,6 +4230,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const defaultPlace = useDefaultPlace();
   return (
     <>
+      {groupCreation ? (
+        <GroupNameDialog target={groupCreation} onClose={() => setGroupCreation(null)} />
+      ) : null}
       {labelEditorThread === null ? null : (
         <ThreadLabelsDialog
           threadRef={labelEditorThread}
