@@ -685,9 +685,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             command = { ...common, type: "thread.mark-unread" };
             break;
           case "pin": {
-            // Always send a key, as the client does: the reducer ignores it for a
-            // thread that is already pinned, and a projection read before this
-            // command can be stale if an unpin commits in between.
+            // A concurrent unpin can commit before this pin, so compute an order key
+            // even if the projection still shows the thread as pinned.
             const orderKey = yield* topOfPinnedRunKey(threads);
             command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
             break;

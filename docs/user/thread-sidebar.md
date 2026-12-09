@@ -289,10 +289,10 @@ shown link at once. On web and desktop, select **Thread** in the service filter
 to find related threads, or use the **UTC** toggle to switch the list's time zone.
 A web or desktop link's **Copy with details** uses the selected time zone.
 On mobile, **Tickets** in the service menu shows only checklist tickets.
-An open artifact starts on its
-latest version; **Older**, **Newer** and **Latest** step through its earlier versions. Answer the
-questions in a Markdown artifact's latest version, tap **Save answers**, then
-**Add to composer** and send your message; earlier versions are read only.
+An artifact opens on its latest version. Use **Older**, **Newer** and **Latest**
+to navigate its versions. Answer the questions in a Markdown artifact's latest
+version, tap **Save answers**, then **Add to composer** and send your message.
+Earlier versions are read only.
 
 **Checklist** holds the commitments you and agents track for a thread. New items are
 yours; give one to the agent before adding it, or change who is responsible from
