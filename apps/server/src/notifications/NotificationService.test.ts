@@ -1062,11 +1062,29 @@ it.effect("keeps quiet automation reports visible without raising attention coun
     );
     const summary = (yield* service.listChannels()).find((item) => item.id === post.channelId);
     assert.strictEqual(summary?.unreadCount, 0);
-    assert.strictEqual(summary?.unacknowledgedCount, 0);
+    assert.strictEqual(summary?.unacknowledgedCount, 1);
+    assert.strictEqual(summary?.unacknowledgedAttentionCount, 0);
     assert.strictEqual(summary?.unreadHasIssues, false);
     assert.strictEqual(
       (yield* service.pageChannel({ channelId: channel.id })).posts[0]?.notificationSuppressed,
       true,
+    );
+    assert.lengthOf(
+      (yield* service.pageChannel({ channelId: channel.id, unacknowledged: true })).posts,
+      1,
+    );
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: channel.id,
+        postId: post.id,
+        action: { type: "acknowledge" },
+      },
+      author,
+    );
+    assert.strictEqual(
+      (yield* service.listChannels()).find((item) => item.id === channel.id)?.unacknowledgedCount,
+      0,
     );
     const legacy = yield* subscribe;
     const snapshot = yield* Queue.take(legacy);

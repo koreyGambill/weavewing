@@ -733,7 +733,10 @@ const make = Effect.gen(function* () {
       END) AS unreadCount,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through
         AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
-      count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id END) AS unacknowledgedCount,
+      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)}
+        AND (n.channel_notify_suppressed = 0 OR c.must_acknowledge = 1 OR c.slug = 'alerts') THEN n.id END) AS unacknowledgedCount,
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
+        AND ${awake(now, sql`n.snoozed_until`)} THEN n.id END) AS unacknowledgedAttentionCount,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity = 'critical' THEN n.id END) AS urgent,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL

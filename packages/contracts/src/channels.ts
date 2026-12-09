@@ -64,6 +64,7 @@ export const Channel = Schema.Struct({
   ),
   unreadCount: NonNegativeInt,
   unacknowledgedCount: NonNegativeInt,
+  unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
