@@ -7,7 +7,6 @@ import {
   type Group,
   type GroupTrackerLink,
   type ScopedThreadRef,
-  type ThreadId,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
@@ -15,6 +14,7 @@ import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
@@ -99,7 +99,12 @@ export function GoalEditor({
         >
           <label className="block text-sm">
             Name
-            <Input required value={name} onChange={(event) => setName(event.target.value)} />
+            <Input
+              required
+              maxLength={512}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
           </label>
           <label className="block text-sm">
             Summary
@@ -140,8 +145,6 @@ export function GoalRow({
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
-  const [threadId, setThreadId] = useState<ThreadId | "">("");
-  const [relation, setRelation] = useState<"member" | "watches">("member");
   const groupId = goal.id;
   const closed = status.kind === "done" || status.kind === "dropped";
   const summaryTime = goal.notesEditedAt;
@@ -301,71 +304,99 @@ export function GoalRow({
         />
       )}
       {linking && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setLinking(false);
-          }}
-        >
-          <DialogContent>
-            <DialogTitle>Link a thread</DialogTitle>
-            <form
-              className="space-y-3"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                if (
-                  threadId &&
-                  (await mutation.change({ type: "membership.add", groupId, threadId, relation }))
-                )
-                  setLinking(false);
-              }}
-            >
-              <label className="block text-sm">
-                Thread
-                <select
-                  className="block max-w-full"
-                  required
-                  value={threadId}
-                  onChange={(event) => setThreadId(event.target.value as ThreadId)}
-                >
-                  <option value="">Choose a thread</option>
-                  {threads
-                    .filter(
-                      (thread) =>
-                        thread.environmentId === environmentId &&
-                        thread.archivedAt === null &&
-                        !links.some(({ link }) => link.thread.threadId === thread.id),
-                    )
-                    .map((thread) => (
-                      <option key={thread.id} value={thread.id}>
-                        {thread.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="block text-sm">
-                Relationship
-                <select
-                  className="block"
-                  value={relation}
-                  onChange={(event) =>
-                    setRelation(event.target.value === "watches" ? "watches" : "member")
-                  }
-                >
-                  <option value="member">Helping</option>
-                  <option value="watches">Watching</option>
-                </select>
-              </label>
-              {mutation.error && <p role="alert">{mutation.error}</p>}
-              <DialogFooter>
-                <Button type="submit" disabled={!threadId || !mutation.allowed || mutation.pending}>
-                  Link thread
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <LinkThreadDialog
+          environmentId={environmentId}
+          groupId={groupId}
+          threads={threads.filter(
+            (thread) =>
+              thread.environmentId === environmentId &&
+              thread.archivedAt === null &&
+              !links.some(({ link }) => link.thread.threadId === thread.id),
+          )}
+          onClose={() => setLinking(false)}
+        />
       )}
     </article>
+  );
+}
+
+function LinkThreadDialog({
+  environmentId,
+  groupId,
+  threads,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  groupId: GroupId;
+  threads: readonly EnvironmentThreadShell[];
+  onClose: () => void;
+}) {
+  const mutation = useGoalMutation(environmentId);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [relation, setRelation] = useState<"member" | "watches">("member");
+  const thread = threads.find((candidate) => candidate.id === selected);
+  const items = threads.map((candidate) => ({ value: candidate.id, label: candidate.title }));
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogTitle>Link a thread</DialogTitle>
+        <form
+          className="space-y-3"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (
+              thread &&
+              (await mutation.change({
+                type: "membership.add",
+                groupId,
+                threadId: thread.id,
+                relation,
+              }))
+            )
+              onClose();
+          }}
+        >
+          <Select items={items} value={thread?.id ?? null} onValueChange={setSelected}>
+            <SelectTrigger aria-label="Thread">
+              <SelectValue placeholder="Choose a thread" />
+            </SelectTrigger>
+            <SelectPopup>
+              {items.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          <Select
+            items={[
+              { value: "member", label: "Helping" },
+              { value: "watches", label: "Watching" },
+            ]}
+            value={relation}
+            onValueChange={(value) => setRelation(value === "watches" ? "watches" : "member")}
+          >
+            <SelectTrigger aria-label="Relationship">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="member">Helping</SelectItem>
+              <SelectItem value="watches">Watching</SelectItem>
+            </SelectPopup>
+          </Select>
+          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogFooter>
+            <Button type="submit" disabled={!thread || !mutation.allowed || mutation.pending}>
+              Link thread
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

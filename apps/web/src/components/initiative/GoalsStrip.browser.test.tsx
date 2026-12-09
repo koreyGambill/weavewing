@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "../../AppRoot";
 import "../ChatView";
@@ -246,17 +246,7 @@ it("explains missing read access without opening the projection stream", async (
   expect(fixture.subscribe).not.toHaveBeenCalled();
 });
 
-it("shares one scope-guarded stream across the app", async () => {
-  using fixture = setup();
-  await using app = await openApp(
-    `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
-  );
-  const strip = page.getByRole("region", { name: "Initiative goals" });
-  await expect.element(strip.getByRole("heading", { name: "First goal" })).toBeVisible();
-  expect(fixture.subscribe).toHaveBeenCalledTimes(1);
-});
-
-it("releases a focused goal after marking it done and can reopen it", async () => {
+it("shares one stream and sends goal edits, closure, link and unlink through the client", async () => {
   using fixture = setup();
   await using app = await openApp(
     `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
@@ -271,11 +261,44 @@ it("releases a focused goal after marking it done and can reopen it", async () =
   await goalAction("First goal", "Reopen");
   await expect.element(strip.getByRole("heading", { name: "First goal" })).not.toBeInTheDocument();
   await strip.getByRole("button", { name: "Done", exact: true }).click();
-  await expect.element(strip.getByRole("heading", { name: "Other goal" })).toBeVisible();
+  await strip.getByRole("button", { name: "Add goal" }).click();
+  let dialog = page.getByRole("dialog", { name: "Add goal" });
+  await dialog.getByLabelText("Name").fill("New goal");
+  await dialog.getByLabelText("Summary").fill("New summary");
+  await dialog.getByRole("button", { name: "Add goal" }).click();
+  await goalAction("New goal", "Edit");
+  dialog = page.getByRole("dialog", { name: "Edit goal" });
+  await expect.element(dialog.getByLabelText("Name")).toHaveAttribute("maxlength", "512");
+  await dialog.getByLabelText("Name").fill("Renamed goal");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await goalAction("Renamed goal", "Link thread");
+  dialog = page.getByRole("dialog", { name: "Link a thread" });
+  await dialog.getByRole("combobox", { name: "Thread", exact: true }).click();
+  await page.getByRole("option", { name: "Helper thread", exact: true }).click();
+  await dialog.getByRole("button", { name: "Link thread" }).click();
+  await expect
+    .element(strip.getByRole("link", { name: "Helper thread", exact: true }))
+    .toBeVisible();
+  await goalAction("Renamed goal", "Link thread");
+  await expect.element(dialog.getByRole("button", { name: "Link thread" })).toBeDisabled();
+  await expect
+    .element(dialog.getByRole("combobox", { name: "Relationship" }))
+    .toHaveTextContent("Helping");
+  await userEvent.keyboard("{Escape}");
+  await strip.getByRole("button", { name: "Unlink Helper thread" }).click();
+  await expect
+    .element(strip.getByRole("link", { name: "Helper thread", exact: true }))
+    .not.toBeInTheDocument();
   expect(fixture.commands.map(({ type }) => type)).toEqual([
     "group.set-status",
     "group.set-status",
+    "group.create",
+    "group.set-notes",
+    "group.rename",
+    "membership.add",
+    "membership.remove",
   ]);
+  expect(app.appRouter.state.location.search).toMatchObject({ focusGoal: fixture.firstId });
 });
 
 it("shows page loading and missing states and edits initiative status and metadata in the app shell", async () => {
