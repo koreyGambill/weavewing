@@ -265,6 +265,18 @@ it.effect("skips a row that no longer decodes and refuses an invalid raise befor
     yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, repeat_count)
       VALUES ('notification:legacy', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z', 'info', 'Old', '{"kind":"legacy"}', 'legacy', 0)`;
     const good = yield* service.raise(raiseInput(agent("t1"), "Lands ran from bash"));
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected the Alerts channel");
+    const goodPage = yield* service.pageChannel({ channelId: alerts.id });
+    assert.deepStrictEqual(
+      goodPage.posts.map((post) => post.title),
+      ["Lands ran from bash"],
+    );
+    yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, read_at, dedupe_key)
+      VALUES ('newer-legacy', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z', 'info', 'Old', '{"kind":"legacy"}', '1970-01-01T00:00:00.000Z', 'newer-legacy')`;
+    const skipped = yield* service.pageChannel({ channelId: alerts.id, limit: 1 });
+    assert.deepStrictEqual(skipped, { posts: [], nextCursor: 3 });
+    assert.lengthOf((yield* service.pageChannel({ channelId: alerts.id, before: 3 })).posts, 1);
     const events = yield* subscribe;
     const snapshot = yield* Queue.take(events);
     assert.deepStrictEqual(
@@ -288,7 +300,7 @@ it.effect("skips a row that no longer decodes and refuses an invalid raise befor
     const refused = yield* Effect.flip(service.raise(raiseInput(agent("t1"), "x".repeat(121))));
     assert.strictEqual(refused._tag, "NotificationInvalidError");
     const rows = yield* sql<{ count: number }>`SELECT count(*) AS count FROM notifications`;
-    assert.strictEqual(rows[0]?.count, 2);
+    assert.strictEqual(rows[0]?.count, 3);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

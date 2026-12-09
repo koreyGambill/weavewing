@@ -671,8 +671,21 @@ const make = Effect.gen(function* () {
         AND (channel_id = ${ALERTS_ID} OR julianday(created_at) >= julianday(${now}) -
           (SELECT history_days FROM channels WHERE channels.id = notifications.channel_id))
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
-    const posts = yield* Effect.forEach(rows.slice(0, limit), toPost);
-    return { posts, nextCursor: rows.length > limit ? (posts.at(-1)?.id ?? null) : null };
+    const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
+      toPost(row).pipe(
+        Effect.asSome,
+        Effect.catch((error) =>
+          Effect.logWarning("Skipping a channel post that does not decode", {
+            sequence: row.channel_sequence,
+            errorTag: error._tag,
+          }).pipe(Effect.as(Option.none<ChannelPost>())),
+        ),
+      ),
+    );
+    return {
+      posts: decoded.flatMap(Option.toArray),
+      nextCursor: rows.length > limit ? (rows[limit - 1]?.channel_sequence ?? null) : null,
+    };
   }, Effect.mapError(channelStorageError));
 
   const postChannel = Effect.fn("NotificationService.postChannel")(
