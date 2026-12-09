@@ -60,9 +60,10 @@ async function mountGroupsFixture(
   options: {
     spanProjects?: boolean;
     leadInitiative?: boolean;
+    emptyInitiative?: boolean;
   } = {},
 ) {
-  const { spanProjects, leadInitiative } = options;
+  const { spanProjects, leadInitiative, emptyInitiative } = options;
   function resetTools() {
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useToolSidebarStore.persist.clearStorage();
@@ -129,6 +130,15 @@ async function mountGroupsFixture(
           statusChangedAt: now,
           leadThread: leadInitiative ? scopeThreadRef(ENVIRONMENT_ID, grouped.id) : null,
         },
+        ...(emptyInitiative
+          ? [
+              {
+                ...group(GroupId.make(randomUUID()), "Empty initiative"),
+                kind: "initiative" as const,
+                status: "active" as const,
+              },
+            ]
+          : []),
         { ...group(goalId, "Finish rollout"), kind: "goal", parentId: secondGroupId },
         {
           ...group(GroupId.make(randomUUID()), "Closed rollout"),
@@ -421,13 +431,12 @@ it("manages initiatives from the sidebar and palette", async () => {
   await palette.getByRole("option", { name: "Done initiatives", exact: true }).click();
   await palette.getByRole("option", { name: "Reopen Airfield", exact: true }).click();
   await expect.element(airfield).toBeVisible();
+  expect(mutations).toHaveBeenCalledTimes(3);
+});
 
-  await airfield.getByRole("button", { name: "Airfield group actions" }).click();
-  await page.getByRole("menuitem", { name: "Convert to group", exact: true }).click();
-  await expect
-    .element(airfield.getByRole("link", { name: "Open initiative Airfield" }))
-    .not.toBeInTheDocument();
-
+it("keeps the Project group dialog open when creation fails", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mutations } = await mountGroupsFixture(stack);
   async function groupBy(name: string) {
     await page.getByRole("button", { name: /^View:/ }).click();
     await page.getByRole("menuitemradio", { name, exact: true }).click();
@@ -447,7 +456,7 @@ it("manages initiatives from the sidebar and palette", async () => {
   await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();
   await groupBy("Named groups");
 
-  expect(mutations).toHaveBeenCalledTimes(5);
+  expect(mutations).toHaveBeenCalledTimes(1);
 });
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
@@ -567,4 +576,17 @@ it("gives initiative and goal names room in a narrow sidebar", async () => {
   await expect.element(goal).toBeVisible();
   expect(getComputedStyle(goal.element()).whiteSpace).toBe("nowrap");
   expect(goal.element().getBoundingClientRect().width).toBeGreaterThan(60);
+});
+
+it("converts an initiative without goals back to a plain group", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mutations } = await mountGroupsFixture(stack, { emptyInitiative: true });
+  const row = page.getByTestId("sidebar-thread-group").filter({ hasText: "Empty initiative" });
+  const open = row.getByRole("link", { name: "Open initiative Empty initiative" });
+  await expect.element(open).toBeInTheDocument();
+  await row.getByRole("button", { name: "Empty initiative group actions" }).click();
+  await page.getByRole("menuitem", { name: "Convert to group", exact: true }).click();
+  await expect.element(open).not.toBeInTheDocument();
+  await expect.element(row).toBeVisible();
+  expect(mutations).toHaveBeenCalledOnce();
 });
