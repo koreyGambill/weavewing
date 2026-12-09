@@ -18,6 +18,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { projectLocationFlags } from "./config.ts";
 import { withThreadTools } from "./thread.ts";
 
+const encodePostsPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 
 const list = Command.make("list", projectLocationFlags).pipe(
@@ -63,7 +64,7 @@ const read = Command.make("read", {
           },
           Schema.Struct({ page: ChannelPostsPage }),
         );
-        yield* Console.log(JSON.stringify(page));
+        yield* Console.log(yield* encodePostsPage(page));
       }),
     ),
   ),
@@ -76,7 +77,7 @@ const readBody = Effect.fn("cli.channel.readBody")(function* (path: string) {
       : (yield* FileSystem.FileSystem).stream(path, { bytesToRead: MAX_CHANNEL_BODY_BYTES + 1 });
   const limited = source.pipe(
     Stream.scan(
-      () => ({ total: 0, chunk: new Uint8Array(0) }),
+      (): { total: number; chunk: Uint8Array } => ({ total: 0, chunk: new Uint8Array(0) }),
       ({ total }, chunk) => ({
         total: total + chunk.byteLength,
         chunk: chunk.subarray(0, Math.max(0, MAX_CHANNEL_BODY_BYTES + 1 - total)),

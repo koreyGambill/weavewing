@@ -138,6 +138,9 @@ interface Row {
 }
 
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
+const channelAuthorJson = Schema.fromJsonString(ChannelPost.fields.author);
+const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
+const encodeChannelAuthor = Schema.encodeEffect(channelAuthorJson);
 const decodePost = Schema.decodeUnknownEffect(ChannelPost);
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 const isChannelError = Schema.is(ChannelError);
@@ -584,7 +587,8 @@ const make = Effect.gen(function* () {
       outcome: row.outcome,
       flagged: row.flagged === 1,
       acknowledgedAt: row.read_at,
-      acknowledgedBy: row.acknowledged_by === null ? null : JSON.parse(row.acknowledged_by),
+      acknowledgedBy:
+        row.acknowledged_by === null ? null : yield* decodeChannelAuthor(row.acknowledged_by),
       ...(row.source_url === null ? {} : { link: row.source_url }),
       ...(row.source_label === null ? {} : { linkLabel: row.source_label }),
       author,
@@ -772,10 +776,14 @@ const make = Effect.gen(function* () {
           const now = DateTime.formatIso(yield* DateTime.now);
           const action = input.action;
           switch (action.type) {
-            case "acknowledge":
+            case "acknowledge": {
+              const encodedAuthor = yield* encodeChannelAuthor(author).pipe(
+                Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
+              );
               yield* sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}),
-              acknowledged_by = coalesce(acknowledged_by, ${JSON.stringify(author)}) WHERE id = ${row.id}`;
+              acknowledged_by = coalesce(acknowledged_by, ${encodedAuthor}) WHERE id = ${row.id}`;
               break;
+            }
             case "unacknowledge":
               yield* sql`UPDATE notifications SET read_at = NULL, acknowledged_by = NULL WHERE id = ${row.id}`;
               break;
