@@ -6,7 +6,7 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import { Textarea } from "../ui/textarea";
 import type { Channel, ChannelDispatchInput } from "@weave/contracts";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -56,6 +56,15 @@ export function ConfirmDelete({
   );
 }
 
+const MAX_GUIDANCE_LENGTH = 280;
+const guidanceLineBreak = /[\r\n\u2028\u2029]/;
+
+function invalidGuidance(value: string): string | null {
+  if (guidanceLineBreak.test(value)) return "Keep guidance on one line.";
+  if (value.length > MAX_GUIDANCE_LENGTH) return "Use at most 280 characters.";
+  return null;
+}
+
 /** Edits the metadata and attention settings of a channel. */
 export function ChannelSettings({
   channel,
@@ -67,7 +76,12 @@ export function ChannelSettings({
   close: () => void;
 }) {
   const [name, setName] = useState(channel.name);
-  const [settings, setSettings] = useState(channel.settings);
+  const [settings, setSettings] = useState<Channel["settings"] & { guidance?: string }>(
+    channel.settings,
+  );
+  const guidanceHelpId = useId();
+  const [guidanceError, setGuidanceError] = useState<string | null>(null);
+  const guidance = settings.guidance ?? "";
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   if (deleting)
@@ -99,6 +113,11 @@ export function ChannelSettings({
             className="grid gap-3"
             onSubmit={async (event) => {
               event.preventDefault();
+              const error = invalidGuidance(guidance);
+              if (error || saving) {
+                setGuidanceError(error);
+                return;
+              }
               setSaving(true);
               if (
                 channel.kind === "feed" &&
@@ -112,7 +131,16 @@ export function ChannelSettings({
                 setSaving(false);
                 return;
               }
-              if (await mutate({ type: "channel.set-settings", channelId: channel.id, settings }))
+              const { guidance: draft, ...attention } = settings;
+              const trimmed = draft?.trim();
+              const next = trimmed ? { ...attention, guidance: trimmed } : attention;
+              if (
+                await mutate({
+                  type: "channel.set-settings",
+                  channelId: channel.id,
+                  settings: next,
+                })
+              )
                 close();
               else setSaving(false);
             }}
@@ -127,6 +155,51 @@ export function ChannelSettings({
                 onChange={(event) => setName(event.currentTarget.value)}
               />
             </label>
+            <div className="grid gap-1">
+              <label htmlFor={`${guidanceHelpId}-input`}>Guidance for agents</label>
+              <Input
+                id={`${guidanceHelpId}-input`}
+                aria-describedby={guidanceHelpId}
+                aria-invalid={guidanceError !== null}
+                maxLength={MAX_GUIDANCE_LENGTH}
+                value={guidance}
+                disabled={saving}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setSettings({ ...settings, guidance: value });
+                  setGuidanceError(invalidGuidance(value));
+                }}
+                onPaste={(event) => {
+                  const input = event.currentTarget;
+                  const pasted = event.clipboardData.getData("text/plain");
+                  const start = input.selectionStart ?? guidance.length;
+                  const end = input.selectionEnd ?? start;
+                  const error = invalidGuidance(
+                    guidance.slice(0, start) + pasted + guidance.slice(end),
+                  );
+                  if (error) {
+                    event.preventDefault();
+                    setGuidanceError(error);
+                  }
+                }}
+              />
+              <div
+                id={guidanceHelpId}
+                className="flex items-start gap-2 text-xs text-muted-foreground"
+              >
+                <p className="min-w-0 flex-1">
+                  Added to every agent’s instructions. Say when to post in this channel.
+                </p>
+                <span className="shrink-0 tabular-nums">
+                  {guidance.length}/{MAX_GUIDANCE_LENGTH}
+                </span>
+              </div>
+              {guidanceError ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {guidanceError}
+                </p>
+              ) : null}
+            </div>
             {(
               [
                 ["mustAcknowledge", "Must acknowledge"],

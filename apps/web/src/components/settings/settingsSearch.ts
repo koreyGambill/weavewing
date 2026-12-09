@@ -490,7 +490,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "waiting-cards",
-    title: "Waiting-on-you cards",
+    title: "Waiting cards",
     to: "/settings/threads",
     scope: "environment",
     searchTerms: ["question answer decision task todo waiting strip count sidebar defer"],

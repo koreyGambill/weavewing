@@ -2272,7 +2272,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:waiting-on-you",
-      title: "Show what is waiting on me",
+      title: "Open Waiting",
       searchTerms: ["waiting on you", "questions", "tasks", "notifications", "alerts"],
       icon: <UserRoundIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "waiting.show",

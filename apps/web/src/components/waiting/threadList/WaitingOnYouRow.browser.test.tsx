@@ -59,7 +59,7 @@ it("opens from the keyboard, moves with arrows, and hands focus back to the row 
       <WaitingOnYouRow />
     </SidebarProvider>,
   );
-  const row = screen.getByRole("button", { name: "Waiting on you: 2 threads waiting on you" });
+  const row = screen.getByRole("button", { name: "Waiting: 2 threads waiting on you" });
   await expect.element(row).toBeVisible();
 
   row.element().focus();
@@ -97,7 +97,7 @@ it("opens the Inbox view in the side panel from the list", async () => {
       <WaitingOnYouRow />
     </SidebarProvider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: /^Waiting on you/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^Waiting:/ }));
   await userEvent.click(page.getByRole("button", { name: /Open Inbox/ }));
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
 });

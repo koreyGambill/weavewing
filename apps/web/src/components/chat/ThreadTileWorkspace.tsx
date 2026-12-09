@@ -1,3 +1,4 @@
+import { useChannelSelection } from "../channels/channelNavigation";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -1013,6 +1014,7 @@ export function ThreadTileWorkspace(props: {
       surface.kind === "view" && surface.threadRef ? [surface.threadRef] : [],
     ),
   );
+  const waiting = useChannelSelection((selection) => selection.key === "waiting");
   const defaultTitle = (id: string) => {
     if (id === CONVERSATION_TAB_ID)
       return (sharedTitlebar && props.sharedTitlebar?.title) || "Main chat";
@@ -1021,6 +1023,7 @@ export function ThreadTileWorkspace(props: {
         ? (tileLayoutAreaLabel(savedLayout.pendingAreas[id]!) ?? "New tab")
         : "New tab";
     const surface = props.panels.surfaces.find((entry) => entry.id === id);
+    if (waiting && surface?.kind === "view" && surface.viewId === "inbox") return "Waiting";
     return surface
       ? surfaceTitle(
           surface,

@@ -138,11 +138,11 @@ export function useWaitingOnYouStrip(input: {
         ref={toggle}
         type="button"
         aria-expanded={open}
-        aria-label={`${open ? "Hide" : "Show"} what is waiting on you: ${spoken}`}
+        aria-label={`${open ? "Hide" : "Show"} Waiting: ${spoken}`}
         onClick={() => (open ? close() : setOpenForThread(threadKey))}
         className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <span className="shrink-0">Waiting on you</span>
+        <span className="shrink-0">Waiting</span>
         {summary.counts.map(({ kind, count }) => {
           const Icon = WAITING_KIND_ICON[kind];
           return (

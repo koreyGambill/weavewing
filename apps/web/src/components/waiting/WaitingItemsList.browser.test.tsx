@@ -92,6 +92,6 @@ it("keeps only each row's title and answer under 600 px", async () => {
   await using screen = await render(<List width={360} />);
   await expect.element(screen.getByRole("button", { name: "Done: T1" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: /T1.*Rotate/ })).toBeVisible();
-  const list = screen.getByRole("group", { name: "Waiting on you" }).element();
+  const list = screen.getByRole("group", { name: "Waiting" }).element();
   expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
 });

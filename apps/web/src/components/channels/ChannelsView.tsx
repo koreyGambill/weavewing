@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isWebUrl } from "../../browser/webUrl";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -112,7 +113,12 @@ export function ChannelsView() {
   const entries = useAtomValue(channelsAtom);
   const { key, alertEnvironment, notificationId, postId } = useChannelSelection();
   const threads = useAtomValue(waitingThreadsAtom);
-  if (key === "waiting") return <WaitingThreadsList threads={threads} />;
+  if (key === "waiting")
+    return (
+      <section aria-label="Waiting" className="min-h-0 flex-1 overflow-auto">
+        <WaitingThreadsList threads={threads} />
+      </section>
+    );
   const entry = alertEnvironment
     ? entries.find(
         (item) => item.channel.kind === "alerts" && item.environmentId === alertEnvironment,
@@ -142,6 +148,10 @@ function ChannelFeed({
   postId: number | null;
 }) {
   const { environmentId, channel } = entry;
+  const guidance =
+    "guidance" in channel.settings && typeof channel.settings.guidance === "string"
+      ? channel.settings.guidance
+      : null;
   const query = channelPosts({ environmentId, input: { channelId: channel.id, limit: 50 } });
   const result = useAtomValue(query);
   const commandAllowed = useAtomValue(channelDispatch.permissionAtom(environmentId));
@@ -301,6 +311,14 @@ function ChannelFeed({
             </>
           }
         />
+        {guidance ? (
+          <p
+            aria-label="Guidance for agents"
+            className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground wrap-anywhere"
+          >
+            {guidance}
+          </p>
+        ) : null}
         {notificationId !== null || postId !== null ? (
           <ChannelPostTarget
             entry={entry}
@@ -808,15 +826,23 @@ export function ChannelRailEntries({ named }: { named: boolean }) {
         </div>
       ) : null}
       {threads.waiting.length > 0 || threads.onAgent.length > 0 ? (
-        <Button
-          size={named ? "sm" : "icon-sm"}
-          variant="ghost"
-          aria-label="Waiting on you"
-          onClick={() => openChannels("waiting")}
-        >
-          <UserRoundIcon />
-          {named ? <span className="min-w-0 truncate">Waiting on you</span> : null}
-        </Button>
+        <Tooltip disabled={named}>
+          <TooltipTrigger
+            render={
+              <Button
+                size={named ? "sm" : "icon-sm"}
+                variant="ghost-toggle"
+                aria-label="Waiting"
+                aria-pressed={key === "waiting"}
+                onClick={() => openChannels("waiting")}
+              />
+            }
+          >
+            <UserRoundIcon />
+            {named ? <span className="min-w-0 truncate">Waiting</span> : null}
+          </TooltipTrigger>
+          <TooltipPopup side="left">Waiting</TooltipPopup>
+        </Tooltip>
       ) : null}
     </>
   );

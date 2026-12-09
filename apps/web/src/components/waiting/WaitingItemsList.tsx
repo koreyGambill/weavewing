@@ -82,7 +82,7 @@ export function WaitingItemsList({
   return (
     <div
       role="group"
-      aria-label="Waiting on you"
+      aria-label="Waiting"
       tabIndex={-1}
       ref={focusOnOpen}
       className="@container max-h-[min(18rem,40vh)] space-y-1.5 overflow-y-auto rounded-md outline-none"

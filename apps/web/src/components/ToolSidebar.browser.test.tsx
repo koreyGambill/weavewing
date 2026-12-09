@@ -43,6 +43,7 @@ import { RemoteMediaGate } from "./chat/RemoteMediaGate";
 import { environmentSession } from "~/state/session";
 import { threadListRead } from "~/state/threadWorkspace";
 import { openInbox } from "./inbox/openInbox";
+import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { SIDE_AREA_SETTLE_MS } from "./ToolSidebar";
@@ -2096,4 +2097,72 @@ it("opens the exact Alerts post by desktop notification ID", async () => {
     .element(screen.getByRole("button", { name: "Actions for The exact notification" }))
     .toBeVisible();
   expect(read).toHaveBeenCalledWith({ channelId: alertChannel.id, notificationId: id, limit: 1 });
+});
+
+it("titles the separate Waiting panel without changing its stored view", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("waiting-title", 1)], 1280);
+  await using _app = stack;
+  await act(() => openWaitingView());
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Waiting", exact: true })).toBeVisible();
+  await expect.element(panel.getByRole("region", { name: "Waiting", exact: true })).toBeVisible();
+  expect(useToolSidebarStore.getState().view).toBe("inbox");
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await expect.element(panel.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
+});
+
+it("rejects multiline and oversized guidance and shows saved guidance in the channel", async () => {
+  const guidance = "Post here when the nightly build fails.";
+  const channel: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000012" as Channel["id"],
+    name: "Nightly builds",
+    slug: "nightly-builds",
+    kind: "feed",
+    unreadCount: 0,
+    unacknowledgedCount: 0,
+  };
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  const save = vi.fn((input: ChannelDispatchInput) =>
+    input.type === "channel.set-settings"
+      ? Effect.promise(() => list.emit([{ ...channel, settings: input.settings }]))
+      : Effect.void,
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, save);
+  const { stack, screen } = await mountApp([threadWithHistory("channel-guidance", 1)], 1280);
+  await using _app = stack;
+  await list.emit([channel]);
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await screen.getByRole("button", { name: "Channels actions" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  const input = dialog.getByRole("textbox", { name: "Guidance for agents" });
+  await expect.element(input).toBeVisible();
+  const paste = (value: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", value);
+    return input.element().dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+  expect(paste("First line\nSecond line")).toBe(false);
+  await expect.element(dialog.getByRole("alert")).toHaveTextContent("Keep guidance on one line.");
+  expect(paste("x".repeat(281))).toBe(false);
+  await expect.element(dialog.getByRole("alert")).toHaveTextContent("Use at most 280 characters.");
+  await input.fill(guidance);
+  await expect.element(dialog.getByText(`${guidance.length}/280`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect.element(screen.getByText(guidance, { exact: true })).toBeVisible();
+  expect(save).toHaveBeenCalledWith({
+    type: "channel.set-settings",
+    channelId: channel.id,
+    settings: { ...channel.settings, guidance },
+  });
 });

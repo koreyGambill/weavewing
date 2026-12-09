@@ -174,7 +174,7 @@ export function waitingRowLabel(threads: number, unread: number): string {
     threads > 0 ? `${threads} ${threads === 1 ? "thread" : "threads"} waiting on you` : null,
     unread > 0 ? `${unread} unread ${unread === 1 ? "notification" : "notifications"}` : null,
   ].filter((part) => part !== null);
-  return parts.length === 0 ? "Waiting on you" : `Waiting on you: ${parts.join(", ")}`;
+  return parts.length === 0 ? "Waiting" : `Waiting: ${parts.join(", ")}`;
 }
 
 export interface WaitingInbox {

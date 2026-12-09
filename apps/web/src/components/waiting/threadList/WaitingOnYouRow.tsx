@@ -49,7 +49,7 @@ const SEVERITY_BADGE: Record<NotificationSeverity, "error" | "warning" | "second
 };
 
 /**
- * "Waiting on you" at the top of the thread list: how many threads wait on the user, and a short
+ * "Waiting" at the top of the thread list: how many threads wait on the user, and a short
  * list of them with alerts no thread owns. It reads only what the client already streams.
  */
 export function WaitingOnYouRow() {
@@ -114,7 +114,7 @@ export function WaitingOnYouRow() {
       onClick={() => setOpen(true)}
     >
       <UserRoundIcon />
-      <span className="min-w-0 flex-1 truncate text-sidebar-foreground">Waiting on you</span>
+      <span className="min-w-0 flex-1 truncate text-sidebar-foreground">Waiting</span>
       <span className="flex shrink-0 items-center gap-1">
         {unread > 0 ? (
           <span
@@ -157,7 +157,7 @@ export function WaitingOnYouRow() {
           finalFocus={triggerRef}
         >
           <SheetHeader>
-            <SheetTitle>Waiting on you</SheetTitle>
+            <SheetTitle>Waiting</SheetTitle>
           </SheetHeader>
           <div className="min-h-0 overflow-y-auto px-3 pb-4">{list}</div>
         </SheetPopup>

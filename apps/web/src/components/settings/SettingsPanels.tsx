@@ -1865,7 +1865,7 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       {!isProjectScope ? (
-        <SettingsSection id="waiting-on-you" title="Waiting on you">
+        <SettingsSection id="waiting-on-you" title="Waiting">
           <SettingsRow
             serverScoped
             {...searchableSetting("waiting-cards")}
@@ -1878,7 +1878,7 @@ export function ThreadsSettingsPanel() {
                 onCheckedChange={(checked) =>
                   updateSettings({ waitingCardsEnabled: Boolean(checked) })
                 }
-                aria-label="Waiting-on-you cards"
+                aria-label="Waiting cards"
               />
             }
           />

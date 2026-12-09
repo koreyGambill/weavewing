@@ -344,9 +344,9 @@ export function WorkMapView({ width }: { readonly width: number }) {
         </div>
 
         {map.waitingOnYou.length > 0 ? (
-          <section aria-label="Waiting on you" className="space-y-2">
+          <section aria-label="Waiting" className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
-              <h3 className="font-semibold">Waiting on you</h3>
+              <h3 className="font-semibold">Waiting</h3>
               {oldestWait !== null ? (
                 <span className="text-xs text-muted-foreground">
                   Oldest wait {formatWorkMapDuration(now - oldestWait)} ago
