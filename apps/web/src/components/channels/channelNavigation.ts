@@ -22,7 +22,7 @@ export const useChannelRail = create<{ expanded: boolean; toggle: () => void }>(
   ),
 );
 
-/** Opens the Channels dock, optionally on a particular feed or waiting list. */
+/** Opens the Feed dock, optionally on a particular feed or waiting list. */
 export function openChannels(
   key: string | null = null,
   alertEnvironment: string | null = null,

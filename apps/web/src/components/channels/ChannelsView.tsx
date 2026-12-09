@@ -144,7 +144,7 @@ export function ChannelsView() {
       <section aria-label="Waiting" className="min-h-0 flex-1 overflow-auto">
         <div className="px-2">
           <Button size="sm" variant="ghost" onClick={() => openChannels()}>
-            Open Channels
+            Open Feed
           </Button>
         </div>
         {threads.waiting.length || threads.onAgent.length ? (
@@ -301,7 +301,7 @@ function ChannelFeed({
   );
 
   return (
-    <section aria-label="Channels" className="@container/side-tool flex min-h-0 min-w-0 flex-1">
+    <section aria-label="Feed" className="@container/side-tool flex min-h-0 min-w-0 flex-1">
       <nav
         aria-label="Channel list"
         className="hidden w-32 shrink-0 overflow-auto border-r p-1 @min-[480px]/side-tool:block"
@@ -328,7 +328,7 @@ function ChannelFeed({
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SideToolStrip
-          name="Channels"
+          name="Feed"
           views={picker}
           search={{ value: search, onChange: setSearch, label: "Search posts" }}
           filter={
@@ -461,7 +461,7 @@ function ChannelFeed({
                   {filter !== "all" || search.trim()
                     ? "No posts match this view."
                     : entries.length === 1 && channel.kind === "alerts"
-                      ? "No feeds yet. Alerts is empty."
+                      ? "No custom channels yet. Alerts is empty."
                       : "No posts in this channel yet."}
                 </SideToolEmpty>
               ) : (

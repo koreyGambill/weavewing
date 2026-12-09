@@ -304,7 +304,7 @@ export function startThreadNotifications(
           ),
         },
         actionProps: {
-          children: "Open Channels",
+          children: "Open Feed",
           onClick: () => {
             toastManager.close(toastId);
             item.open();

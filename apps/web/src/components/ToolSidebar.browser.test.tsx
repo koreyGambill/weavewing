@@ -254,7 +254,7 @@ it("fills the workspace height and allows sending from the exposed composer whil
   const { stack, screen } = await mountApp([threadWithHistory("send-with-panel", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const inbox = toolbar.getByRole("button", { name: "Channels", exact: true });
+  const inbox = toolbar.getByRole("button", { name: "Feed", exact: true });
   await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const composer = document.querySelector("[data-chat-composer-stack]")!;
@@ -762,7 +762,7 @@ it("closes the thread drawer and focuses the panel when the shortcut opens it on
 });
 
 it.each([false, true])(
-  "closes the phone drawer and focuses Channels with an existing panel: %s",
+  "closes the phone drawer and focuses Feed with an existing panel: %s",
   async (existingPanel) => {
     const { stack, screen } = await mountApp([threadWithHistory("phone-inbox", 1)], 390);
     await using _app = stack;
@@ -781,7 +781,7 @@ it.each([false, true])(
     expect(document.querySelector('[data-mobile="true"][data-open]')).toBeNull();
     await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
     await expect.element(drawer).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
   },
 );
 
@@ -947,27 +947,27 @@ it("hides any view, opens a hidden view explicitly, and restores it by keyboard"
   await expect.element(hideLinks).toBeVisible();
   hideLinks.element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(page.getByRole("menuitemradio", { name: /^Links/ }).query()).toBeNull();
   hideMenu.element().focus();
   await userEvent.keyboard("{ArrowRight}");
-  const hide = page.getByRole("menuitem", { name: "Hide Channels" });
+  const hide = page.getByRole("menuitem", { name: "Hide Feed" });
   await expect.element(hide).toBeVisible();
   hide.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("button", { name: /^View: Checklist/ })).toHaveFocus();
   await act(() => openInbox());
-  await expect.element(screen.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  expect(page.getByRole("menuitemradio", { name: /^Channels/ }).query()).toBeNull();
-  const show = page.getByRole("menuitem", { name: "Show Channels" });
+  expect(page.getByRole("menuitemradio", { name: /^Feed/ }).query()).toBeNull();
+  const show = page.getByRole("menuitem", { name: "Show Feed" });
   await expect.element(show).toBeVisible();
   show.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(picker).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("menuitemradio", { name: /^Channels/ })).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: /^Feed/ })).toBeVisible();
 });
 
 it("opens Settings from Threads and moves it to a workspace tile", async () => {
@@ -1039,7 +1039,7 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{ArrowDown}");
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
-    // The Channels stays first; Checklist moves below Questions.
+    // Feed stays first; Checklist moves below Questions.
     expect(useToolSidebarStore.getState().toolOrder.slice(0, 3)).toEqual([
       "inbox",
       "questions",
@@ -1248,8 +1248,8 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await userEvent.click(toolbar.getByRole("button", { name: "Channels", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Feed", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Feed", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Float tool", exact: true }));
   await expect.element(panel).toHaveAttribute("data-side-area-floating", "true");
 
@@ -1257,7 +1257,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   expect(handles.length).toBe(8);
 
   const before = panel.element().getBoundingClientRect();
-  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Channels" }).element();
+  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Feed" }).element();
   leftHandle.dispatchEvent(
     new PointerEvent("pointerdown", {
       bubbles: true,
@@ -1285,7 +1285,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
 
   const afterLeft = panel.element().getBoundingClientRect();
   const cornerHandle = panel
-    .getByRole("button", { name: "Resize bottom-right corner of Channels" })
+    .getByRole("button", { name: "Resize bottom-right corner of Feed" })
     .element();
   cornerHandle.dispatchEvent(
     new PointerEvent("pointerdown", {
@@ -1313,7 +1313,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   );
 
   // Double-clicking a resize handle restores the default floating dimensions.
-  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Channels" }));
+  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Feed" }));
   await vi.waitFor(() =>
     expect(Math.round(panel.element().getBoundingClientRect().width)).toBe(
       Math.round(before.width),
@@ -1321,17 +1321,17 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   );
 });
 
-it("puts Channels first and opens it at full width and as a tile", async () => {
+it("puts Feed first and opens it at full width and as a tile", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const inbox = toolbar.getByRole("button", { name: "Channels", exact: true });
+  const inbox = toolbar.getByRole("button", { name: "Feed", exact: true });
   expect(toolbar.getByRole("button").elements()[0]).toBe(inbox.element());
   expect(toolbar.getByRole("button", { name: "Alerts", exact: true }).query()).toBeNull();
   expect(document.querySelector("[data-waiting-on-you-row]")).toBeNull();
   await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Feed", level: 2 })).toBeVisible();
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().top).toBe(0));
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await vi.waitFor(() => {
@@ -1340,7 +1340,7 @@ it("puts Channels first and opens it at full width and as a tile", async () => {
     expect(expanded.top).toBe(0);
   });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  await expect.element(screen.getByRole("tab", { name: "Channels", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Feed", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
 });
 
@@ -1450,8 +1450,8 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
     vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   });
   await vi.waitFor(() => expect(requests).toBeGreaterThan(0));
-  await userEvent.click(toolbar.getByRole("button", { name: "Channels", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Feed", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Feed", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await expect
     .element(panel.getByRole("button", { name: "Restore side panel size" }))
@@ -1679,7 +1679,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   );
   await using _app = stack;
   await list.emit([{ ...alertChannel, postsRevision: revision }]);
-  const bell = screen.getByRole("button", { name: "Channels", exact: true });
+  const bell = screen.getByRole("button", { name: "Feed", exact: true });
   await vi.waitFor(() =>
     expect(bell.element().querySelector("[data-view-mark]")?.textContent).toBe("1"),
   );
@@ -1687,7 +1687,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect.element(screen.getByText("New", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Show full" }).click();
   await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
-  const feed = screen.getByRole("region", { name: "Channels" });
+  const feed = screen.getByRole("region", { name: "Feed" });
   for (const width of [300, 560]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
     await vi.waitFor(() => {
@@ -1755,7 +1755,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   const confirmation = page.getByRole("dialog", { name: "Delete post?" });
   await expect.element(confirmation).toBeVisible();
   await confirmation.getByRole("button", { name: "Delete" }).click();
-  await expect.element(screen.getByText("No feeds yet. Alerts is empty.")).toBeVisible();
+  await expect.element(screen.getByText("No custom channels yet. Alerts is empty.")).toBeVisible();
 });
 
 it("opens no channel streams without orchestration read scope", async () => {
@@ -1771,7 +1771,7 @@ it("opens no channel streams without orchestration read scope", async () => {
   await using _app = stack;
   const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
   await vi.waitFor(() => expect(appAtomRegistry.get(session)._tag).toBe("Success"));
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
   await expect.element(screen.getByText("No channels available.")).toBeVisible();
   expect(subscribe).not.toHaveBeenCalled();
 });
@@ -1803,7 +1803,7 @@ it("shows feed attention marks and saves channel settings to the owning environm
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, save);
   const { stack, screen } = await mountApp([threadWithHistory("feeds", 1)], 1280);
   await using _app = stack;
-  const bell = screen.getByRole("button", { name: "Channels", exact: true });
+  const bell = screen.getByRole("button", { name: "Feed", exact: true });
   expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
   await bell.click();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
@@ -1813,7 +1813,7 @@ it("shows feed attention marks and saves channel settings to the owning environm
     .element(channelList.getByText("Unread posts", { exact: true }))
     .not.toBeInTheDocument();
   await screen
-    .getByRole("region", { name: "Channels" })
+    .getByRole("region", { name: "Feed" })
     .getByRole("button", { name: "Settings", exact: true })
     .click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
@@ -1858,8 +1858,8 @@ it("renders channel post file references without workspace chips or media loads"
   );
   const { stack, screen } = await mountApp([threadWithHistory("post-files", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
-  const feed = screen.getByRole("region", { name: "Channels" });
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Feed" });
   await expect.element(feed.getByText("Relative file", { exact: true })).toBeVisible();
   await expect.element(feed.getByText("Absolute file", { exact: true })).toBeVisible();
   await expect.element(feed.getByText("Image unavailable · Local image")).toBeVisible();
@@ -1897,8 +1897,8 @@ it("renders channel post labels literally and opens only safe web links", async 
   );
   const { stack, screen } = await mountApp([threadWithHistory("post-labels", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
-  const feed = screen.getByRole("region", { name: "Channels" });
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Feed" });
   await expect
     .element(feed.getByRole("button", { name: "Actions for Unsafe target" }))
     .toBeVisible();
@@ -1957,7 +1957,7 @@ it("requires channel post image consent even after the same URL was approved in 
     ).toBe(true),
   );
   await act(() => openInbox());
-  const feed = screen.getByRole("region", { name: "Channels" });
+  const feed = screen.getByRole("region", { name: "Feed" });
   const load = feed.getByRole("button", { name: "Load image from example.com" });
   await expect.element(load).toBeVisible();
   expect(feed.element().querySelector("img")).toBeNull();
@@ -2000,9 +2000,9 @@ it("creates an empty channel and shows typed creation failures and list-only def
   const { stack, screen } = await mountApp([threadWithHistory("create-channel", 1)], 1280);
   await using _app = stack;
   await list.emit([alertChannel]);
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
-  const panel = screen.getByRole("region", { name: "Channels" });
-  await panel.getByRole("button", { name: "Channels actions" }).click();
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  const panel = screen.getByRole("region", { name: "Feed" });
+  await panel.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "New channel" }).click();
   const dialog = page.getByRole("dialog", { name: "New channel" });
   const name = dialog.getByRole("textbox", { name: "Name" });
@@ -2021,7 +2021,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(panel.getByText("No posts in this channel yet.")).toBeVisible();
   const settings = async () => {
-    await panel.getByRole("button", { name: "Channels actions" }).click();
+    await panel.getByRole("button", { name: "Feed actions" }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     return page.getByRole("dialog", { name: "Channel settings" });
   };
@@ -2049,8 +2049,8 @@ it("shows the posting rate limit without discarding a channel draft", async () =
   using _post = answerRpc(WS_METHODS.channelsPost, post);
   const { stack, screen } = await mountApp([threadWithHistory("publish-channel", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
-  await screen.getByRole("button", { name: "Channels actions" }).click();
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  await screen.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "New post" }).click();
   const dialog = page.getByRole("dialog", { name: "New post" });
   const title = dialog.getByRole("textbox", { name: "Title" });
@@ -2093,7 +2093,7 @@ it("places the server read marker in older scrollback and refreshes that page on
   const { stack, screen } = await mountApp([threadWithHistory("history", 1)], 1280);
   await using _app = stack;
   await list.emit([feed]);
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
   await screen.getByRole("button", { name: "Load older posts" }).click();
   const line = screen.getByText("New", { exact: true });
   await expect.element(line).toBeVisible();
@@ -2133,8 +2133,8 @@ it("titles the separate Waiting panel without changing its stored view", async (
   await expect.element(panel.getByRole("heading", { name: "Waiting", exact: true })).toBeVisible();
   await expect.element(panel.getByRole("region", { name: "Waiting", exact: true })).toBeVisible();
   expect(useToolSidebarStore.getState().view).toBe("inbox");
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
-  await expect.element(panel.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  await expect.element(panel.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
 });
 
 it("rejects multiline and oversized guidance and shows saved guidance in the channel", async () => {
@@ -2162,7 +2162,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
   await using _app = stack;
   await list.emit([channel]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${channel.id}`));
-  await screen.getByRole("button", { name: "Channels actions" }).click();
+  await screen.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const input = dialog.getByRole("textbox", { name: "Guidance for agents" });
@@ -2207,8 +2207,8 @@ it("validates and saves the Alerts posting limit and acknowledgment setting", as
   const { stack, screen } = await mountApp([threadWithHistory("alerts-limit", 1)], 1280);
   await using _app = stack;
   await act(() => openInbox());
-  const panel = screen.getByRole("region", { name: "Channels" });
-  await panel.getByRole("button", { name: "Channels actions" }).click();
+  const panel = screen.getByRole("region", { name: "Feed" });
+  await panel.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const limit = dialog.getByRole("spinbutton", { name: "Posts per hour, per sender" });
@@ -2358,7 +2358,7 @@ it("marks live posts read at the bottom and leaves arrivals unread while browsin
     .element(screen.getByRole("button", { name: "Actions for Live post 22", exact: true }))
     .toBeInTheDocument();
   expect(reads).not.toHaveBeenCalledWith(marked(22));
-  await screen.getByRole("button", { name: "Channels actions" }).click();
+  await screen.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "Mark all read" }).click();
   await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(22)));
   rows = [post(23), ...rows];
@@ -2427,7 +2427,7 @@ it("keeps raw HTML literal and allows only safe web links in channel Markdown bo
   await using _app = stack;
   await list.emit([{ ...alertChannel, id: channelId }]);
   await act(() => openInbox());
-  const article = screen.getByRole("region", { name: "Channels" }).getByRole("article");
+  const article = screen.getByRole("region", { name: "Feed" }).getByRole("article");
   await expect.element(article).toBeVisible();
   const node = article.element();
   expect(node.textContent).toContain(raw);
@@ -2467,12 +2467,12 @@ it("lets a read-only connection browse channels without dispatching mutations", 
   await using _app = stack;
   await list.emit([readOnly]);
   await act(() => openInbox());
-  const feed = screen.getByRole("region", { name: "Channels" });
+  const feed = screen.getByRole("region", { name: "Feed" });
   await feed.getByRole("button", { name: "Actions for Backup failed" }).click();
   await expect.element(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
   expect(page.getByRole("menuitem", { name: "Acknowledge", exact: true }).query()).toBeNull();
   await userEvent.keyboard("{Escape}");
-  await feed.getByRole("button", { name: "Channels actions" }).click();
+  await feed.getByRole("button", { name: "Feed actions" }).click();
   await expect.element(page.getByRole("menuitem", { name: "Show UTC" })).toBeVisible();
   for (const name of ["Settings", "Mark all read", "New channel", "New post"]) {
     expect(page.getByRole("menuitem", { name, exact: true }).query()).toBeNull();
@@ -2507,7 +2507,7 @@ it("reports rename errors and returns to Alerts after deleting the selected feed
   await list.emit([alertChannel, feed]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${feed.id}`));
   const settings = async () => {
-    await screen.getByRole("button", { name: "Channels actions" }).click();
+    await screen.getByRole("button", { name: "Feed actions" }).click();
     await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
     return page.getByRole("dialog", { name: "Channel settings" });
   };
@@ -2526,7 +2526,7 @@ it("reports rename errors and returns to Alerts after deleting the selected feed
     .getByRole("dialog", { name: "Delete channel?" })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await expect.element(screen.getByText("No feeds yet. Alerts is empty.")).toBeVisible();
+  await expect.element(screen.getByText("No custom channels yet. Alerts is empty.")).toBeVisible();
 });
 
 it("keeps the expanded channel rail usable in a short window", async () => {
@@ -2606,7 +2606,7 @@ it("counts a suppressed unacknowledged post in its channel row without raising t
   await expect
     .element(screen.getByRole("button", { name: "Actions for Nightly build failed" }))
     .toBeVisible();
-  const bell = screen.getByRole("button", { name: "Channels", exact: true });
+  const bell = screen.getByRole("button", { name: "Feed", exact: true });
   expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
 });
 
@@ -2700,7 +2700,7 @@ it("retries an older channel page, keeps 250 posts contiguous, and marks read af
   expect(screen.getByRole("button", { name: "New posts, back to latest" }).query()).toBeNull();
 });
 
-it("keeps the Channels overflow count inline and opens Channels from Waiting", async () => {
+it("keeps the Feed overflow count inline and opens Feed from Waiting", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),
@@ -2718,14 +2718,12 @@ it("keeps the Channels overflow count inline and opens Channels from Waiting", a
     available!.style.height = "36px";
   });
   await expect
-    .element(rail.getByRole("button", { name: "Channels", exact: true }))
+    .element(rail.getByRole("button", { name: "Feed", exact: true }))
     .not.toBeInTheDocument();
   await rail.getByRole("button", { name: "More tools" }).click();
-  const item = page.getByRole("menuitem", { name: /^Channels/ });
+  const item = page.getByRole("menuitem", { name: /^Feed/ });
   await expect.element(item.getByText("1", { exact: true })).toBeVisible();
   expect(item.element().querySelector("[data-view-mark]")).toBeNull();
   await item.click();
-  await expect
-    .element(screen.getByRole("heading", { name: "Channels", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
 });
