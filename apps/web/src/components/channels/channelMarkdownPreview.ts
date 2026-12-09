@@ -1,56 +1,153 @@
 const PREVIEW_CHARACTERS = 600;
 const PREVIEW_LINES = 8;
+const EXTENDED_CHARACTERS = 1200;
+const EXTENDED_LINES = 12;
+const TABLE_ROWS = 3;
+const MIN_CODE_LINES = 3;
 const FENCE = /^((?: {0,3}>[ \t]?)* {0,3})(`{3,}|~{3,})(.*)$/;
+const QUOTE = /^(?: {0,3}>[ \t]?)*/;
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const BLOCK_START =
+  /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/;
+const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const MATH_FENCE = /^ {0,3}(\$\$+)[ \t]*$/;
+const REFERENCE_TITLE = /^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*(?:<[^>]+>|\S+)[ \t]+(["'(])/;
 
-/** Keeps complete Markdown lines within the preview budget and closes a truncated code fence. */
-export function channelMarkdownPreview(body: string): string {
-  if (
-    body.length <= PREVIEW_CHARACTERS &&
-    body.split(/\r\n|\r|\n/, PREVIEW_LINES + 1).length <= PREVIEW_LINES
-  ) {
-    return body;
+type Line = { text: string; end: number };
+type Boundary = { index: number; suffix: string };
+
+function completeLines(body: string): Line[] {
+  const lines: Line[] = [];
+  const prefix = body.slice(0, EXTENDED_CHARACTERS + 2);
+  for (const match of prefix.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
+    const end = match.index + match[0].length;
+    if (match[0] === "" || (!match[2] && end < body.length)) break;
+    lines.push({ text: match[1]!, end });
+    if (lines.length > EXTENDED_LINES) break;
   }
+  return lines;
+}
 
-  // Look past the budget only far enough to recognize a complete line ending.
-  const prefix = body.slice(0, PREVIEW_CHARACTERS + 2);
-  let safeEnd = 0;
-  let closing = "";
-  let fence: { indent: string; marker: string } | null = null;
+function normalFit(line: Line, index: number): boolean {
+  return index < PREVIEW_LINES && line.end <= PREVIEW_CHARACTERS;
+}
+
+function extendedFit(line: Line, index: number): boolean {
+  return index < EXTENDED_LINES && line.end <= EXTENDED_CHARACTERS;
+}
+
+function tableColumns(line: string): number {
+  return line
+    .replace(/\\./g, "x")
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|").length;
+}
+
+function tableStarts(lines: readonly Line[], index: number): boolean {
+  const header = lines[index]?.text ?? "";
+  const delimiter = lines[index + 1]?.text ?? "";
+  return (
+    /(^|[^\\])\|/.test(header) &&
+    TABLE_DELIMITER.test(delimiter) &&
+    tableColumns(header) === tableColumns(delimiter)
+  );
+}
+
+function tableRow(line: Line | undefined): line is Line {
+  return line !== undefined && Boolean(line.text.trim()) && !BLOCK_START.test(line.text);
+}
+
+function tableBoundary(lines: readonly Line[], index: number): Boundary | null {
+  let last = index + 1;
+  while (last < index + 1 + TABLE_ROWS) {
+    const next = lines[last + 1];
+    if (!tableRow(next) || !extendedFit(next, last + 1)) break;
+    last++;
+  }
+  return last > index + 1 ? { index: last, suffix: "" } : null;
+}
+
+function quoteDepth(line: string): number {
+  return QUOTE.exec(line)?.[0].split(">").length ?? 1;
+}
+
+function fenceBoundary(
+  lines: readonly Line[],
+  index: number,
+  indent: string,
+  marker: string,
+): Boundary | null {
+  const depth = quoteDepth(indent);
+  let safe: Boundary | null = null;
+  for (let next = index + 1; next < lines.length; next++) {
+    const line = lines[next]!;
+    if (quoteDepth(line.text) < depth) {
+      return safe ? { index: safe.index, suffix: "" } : null;
+    }
+    const close = FENCE.exec(line.text);
+    if (
+      close &&
+      quoteDepth(close[1]!) === depth &&
+      close[2]![0] === marker[0] &&
+      close[2]!.length >= marker.length &&
+      !close[3]!.trim()
+    ) {
+      return next - index > MIN_CODE_LINES && extendedFit(line, next)
+        ? { index: next, suffix: "" }
+        : safe;
+    }
+    if (next - index > MIN_CODE_LINES && !normalFit(line, next)) break;
+    const suffix = indent + marker;
+    if (!extendedFit(line, next + 1) || line.end + suffix.length > EXTENDED_CHARACTERS) break;
+    if (next - index >= MIN_CODE_LINES) safe = { index: next, suffix };
+  }
+  return safe;
+}
+
+function inlineBoundaries() {
   let labelDepth = 0;
   let destinationDepth = 0;
   let destinationEnd: string | null = null;
-  let lines = 0;
+  let code = 0;
+  let html: "comment" | "tag" | null = null;
+  let htmlQuote: string | null = null;
+  let referenceTitle: string | null = null;
+  const isOpen = () => Boolean(labelDepth || destinationDepth || code || html || referenceTitle);
 
-  for (const match of prefix.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
-    const end = match.index + match[0].length;
-    if (match[0] === "" || ++lines > PREVIEW_LINES) break;
-    if (end > PREVIEW_CHARACTERS || (!match[2] && end < body.length)) break;
-    if (end === body.length) return body;
-    const line = match[1]!;
-    const marker = FENCE.exec(line);
-    if (fence) {
-      if (
-        marker &&
-        marker[1] === fence.indent &&
-        marker[2]![0] === fence.marker[0] &&
-        marker[2]!.length >= fence.marker.length &&
-        !marker[3]!.trim()
-      ) {
-        fence = null;
+  return {
+    isOpen,
+    consume(line: string) {
+      if (!line.trim()) {
+        labelDepth = 0;
+        destinationDepth = 0;
+        destinationEnd = null;
+        code = 0;
+        html = null;
+        htmlQuote = null;
+        referenceTitle = null;
+        return;
       }
-    } else if (marker && (marker[2]![0] === "~" || !marker[3]!.includes("`"))) {
-      fence = { indent: marker[1]!, marker: marker[2]! };
-      labelDepth = 0;
-      destinationDepth = 0;
-      destinationEnd = null;
-    } else if (!line.trim()) {
-      labelDepth = 0;
-      destinationDepth = 0;
-      destinationEnd = null;
-    } else {
-      for (const match of line.matchAll(/\\.|\]\(|[[\]()<>"']/g)) {
+      const reference = !isOpen() ? REFERENCE_TITLE.exec(line) : null;
+      const text = reference ? line.slice(reference[0].length) : line;
+      if (reference) referenceTitle = reference[1] === "(" ? ")" : reference[1]!;
+      for (const match of text.matchAll(
+        /\\.|`+|<!--|-->|<\/?[A-Za-z][A-Za-z0-9-]*(?=[\t />]|$)|\]\(|[[\]()<>"']/g,
+      )) {
         const token = match[0];
-        if (destinationDepth) {
+        if (referenceTitle) {
+          if (token === referenceTitle) referenceTitle = null;
+        } else if (code) {
+          if (token[0] === "`" && token.length === code) code = 0;
+        } else if (html === "comment") {
+          if (token === "-->") html = null;
+        } else if (html === "tag") {
+          if (htmlQuote) {
+            if (token === htmlQuote) htmlQuote = null;
+          } else if (token === '"' || token === "'") htmlQuote = token;
+          else if (token === ">") html = null;
+        } else if (destinationDepth) {
           if (destinationEnd) {
             if (token === destinationEnd) destinationEnd = null;
             continue;
@@ -58,12 +155,18 @@ export function channelMarkdownPreview(body: string): string {
           if (token === "<") destinationEnd = ">";
           if (
             (token === '"' || token === "'") &&
-            (match.index === 0 || /\s/.test(line[match.index - 1]!))
+            (match.index === 0 || /\s/.test(text[match.index - 1]!))
           ) {
             destinationEnd = token;
           }
           if (token === "(" || token === "](") destinationDepth++;
           if (token === ")") destinationDepth--;
+        } else if (token[0] === "`") {
+          code = token.length;
+        } else if (token === "<!--") {
+          html = "comment";
+        } else if (token.startsWith("<") && token.length > 1) {
+          html = "tag";
         } else if (token === "[") {
           labelDepth++;
         } else if (labelDepth && (token === "]" || token === "](")) {
@@ -71,14 +174,85 @@ export function channelMarkdownPreview(body: string): string {
           if (token === "](") destinationDepth = 1;
         }
       }
+    },
+  };
+}
+
+/** Keeps bounded excerpts on safe Markdown boundaries and gives tables and fences room for data. */
+export function channelMarkdownPreview(body: string): string {
+  const lines = completeLines(body);
+  const last = lines.at(-1);
+  if (
+    last?.end === body.length &&
+    normalFit(last, lines.length - 1) &&
+    !lines.some((_, index) => tableStarts(lines, index) && tableRow(lines[index + 2 + TABLE_ROWS]))
+  )
+    return body;
+
+  const inline = inlineBoundaries();
+  let safeEnd = 0;
+  let suffix = "";
+  let introduction = false;
+  let continuedParagraph = false;
+  let math = "";
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (
+      !extendedFit(line, index) ||
+      (!normalFit(line, index) && !introduction && !continuedParagraph)
+    ) {
+      break;
     }
-    // A link label or destination can continue across a line break.
-    if (labelDepth || destinationDepth) continue;
-    const suffix = fence ? fence.indent + fence.marker : "";
-    if (end + suffix.length <= PREVIEW_CHARACTERS) {
-      safeEnd = end;
-      closing = suffix;
+    if (!inline.isOpen() && !math) {
+      const marker = FENCE.exec(line.text);
+      const fence = marker && (marker[2]![0] === "~" || !marker[3]!.includes("`"));
+      const table = tableStarts(lines, index);
+      if (fence || table) {
+        const boundary = fence
+          ? fenceBoundary(lines, index, marker![1]!, marker![2]!)
+          : tableBoundary(lines, index);
+        if (!boundary) break;
+        index = boundary.index;
+        safeEnd = lines[index]!.end;
+        suffix = boundary.suffix;
+        introduction = false;
+        continuedParagraph = false;
+        if (suffix || (table && tableRow(lines[index + 1]))) break;
+        continue;
+      }
     }
+
+    const mathMarker = !inline.isOpen() ? MATH_FENCE.exec(line.text)?.[1] : undefined;
+    if (math) {
+      if (!mathMarker || mathMarker.length < math.length) continue;
+      math = "";
+      introduction = false;
+      continuedParagraph = false;
+    } else if (mathMarker) {
+      math = mathMarker;
+      continue;
+    } else {
+      if (!inline.isOpen() && line.text.trim()) {
+        const setext = SETEXT.test(lines[index + 1]?.text ?? "");
+        if (HEADING.test(line.text) || setext || line.text.trimEnd().endsWith(":")) {
+          introduction = true;
+          if (setext && !HEADING.test(line.text)) index++;
+          continue;
+        }
+      }
+      inline.consume(line.text);
+      if (inline.isOpen()) continue;
+      if (!line.text.trim()) {
+        continuedParagraph = false;
+        if (introduction || !normalFit(line, index)) continue;
+      } else {
+        continuedParagraph ||= introduction;
+        introduction = false;
+      }
+    }
+    safeEnd = line.end;
+    suffix = "";
   }
-  return body.slice(0, safeEnd) + closing;
+  return body.slice(0, safeEnd) + suffix;
 }
