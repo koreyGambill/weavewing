@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   normalizeStoredViewTabId,
+  openedViewSurface,
   restoreViewSurface,
   persistViewSurface,
   viewAreaTitle,
@@ -12,7 +13,9 @@ import {
   viewTabTitle,
   viewTileThread,
   viewTileTitle,
+  type ViewSurface,
 } from "./viewTiles.logic";
+import type { WorkTab } from "../components/ToolSidebar.logic";
 
 const owner = scopeThreadRef("env" as EnvironmentId, ThreadId.make("owner"));
 const other = scopeThreadRef("env" as EnvironmentId, ThreadId.make("other"));
@@ -55,6 +58,26 @@ describe("view tiles", () => {
     expect(viewAreaTitle("view:pull-requests")).toBe("Pull requests");
     expect(viewAreaTitle("view:todos")).toBe("Checklist");
     expect(viewAreaTitle("view:retired")).toBeNull();
+  });
+
+  it("opens a Work tile per tab under Work's tile ids, and focuses one already showing it", () => {
+    const work = (id: ViewSurface["id"], workTab: WorkTab): ViewSurface => ({
+      id,
+      kind: "view",
+      viewId: "work-map",
+      workTab,
+    });
+    const open = (thread: typeof owner, tab: WorkTab) =>
+      openedViewSurface(surfaces, "work-map", owner, thread, tab);
+    // An Activity tile changed to Map holds the Activity id, so Activity opens under another.
+    const surfaces = [work("view:timeline", "work-map:map")];
+    expect(open(owner, "work-map:activity")).toEqual(work("view:work-map", "work-map:activity"));
+    expect(open(owner, "work-map:map")).toBe(surfaces[0]);
+    expect(open(owner, "work-map:pull-requests")).toEqual(
+      work("view:pull-requests", "work-map:pull-requests"),
+    );
+    // A tile locked to another thread is a different tile.
+    expect(open(other, "work-map:map").id).toBe("view:work-map:env:other");
   });
 
   it("reads saved view areas and recognises views that no longer exist", () => {
