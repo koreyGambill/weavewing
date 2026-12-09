@@ -1,4 +1,4 @@
-import { workspaceRelativeFilePath } from "@weave/shared/path";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@weave/shared/path";
 import { parentHostFolder } from "./filesRoot";
 
 export function resolveVimDirectory(
@@ -21,6 +21,7 @@ export function fileVimCommand(
   file: string | null,
   windows: boolean,
 ): string | null {
+  if (!isAbsolutePath(directory) || (file !== null && !isAbsolutePath(file))) return null;
   const paths = file === null ? [directory] : [directory, file];
   if (
     paths.some((path) =>
@@ -31,12 +32,23 @@ export function fileVimCommand(
     )
   )
     return null;
+  const relative = file === null ? null : workspaceRelativeFilePath(file, directory);
+  const fileArgument =
+    relative === null || relative.split("/").includes("..")
+      ? file
+      : windows
+        ? `.\\${relative.replaceAll("/", "\\")}`
+        : `./${relative}`;
   if (windows) {
+    // PowerShell recognizes smart quotes and expansions, and cmd expands percent and bang variables.
+    // A trailing backslash can escape the closing quote when Windows parses native arguments.
+    if (paths.some((path) => /["'\u2018-\u201f$%`!]/u.test(path)) || file?.endsWith("\\")) {
+      return null;
+    }
     // The terminal starts in directory on Windows, including in shells without &&.
-    if (paths.some((path) => /["$%`!“”‘’]/u.test(path))) return null;
-    return file === null ? "vim -- .\r" : `vim -- "${file}"\r`;
+    return fileArgument === null ? "vim -- .\r" : `vim -- "${fileArgument}"\r`;
   }
   // Escape backslashes outside quotes so this works in fish as well as POSIX shells.
   const quote = (path: string) => `'${path.replace(/['\\]/g, (character) => `'\\${character}'`)}'`;
-  return `cd -- ${quote(directory)} && vim -- ${file === null ? "." : quote(file)}\r`;
+  return `cd -- ${quote(directory)} && vim -- ${fileArgument === null ? "." : quote(fileArgument)}\r`;
 }
