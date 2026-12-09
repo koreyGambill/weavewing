@@ -1,3 +1,5 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import { isChannelPostSnoozed } from "./channelPostState";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -13,7 +15,7 @@ import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled
 import { readLocalApi } from "../../localApi";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 
 import {
   channelBellAttentionAtom,
@@ -584,13 +586,13 @@ function PostList({
   hasOlder?: boolean;
 }) {
   const query = props.search.trim().toLowerCase();
-  const now = useNowMinute();
+  const now = minuteTickMs(useNowMinute());
   const visible = posts
     .filter((post) => {
       if (query && !`${post.title}\n${post.body}`.toLowerCase().includes(query)) return false;
       if (props.filter === "dismissed") return !!post.alert?.dismissedAt;
       if (post.alert?.dismissedAt) return false;
-      const snoozed = (post.alert?.snoozedUntil ?? "") > now;
+      const snoozed = isChannelPostSnoozed(post, now);
       if (props.filter === "snoozed") return snoozed;
       if (snoozed) return false;
       if (props.filter === "flagged") return post.flagged;
@@ -615,13 +617,19 @@ function PostList({
         <div className="border-b px-3 py-1 text-xs text-muted-foreground">{days[index]}</div>
       ) : null}
       {post.id === newId ? <NewLine /> : null}
-      <PostMessage {...props} post={post} />
+      <PostMessage
+        entry={props.entry}
+        canWrite={props.canWrite}
+        mutate={props.mutate}
+        post={post}
+        snoozed={isChannelPostSnoozed(post, now)}
+      />
     </div>
   ));
 }
 
 function NewLine() {
-  return <div className="border-t border-warning px-3 text-xs text-warning">New</div>;
+  return <div className="border-t border-warning px-3 text-xs text-warning-foreground">New</div>;
 }
 
 function ChannelPostTarget({
@@ -649,7 +657,7 @@ function ChannelPostTarget({
   );
   const page = AsyncResult.getOrElse(result, () => null);
   const post = page?.posts[0];
-  const now = useNowMinute();
+  const now = minuteTickMs(useNowMinute());
   return (
     <div
       className="min-h-0 flex-1 overflow-auto"
@@ -667,7 +675,7 @@ function ChannelPostTarget({
           filter={
             post.alert?.dismissedAt
               ? "dismissed"
-              : (post.alert?.snoozedUntil ?? "") > now
+              : isChannelPostSnoozed(post, now)
                 ? "snoozed"
                 : "all"
           }
@@ -689,15 +697,16 @@ function ChannelPostTarget({
   );
 }
 
-function PostMessage({
+const PostMessage = memo(function PostMessage({
   entry,
   post,
+  snoozed,
   canWrite,
   mutate,
-}: Pick<PostListProps, "entry" | "canWrite" | "mutate"> & { post: ChannelPost }) {
+}: Pick<PostListProps, "entry" | "canWrite" | "mutate"> & { post: ChannelPost; snoozed: boolean }) {
   const { channel, environmentId } = entry;
   const [collapsed, setCollapsed] = useState(
-    post.body.length > 600 || post.body.split("\n").length > 8,
+    () => post.body.length > 600 || post.body.split("\n").length > 8,
   );
   const [deleting, setDeleting] = useState(false);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
@@ -706,7 +715,6 @@ function PostMessage({
   const utc = useSideToolPreferences((state) => state.utc);
   const thread = post.alert?.threadId;
   const link = post.link && isWebUrl(post.link) ? post.link : undefined;
-  const now = useNowMinute();
   const action = (value: PostAction) =>
     mutate({ type: "channel.post-action", channelId: channel.id, postId: post.id, action: value });
   const outcome = post.alert
@@ -789,7 +797,7 @@ function PostMessage({
                 </MenuItem>
                 {post.alert ? (
                   <>
-                    {post.alert.snoozedUntil && post.alert.snoozedUntil > now ? (
+                    {snoozed ? (
                       <MenuItem onClick={() => void action({ type: "unsnooze" })}>
                         Unsnooze
                       </MenuItem>
@@ -825,10 +833,10 @@ function PostMessage({
           <span
             className={
               outcome === "P0" || outcome === "fail"
-                ? "text-destructive"
+                ? "text-destructive-foreground"
                 : outcome === "P1" || outcome === "warn"
-                  ? "text-warning"
-                  : "text-success"
+                  ? "text-warning-foreground"
+                  : "text-success-foreground"
             }
           >
             {outcome} ·{" "}
@@ -888,7 +896,7 @@ function PostMessage({
       ) : null}
     </article>
   );
-}
+});
 
 /** Displays the expandable channel shortcuts and the independent waiting list. */
 export function ChannelRailEntries({ named }: { named: boolean }) {
