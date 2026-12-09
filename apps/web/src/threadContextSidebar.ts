@@ -73,7 +73,11 @@ export function summarizeThreadTools(workspace: ThreadWorkspace | null): ThreadT
 interface RelatedShell {
   readonly id: string;
   readonly forkedFrom?: { readonly type: string; readonly threadId?: string } | null;
-  readonly lineage: { readonly parentThreadId?: string | null };
+  readonly lineage: {
+    readonly parentThreadId?: string | null;
+    readonly relationshipToParent?: "fork" | "subagent" | null;
+    readonly sideChat?: boolean;
+  };
 }
 
 export type TalkedWithRelation =
@@ -81,6 +85,7 @@ export type TalkedWithRelation =
   | "Delegated to"
   | "Forked from"
   | "Fork"
+  | "Side chat"
   | "Messaged this thread"
   | "Shared context";
 
@@ -102,24 +107,34 @@ export function talkedWithThreads<Shell extends RelatedShell>(input: {
     entry.forkedFrom?.type === "run" ? entry.forkedFrom.threadId : undefined;
   return input.shells.flatMap((entry) => {
     if (entry.id === input.threadId) return [];
+    const isParent = entry.id === self?.lineage.parentThreadId;
+    const isChild = entry.lineage.parentThreadId === input.threadId;
+    const parentFork =
+      self &&
+      (entry.id === forkSource(self) || (isParent && self.lineage.relationshipToParent === "fork"));
+    const childFork =
+      forkSource(entry) === input.threadId ||
+      (isChild && entry.lineage.relationshipToParent === "fork");
     const relation: TalkedWithRelation | null =
-      entry.id === self?.lineage.parentThreadId
-        ? "Delegated this thread"
-        : entry.lineage.parentThreadId === input.threadId
-          ? "Delegated to"
-          : self && entry.id === forkSource(self)
-            ? "Forked from"
-            : forkSource(entry) === input.threadId
-              ? "Fork"
-              : input.messagedBy.has(entry.id)
-                ? "Messaged this thread"
-                : input.transfers.some(
-                      (transfer) =>
-                        transfer.sourceThreadId === entry.id ||
-                        transfer.targetThreadId === entry.id,
-                    )
-                  ? "Shared context"
-                  : null;
+      (isParent && self?.lineage.sideChat) || (isChild && entry.lineage.sideChat)
+        ? "Side chat"
+        : isParent && self?.lineage.relationshipToParent === "subagent"
+          ? "Delegated this thread"
+          : isChild && entry.lineage.relationshipToParent === "subagent"
+            ? "Delegated to"
+            : parentFork
+              ? "Forked from"
+              : childFork
+                ? "Fork"
+                : input.messagedBy.has(entry.id)
+                  ? "Messaged this thread"
+                  : input.transfers.some(
+                        (transfer) =>
+                          transfer.sourceThreadId === entry.id ||
+                          transfer.targetThreadId === entry.id,
+                      )
+                    ? "Shared context"
+                    : null;
     return relation ? [{ entry, relation }] : [];
   });
 }

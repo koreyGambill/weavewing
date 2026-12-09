@@ -187,7 +187,11 @@ describe("thread tool views", () => {
     const shell = (id: string, parent: string | null = null, forkOf?: string) => ({
       id,
       title: id,
-      lineage: { parentThreadId: parent },
+      lineage: {
+        parentThreadId: parent,
+        relationshipToParent:
+          forkOf && parent === forkOf ? ("fork" as const) : parent ? ("subagent" as const) : null,
+      },
       forkedFrom: forkOf ? { type: "run", threadId: forkOf } : null,
     });
     const self = shell("self", "lead", "origin");
@@ -200,7 +204,11 @@ describe("thread tool views", () => {
         shell("origin"),
         shell("worker", "self"),
         shell("sibling", "lead"),
-        shell("copy", null, "self"),
+        shell("copy", "self", "self"),
+        {
+          ...shell("side", "self", "self"),
+          lineage: { ...shell("side", "self", "self").lineage, sideChat: true },
+        },
         shell("asker"),
         shell("peer"),
         shell("stranger"),
@@ -213,6 +221,7 @@ describe("thread tool views", () => {
       ["origin", "Forked from"],
       ["worker", "Delegated to"],
       ["copy", "Fork"],
+      ["side", "Side chat"],
       ["asker", "Messaged this thread"],
       ["peer", "Shared context"],
     ]);
