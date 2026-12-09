@@ -13,11 +13,14 @@ export function feedChannelCount(channel: Channel) {
 export function feedBellLabel(
   { urgent, important, unread }: ReturnType<typeof feedAttention>,
   legacyUnread: number,
+  failed: boolean,
 ) {
   const parts = ["Feed"];
   if (urgent) parts.push(`${urgent} urgent to acknowledge`);
   if (important) parts.push(`${important} important to acknowledge`);
   const totalUnread = unread + legacyUnread;
   if (totalUnread) parts.push(`${totalUnread} unread`);
+  // A failing stream's zero proves nothing, so the label says so.
+  if (parts.length === 1 && failed) parts.push("could not load");
   return parts.join(", ");
 }

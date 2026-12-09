@@ -1,3 +1,4 @@
+import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -31,7 +32,13 @@ export function useInboxHeader() {
     selectDetail({ name: "Thread", params });
   };
   return {
-    accessibilityLabel: feedBellLabel(attention, legacyUnread),
+    accessibilityLabel: feedBellLabel(
+      attention,
+      legacyUnread,
+      environments.some((environment) =>
+        environment.legacy ? environment.failed : AsyncResult.isFailure(environment.channels),
+      ),
+    ),
     badge: inboxBadgeText(count),
     open: () =>
       setScreen(legacy.length > 0 && legacy.length === environments.length ? "legacy" : "feed"),

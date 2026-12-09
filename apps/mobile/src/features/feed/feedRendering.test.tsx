@@ -113,10 +113,12 @@ vi.mock("@legendapp/list/react-native", () => ({
     onScroll,
     ListHeaderComponent,
     ListFooterComponent,
+    ListEmptyComponent,
   }: {
     data: readonly ChannelPost[];
     ListHeaderComponent?: ReactNode;
     ListFooterComponent?: ReactNode;
+    ListEmptyComponent?: ReactNode;
     renderItem: (row: { item: ChannelPost; index: number }) => ReactNode;
     onScroll: (event: {
       nativeEvent: {
@@ -146,6 +148,7 @@ vi.mock("@legendapp/list/react-native", () => ({
           {renderItem({ item, index })}
         </div>
       ))}
+      {data.length === 0 ? ListEmptyComponent : null}
       {ListFooterComponent}
     </section>
   ),
@@ -444,6 +447,33 @@ it("shows a snoozed alert in All the moment its snooze ends, not at the next min
   await act(async () => root.unmount());
   registry.dispose();
   vi.useRealTimers();
+});
+
+it("says older pages may hold snoozed alerts when the loaded ones have none", async () => {
+  server.set(undefined, { posts: [alertPost], nextCursor: alertPost.id });
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          channel={alertChannel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const snoozed = [...container.querySelectorAll("button")].find(
+    (item) => item.textContent === "Snoozed",
+  );
+  await act(async () => snoozed?.click());
+  expect(container.textContent).toContain("Load older posts to look further back.");
+  expect(container.textContent).not.toContain("No snoozed alerts.");
+  await act(async () => root.unmount());
+  registry.dispose();
 });
 
 it("refreshes bridged posts after flagging and deletion during a gap and drops them when history shrinks", async () => {

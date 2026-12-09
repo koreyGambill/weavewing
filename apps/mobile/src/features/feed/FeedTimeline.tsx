@@ -88,7 +88,10 @@ export function FeedTimeline(props: TimelineProps) {
             const selected = alertFilters.find(({ value }) => value === nativeEvent.event);
             if (selected) setFilter(selected.value);
           }}
-          className="self-start"
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`Filter posts, ${alertFilters.find(({ value }) => value === filter)?.label}`}
+          style={{ alignSelf: "flex-start" }}
         >
           <Text className="min-h-11 py-2 text-primary-text">
             {alertFilters.find(({ value }) => value === filter)?.label} posts
@@ -281,15 +284,17 @@ function TimelineList({
             : AsyncResult.isInitial(headResult) ||
                 pages.some(({ result }) => AsyncResult.isInitial(result))
               ? "Loading posts…"
-              : filter === "flagged"
-                ? "No flagged posts."
-                : filter === "unacknowledged"
-                  ? "No posts to acknowledge."
-                  : filter === "snoozed"
-                    ? "No snoozed alerts."
-                    : filter === "dismissed"
-                      ? "No dismissed alerts."
-                      : "No posts yet."}
+              : cursor != null
+                ? "None in recent posts. Load older posts to look further back."
+                : filter === "flagged"
+                  ? "No flagged posts."
+                  : filter === "unacknowledged"
+                    ? "No posts to acknowledge."
+                    : filter === "snoozed"
+                      ? "No snoozed alerts."
+                      : filter === "dismissed"
+                        ? "No dismissed alerts."
+                        : "No posts yet."}
         </Text>
       }
       renderItem={({ item: post, index }) => {
@@ -390,7 +395,9 @@ function TimelineList({
                     onPress={() => onThread({ environmentId, threadId: openThread })}
                   />
                 ) : null}
-                {canManage ? <PostActions post={post} now={now} action={action} /> : null}
+                {canManage ? (
+                  <PostActions key={post.id} post={post} now={now} action={action} />
+                ) : null}
               </View>
             </View>
           </View>
@@ -493,6 +500,9 @@ function PostActions({
     <Menu
       actions={actions.map(({ label }, index) => ({ id: String(index), title: label }))}
       onPressAction={({ nativeEvent }) => actions[Number(nativeEvent.event)]?.run()}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`Actions for ${post.title}`}
     >
       <Text className="min-h-11 px-4 py-2 text-primary-text">Actions</Text>
     </Menu>

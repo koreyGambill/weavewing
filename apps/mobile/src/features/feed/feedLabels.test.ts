@@ -36,8 +36,17 @@ it("shows only unread counts for unmuted ordinary channels", () => {
 });
 
 it("speaks only nonzero counts and distinguishes unread from acknowledgment", () => {
-  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0 }, 0)).toBe("Feed");
-  expect(feedBellLabel({ urgent: 0, important: 2, unread: 0 }, 1)).toBe(
+  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0 }, 0, false)).toBe("Feed");
+  expect(feedBellLabel({ urgent: 0, important: 2, unread: 0 }, 1, false)).toBe(
     "Feed, 2 important to acknowledge, 1 unread",
+  );
+});
+
+it("says a failing stream could not load instead of implying nothing is waiting", () => {
+  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0 }, 0, true)).toBe(
+    "Feed, could not load",
+  );
+  expect(feedBellLabel({ urgent: 1, important: 0, unread: 0 }, 0, true)).toBe(
+    "Feed, 1 urgent to acknowledge",
   );
 });
