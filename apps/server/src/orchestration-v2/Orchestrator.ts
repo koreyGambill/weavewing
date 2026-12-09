@@ -10013,17 +10013,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeProviderThread,
       command,
     );
-    const targetWorkspaceCwd =
-      projection.thread.worktreePath ??
-      (yield* runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection })
-        .pipe(mapDispatchError(command))).cwd ??
-      process.cwd();
-    const workspaceChanged =
-      activeConversationCwd !== undefined && activeConversationCwd !== targetWorkspaceCwd;
     const isProviderSwitch =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
+    // Only a move or a switch compares workspaces; a first send has nothing to compare against.
+    const targetWorkspaceCwd =
+      activeConversationCwd === undefined && !isProviderSwitch
+        ? undefined
+        : (projection.thread.worktreePath ??
+          (yield* runtimePolicy
+            .resolve({ thread: projection.thread, modelSelection })
+            .pipe(mapDispatchError(command))).cwd ??
+          process.cwd());
+    const workspaceChanged =
+      activeConversationCwd !== undefined && activeConversationCwd !== targetWorkspaceCwd;
     // Account overlays share native history. Selection commands may already
     // have updated the app thread, so classify against the native thread's owner.
     const providerSwitchPlan = isProviderSwitch
