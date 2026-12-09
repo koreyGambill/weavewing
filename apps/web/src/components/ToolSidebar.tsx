@@ -608,7 +608,7 @@ function SideArea({
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keep marked controls clear of the docked panel without reflowing the underlying workspace
   useLayoutEffect(() => {
-    if (!panel || !wide || !open || floating || maximized) return;
+    if (!panel || !wide || !open || floating || maximized || fullWidth <= 0) return;
     const workspace = panel.closest("[data-tool-sidebar-layout]");
     if (!workspace) return;
 
@@ -649,7 +649,7 @@ function SideArea({
       observer.disconnect();
       clear();
     };
-  }, [panel, wide, open, floating, maximized]);
+  }, [panel, wide, open, floating, maximized, fullWidth]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {

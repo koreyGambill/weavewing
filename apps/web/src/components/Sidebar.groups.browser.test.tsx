@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { flushSync } from "react-dom";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
@@ -484,6 +485,31 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   const chip = page.getByRole("button", { name: "Also here +1", exact: true });
   await expect.element(chip).toBeVisible();
+  const header = chip.element().closest<HTMLElement>("[data-docked-tool-clearance]")!;
+  const panel = page.getByRole("complementary", { name: "Side panel" }).element() as HTMLElement;
+  const clearance = () =>
+    Number.parseFloat(header.style.getPropertyValue("--docked-tool-clearance"));
+  const collapsedClearance = clearance();
+  // Keep the header width fixed so moving the panel changes its overlap.
+  header.style.minWidth = `${header.getBoundingClientRect().width}px`;
+  const toolbar = page.getByRole("toolbar", { name: "Side panel views" });
+  await act(() => {
+    flushSync(() =>
+      (
+        toolbar.getByRole("button", { name: "Show view names" }).element() as HTMLButtonElement
+      ).click(),
+    );
+    const panelEdge = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
+    expect(clearance()).toBeGreaterThan(collapsedClearance);
+    expect(clearance()).toBeCloseTo(header.getBoundingClientRect().right - panelEdge);
+    flushSync(() =>
+      (
+        toolbar.getByRole("button", { name: "Hide view names" }).element() as HTMLButtonElement
+      ).click(),
+    );
+    expect(clearance()).toBeCloseTo(collapsedClearance);
+    header.style.removeProperty("min-width");
+  });
   await chip.click();
   await expect
     .element(page.getByRole("menuitem", { name: "Also here" }))
