@@ -649,7 +649,7 @@ function SideArea({
       observer.disconnect();
       clear();
     };
-  }, [panel, wide, open, floating, maximized]);
+  }, [panel, wide, open, floating, maximized, fullWidth]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {

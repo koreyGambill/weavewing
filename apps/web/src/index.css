@@ -2681,6 +2681,22 @@ code {
 }
 
 @layer components {
+  .docked-tool-clearance {
+    padding-right: max(var(--docked-tool-clearance, 0px), var(--thread-header-controls-inset, 0px));
+  }
+  .thread-header-controls-clearance {
+    --thread-header-controls-inset: calc(var(--spacing) * 10);
+  }
+  @media (min-width: 480px) {
+    .thread-header-controls-clearance {
+      --thread-header-controls-inset: calc(var(--spacing) * 18);
+    }
+  }
+  @media (min-width: 981px) {
+    .thread-header-controls-clearance-wide {
+      --thread-header-controls-inset: calc(var(--spacing) * 32);
+    }
+  }
   .chat-composer-lane {
     padding-inline-start: calc(
       env(safe-area-inset-left) + 0.75rem + var(--chat-lane-inset-start, 0px)

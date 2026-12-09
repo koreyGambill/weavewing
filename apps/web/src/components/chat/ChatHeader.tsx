@@ -232,13 +232,9 @@ export const ChatHeader = memo(function ChatHeader({
   return (
     <div
       className={cn(
-        "@container/thread-header flex min-w-0 flex-1 items-center gap-1 min-[380px]:gap-2",
-        compact
-          ? "pr-[var(--docked-tool-clearance,0px)]"
-          : cn(
-              "pr-[max(2.5rem,var(--docked-tool-clearance,0px))] min-[480px]:pr-[max(4.5rem,var(--docked-tool-clearance,0px))]",
-              !rightPanelOpen && "min-[981px]:pr-[max(8rem,var(--docked-tool-clearance,0px))]",
-            ),
+        "@container/thread-header docked-tool-clearance flex min-w-0 flex-1 items-center gap-1 min-[380px]:gap-2",
+        !compact && "thread-header-controls-clearance",
+        !compact && !rightPanelOpen && "thread-header-controls-clearance-wide",
       )}
       data-docked-tool-clearance
       onContextMenu={handleHeaderContextMenu}

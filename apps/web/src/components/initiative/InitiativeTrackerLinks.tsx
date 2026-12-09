@@ -6,10 +6,17 @@ import {
   type Group,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { randomUUID } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { TrackerLink, TrackerLinks } from "./GoalRows";
@@ -102,6 +109,7 @@ function TrackerLinkEditor({
   const [key, setKey] = useState("");
   const [url, setUrl] = useState("");
   const [target, setTarget] = useState("ticket");
+  const linkTypeId = useId();
   const [invalid, setInvalid] = useState(false);
   return (
     <Dialog
@@ -110,10 +118,9 @@ function TrackerLinkEditor({
         if (!open) onClose();
       }}
     >
-      <DialogContent>
-        <DialogTitle>Add tracker link</DialogTitle>
+      <DialogPopup>
         <form
-          className="space-y-3"
+          className="flex min-h-0 flex-col"
           onSubmit={async (event) => {
             event.preventDefault();
             const link = {
@@ -138,55 +145,63 @@ function TrackerLinkEditor({
               onClose();
           }}
         >
-          <label className="block text-sm">
-            Tracker
-            <Input
-              required
-              maxLength={512}
-              value={tracker}
-              onChange={(event) => setTracker(event.target.value)}
-            />
-          </label>
-          <label className="block text-sm">
-            Key
-            <Input
-              required
-              maxLength={512}
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-            />
-          </label>
-          <Select
-            items={targets}
-            value={target}
-            onValueChange={(value) => setTarget(value ?? "ticket")}
-          >
-            <SelectTrigger aria-label="Link type">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {targets.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <label className="block text-sm">
-            URL
-            <Input
-              type="url"
-              required
-              maxLength={512}
-              value={url}
-              onChange={(event) => {
-                setUrl(event.target.value);
-                setInvalid(false);
-              }}
-            />
-          </label>
-          {invalid && <p role="alert">Enter a tracker, a key, and an HTTP or HTTPS URL.</p>}
-          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogHeader>
+            <DialogTitle>Add tracker link</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <label className="grid gap-1.5 text-sm">
+              Tracker
+              <Input
+                required
+                maxLength={512}
+                value={tracker}
+                onChange={(event) => setTracker(event.target.value)}
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm">
+              Key
+              <Input
+                required
+                maxLength={512}
+                value={key}
+                onChange={(event) => setKey(event.target.value)}
+              />
+            </label>
+            <div className="grid gap-1.5 text-sm">
+              <label htmlFor={linkTypeId}>Link type</label>
+              <Select
+                items={targets}
+                value={target}
+                onValueChange={(value) => setTarget(value ?? "ticket")}
+              >
+                <SelectTrigger id={linkTypeId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {targets.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <label className="grid gap-1.5 text-sm">
+              URL
+              <Input
+                type="url"
+                required
+                maxLength={512}
+                value={url}
+                onChange={(event) => {
+                  setUrl(event.target.value);
+                  setInvalid(false);
+                }}
+              />
+            </label>
+            {invalid && <p role="alert">Enter a tracker, a key, and an HTTP or HTTPS URL.</p>}
+            {mutation.error && <p role="alert">{mutation.error}</p>}
+          </DialogPanel>
           <DialogFooter>
             <Button
               type="submit"
@@ -196,7 +211,7 @@ function TrackerLinkEditor({
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
+      </DialogPopup>
     </Dialog>
   );
 }
