@@ -216,12 +216,12 @@ describe("saved tile layouts", () => {
     const built = buildTileLayoutFromSaved(savedLayoutTree(decoded), [], sequentialIds());
     const [chat, views] = getTileGroups(built);
     expect(chat?.tabs).toEqual([CONVERSATION_TAB_ID]);
-    expect(Object.values(built.pendingAreas ?? {})).toEqual(["view:todos", "view:status"]);
+    expect(Object.values(built.pendingAreas ?? {})).toEqual(["view:todos", "view:inbox"]);
     expect(parseTileLayout(JSON.parse(JSON.stringify(built)))?.pendingAreas).toEqual(
       built.pendingAreas,
     );
-    const filled = syncTileLayout(built, [], ["view:todos", "view:status"], "view:status", true);
-    expect(getTileGroups(filled)[1]?.tabs).toEqual(["view:todos", "view:status"]);
+    const filled = syncTileLayout(built, [], ["view:todos", "view:inbox"], "view:inbox", true);
+    expect(getTileGroups(filled)[1]?.tabs).toEqual(["view:todos", "view:inbox"]);
     expect(views?.tabs).toHaveLength(2);
     expect(filled.pendingAreas).toBeUndefined();
   });
@@ -310,6 +310,7 @@ describe("saved tile layouts", () => {
               "chat",
               "view:inspect",
               "view:activity",
+              "view:pull-requests",
               "view:some-future-view",
               "view:related",
               "view:links",
@@ -322,11 +323,12 @@ describe("saved tile layouts", () => {
     expect(Object.values(built.pendingAreas ?? {})).toEqual([
       "view:details",
       "view:timeline",
+      "view:pull-requests",
       "view:links",
     ]);
     expect(toSavedTileNode(built).root).toEqual({
       kind: "group",
-      areas: ["chat", "view:details", "view:timeline", "view:links"],
+      areas: ["chat", "view:details", "view:timeline", "view:pull-requests", "view:links"],
     });
   });
 

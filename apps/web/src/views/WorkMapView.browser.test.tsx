@@ -1,3 +1,4 @@
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
@@ -21,6 +22,8 @@ import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 
 import {
   answerRpc,
@@ -187,9 +190,10 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect
     .element(tabs.getByRole("button", { name: "Activity" }))
     .toHaveAttribute("aria-pressed", "true");
-  await expect.element(side.getByLabelText("Work summary")).toHaveTextContent("Ready to land");
+  const summary = side.getByLabelText("Work summary");
+  await expect.element(summary.getByText("Ready to land", { exact: true })).toBeVisible();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
-  await expect.element(side.getByLabelText("Work summary")).toHaveTextContent("passed");
+  await expect.element(summary.getByText("xwing app test · passed", { exact: true })).toBeVisible();
   await expect
     .element(side.getByLabelText("Work summary").getByRole("link", { name: "#42" }))
     .toBeVisible();
@@ -237,6 +241,10 @@ it("keeps Pull requests available when the connection cannot read orchestration"
   using _environment = installFakeEnvironment([thread], {
     scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
   });
+  const sessionAtom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  if (appAtomRegistry.getNodes().has(sessionAtom)) {
+    await executeAtomQuery(appAtomRegistry, sessionAtom, { refresh: true });
+  }
   const deniedRead = vi.fn(() => Effect.die("Unexpected work map read"));
   using _map = answerRpc(WS_METHODS.workMapSnapshot, deniedRead);
   __setClientSettingsForTests({
@@ -253,8 +261,12 @@ it("keeps Pull requests available when the connection cannot read orchestration"
   await using _screen = await render(<AppRoot router={router} />, { router: false });
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
   const tabs = page.getByRole("group", { name: "Work tabs" });
-  await expect.element(tabs.getByRole("button", { name: "Map" })).toBeDisabled();
-  await expect.element(tabs.getByRole("button", { name: "Activity" })).toBeDisabled();
+  await expect
+    .element(tabs.getByRole("button", { name: "Map" }))
+    .toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(tabs.getByRole("button", { name: "Activity" }))
+    .toHaveAttribute("aria-disabled", "true");
   await expect
     .element(tabs.getByRole("button", { name: /^Pull requests/ }))
     .toHaveAttribute("aria-pressed", "true");
