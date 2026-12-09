@@ -996,7 +996,7 @@ it.each([
       edges.elements().map((item) => item.hasAttribute("data-resize-highlighted"));
 
     if (shared) {
-      await expect.element(firstEdge).toHaveAttribute("aria-description", /Hold Shift/);
+      expect(edge.getAttribute("aria-description")).toMatch(/Hold Shift/);
     }
 
     if (!nested) {
