@@ -63,6 +63,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
@@ -96,6 +97,12 @@ import * as ManagedFolders from "../project/ManagedProjectFolders.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
+
+it("declares a thread record delivery policy for every built-in driver", () => {
+  expect(Object.keys(ProviderTurnStart.THREAD_RECORD_DELIVERY_POLICIES).toSorted()).toEqual(
+    BUILT_IN_DRIVERS.map(({ driverKind }) => driverKind).toSorted(),
+  );
+});
 
 const managedWorktreesDir = "/tmp/provider-turn-start-worktrees";
 // fs.realpath applies `..` and `.` before following symlinks.
@@ -523,7 +530,7 @@ function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
   readonly recordDriver?: string;
-  readonly recordBefore?: { readonly covered: number; readonly latest: number };
+  readonly recordBefore?: { readonly covered: number | null; readonly latest: number };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
@@ -2640,6 +2647,22 @@ effectIt.effect.each(["goal", "resume"] as const)(
       );
       expect(followUp.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
     }),
+);
+
+effectIt.effect("delivers the record on the first Cursor prompt after manual compaction", () =>
+  Effect.gen(function* () {
+    const record = "A confirmed release record.";
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      threadRecord: record,
+      recordDriver: "cursor",
+      recordBefore: { covered: null, latest: 0 },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      withInlineContext(record, "Continue the release."),
+    );
+  }),
 );
 
 effectIt.effect("lists tasks in a session without the question tools", () =>

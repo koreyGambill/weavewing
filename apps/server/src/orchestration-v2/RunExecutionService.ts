@@ -2,6 +2,7 @@ import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
   isOrchestrationV2WorkActive,
+  isCompactionCommandMessage,
   CommandId,
   type EventId,
   type ModelSelection,
@@ -32,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -42,6 +44,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -718,6 +721,9 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const threadRecord = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
+    );
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1039,6 +1045,7 @@ export const layer: Layer.Layer<
           Effect.map(Fiber.join),
         ),
       startRootRun: Effect.fn("RunExecutionService.startRootRun")(function* (input) {
+        const compact = isCompactionCommandMessage({ ...input.message, role: "user" });
         const rootTurnOrigin: ProviderUsageAnalytics.ProviderTurnOrigin = {
           createdBy: input.message.createdBy,
           creationSource: input.message.creationSource,
@@ -1238,6 +1245,26 @@ export const layer: Layer.Layer<
           }
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+          if (
+            compact &&
+            terminal.driver === "cursor" &&
+            terminal.status === "completed" &&
+            threadRecord !== undefined
+          ) {
+            // The next queued prompt can start as soon as the completed run commits.
+            yield* threadRecord
+              .resetPromptDelivery({
+                providerThreadId: providerThread.id,
+                nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? "",
+              })
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to reset the Cursor thread record after compaction", {
+                    cause,
+                  }),
+                ),
+              );
+          }
           const writeTerminal = (settledTerminal: ProviderTerminalEvent) =>
             writeFinalRunEvents({
               run: input.run,
@@ -2221,9 +2248,6 @@ export const layer: Layer.Layer<
           return;
         }
 
-        const compact =
-          input.message.attachments.length === 0 &&
-          input.message.text.trim().toLowerCase() === "/compact";
         const { message: _message, ...resumeInput } = turnInput;
         const startTurn =
           input.resume === true

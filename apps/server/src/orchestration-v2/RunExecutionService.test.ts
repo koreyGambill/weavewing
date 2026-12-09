@@ -46,7 +46,9 @@ import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3183,6 +3185,43 @@ it.effect.each([
     }),
 );
 
+it.effect.each(["completed", "cancelled"] as const)(
+  "invalidates the Cursor record receipt only when /compact is completed (%s)",
+  (status) =>
+    Effect.gen(function* () {
+      const key = "cursor-record-compaction";
+      const cursor = ProviderDriverKind.make("cursor");
+      const ids = backgroundScenarioIds(key);
+      const record = yield* ThreadRecord.ThreadRecord;
+      const receiptKey = { providerThreadId: ids.providerThreadId, nativeThreadId: "" };
+      const read = { ...receiptKey, threadId: ids.threadId, replayCompactions: false };
+      const accepted = yield* Deferred.make<void>();
+      yield* record.notePromptDelivery(receiptKey, 0);
+      const completed = yield* captureRootRunTermination({
+        key,
+        driver: cursor,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        messageText: "/compact",
+        compactThread: () =>
+          record.promptDeliveryState(read).pipe(
+            Effect.orDie,
+            Effect.tap(({ covered }) => Effect.sync(() => assert.strictEqual(covered, 0))),
+            Effect.andThen(Deferred.succeed(accepted, undefined)),
+            Effect.asVoid,
+          ),
+        events: (target) =>
+          Stream.fromEffect(Deferred.await(accepted)).pipe(
+            Stream.map(() => ({ ...rootTerminalEvent(target, status), driver: cursor })),
+          ),
+      });
+      assert.include(completed.observed, `run:${status}`);
+      assert.strictEqual(
+        (yield* record.promptDeliveryState(read)).covered,
+        status === "completed" ? null : 0,
+      );
+    }).pipe(Effect.provide(ThreadRecord.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)))),
+);
+
 it.effect("records a finished run as failed when its ownership check cannot be read", () =>
   Effect.gen(function* () {
     const { observed } = yield* captureRootRunTermination({
@@ -3933,6 +3972,7 @@ it.effect("keeps completed runs completed when pull request refresh fails", () =
 
 function captureRootRunTermination(input: {
   readonly key: string;
+  readonly driver?: ProviderDriverKind;
   readonly shouldFinalizeRun: () => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
   readonly rejectTerminalWrite?: boolean;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -3947,6 +3987,7 @@ function captureRootRunTermination(input: {
     ProviderAdapter.ProviderAdapterV2Error
   >;
   readonly startTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"];
+  readonly compactThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["compactThread"];
   readonly interruptTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"];
   readonly messageText?: string;
   readonly initialProviderTurnId?: ProviderTurnId | null;
@@ -3972,6 +4013,7 @@ function captureRootRunTermination(input: {
 }) {
   return Effect.gen(function* () {
     const ids = backgroundScenarioIds(input.key);
+    const driver = input.driver ?? ProviderDriverKind.make("codex");
     // The rows the provider's events stored, which the run reads back when its runtime is lost.
     const stored = {
       subagents: new Map<string, OrchestrationV2Subagent>(),
@@ -4139,6 +4181,7 @@ function captureRootRunTermination(input: {
             ),
           }),
           startTurn: input.startTurn ?? (() => Effect.void),
+          compactThread: input.compactThread,
           interruptTurn: input.interruptTurn ?? (() => Effect.void),
           hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread,
         } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,

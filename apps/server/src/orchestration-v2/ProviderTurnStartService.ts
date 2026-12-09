@@ -23,7 +23,6 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
-  type ProviderDriverKind,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -107,27 +106,23 @@ export const SCRATCH_FOLDER_CONTEXT = {
   text: "This folder holds shared repositories; don't edit them here. Use /tmp for throwaway files and an Xwing environment you created for changes.",
 };
 
-function threadRecordDeliveryPolicy(driver: ProviderDriverKind) {
-  switch (driver) {
-    case "claudeAgent":
-    case "codex":
-      return "native";
-    case "pi":
-    case "opencode":
-    case "muse":
-    case "acpRegistry":
-    case "antigravity":
-    case "fx":
-    case "grok":
-    case "kiro":
-      return "compaction-item";
-    case "cursor":
-      // Cursor tracks compaction internally and does not publish a completed compaction item.
-      return "first-prompt";
-    default:
-      return "first-prompt";
-  }
-}
+/** Record restore signals available to the turn starter for each built-in driver. */
+export const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
+  Partial<Record<string, "native" | "compaction-item" | "explicit-compact">>
+> = {
+  claudeAgent: "native",
+  codex: "native",
+  pi: "compaction-item",
+  opencode: "compaction-item",
+  muse: "compaction-item",
+  // Idle ACP compactions and Copilot's session.compaction_complete outside a tracked turn are not covered.
+  acpRegistry: "compaction-item",
+  antigravity: "compaction-item",
+  fx: "compaction-item",
+  grok: "compaction-item",
+  kiro: "compaction-item",
+  cursor: "explicit-compact",
+};
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -1214,7 +1209,7 @@ export const layer: Layer.Layer<
                 ...recordDeliveryKey(providerThread),
                 threadId: projection.thread.id,
                 replayCompactions:
-                  threadRecordDeliveryPolicy(providerThread.driver) === "compaction-item",
+                  THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item",
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       // Preflight, the occupancy estimate and delivery name overlapping items; each row is read once.

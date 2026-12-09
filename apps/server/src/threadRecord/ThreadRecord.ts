@@ -70,6 +70,10 @@ export class ThreadRecord extends Context.Service<
       key: PromptDeliveryKey,
       throughCompaction: number,
     ) => Effect.Effect<void, ThreadRecordError>;
+    /** A completed compact command invalidates delivery in this native conversation. */
+    readonly resetPromptDelivery: (
+      key: PromptDeliveryKey,
+    ) => Effect.Effect<void, ThreadRecordError>;
     /** Track a completed native compaction across provider process restarts. */
     readonly markNativeRestore: (
       key: PromptDeliveryKey,
@@ -243,6 +247,15 @@ const make = Effect.gen(function* () {
           ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
             compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal)
         `;
+    }, Effect.mapError(storage)),
+    resetPromptDelivery: Effect.fn("ThreadRecord.resetPromptDelivery")(function* ({
+      providerThreadId,
+      nativeThreadId,
+    }) {
+      yield* sql`
+        UPDATE thread_record_prompt_deliveries SET compaction_ordinal = NULL
+        WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
+      `;
     }, Effect.mapError(storage)),
     snapshotFork: Effect.fn("ThreadRecord.snapshotFork")(function* ({
       sourceThreadId,
