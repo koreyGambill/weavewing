@@ -44,7 +44,6 @@ const recordActivity = Atom.family((key: string) => {
 const pendingRecordRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-record:pending",
   tag: WS_METHODS.threadRecordRead,
-  staleTimeMs: 0,
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
     recordActivity(JSON.stringify([environmentId, input.threadId])),
