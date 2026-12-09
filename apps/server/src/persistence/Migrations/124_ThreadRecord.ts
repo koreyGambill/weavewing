@@ -6,7 +6,7 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE TABLE thread_record_revisions (
       sequence INTEGER PRIMARY KEY,
-      thread_id TEXT NOT NULL REFERENCES orchestration_v2_projection_threads(thread_id) ON DELETE CASCADE,
+      thread_id TEXT NOT NULL,
       entry_id TEXT NOT NULL,
       position INTEGER NOT NULL,
       is_current INTEGER NOT NULL,
@@ -25,7 +25,7 @@ export default Effect.gen(function* () {
     ON thread_record_revisions(thread_id, position) WHERE is_current = 1 AND retired = 0`;
   yield* sql`
     CREATE TABLE thread_record_inheritance (
-      thread_id TEXT PRIMARY KEY REFERENCES orchestration_v2_projection_threads(thread_id) ON DELETE CASCADE
+      thread_id TEXT PRIMARY KEY
     )
   `;
 });

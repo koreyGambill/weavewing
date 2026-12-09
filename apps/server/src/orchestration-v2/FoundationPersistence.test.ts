@@ -34,6 +34,7 @@ import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -1626,6 +1627,42 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
 
       assert.deepEqual(yield* projections.getThreadProjection(threadId), beforeCompaction);
     }),
+  );
+
+  it.effect("keeps thread record revisions and their fork marker when rebuilding projections", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:record-rebuild");
+      const eventSink = yield* EventSink.EventSinkV2;
+      const replay = yield* ProjectionReplay.ProjectionReplay;
+      const sql = yield* SqlClient.SqlClient;
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent({ id: "record-rebuild", thread: makeThread(threadId, now), now }),
+        ],
+      });
+      const entry = yield* record.add(
+        {
+          threadId,
+          entry: {
+            kind: "decision",
+            label: "Release",
+            appliesTo: "This release",
+            text: "Run the smoke test.",
+          },
+        },
+        "user",
+      );
+      yield* sql`INSERT INTO thread_record_inheritance (thread_id) VALUES (${threadId})`;
+
+      assert.isTrue((yield* replay.rebuild).valid);
+      assert.deepEqual((yield* record.read({ threadId, history: true })).entries, [entry]);
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM thread_record_inheritance WHERE thread_id = ${threadId}`,
+        1,
+      );
+    }).pipe(Effect.provide(ThreadRecord.layer)),
   );
 
   it.effect("verifies and rebuilds projections with cross-thread subagent relations", () =>
