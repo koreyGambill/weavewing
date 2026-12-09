@@ -10,7 +10,10 @@ export function RecordBudget({ budget }: { budget: ThreadRecordPreview["budget"]
   const { estimatedTokens, maxTokens } = budget;
   const over = estimatedTokens > maxTokens;
   return (
-    <div className={over ? "shrink-0 text-destructive" : "shrink-0 text-muted-foreground"}>
+    <div
+      title="Estimated tokens for confirmed entries"
+      className={over ? "text-destructive" : "text-muted-foreground"}
+    >
       <meter
         value={Math.min(estimatedTokens, maxTokens)}
         max={maxTokens}

@@ -171,8 +171,8 @@ it("counts the rows in Entries, including drafts, and updates the count when fil
   await expect
     .element(panel.getByRole("button", { name: "Thread record views: Entries 1" }))
     .toBeVisible();
-  await panel.getByRole("combobox", { name: "Filter record entries" }).click();
-  await page.getByRole("option", { name: "Expired" }).click();
+  await panel.getByRole("button", { name: "Filter record entries" }).click();
+  await page.getByRole("menuitemradio", { name: "Expired" }).click();
   await expect.element(panel.getByText("No expired entries.")).toBeVisible();
   await expect
     .element(panel.getByRole("button", { name: "Thread record views: Entries 0" }))
@@ -312,8 +312,8 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
       expectedRevision: revision,
     })),
   );
-  await panel.getByRole("combobox", { name: "Filter record entries" }).click();
-  await page.getByRole("option", { name: "Retired" }).click();
+  await panel.getByRole("button", { name: "Filter record entries" }).click();
+  await page.getByRole("menuitemradio", { name: "Retired" }).click();
   await expect.element(activeRow).toBeVisible();
   await expect.element(draftRow).toBeVisible();
 });
@@ -337,4 +337,72 @@ it("keeps the copy action at the right edge of a wide preview strip", async () =
     const copyEdge = copy.element().getBoundingClientRect().right;
     expect(stripEdge - copyEdge).toBeLessThan(20);
   });
+});
+
+it("fits the entry controls, confirmed token meter, and table in a 300 px panel", async () => {
+  const { thread, draft } = recordThread("record-compact");
+  const entry = {
+    ...draft,
+    text: "Keep wording exact, including " + "a-long-unbroken-word-".repeat(8),
+    appliesTo: "Release documentation, announcements, and follow-up notes",
+    until: "2030-06-13T15:09:00.000Z",
+    state: "active" as const,
+  };
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
+    Effect.succeed(
+      view === "pending-count"
+        ? { entries: [], next: null, pendingCount: 0 }
+        : { entries: [entry], next: null, entryEstimates: { [entry.id]: 354 } },
+    ),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () =>
+    Effect.succeed({ ...emptyPreview, budget: { maxTokens: 2_000, estimatedTokens: 354 } }),
+  );
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
+  await rail.click();
+
+  const strip = panel.getByRole("group", { name: "Thread record controls" });
+  const controls = [
+    strip.getByRole("button", { name: "Thread record views: Entries 1" }),
+    strip.getByRole("button", { name: "Search record entries" }),
+    strip.getByRole("button", { name: "Filter record entries" }),
+    strip.getByRole("button", { name: "Thread record actions" }),
+  ];
+  const meter = panel.getByRole("meter", {
+    name: "Thread record token budget for confirmed entries",
+  });
+  const table = panel.getByRole("table", { name: "Record entries" });
+  await expect.element(meter).toBeVisible();
+  const budget = meter.element().parentElement!;
+  expect(budget.title).toBe("Estimated tokens for confirmed entries");
+  expect(budget.textContent).toContain("354 / 2,000 tokens");
+  await expect.element(table).toBeVisible();
+  await vi.waitFor(() => {
+    const panelBounds = panel.element().getBoundingClientRect();
+    expect(panelBounds.width).toBeCloseTo(300);
+    const bounds = controls.map((control) => control.element().getBoundingClientRect());
+    expect(bounds[0]!.left).toBeGreaterThanOrEqual(panelBounds.left);
+    for (const [index, bound] of bounds.slice(1).entries()) {
+      expect(bound.left).toBeGreaterThanOrEqual(bounds[index]!.right);
+    }
+    expect(bounds.at(-1)!.right).toBeLessThanOrEqual(panelBounds.right);
+    expect(budget.getBoundingClientRect().right).toBeLessThanOrEqual(panelBounds.right);
+    expect(table.element().getBoundingClientRect().right).toBeLessThanOrEqual(panelBounds.right);
+  });
+  await expect
+    .element(table.getByRole("definition").filter({ hasText: entry.appliesTo }))
+    .toBeVisible();
+  await expect
+    .element(
+      table.getByRole("row", { name: /Release reports/ }).getByText("Until", { exact: true }),
+    )
+    .toBeVisible();
+  await expect.element(table.getByRole("button", { name: `Copy ${entry.label}` })).toBeVisible();
+  await controls[1]!.click();
+  await expect
+    .element(panel.getByRole("searchbox", { name: "Search record entries" }))
+    .toBeVisible();
+  await expect.element(meter).toBeVisible();
 });

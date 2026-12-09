@@ -23,10 +23,17 @@ import {
   useSideToolCopy,
   useSideToolPreferences,
 } from "../SideToolFrame";
+import { CheckedLabel, ToolFilterMenuTrigger } from "../ToolFilterMenuTrigger";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { MenuCheckboxItem, MenuItem } from "../ui/menu";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+} from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { entryDraft, ThreadRecordEditor } from "./ThreadRecordEditor";
 import { RecordBudget, RecordPreview } from "./ThreadRecordPreview";
@@ -153,7 +160,13 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
             ]}
           />
         }
-        summary={preview.data ? <RecordBudget budget={preview.data.budget} /> : null}
+        summary={
+          preview.data ? (
+            <div className="hidden @min-[520px]/side-tool:block">
+              <RecordBudget budget={preview.data.budget} />
+            </div>
+          ) : null
+        }
         search={
           view === "entries"
             ? {
@@ -168,25 +181,29 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
         }
         filter={
           view === "entries" ? (
-            <Select
-              value={filter}
-              onValueChange={(value) => {
-                if (value === null) return;
-                setFilter(value);
-                setCursors([]);
-              }}
-            >
-              <SelectTrigger aria-label="Filter record entries" size="xs">
-                <SelectValue>{filters[filter]}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {Object.entries(filters).map(([value, label]) => (
-                  <SelectItem value={value} key={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+            <Menu>
+              <ToolFilterMenuTrigger
+                label="Filter record entries"
+                tooltip={filters[filter]}
+                active={filter !== "current"}
+              />
+              <MenuPopup align="end">
+                <MenuRadioGroup
+                  value={filter}
+                  onValueChange={(value) => {
+                    if (value !== "current" && value !== "expired" && value !== "retired") return;
+                    setFilter(value);
+                    setCursors([]);
+                  }}
+                >
+                  {Object.entries(filters).map(([value, label]) => (
+                    <MenuRadioItem value={value} key={value}>
+                      <CheckedLabel>{label}</CheckedLabel>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
           ) : null
         }
         actions={
@@ -229,6 +246,11 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
           )
         }
       />
+      {preview.data ? (
+        <div className="border-b px-2 py-1 text-xs @min-[520px]/side-tool:hidden">
+          <RecordBudget budget={preview.data.budget} />
+        </div>
+      ) : null}
       {!canRead ? (
         <SideToolEmpty>This connection can’t read the thread record.</SideToolEmpty>
       ) : (
@@ -263,7 +285,11 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                     : `No ${filters[filter].toLowerCase()} entries.`}
               </SideToolEmpty>
             ) : (
-              <SideToolTable label="Record entries" headings={headings}>
+              <SideToolTable
+                label="Record entries"
+                headings={headings}
+                className="@max-[520px]/side-tool:table-fixed @max-[520px]/side-tool:[&_[data-column=appliesTo]]:hidden @max-[520px]/side-tool:[&_[data-column=until]]:hidden [&_[data-column=tokens]]:w-14 [&_[data-column=actions]]:w-10"
+              >
                 {Object.entries(groups).map(([kind, label]) => {
                   const rows = entries.filter((entry) => entry.kind === kind);
                   if (rows.length === 0) return null;
@@ -278,11 +304,22 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                         const proposed = entry.state === "proposed";
                         const disabled = busy || editor !== null;
                         const key = `entry:${entry.id}`;
+                        const until = entry.until ? (
+                          <SideToolTime value={entry.until} utc={utc} />
+                        ) : (
+                          "Standing"
+                        );
                         return (
                           <tr key={entry.id}>
-                            <td className="w-full min-w-48 wrap-anywhere">
+                            <td className="wrap-anywhere @min-[520px]/side-tool:min-w-48">
                               <div className="font-medium">{entry.label}</div>
                               <div className="whitespace-pre-wrap">{entry.text}</div>
+                              <dl className="mt-0.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-muted-foreground @min-[520px]/side-tool:hidden">
+                                <dt>Applies to</dt>
+                                <dd>{entry.appliesTo}</dd>
+                                <dt>Until</dt>
+                                <dd>{until}</dd>
+                              </dl>
                               {proposed ? <Badge variant="warning">Awaiting you</Badge> : null}
                               {entry.state !== "retired" && (canRevise || canRetire) ? (
                                 <div className="flex flex-wrap items-center gap-1">
@@ -318,15 +355,14 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                                 </div>
                               ) : null}
                             </td>
-                            <td className="min-w-20 wrap-anywhere text-muted-foreground">
+                            <td
+                              data-column="appliesTo"
+                              className="min-w-20 wrap-anywhere text-muted-foreground"
+                            >
                               {entry.appliesTo}
                             </td>
-                            <td className="text-muted-foreground">
-                              {entry.until ? (
-                                <SideToolTime value={entry.until} utc={utc} />
-                              ) : (
-                                "Standing"
-                              )}
+                            <td data-column="until" className="text-muted-foreground">
+                              {until}
                             </td>
                             <td className="text-right tabular-nums">
                               {tokens.get(entry.id) ??
