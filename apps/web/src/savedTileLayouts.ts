@@ -36,7 +36,7 @@ export const TILE_LAYOUT_AREA_LABELS = {
   files: "Files",
   notes: "Notes",
   diff: "Diff",
-  "pull-requests": "Pull requests",
+  "pull-requests": "Linked pull requests",
 } as const satisfies Record<TileLayoutArea, string>;
 
 /** An area's name in layout menus and settings, or null for a view that no longer exists. */

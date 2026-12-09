@@ -254,7 +254,7 @@ const TILE_AREA_ICONS = {
   Notes: NotebookPen,
   Diff: FileDiff,
   "Pull request": PullRequestGlyph.pullRequest,
-  "Pull requests": List,
+  "Linked pull requests": List,
   Device: Smartphone,
   "Side chat": MessageSquarePlus,
 } satisfies Record<TileAreaLabel, typeof MessagesSquare>;
@@ -1264,7 +1264,7 @@ export function ThreadTileWorkspace(props: {
     Notes: [Boolean(panel.onAddNotes), panel.onAddNotes],
     Diff: [panel.diffAvailable, panel.onAddDiff],
     "Pull request": [panel.pullRequestAvailable, panel.onAddPullRequest],
-    "Pull requests": [panel.pullRequestsAvailable, panel.onAddPullRequests],
+    "Linked pull requests": [panel.pullRequestsAvailable, panel.onAddPullRequests],
     Device: [panel.deviceAvailable, panel.onAddDevice],
     "Side chat": [panel.sideChatAvailable === true, panel.onAddSideChat],
   };

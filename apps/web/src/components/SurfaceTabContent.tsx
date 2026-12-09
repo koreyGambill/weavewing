@@ -136,7 +136,7 @@ export function surfaceTitle(
     case "pull-request":
       return `#${surface.number}`;
     case "pull-requests":
-      return "Pull requests";
+      return "Linked pull requests";
     case "device":
       return surface.title ?? surface.target?.name ?? "Device";
     case "side-chat":

@@ -21,7 +21,7 @@ export const TILE_AREAS = [
   { label: "Notes", key: "n" },
   { label: "Diff", key: "d" },
   { label: "Pull request", key: "p" },
-  { label: "Pull requests", key: "l" },
+  { label: "Linked pull requests", key: "l" },
   { label: "Device", key: "v" },
   { label: "Side chat", key: "s" },
 ] as const;
