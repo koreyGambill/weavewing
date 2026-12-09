@@ -11,7 +11,13 @@ const ChannelSlug = Schema.String.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 );
-const ChannelSeverity = Schema.Literals(["info", "warning", "critical"]);
+const ChannelOutcome = Schema.Literals(["none", "ok", "warn", "fail"]);
+const ChannelSettings = Schema.Struct({
+  unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
+  notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
+  historyDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
+  raiseBell: Schema.Boolean,
+});
 const ChannelAuthor = Schema.Struct({
   kind: Schema.Literals(["user", "agent", "system"]),
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
@@ -31,8 +37,11 @@ export const Channel = Schema.Struct({
   slug: ChannelSlug,
   name: ChannelName,
   kind: Schema.Literals(["feed", "alerts"]),
-  muted: Schema.Boolean,
-  notify: Schema.Boolean,
+  settings: ChannelSettings,
+  unreadHasIssues: Schema.Boolean,
+  unacknowledgedAlerts: Schema.optionalKey(
+    Schema.Struct({ urgent: NonNegativeInt, important: NonNegativeInt }),
+  ),
   unreadCount: NonNegativeInt,
   latestPostAt: Schema.NullOr(Timestamp),
 });
@@ -41,9 +50,9 @@ export type Channel = typeof Channel.Type;
 const postFields = {
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   body: ChannelBody,
-  severity: ChannelSeverity,
-  sourceUrl: Schema.optionalKey(TrackerLinkUrl),
-  sourceLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  outcome: ChannelOutcome,
+  link: Schema.optionalKey(TrackerLinkUrl),
+  linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
 
 /** A retained report with server-assigned attribution and creation time. */
@@ -55,6 +64,7 @@ export const ChannelPost = Schema.Struct({
   createdAt: Timestamp,
   alert: Schema.optionalKey(
     Schema.Struct({
+      importance: Schema.Literals(["urgent", "important"]),
       threadId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
       acknowledgedAt: Schema.NullOr(Timestamp),
       dismissedAt: Schema.NullOr(Timestamp),
@@ -69,12 +79,12 @@ export type ChannelPost = typeof ChannelPost.Type;
 export const ChannelList = Schema.Array(Channel);
 export type ChannelList = typeof ChannelList.Type;
 
-/** Post to a slug, creating the feed on first use. */
+/** Post to a named channel, creating the feed on first use. */
 export const ChannelPostInput = Schema.Struct({
-  slug: ChannelSlug,
+  name: ChannelName,
   ...postFields,
   body: Schema.optionalKey(ChannelBody),
-  severity: Schema.optionalKey(ChannelSeverity),
+  outcome: Schema.optionalKey(ChannelOutcome),
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
 
@@ -99,20 +109,20 @@ export const ChannelDispatchInput = Schema.Union([
     postId: ChannelPostId,
   }),
   Schema.Struct({
-    type: Schema.Literal("channel.set-muted"),
+    type: Schema.Literal("channel.set-settings"),
     channelId: ChannelId,
-    muted: Schema.Boolean,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("channel.set-notify"),
-    channelId: ChannelId,
-    notify: Schema.Boolean,
+    settings: ChannelSettings,
   }),
   Schema.Struct({
     type: Schema.Literal("channel.alert-action"),
     channelId: ChannelId,
     postId: ChannelPostId,
-    action: Schema.Literals(["read", "unread", "dismiss", "restore"]),
+    action: Schema.Union([
+      Schema.Struct({
+        type: Schema.Literals(["acknowledge", "unacknowledge", "dismiss", "restore", "unsnooze"]),
+      }),
+      Schema.Struct({ type: Schema.Literal("snooze"), until: Timestamp }),
+    ]),
   }),
   Schema.Struct({
     type: Schema.Literal("channel.rename"),
