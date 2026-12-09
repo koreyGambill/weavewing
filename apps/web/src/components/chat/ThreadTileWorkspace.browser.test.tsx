@@ -1430,6 +1430,9 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   await expect.element(right).toHaveAttribute("tabindex", "-1");
   await right.click();
   await expect.element(left).toBeVisible();
+  expect(Math.abs(viewport.scrollLeft - 0.8 * viewport.getBoundingClientRect().width)).toBeLessThan(
+    1,
+  );
 
   await page.getByRole("button", { name: /more tabs? to the left, show all tabs/ }).click();
   const current = page.getByRole("menuitemradio", { name: /^1\. Main chat/ });

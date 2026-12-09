@@ -77,6 +77,13 @@ describe("countHiddenTileTabs", () => {
   ])("at scroll position %s with a viewport of %s", (left, width, before, after) => {
     expect(countHiddenTileTabs(tabs, left, width)).toEqual({ before, after });
   });
+
+  it("counts an oversized tab on each edge that clips it", () => {
+    const wide = [{ start: 0, end: 180 }];
+    expect(countHiddenTileTabs(wide, 0, 100)).toEqual({ before: 0, after: 1 });
+    expect(countHiddenTileTabs(wide, 40, 100)).toEqual({ before: 1, after: 1 });
+    expect(countHiddenTileTabs(wide, 80, 100)).toEqual({ before: 1, after: 0 });
+  });
 });
 
 describe("fitTileTabs", () => {

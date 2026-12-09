@@ -120,6 +120,7 @@ import {
   type ThemeColorRole,
 } from "../../themePalette";
 import { useThreadRelationshipShells, useThreadTitles } from "../../state/entities";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import { SurfaceIcon, surfaceTitle, type TileSurfaceActions } from "../SurfaceTabContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -3468,18 +3469,6 @@ export function ThreadTileWorkspace(props: {
   );
 }
 
-function revealTileTab(viewport: HTMLElement, tabId: string) {
-  const tab = viewport.querySelector<HTMLElement>(`[data-fit-tab="${CSS.escape(tabId)}"]`);
-  if (!tab) return;
-  const start = tab.offsetLeft;
-  const end = start + tab.offsetWidth;
-  if (start < viewport.scrollLeft || tab.offsetWidth > viewport.clientWidth) {
-    viewport.scrollTo(start, 0);
-  } else if (end > viewport.scrollLeft + viewport.clientWidth) {
-    viewport.scrollTo(end - viewport.clientWidth, 0);
-  }
-}
-
 function tabOverflowEdgeRem(tabCount: number) {
   return 3.5 + Math.max(0, String(tabCount).length - 2) * 0.5;
 }
@@ -3515,6 +3504,10 @@ function FittedTileBar(props: {
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const [counts, setCounts] = useState({ before: 0, after: 0 });
+  const tabScroll = useRef<{
+    step: (direction: "left" | "right") => void;
+    reveal: (tabId: string) => HTMLElement | null;
+  } | null>(null);
   const [fit, setFit] = useState<TileBarFit>(() => ({
     shown: new Set(props.tabIds),
     mode: "full",
@@ -3544,7 +3537,8 @@ function FittedTileBar(props: {
     const activeIndex = tabIds.indexOf(activeTabId);
     const activeButton = tabs[activeIndex]?.querySelector("[role=tab]");
     const activeGlyph = activeButton?.querySelector("[data-tile-tab-glyph]");
-    const update = () => {
+    let tabWidths: number[] = [];
+    const update = (entries: readonly ResizeObserverEntry[] = []) => {
       const width = (element: Element | null | undefined) =>
         element instanceof HTMLElement ? element.offsetWidth : 0;
       const barStyle = getComputedStyle(bar);
@@ -3568,18 +3562,20 @@ function FittedTileBar(props: {
         (Number.parseFloat(listStyle.paddingRight) || 0);
       const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       const minTab = 2.5 * rootFontSize;
-      const tabWidths = tabs.map((tab, index) =>
-        Math.min(
-          maxTab,
-          Math.max(
-            minTab,
-            activePadding +
-              width(tab.querySelector("[data-tile-tab-glyph]")) +
-              tabGap +
-              width(titles[index]),
+      if (tabWidths.length === 0 || entries.some(({ target }) => target !== bar)) {
+        tabWidths = tabs.map((tab, index) =>
+          Math.min(
+            maxTab,
+            Math.max(
+              minTab,
+              activePadding +
+                width(tab.querySelector("[data-tile-tab-glyph]")) +
+                tabGap +
+                width(titles[index]),
+            ),
           ),
-        ),
-      );
+        );
+      }
       const input = {
         room,
         controls: controls.map((key) =>
@@ -3654,45 +3650,62 @@ function FittedTileBar(props: {
         current.before === next.before && current.after === next.after ? current : next,
       );
     };
-    const measure = () => {
-      const viewportBounds = viewport.getBoundingClientRect();
-      const origin = viewportBounds.left - viewport.scrollLeft;
-      bounds = tabs.map((tab) => {
-        const rect = tab.getBoundingClientRect();
-        return { start: rect.left - origin, end: rect.right - origin };
-      });
-      width = viewportBounds.width;
+    const measure = (entries: readonly ResizeObserverEntry[] = []) => {
+      if (bounds.length === 0 || entries.some(({ target }) => target !== viewport)) {
+        const origin = viewport.getBoundingClientRect().left - viewport.scrollLeft;
+        bounds = tabs.map((tab) => {
+          const rect = tab.getBoundingClientRect();
+          return { start: rect.left - origin, end: rect.right - origin };
+        });
+      }
+      width =
+        entries.find(({ target }) => target === viewport)?.contentRect.width ??
+        viewport.getBoundingClientRect().width;
       update();
+    };
+    const scrollTo = (left: number) => {
+      viewport.scrollTo(left, 0);
+      update();
+    };
+    tabScroll.current = {
+      step: (direction) =>
+        scrollTo(viewport.scrollLeft + (direction === "left" ? -0.8 : 0.8) * width),
+      reveal: (tabId) => {
+        const index = tabs.findIndex((tab) => tab.dataset.fitTab === tabId);
+        const tab = tabs[index];
+        const position = bounds[index];
+        if (!tab || !position) return null;
+        const left = viewport.scrollLeft;
+        if (index === 0) {
+          scrollTo(0);
+        } else if (index === tabs.length - 1) {
+          scrollTo(viewport.scrollWidth);
+        } else if (position.start < left || position.end - position.start > width) {
+          scrollTo(position.start);
+        } else if (position.end > left + width) {
+          scrollTo(position.end - width);
+        }
+        return tab.querySelector<HTMLElement>('[role="tab"]');
+      },
     };
     measure();
     viewport.addEventListener("scroll", update, { passive: true });
     const stop = observeResize([viewport, ...tabs], measure);
     return () => {
+      tabScroll.current = null;
       stop();
       viewport.removeEventListener("scroll", update);
     };
   }, [viewport, fit.scroll, tabKey]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reveal workspace activations in the scroll viewport
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reveal workspace activations after measuring the scroll viewport
   useLayoutEffect(() => {
-    if (viewport && fit.scroll) revealTileTab(viewport, activeTabId);
-  }, [viewport, fit.scroll, activeTabId]);
-  return props.children(
-    fit,
-    setArea,
-    setViewport,
-    counts,
-    (direction) => {
-      if (!viewport) return;
-      viewport.scrollBy((direction === "left" ? -1 : 1) * viewport.clientWidth, 0);
-    },
-    (tabId) => {
-      if (!viewport || !fit.scroll) return null;
-      revealTileTab(viewport, tabId);
-      return viewport.querySelector<HTMLElement>(
-        `[role="tab"][data-tab-id="${CSS.escape(tabId)}"]`,
-      );
-    },
+    if (viewport && fit.scroll && tabKey) tabScroll.current?.reveal(activeTabId);
+  }, [viewport, fit.scroll, tabKey, activeTabId]);
+  const step = useStableCallback((direction: "left" | "right") =>
+    tabScroll.current?.step(direction),
   );
+  const reveal = useStableCallback((tabId: string) => tabScroll.current?.reveal(tabId) ?? null);
+  return props.children(fit, setArea, setViewport, counts, step, reveal);
 }
 
 function TerminalMoveMenuItem({ menu }: { menu: TerminalMoveMenu }) {
