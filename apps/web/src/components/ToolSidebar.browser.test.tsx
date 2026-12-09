@@ -2010,6 +2010,9 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await page.getByRole("menuitem", { name: /^New feed/ }).click();
   const feed = await settings();
   await expect.element(feed.getByLabelText("Unread dot")).toHaveValue("list-only");
+  await expect
+    .element(feed.getByRole("spinbutton", { name: "Posts per hour, per sender" }))
+    .toHaveValue(60);
 });
 
 it("shows the posting rate limit without discarding a channel draft", async () => {
@@ -2154,6 +2157,10 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
   };
   expect(paste("First line\nSecond line")).toBe(false);
   await expect.element(dialog.getByRole("alert")).toHaveTextContent("Keep guidance on one line.");
+  expect(paste("Hidden\u200Bcharacter")).toBe(false);
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Remove control characters from the guidance.");
   expect(paste("x".repeat(281))).toBe(false);
   await expect.element(dialog.getByRole("alert")).toHaveTextContent("Use at most 280 characters.");
   await input.fill(guidance);
@@ -2164,5 +2171,41 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
     type: "channel.set-settings",
     channelId: channel.id,
     settings: { ...channel.settings, guidance },
+  });
+});
+
+it("validates and saves the Alerts posting limit and acknowledgment setting", async () => {
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [], nextCursor: null }),
+  );
+  const save = vi.fn((_input: ChannelDispatchInput) => Effect.void);
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, save);
+  const { stack, screen } = await mountApp([threadWithHistory("alerts-limit", 1)], 1280);
+  await using _app = stack;
+  await act(() => openInbox());
+  const panel = screen.getByRole("region", { name: "Channels" });
+  await panel.getByRole("button", { name: "Channels actions" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  const limit = dialog.getByRole("spinbutton", { name: "Posts per hour, per sender" });
+  await expect.element(limit).toHaveValue(10);
+  const submit = dialog.getByRole("button", { name: "Save settings" });
+  for (const value of ["0", "1.5", "601"]) {
+    await limit.fill(value);
+    await expect.element(limit).toBeInvalid();
+    await submit.click();
+    expect(save).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "channel.set-settings" }),
+    );
+  }
+  await limit.fill("42");
+  await dialog.getByRole("checkbox", { name: "Must acknowledge" }).click();
+  await submit.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(save).toHaveBeenCalledWith({
+    type: "channel.set-settings",
+    channelId: alertChannel.id,
+    settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: false },
   });
 });

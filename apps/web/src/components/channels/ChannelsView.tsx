@@ -148,10 +148,7 @@ function ChannelFeed({
   postId: number | null;
 }) {
   const { environmentId, channel } = entry;
-  const guidance =
-    "guidance" in channel.settings && typeof channel.settings.guidance === "string"
-      ? channel.settings.guidance
-      : null;
+  const guidance = channel.settings.guidance;
   const query = channelPosts({ environmentId, input: { channelId: channel.id, limit: 50 } });
   const result = useAtomValue(query);
   const commandAllowed = useAtomValue(channelDispatch.permissionAtom(environmentId));

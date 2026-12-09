@@ -58,9 +58,13 @@ export function ConfirmDelete({
 
 const MAX_GUIDANCE_LENGTH = 280;
 const guidanceLineBreak = /[\r\n\u2028\u2029]/;
+const guidanceControlCharacter = /[\p{Cc}\p{Cf}]/u;
+const MIN_POSTS_PER_HOUR = 1;
+const MAX_POSTS_PER_HOUR = 600;
 
 function invalidGuidance(value: string): string | null {
   if (guidanceLineBreak.test(value)) return "Keep guidance on one line.";
+  if (guidanceControlCharacter.test(value)) return "Remove control characters from the guidance.";
   if (value.length > MAX_GUIDANCE_LENGTH) return "Use at most 280 characters.";
   return null;
 }
@@ -76,9 +80,13 @@ export function ChannelSettings({
   close: () => void;
 }) {
   const [name, setName] = useState(channel.name);
-  const [settings, setSettings] = useState<Channel["settings"] & { guidance?: string }>(
-    channel.settings,
+  const [settings, setSettings] = useState(channel.settings);
+  const defaultPostsPerHour = channel.kind === "alerts" ? 10 : 60;
+  const configuredPostsPerHour = channel.settings.postsPerHour;
+  const [postsPerHour, setPostsPerHour] = useState(
+    String(configuredPostsPerHour ?? defaultPostsPerHour),
   );
+  const postsPerHourHelpId = useId();
   const guidanceHelpId = useId();
   const [guidanceError, setGuidanceError] = useState<string | null>(null);
   const guidance = settings.guidance ?? "";
@@ -118,6 +126,13 @@ export function ChannelSettings({
                 setGuidanceError(error);
                 return;
               }
+              const limit = Number(postsPerHour);
+              if (
+                !Number.isInteger(limit) ||
+                limit < MIN_POSTS_PER_HOUR ||
+                limit > MAX_POSTS_PER_HOUR
+              )
+                return;
               setSaving(true);
               if (
                 channel.kind === "feed" &&
@@ -133,7 +148,13 @@ export function ChannelSettings({
               }
               const { guidance: draft, ...attention } = settings;
               const trimmed = draft?.trim();
-              const next = trimmed ? { ...attention, guidance: trimmed } : attention;
+              const next = {
+                ...attention,
+                ...(trimmed ? { guidance: trimmed } : {}),
+                ...(configuredPostsPerHour !== undefined || limit !== defaultPostsPerHour
+                  ? { postsPerHour: limit }
+                  : {}),
+              };
               if (
                 await mutate({
                   type: "channel.set-settings",
@@ -210,7 +231,7 @@ export function ChannelSettings({
                 <input
                   type="checkbox"
                   checked={settings[key]}
-                  disabled={saving || (key === "mustAcknowledge" && channel.kind === "alerts")}
+                  disabled={saving}
                   onChange={(event) =>
                     setSettings({ ...settings, [key]: event.currentTarget.checked })
                   }
@@ -267,6 +288,25 @@ export function ChannelSettings({
                 }
               />
             </label>
+            <div className="grid gap-1">
+              <label htmlFor={`${postsPerHourHelpId}-input`}>Posts per hour, per sender</label>
+              <Input
+                id={`${postsPerHourHelpId}-input`}
+                aria-describedby={postsPerHourHelpId}
+                type="number"
+                min={MIN_POSTS_PER_HOUR}
+                max={MAX_POSTS_PER_HOUR}
+                step={1}
+                required
+                disabled={saving}
+                value={postsPerHour}
+                onChange={(event) => setPostsPerHour(event.currentTarget.value)}
+              />
+              <p id={postsPerHourHelpId} className="text-xs text-muted-foreground">
+                Each sender can publish this many posts to this channel in an hour. The default is{" "}
+                {defaultPostsPerHour}.
+              </p>
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={saving || !name.trim()}>
                 Save settings
