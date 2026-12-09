@@ -2142,18 +2142,19 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const parent = yield* seedParent(`settle-mode-limit-${scope}`, undefined, "auto");
-        const [blocked, permitted] = yield* Effect.forEach(
-          ["full-access", "auto"] as const,
-          (runtimeMode) =>
-            seedRestartCancelledChild({
-              ...parent,
-              name: `settle-mode-limit-${scope}-${runtimeMode}`,
-              completionWake: "always",
-              continuationPending: false,
-              runStatus: "completed",
-              runtimeMode,
-            }),
-        );
+        const seedChild = (runtimeMode: RuntimeMode) =>
+          seedRestartCancelledChild({
+            ...parent,
+            name: `settle-mode-limit-${scope}-${runtimeMode}`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "completed",
+            runtimeMode,
+          });
+        const [blocked, permitted] = yield* Effect.all([
+          seedChild("full-access"),
+          seedChild("auto"),
+        ] as const);
         const grandchild = yield* seedRestartCancelledChild({
           ...parent,
           parentThreadId: permitted.childThreadId,
