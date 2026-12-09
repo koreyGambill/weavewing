@@ -1382,7 +1382,12 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
     (tab) => tab.getBoundingClientRect().right > viewportRight + 0.5,
   ).length;
   expect(hidden).toBeGreaterThan(0);
-  await expect.element(rightCount).toHaveTextContent(new RegExp(`^\\+${hidden}$`));
+  const measuredCount = page.getByRole("button", {
+    name: `${hidden} more ${hidden === 1 ? "tab" : "tabs"} to the right, show all tabs`,
+    exact: true,
+  });
+  await expect.element(measuredCount).toBeVisible();
+  expect(measuredCount.element().textContent?.trim()).toBe(`+${hidden}`);
   const newTab = tile().querySelector('[aria-label="New tab"]:is(button:not([role="tab"]))')!;
   expect(rightCount.element().getBoundingClientRect().right).toBeLessThanOrEqual(
     newTab.getBoundingClientRect().left,
