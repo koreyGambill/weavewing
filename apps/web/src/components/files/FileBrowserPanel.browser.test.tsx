@@ -264,6 +264,38 @@ describe("FileBrowserPanel", () => {
     await expect.element(search).toHaveFocus();
   });
 
+  it("Escape in the file search returns focus to the tree and leaves the tile alone", async () => {
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    const escapes: boolean[] = [];
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") escapes.push(event.defaultPrevented);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    using _listener = {
+      [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown),
+    };
+
+    await userEvent.click(page.getByRole("searchbox", { name: "Search repo files" }));
+    await userEvent.keyboard("READ{Escape}");
+
+    expect(escapes).toEqual([true]);
+    await vi.waitFor(() => {
+      const host = document.activeElement;
+      expect(host?.shadowRoot?.activeElement?.hasAttribute("data-item-path")).toBe(true);
+    });
+  });
+
   it("keeps expanded folders when the panel remounts", async () => {
     const panel = () => (
       <FileBrowserPanel

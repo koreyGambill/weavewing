@@ -1,7 +1,8 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import type {
-  ContextMenuItem as TreeContextMenuItem,
-  ContextMenuOpenContext as TreeContextMenuOpenContext,
+import {
+  FILE_TREE_TAG_NAME,
+  type ContextMenuItem as TreeContextMenuItem,
+  type ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
 import type { EnvironmentId, ProjectEntry } from "@weave/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
@@ -124,8 +125,9 @@ function FileSearchField({
         onChange={(event) => props.onValueChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
+          // Claimed so a maximized tile stays maximized while the search closes.
+          event.preventDefault();
           props.onClose();
-          event.currentTarget.blur();
         }}
       />
     </InputGroup>
@@ -381,9 +383,15 @@ export default function FileBrowserPanel({
       expanded,
     );
   };
+  const panelRef = useRef<HTMLDivElement>(null);
   const closeSearch = () => {
     setQuery("");
     search.close();
+    // Blurring would drop focus to the page, where typing reaches the chat composer.
+    panelRef.current
+      ?.querySelector(FILE_TREE_TAG_NAME)
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-item-path][tabindex="0"], [data-item-path]')
+      ?.focus({ preventScroll: true });
   };
   useImperativeHandle(ref, () => ({
     selectedFolder: () =>
@@ -584,6 +592,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
+      ref={panelRef}
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
