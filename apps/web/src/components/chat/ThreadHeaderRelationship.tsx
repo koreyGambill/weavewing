@@ -7,6 +7,7 @@ import {
   Undo2Icon,
 } from "lucide-react";
 
+import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -35,18 +36,32 @@ const relationshipPresentation = {
   child: { label: "Child of", icon: CornerDownRightIcon, variant: "outline" },
 } as const;
 
+function relationshipDescription(relationship: ThreadHeaderRelationship) {
+  const { kind, title, environmentLabel } = relationship;
+  const parent = environmentLabel ? `${environmentLabel} · ${title}` : title;
+  return `${relationshipPresentation[kind].label} ${parent}`;
+}
+
+function relationshipAction(relationship: ThreadHeaderRelationship) {
+  return relationship.kind === "subagent" ? relationship.open : relationship.onBringBack;
+}
+
 /** Opens the related thread when it is reachable from this client. */
 export function ThreadRelationshipChip({
   relationship,
 }: {
   relationship: ThreadHeaderRelationship;
 }) {
-  const { kind, title, environmentLabel, provider, open, openLabel } = relationship;
-  const { label, icon: Icon, variant } = relationshipPresentation[kind];
-  const parent = environmentLabel ? `${environmentLabel} · ${title}` : title;
-  const description = `${label} ${parent}`;
+  const { kind, provider, open, openLabel } = relationship;
+  const { icon: Icon, variant } = relationshipPresentation[kind];
+  const description = relationshipDescription(relationship);
   return (
-    <div className="min-w-0 max-w-[32%] shrink-0">
+    <div
+      className={cn(
+        "min-w-0 max-w-[32%] shrink-0",
+        relationshipAction(relationship) && "@max-[21rem]/thread-header:hidden",
+      )}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -85,7 +100,7 @@ export function ThreadRelationshipAction({
   relationship: ThreadHeaderRelationship;
 }) {
   const subagent = relationship.kind === "subagent";
-  const action = subagent ? relationship.open : relationship.onBringBack;
+  const action = relationshipAction(relationship);
   if (!action) return null;
   const label = subagent ? "Back to parent" : "Bring back";
   const Icon = subagent ? ArrowLeftIcon : Undo2Icon;
@@ -105,7 +120,9 @@ export function ThreadRelationshipAction({
         <Icon aria-hidden="true" />
         <span className="@max-[28rem]/thread-header:hidden">{label}</span>
       </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
+      <TooltipPopup side="top">
+        {label} · {relationshipDescription(relationship)}
+      </TooltipPopup>
     </Tooltip>
   );
 }

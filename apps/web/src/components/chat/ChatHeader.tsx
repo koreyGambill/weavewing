@@ -277,13 +277,13 @@ export const ChatHeader = memo(function ChatHeader({
       <WorkspaceBreadcrumb
         ariaLabel="Thread breadcrumb"
         className={cn(
-          "overflow-clip [overflow-clip-margin:2px]",
+          "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1",
           (renamingTitle !== null || relationship === null) && "flex-1",
         )}
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className="shrink @max-[36rem]/thread-header:shrink-0">
               <Tooltip>
                 <TooltipTrigger
                   render={

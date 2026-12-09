@@ -100,6 +100,16 @@ it.each([
     persisted.activeThread = null;
     const open = vi.fn();
     const bringBack = vi.fn();
+    const activeProject = {
+      environmentId: EnvironmentId.make("environment"),
+      id: ProjectId.make("project"),
+      title: "Test project",
+      workspaceRoot: "/workspace/project",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
     const relationship = {
       title: "Coordinate the implementation and review",
       kind,
@@ -112,6 +122,7 @@ it.each([
     await using screen = await render(
       header(title, {
         compact: true,
+        activeProject,
         relationship,
         activeThreadDelegateRole: kind === "subagent" ? "implementation" : undefined,
       }),
@@ -134,19 +145,21 @@ it.each([
 
     container.style.width = "320px";
     await expect.element(actionButton.getByText(action, { exact: true })).not.toBeVisible();
-    const chipRect = chip.element().getBoundingClientRect();
+    await expect.element(chip).not.toBeVisible();
     const actionRect = actionButton.element().getBoundingClientRect();
+    const projectButton = screen.getByRole("button", { name: "New thread in Test project" });
+    await expect.element(projectButton).toBeVisible();
+    expect(projectButton.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(14);
     const titleRect = screen.getByText(title, { exact: true }).element().getBoundingClientRect();
-    expect(titleRect.width).toBeGreaterThan(0);
-    expect(titleRect.top).toBeLessThan(chipRect.bottom);
-    expect(chipRect.top).toBeLessThan(titleRect.bottom);
-    expect(actionRect.top).toBeLessThan(chipRect.bottom);
-    expect(chipRect.top).toBeLessThan(actionRect.bottom);
+    expect(titleRect.width).toBeGreaterThanOrEqual(60);
+    expect(titleRect.top).toBeLessThan(actionRect.bottom);
+    expect(actionRect.top).toBeLessThan(titleRect.bottom);
     expect(actionRect.right).toBeLessThanOrEqual(container.getBoundingClientRect().right);
-    await chip.click();
-    expect(open).toHaveBeenCalledOnce();
     await actionButton.click();
-    expect(kind === "fork" ? bringBack : open).toHaveBeenCalledTimes(kind === "fork" ? 1 : 2);
+    expect(kind === "fork" ? bringBack : open).toHaveBeenCalledOnce();
+    container.style.width = "840px";
+    await chip.click();
+    expect(open).toHaveBeenCalledTimes(kind === "fork" ? 1 : 2);
   },
 );
 
