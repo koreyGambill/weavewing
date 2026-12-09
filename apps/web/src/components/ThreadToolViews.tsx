@@ -731,8 +731,8 @@ export function ThreadLinks({
         ),
         title: <DelegateRoleChip role={entry.role} />,
         state: (
-          <Badge size="sm" variant="outline">
-            {entry.relation}
+          <Badge size="sm" variant="outline" title={entry.relation}>
+            {entry.relation === "Delegated this thread" ? "Delegated" : entry.relation}
           </Badge>
         ),
         search: [entry.id, entry.relation, entry.role, entry.branch],
