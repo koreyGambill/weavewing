@@ -1432,6 +1432,21 @@ it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", 
   await expect.element(right).not.toBeInTheDocument();
 });
 
+it("reveals a tab opened while the strip is already scrolling", async () => {
+  await using fixture = await setup(true);
+  const tile = overflowTile(fixture);
+  const right = page.getByRole("button", { name: "Scroll tabs right" });
+  await expect.element(right).toBeVisible();
+  const add = tile().querySelector('button[aria-label="New tab"]:not([role="tab"])')!;
+  await userEvent.click(add);
+  await expect.element(right).not.toBeInTheDocument();
+  const active = tile().querySelector('[role="tab"][aria-selected="true"]')!;
+  const track = tile().querySelector('[role="tablist"]')!;
+  expect(active.getBoundingClientRect().right).toBeLessThanOrEqual(
+    track.parentElement!.getBoundingClientRect().right + 0.5,
+  );
+});
+
 it("moves focus to the overflow menu when the focused tab folds", async () => {
   await using fixture = await setup(true);
   const { tile, shownTabs, resize } = fourTabTile(fixture);

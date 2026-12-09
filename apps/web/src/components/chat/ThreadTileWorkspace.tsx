@@ -2138,7 +2138,9 @@ export function ThreadTileWorkspace(props: {
                   controls={compact ? COMPACT_TILE_CONTROLS : TILE_CONTROL_PRIORITY}
                 >
                   {(fit, tabAreaRef, viewportRef, counts, scrollTabs, revealTab) => {
-                    const foldedTabs = group.tabs.filter((tabId) => !fit.shown.has(tabId));
+                    const foldedTabs = fit.scroll
+                      ? []
+                      : group.tabs.filter((tabId) => !fit.shown.has(tabId));
                     const actionsOpen = openMenu?.kind === "actions" && openMenu.groupId === id;
                     const menuAnchor = actionsOpen ? openMenu.anchor : undefined;
                     const menuTabId =
@@ -2297,11 +2299,13 @@ export function ThreadTileWorkspace(props: {
                               aria-label="Tile tabs"
                             >
                               {group.tabs.map((tabId) => {
-                                const tabFit = !fit.shown.has(tabId)
-                                  ? "folded"
-                                  : tabId === group.activeTabId
-                                    ? fit.mode
-                                    : "full";
+                                const tabFit = fit.scroll
+                                  ? "full"
+                                  : !fit.shown.has(tabId)
+                                    ? "folded"
+                                    : tabId === group.activeTabId
+                                      ? fit.mode
+                                      : "full";
                                 const surface = props.panels.surfaces.find(
                                   (entry) => entry.id === tabId,
                                 );
