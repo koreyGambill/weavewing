@@ -98,7 +98,8 @@ export function boundedMarkdownPreview(markdown: string): string {
     if (!fence) return prefix;
     const nextLine = source.lastIndexOf("\n");
     const closingFence = /^(`+|~+)$/.exec(source.slice(nextLine + 1).trim())?.[1];
-    if (closingFence?.[0] === fence[0] && closingFence.length >= fence.length) return prefix;
+    if (closingFence && closingFence[0] === fence[0] && closingFence.length >= fence.length)
+      return prefix;
     if (nextLine > offset) return `${bom}${source.slice(0, nextLine)}\n${fence}`;
   }
   const end = /\n[ \t]*\n[ \t]*$/.test(source)
