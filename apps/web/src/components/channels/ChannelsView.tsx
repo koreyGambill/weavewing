@@ -4,6 +4,7 @@ import * as Stream from "effect/Stream";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useChannelScrollback } from "./useChannelScrollback";
 import { minuteTickMs } from "@weave/client-runtime/clock";
+import { channelMarkdownPreview } from "./channelMarkdownPreview";
 import { isChannelPostSnoozed } from "./channelPostState";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import type { ViewCountProps } from "../../views/ViewCount";
@@ -736,8 +737,10 @@ const PostMessage = memo(function PostMessage({
   mutate,
 }: Pick<PostListProps, "entry" | "canWrite" | "mutate"> & { post: ChannelPost; snoozed: boolean }) {
   const { channel, environmentId } = entry;
-  const longPost = post.body.length > 600 || post.body.split("\n").length > 8;
+  const preview = channelMarkdownPreview(post.body);
+  const longPost = preview !== post.body;
   const [collapsed, setCollapsed] = useState(longPost);
+  const showPreview = collapsed && longPost;
   const [deleting, setDeleting] = useState(false);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
   const copy = useSideToolCopy();
@@ -795,9 +798,9 @@ const PostMessage = memo(function PostMessage({
             <EllipsisIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup>
-            {post.body ? (
+            {longPost ? (
               <MenuItem onClick={() => setCollapsed(!collapsed)}>
-                {collapsed ? "Show full" : "Collapse"}
+                {showPreview ? "Show full" : "Collapse"}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => void copy.copy(`${post.title}\n\n${post.body}`)}>
@@ -896,23 +899,23 @@ const PostMessage = memo(function PostMessage({
         <>
           <div
             className={
-              collapsed
+              showPreview
                 ? "relative max-h-21 overflow-clip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-background"
                 : undefined
             }
-            inert={collapsed || undefined}
+            inert={showPreview || undefined}
           >
             <ChatMarkdown
-              text={post.body}
+              text={showPreview ? preview : post.body}
               cwd={undefined}
               environmentId={environmentId}
               parseRawHtml={false}
               untrustedContent
             />
           </div>
-          {collapsed || longPost ? (
+          {longPost ? (
             <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
-              {collapsed ? "Show full" : "Collapse"}
+              {showPreview ? "Show full" : "Collapse"}
             </Button>
           ) : null}
         </>

@@ -2928,8 +2928,10 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
     expect(control.contains(document.elementFromPoint(bounds.x + 1, bounds.y + 1))).toBe(false);
   }
   expect(preview?.scrollTop).toBe(0);
+  expect(article.element().textContent).not.toContain("x".repeat(600));
 
   await show.click();
+  expect(article.element().textContent).toContain("x".repeat(600));
   const expandedLink = article.getByRole("link", { name: "Open report" });
   const expandedLoad = article.getByRole("button", { name: "Load image from example.invalid" });
   await expect.element(expandedLink).toBeInTheDocument();
@@ -2937,7 +2939,7 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
     (target.element() as HTMLElement).focus();
     expect(document.activeElement).toBe(target.element());
   }
-  const clicked = vi.fn((event: MouseEvent) => event.preventDefault());
+  const clicked = vi.fn((event: Event) => event.preventDefault());
   expandedLink.element().addEventListener("click", clicked, { once: true });
   await expandedLink.click();
   expect(clicked).toHaveBeenCalledOnce();
