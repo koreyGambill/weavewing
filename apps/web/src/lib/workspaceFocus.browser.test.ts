@@ -293,6 +293,28 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
+  it.each([true, false])(
+    "recovers inside a tile after a shadow input is removed with a visible default=%s",
+    async (withDefault) => {
+      using fixture = setup();
+      fixture.area("composer", 2);
+      const tile = fixture.append(
+        '<section data-tile-content="file" tabindex="-1"><button data-workspace-focus-default>File view</button><div></div></section>',
+      );
+      tile.style.minHeight = "40px";
+      const preferred = tile.querySelector("button")!;
+      preferred.hidden = !withDefault;
+      const host = tile.querySelector("div")!;
+      const shadow = host.attachShadow({ mode: "open" });
+      const search = document.createElement("input");
+      shadow.append(search);
+      search.focus();
+      expect(shadow.activeElement).toBe(search);
+      search.remove();
+      await vi.waitFor(() => expect(document.activeElement).toBe(withDefault ? preferred : tile));
+    },
+  );
+
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);

@@ -303,10 +303,17 @@ export function createWorkspaceFocusController(doc: Document) {
   // Focus that drops to the body because its element was hidden, made inert, disabled, or removed
   // returns to a remounted control, else its area, or the composer for a finished timeline prompt.
   const recover = (event: FocusEvent) => {
-    const lost = event.target;
+    const path = event.composedPath();
+    const lost = path[0];
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
     const areaName = workspaceArea(lost)?.dataset.workspaceArea;
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
+    const tile = areaName
+      ? undefined
+      : path.find(
+          (element): element is HTMLElement =>
+            element instanceof HTMLElement && element.hasAttribute("data-tile-content"),
+        );
     const label = lost.getAttribute("aria-label");
     requestAnimationFrame(() => {
       if (
@@ -315,6 +322,13 @@ export function createWorkspaceFocusController(doc: Document) {
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
+      if (tile && isWorkspaceElementVisible(tile)) {
+        const preferred = Array.from(
+          tile.querySelectorAll<HTMLElement>("[data-workspace-focus-default]"),
+        ).find((element) => isWorkspaceElementVisible(element) && !element.matches(":disabled"));
+        (preferred ?? tile).focus({ preventScroll: true });
+        return;
+      }
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
           element.tagName === lost.tagName &&
