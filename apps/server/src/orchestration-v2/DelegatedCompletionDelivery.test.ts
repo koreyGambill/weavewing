@@ -1936,6 +1936,67 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
       }),
   );
 
+  it.effect.each(["parent", "thread", "project"] as const)(
+    "preserves pins, explicit reopen and auto-settle opt-outs in %s settlement",
+    (scope) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const parent = yield* seedParent(`settlement-overrides-${scope}`);
+        const overrides = [
+          { type: "thread.pin" },
+          { type: "thread.unsettle", reason: "user" },
+          { type: "thread.auto-settle.set", enabled: false },
+        ] as const;
+        for (const override of overrides) {
+          const name = `settlement-overrides-${scope}-${override.type}`;
+          const { taskId, childThreadId } = yield* seedRestartCancelledChild({
+            ...parent,
+            name,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "completed",
+          });
+          yield* orchestrator.dispatch({
+            ...override,
+            commandId: CommandId.make(`command:${name}`),
+            threadId: childThreadId,
+          });
+          yield* orchestrator.recoverDelegatedTask(childThreadId);
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make(`command:ack-${name}`),
+            parentThreadId: parent.parentThreadId,
+            taskId,
+            observedByRunId: parent.parentRunId,
+          });
+        }
+        const commandId = CommandId.make(`command:settlement-overrides-${scope}`);
+        const threadId = parent.parentThreadId;
+        if (scope === "parent") {
+          yield* orchestrator.dispatch({ type: "thread.settle", commandId, threadId });
+        } else {
+          yield* threads.settleDelegates({
+            type: "thread.settle-delegates",
+            commandId,
+            threadId,
+            scope,
+          });
+        }
+        yield* worker.drain();
+        const shells = yield* Effect.forEach(overrides, ({ type }) =>
+          orchestrator.getThreadShell(
+            ThreadId.make(`thread:settlement-overrides-${scope}-${type}`),
+          ),
+        );
+        assert.isTrue(shells.every((shell) => shell?.settledAt === null));
+        assert.isNotNull(shells[0]?.pinnedAt);
+        assert.equal(shells[1]?.settledOverride, "active");
+        assert.isNotNull(shells[2]?.autoSettleDisabledAt);
+      }),
+  );
+
   it.effect.each(["thread", "project"] as const)(
     "settles existing finished delegates only within the requested %s scope",
     (scope) =>

@@ -18078,15 +18078,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread === null ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
-      thread.settledOverride === "settled" ||
+      thread.settledOverride !== null ||
+      thread.pinnedAt != null ||
+      thread.autoSettleDisabledAt != null ||
       thread.lineage.relationshipToParent !== "subagent" ||
       thread.lineage.parentThreadId === null ||
       thread.forkedFrom?.type !== "node" ||
       (command.projectId !== undefined && thread.projectId !== command.projectId) ||
-      (command.basis !== "bulk" &&
-        (thread.settledOverride !== null ||
-          thread.pinnedAt != null ||
-          thread.autoSettleDisabledAt != null)) ||
       waitingTotalWithAnswers(thread.waitingCounts) > 0 ||
       (thread.waitingCounts?.liveQuestions ?? 0) > 0 ||
       thread.waiting?.some((item) => item.kind === "question" && isWaitingItemState(item.state)) ||
