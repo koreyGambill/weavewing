@@ -330,6 +330,16 @@ const dateFormatters = {
   }),
 };
 
+const dayFormatters = {
+  local: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }),
+  utc: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
+};
+
+/** Formats a date divider in the same day and month style as a post timestamp. */
+export function formatSideToolDay(date: Date, utc: boolean): string {
+  return Number.isNaN(date.getTime()) ? "" : dayFormatters[utc ? "utc" : "local"].format(date);
+}
+
 /** The same date and clock format in either time zone. */
 export function formatSideToolTime(value: string | number, utc: boolean): string {
   const date = new Date(value);

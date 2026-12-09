@@ -42,6 +42,7 @@ import {
   SideToolStrip,
   SideToolTime,
   SideToolUtcToggle,
+  formatSideToolDay,
   useSideToolCopy,
   useSideToolPreferences,
 } from "../SideToolFrame";
@@ -630,12 +631,12 @@ function PostList({
     })
     .toReversed();
   if (visible.length === 0) return <SideToolEmpty>No posts match this view.</SideToolEmpty>;
-  const days = visible.map((post) =>
-    new Date(post.createdAt).toLocaleDateString(
-      undefined,
-      props.utc ? { timeZone: "UTC" } : undefined,
-    ),
-  );
+  const days = visible.map((post) => {
+    const date = new Date(post.createdAt);
+    const label = formatSideToolDay(date, props.utc);
+    const key = !label ? "" : props.utc ? date.toISOString().slice(0, 10) : date.toDateString();
+    return { label, key };
+  });
   const newId =
     showNew &&
     readThrough !== undefined &&
@@ -644,8 +645,8 @@ function PostList({
       : undefined;
   return visible.map((post, index) => (
     <div key={post.id} data-channel-post={post.id} className="min-w-0">
-      {days[index] !== days[index - 1] ? (
-        <div className="border-b px-3 py-1 text-xs text-muted-foreground">{days[index]}</div>
+      {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
+        <div className="border-b px-3 py-1 text-xs text-muted-foreground">{days[index]?.label}</div>
       ) : null}
       {post.id === newId ? <NewLine /> : null}
       <PostMessage

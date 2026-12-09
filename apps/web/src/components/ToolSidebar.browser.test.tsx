@@ -1,3 +1,4 @@
+import { useSideToolPreferences } from "./SideToolFrame";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { BROWSER_SURFACE_Z_INDEX } from "../browser/browserSurfaceStore";
 import {
@@ -2835,4 +2836,33 @@ it("skips the New line for a just-published post from this Feed", async () => {
   await list.emit([{ ...channel, postsRevision: 3 }]);
   await expect.element(line).toBeVisible();
   expect(line.element().parentElement?.getAttribute("data-channel-post")).toBe("2");
+});
+
+it("formats Feed date dividers like post times across a UTC midnight", async () => {
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({
+      posts: [
+        { ...alertPost, id: 2, createdAt: "2026-12-09T00:01:00Z" },
+        { ...alertPost, id: 1, createdAt: "2026-12-08T23:59:00Z" },
+      ],
+      nextCursor: null,
+    }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const previousUtc = useSideToolPreferences.getState().utc;
+  using _utc = { [Symbol.dispose]: () => useSideToolPreferences.getState().setUtc(previousUtc) };
+  useSideToolPreferences.getState().setUtc(true);
+  const { stack, screen } = await mountApp([threadWithHistory("feed-dividers", 1)], 1280);
+  await using _app = stack;
+  await list.emit([alertChannel]);
+  await act(() => openInbox());
+  for (const date of ["8 Dec", "9 Dec"]) {
+    await expect.element(screen.getByText(date, { exact: true })).toBeVisible();
+  }
+  const posts = screen.getByRole("region", { name: "Feed" }).element();
+  expect([...posts.querySelectorAll("article time")].map((time) => time.textContent)).toEqual([
+    "8 Dec 23:59",
+    "9 Dec 00:01",
+  ]);
 });
