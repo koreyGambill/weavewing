@@ -38,7 +38,6 @@ import {
   Smartphone,
   SquareTerminal,
   Rows2,
-  Layers,
   Maximize2,
   Minus,
   Minimize2,
@@ -181,7 +180,7 @@ import {
 } from "../../savedTileLayouts";
 import { SaveTileLayoutDialog } from "./TileLayoutDialog";
 import { WorkspaceMenu } from "./WorkspaceMenu";
-import { observeSideAreaComposerClearance } from "../sideAreaComposerClearance";
+import { MinimizedTileStack } from "./MinimizedTileStack";
 import { WorkspaceStripControls } from "../WorkspaceTitlebar";
 import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
@@ -772,10 +771,6 @@ export function ThreadTileWorkspace(props: {
   const shownGroups = groups.filter((group) => !group.minimized);
   const minimizedGroups = groups.filter((group) => group.minimized);
   const minimizedStackRef = useRef<HTMLButtonElement>(null);
-  const [measureStackClearance] = useState(
-    () => (node: HTMLDivElement | null) =>
-      node ? observeSideAreaComposerClearance(node) : undefined,
-  );
   const maximized = layout.maximizedGroupId;
   const zoomedIds = new Set([maximized, layout.besideGroupId]);
   const displayRoot = shownDockedRoot(layout);
@@ -1934,48 +1929,6 @@ export function ThreadTileWorkspace(props: {
             : {}),
         }
       : undefined;
-  const minimizedStack = minimizedGroups.length > 0 && (
-    <Menu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="pointer-events-auto"
-                  ref={minimizedStackRef}
-                  data-minimized-tiles
-                  aria-label={`Minimized tiles (${minimizedGroups.length})`}
-                />
-              }
-            />
-          }
-        >
-          <Layers />
-          <span aria-hidden="true">{minimizedGroups.length}</span>
-        </TooltipTrigger>
-        <TooltipPopup side="left">Minimized tiles</TooltipPopup>
-      </Tooltip>
-      <MenuPopup side="top" align="end">
-        <MenuGroup>
-          <MenuGroupLabel>Minimized tiles</MenuGroupLabel>
-          {minimizedGroups.map((group) => (
-            <MenuItem key={group.id} onClick={() => restoreMinimized(group.id)}>
-              <span className="max-w-56 truncate">Restore tile: {title(group.activeTabId)}</span>
-            </MenuItem>
-          ))}
-        </MenuGroup>
-        {minimizedGroups.length > 1 && (
-          <>
-            <MenuSeparator />
-            <MenuItem onClick={() => restoreMinimized(null)}>Restore all tiles</MenuItem>
-          </>
-        )}
-      </MenuPopup>
-    </Menu>
-  );
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -3379,16 +3332,15 @@ export function ThreadTileWorkspace(props: {
               aria-hidden="true"
             />
           )}
-          {minimizedStack && (
-            <div
-              ref={measureStackClearance}
-              data-minimized-tile-stack
-              className="pointer-events-none absolute inset-y-0 right-3 z-[55] flex items-end"
-            >
-              <div className="minimized-tile-button mb-[max(0.75rem,var(--side-area-composer-clearance,0px))]">
-                {minimizedStack}
-              </div>
-            </div>
+          {minimizedGroups.length > 0 && (
+            <MinimizedTileStack
+              groups={minimizedGroups.map((group) => ({
+                id: group.id,
+                title: title(group.activeTabId),
+              }))}
+              onRestore={restoreMinimized}
+              buttonRef={minimizedStackRef}
+            />
           )}
         </div>
       </div>

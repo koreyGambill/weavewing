@@ -43,8 +43,12 @@ export function observeSideAreaComposerClearance(panel: HTMLElement): () => void
     if (changed) watchComposers();
   });
   observer.observe(workspace, { childList: true, subtree: true });
+  // A panel that moves to another column by a class change crosses different composers.
+  const moved = new MutationObserver(watchComposers);
+  moved.observe(panel, { attributeFilter: ["class"] });
   return () => {
     observer.disconnect();
+    moved.disconnect();
     stopResize?.();
     panel.style.removeProperty(CLEARANCE);
   };
