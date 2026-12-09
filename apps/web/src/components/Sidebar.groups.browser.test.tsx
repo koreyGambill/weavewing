@@ -133,6 +133,15 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
         let members = [...snapshot.memberships];
         const groups = [...snapshot.groups];
         for (const command of commands) {
+          if (command.type === "group.set-status" || command.type === "group.set-kind") {
+            const index = groups.findIndex((record) => record.id === command.groupId);
+            const record = groups[index]!;
+            groups[index] =
+              command.type === "group.set-status"
+                ? { ...record, status: command.status }
+                : { ...record, kind: command.kind, status: null };
+            continue;
+          }
           if (command.type === "group.create") {
             groups.push({
               ...group(command.groupId, command.name),
@@ -318,6 +327,30 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     }),
   ]);
 
+  const airfield = page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" });
+  await expect
+    .element(airfield.getByRole("link", { name: "Open initiative Airfield" }))
+    .toHaveAttribute("href", expect.stringContaining(`?initiativeEnvironment=${ENVIRONMENT_ID}`));
+  await airfield.getByRole("button", { name: "Airfield group actions" }).click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Open initiative", exact: true }))
+    .toBeVisible();
+  await page.getByRole("menuitem", { name: "Initiative status", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Done", exact: true }).click();
+  await expect.element(airfield).not.toBeInTheDocument();
+
+  await act(() => openCommandPalette());
+  await palette.getByRole("combobox").fill("Done initiatives");
+  await palette.getByRole("option", { name: "Done initiatives", exact: true }).click();
+  await palette.getByRole("option", { name: "Reopen Airfield", exact: true }).click();
+  await expect.element(airfield).toBeVisible();
+
+  await airfield.getByRole("button", { name: "Airfield group actions" }).click();
+  await page.getByRole("menuitem", { name: "Convert to group", exact: true }).click();
+  await expect
+    .element(airfield.getByRole("link", { name: "Open initiative Airfield" }))
+    .not.toBeInTheDocument();
+
   async function groupBy(name: string) {
     await page.getByRole("button", { name: /^View:/ }).click();
     await page.getByRole("menuitemradio", { name, exact: true }).click();
@@ -379,5 +412,5 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     .not.toHaveAttribute("href");
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
-  expect(mutations).toHaveBeenCalledTimes(4);
+  expect(mutations).toHaveBeenCalledTimes(7);
 });

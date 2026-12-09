@@ -1412,6 +1412,63 @@ function OpenCommandPaletteDialog(props: {
       });
     }
   }
+  if (initiativesEnabled) {
+    const done = [...groupProjections.values()].flatMap((projection) =>
+      projection.groups.filter((group) => group.kind === "initiative" && group.status === "done"),
+    );
+    if (done.length > 0) {
+      actionItems.push({
+        kind: "submenu",
+        value: "action:done-initiatives",
+        title: "Done initiatives",
+        searchTerms: ["initiative", "done", "reopen"],
+        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+        addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
+        groups: done.map((group) => ({
+          value: group.id,
+          label: group.name,
+          items: [
+            {
+              kind: "action",
+              value: `action:open-done:${group.id}`,
+              title: `Open ${group.name}`,
+              searchTerms: [group.name],
+              icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                await navigate({
+                  to: "/initiatives/$groupId",
+                  params: { groupId: group.id },
+                  search: { initiativeEnvironment: group.homeProject.environmentId },
+                });
+              },
+            },
+            ...(writableGroupEnvironments.has(group.homeProject.environmentId)
+              ? [
+                  {
+                    kind: "action" as const,
+                    value: `action:reopen-initiative:${group.id}`,
+                    title: `Reopen ${group.name}`,
+                    searchTerms: [group.name],
+                    icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+                    run: async () => {
+                      await dispatchGroup({
+                        environmentId: group.homeProject.environmentId,
+                        input: {
+                          commandId: CommandId.make(randomUUID()),
+                          commands: [
+                            { type: "group.set-status", groupId: group.id, status: "active" },
+                          ],
+                        },
+                      });
+                    },
+                  },
+                ]
+              : []),
+          ],
+        })),
+      });
+    }
+  }
   if (activeThread && writableGroupEnvironments.has(activeThread.environmentId)) {
     const projection = groupProjections.get(activeThread.environmentId);
     const memberships = new Set(

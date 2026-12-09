@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+import type { Group } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { ChevronDownIcon, EllipsisIcon, PauseIcon, TargetIcon } from "lucide-react";
@@ -103,6 +105,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   navigationRowId?: string;
   navigationParent?: string;
   initiativeStatus?: string | null;
+  initiative?: Group;
   spanningProjects?: number;
   collapsed: boolean;
   renaming: boolean;
@@ -183,6 +186,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
             className={cn(
               "min-w-0 flex-1 truncate",
               groupId === null && "text-sidebar-muted-foreground",
+              props.initiative && "me-6",
             )}
           >
             {props.name}
@@ -208,6 +212,24 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
           </span>
         </button>
       )}
+      {props.initiative && !props.renaming ? (
+        <span className="absolute inset-y-0 right-8 flex items-center opacity-0 focus-within:opacity-100 group-hover/thread-group:opacity-100 pointer-coarse:opacity-100">
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={`Open initiative ${props.initiative.name}`}
+            render={
+              <Link
+                to="/initiatives/$groupId"
+                params={{ groupId: props.initiative.id }}
+                search={{ initiativeEnvironment: props.initiative.homeProject.environmentId }}
+              />
+            }
+          >
+            <TargetIcon aria-hidden />
+          </Button>
+        </span>
+      ) : null}
       {openMenu !== undefined && !props.renaming ? (
         <span className="absolute inset-y-0 right-1 flex items-center opacity-0 focus-within:opacity-100 group-hover/thread-group:opacity-100 pointer-coarse:opacity-100">
           <Button

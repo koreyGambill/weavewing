@@ -2070,7 +2070,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (groupId: string | null, position: { x: number; y: number }) => {
       const api = readLocalApi();
       const record = groupRecords.find((group) => group.id === groupId);
-      if (!api || (record && !serverGroups.writable.has(record.homeProject.environmentId))) return;
+      if (!api) return;
+      const initiative = record?.kind === "initiative" && initiativesEnabled ? record : null;
+      const canEdit = !record || serverGroups.writable.has(record.homeProject.environmentId);
+      if (!canEdit && !initiative) return;
       void (async () => {
         const projection = record && serverGroups.projections.get(record.homeProject.environmentId);
         const ownThreads =
@@ -2111,87 +2114,98 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
-              ...(record &&
-              initiativesEnabled &&
-              record.kind === "group" &&
-              record.parentId === null
-                ? [{ id: "initiative", label: "Mark as initiative" }]
-                : []),
-              ...(record?.kind === "initiative" && initiativesEnabled
+              ...(initiative ? [{ id: "open-initiative", label: "Open initiative" }] : []),
+              ...(canEdit
                 ? [
+                    ...(record &&
+                    initiativesEnabled &&
+                    record.kind === "group" &&
+                    record.parentId === null
+                      ? [{ id: "initiative", label: "Mark as initiative" }]
+                      : []),
+                    ...(record?.kind === "initiative" && initiativesEnabled
+                      ? [
+                          ...(projection?.groups.some(
+                            (child) => child.parentId === record.id && child.kind === "goal",
+                          )
+                            ? []
+                            : [{ id: "convert-to-group", label: "Convert to group" }]),
+                          {
+                            id: "initiative-status",
+                            label: "Initiative status",
+                            children: [
+                              { id: "status:active", label: "Active" },
+                              { id: "status:paused", label: "Paused" },
+                              { id: "status:done", label: "Done" },
+                            ],
+                          },
+                          {
+                            id: "initiative-lead",
+                            label: "Lead thread",
+                            children: [
+                              { id: "lead:none", label: "Clear lead" },
+                              ...ownThreads.map((thread) => ({
+                                id: `lead:${thread.id}`,
+                                label: thread.title,
+                              })),
+                            ],
+                          },
+                        ]
+                      : []),
+                    ...(record?.kind === "group" &&
+                    (parentChoices.length > 0 || record.parentId !== null)
+                      ? [
+                          {
+                            id: "nest",
+                            label: "Move under…",
+                            children: [
+                              { id: "nest:root", label: "Project root" },
+                              ...parentChoices.map((parent) => ({
+                                id: `nest:${parent.id}`,
+                                label: parent.name,
+                              })),
+                            ],
+                          },
+                        ]
+                      : []),
+                    { id: "rename", label: "Rename group", icon: "pencil" },
                     {
-                      id: "initiative-status",
-                      label: "Initiative status",
-                      children: [
-                        { id: "status:active", label: "Active" },
-                        { id: "status:paused", label: "Paused" },
-                        { id: "status:done", label: "Done" },
-                      ],
+                      id: "move-up",
+                      label: "Move group up",
+                      disabled: record
+                        ? siblingIndex <= 0
+                        : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, -1),
                     },
                     {
-                      id: "initiative-lead",
-                      label: "Lead thread",
-                      children: [
-                        { id: "lead:none", label: "Clear lead" },
-                        ...ownThreads.map((thread) => ({
-                          id: `lead:${thread.id}`,
-                          label: thread.title,
-                        })),
-                      ],
+                      id: "move-down",
+                      label: "Move group down",
+                      disabled: record
+                        ? siblingIndex === -1 || siblingIndex >= siblings.length - 1
+                        : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, 1),
                     },
+                    {
+                      id: "new-group",
+                      label: "New group",
+                      icon: "folder-plus",
+                      separatorBefore: true,
+                    },
+                    groupId === null
+                      ? {
+                          id: "hide-header",
+                          label: "Remove header",
+                          detail: "Ungrouped threads sit above the groups",
+                          separatorBefore: true,
+                        }
+                      : {
+                          id: "delete",
+                          label: "Delete group",
+                          detail: "Its threads keep their other group memberships.",
+                          icon: "trash",
+                          destructive: true,
+                          separatorBefore: true,
+                        },
                   ]
                 : []),
-              ...(record?.kind === "group" && (parentChoices.length > 0 || record.parentId !== null)
-                ? [
-                    {
-                      id: "nest",
-                      label: "Move under…",
-                      children: [
-                        { id: "nest:root", label: "Project root" },
-                        ...parentChoices.map((parent) => ({
-                          id: `nest:${parent.id}`,
-                          label: parent.name,
-                        })),
-                      ],
-                    },
-                  ]
-                : []),
-              { id: "rename", label: "Rename group", icon: "pencil" },
-              {
-                id: "move-up",
-                label: "Move group up",
-                disabled: record
-                  ? siblingIndex <= 0
-                  : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, -1),
-              },
-              {
-                id: "move-down",
-                label: "Move group down",
-                disabled: record
-                  ? siblingIndex === -1 || siblingIndex >= siblings.length - 1
-                  : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, 1),
-              },
-              {
-                id: "new-group",
-                label: "New group",
-                icon: "folder-plus",
-                separatorBefore: true,
-              },
-              groupId === null
-                ? {
-                    id: "hide-header",
-                    label: "Remove header",
-                    detail: "Ungrouped threads sit above the groups",
-                    separatorBefore: true,
-                  }
-                : {
-                    id: "delete",
-                    label: "Delete group",
-                    detail: "Its threads keep their other group memberships.",
-                    icon: "trash",
-                    destructive: true,
-                    separatorBefore: true,
-                  },
             ],
             position,
           ),
@@ -2201,6 +2215,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const environmentId = record.homeProject.environmentId;
           const groupId = record.id;
           const choice = clicked.value;
+          if (choice === "open-initiative") {
+            await router.navigate({
+              to: "/initiatives/$groupId",
+              params: { groupId },
+              search: { initiativeEnvironment: environmentId },
+            });
+            return;
+          }
+          if (choice === "convert-to-group") {
+            void serverGroups.send(environmentId, [
+              { type: "group.set-kind", groupId, kind: "group" },
+            ]);
+            return;
+          }
+
           if (choice === "initiative") {
             void serverGroups.send(environmentId, [
               { type: "group.set-kind", groupId, kind: "initiative" },
@@ -5201,6 +5230,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   {...(record?.parentId
                                     ? { navigationParent: sidebarThreadGroupRowId(record.parentId) }
                                     : {})}
+                                  {...(initiativesEnabled && record?.kind === "initiative"
+                                    ? { initiative: record }
+                                    : {})}
                                   initiativeStatus={
                                     initiativesEnabled && record?.kind === "initiative"
                                       ? record.status
@@ -5348,6 +5380,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       ? (projectsByGroup.get(group.id)?.size ?? 1) - 1
                                       : 0
                                   }
+                                  {...(initiativesEnabled && group.kind === "initiative"
+                                    ? { initiative: group }
+                                    : {})}
                                   initiativeStatus={
                                     initiativesEnabled && group.kind === "initiative"
                                       ? group.status
