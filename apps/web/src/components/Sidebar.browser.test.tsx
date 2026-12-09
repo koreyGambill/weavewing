@@ -516,6 +516,7 @@ it("keeps thread titles readable across grouping, display, and shelf combination
   );
 
   using restore = new DisposableStack();
+  installGroupProjection(restore, activeProject, threads[0]!.id, "Matrix planning");
   const previousSettings = getClientSettings();
   restore.defer(() => __setClientSettingsForTests(previousSettings));
   for (const [key, value] of [
@@ -523,22 +524,6 @@ it("keeps thread titles readable across grouping, display, and shelf combination
     ["weave:sidebar:group-by", "none"],
     ["weave:sidebar:snoozed-expanded", true],
     ["weave:sidebar:settled-expanded", true],
-    [
-      "weave:sidebar:thread-groups:v1",
-      {
-        ...EMPTY_SIDEBAR_THREAD_GROUPS,
-        groups: [
-          {
-            id: "planning",
-            name: "Matrix planning",
-            collapsed: false,
-            threadKeys: [
-              scopedThreadKey(scopeThreadRef(threads[0]!.environmentId, threads[0]!.id)),
-            ],
-          },
-        ],
-      },
-    ],
   ] as const) {
     const previous = localStorage.getItem(key);
     restore.defer(() => {
@@ -550,7 +535,7 @@ it("keeps thread titles readable across grouping, display, and shelf combination
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 
   await using screen = await render(
-    <>
+    <AppAtomRegistryProvider>
       <style>{appCss}</style>
       <SidebarProvider
         style={{ height: 700, minHeight: 700, "--sidebar-width": "300px" } as React.CSSProperties}
@@ -559,7 +544,7 @@ it("keeps thread titles readable across grouping, display, and shelf combination
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </SidebarFrame>
       </SidebarProvider>
-    </>,
+    </AppAtomRegistryProvider>,
   );
 
   const view = screen.getByRole("button", { name: /^View:/ });
@@ -568,6 +553,9 @@ it("keeps thread titles readable across grouping, display, and shelf combination
     if (grouping !== "Ungrouped") {
       await view.click();
       await screen.getByRole("menuitemradio", { name: grouping, exact: true }).click();
+    }
+    if (grouping === "Named groups") {
+      await expect.element(screen.getByRole("button", { name: /^Matrix planning/ })).toBeVisible();
     }
     if (grouping === "Project") {
       const folder = screen.getByRole("button", { name: /^Project with a long workspace name/ });

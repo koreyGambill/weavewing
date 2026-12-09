@@ -54,7 +54,7 @@ export function SideToolStrip({
   name: string;
   views?: ReactNode;
   summary?: ReactNode;
-  search: SideToolSearchProps;
+  search: SideToolSearchProps | null;
   filter: ReactNode;
   actions: ReactNode;
   overflowActions: ReactNode;
@@ -79,44 +79,52 @@ export function SideToolStrip({
       role="group"
       className="sticky top-0 z-[1] flex min-w-0 items-center gap-1 px-2 py-1 text-xs border-b bg-background"
     >
-      <div className={cn("contents", searchOpen && "@max-[520px]/side-tool:hidden")}>
+      <div className={cn("contents", search && searchOpen && "@max-[520px]/side-tool:hidden")}>
         {views}
         {summary ? (
           <div className="min-w-0 truncate @max-[520px]/side-tool:flex-1">{summary}</div>
         ) : null}
       </div>
-      <div className={cn("min-w-0 flex-1", !searchOpen && "hidden @min-[520px]/side-tool:block")}>
-        <SideToolSearchField
-          {...search}
-          inputRef={inputRef}
-          onEmptyEscape={(event) => {
-            if (!searchOpen || !searchButton.current?.offsetWidth) return;
-            event.stopPropagation();
-            closeSearch();
-          }}
-        />
-      </div>
-      <div className="ml-auto shrink-0 @min-[520px]/side-tool:hidden">
-        <Button
-          ref={searchButton}
-          variant={search.value && !searchOpen ? "secondary" : "ghost"}
-          size="icon-sm"
-          aria-label={searchOpen ? (search.value ? "Clear search" : "Close search") : search.label}
-          aria-expanded={searchOpen}
-          onClick={() => {
-            if (!searchOpen) {
-              setSearchOpen(true);
-            } else if (search.value) {
-              search.onChange("");
-              inputRef.current?.focus();
-            } else {
-              closeSearch();
-            }
-          }}
-        >
-          {searchOpen ? <XIcon /> : <SearchIcon />}
-        </Button>
-      </div>
+      {search && (
+        <>
+          <div
+            className={cn("min-w-0 flex-1", !searchOpen && "hidden @min-[520px]/side-tool:block")}
+          >
+            <SideToolSearchField
+              {...search}
+              inputRef={inputRef}
+              onEmptyEscape={(event) => {
+                if (!searchOpen || !searchButton.current?.offsetWidth) return;
+                event.stopPropagation();
+                closeSearch();
+              }}
+            />
+          </div>
+          <div className="ml-auto shrink-0 @min-[520px]/side-tool:hidden">
+            <Button
+              ref={searchButton}
+              variant={search.value && !searchOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              aria-label={
+                searchOpen ? (search.value ? "Clear search" : "Close search") : search.label
+              }
+              aria-expanded={searchOpen}
+              onClick={() => {
+                if (!searchOpen) {
+                  setSearchOpen(true);
+                } else if (search.value) {
+                  search.onChange("");
+                  inputRef.current?.focus();
+                } else {
+                  closeSearch();
+                }
+              }}
+            >
+              {searchOpen ? <XIcon /> : <SearchIcon />}
+            </Button>
+          </div>
+        </>
+      )}
       {filter}
       <div className="hidden shrink-0 items-center gap-1 @min-[400px]/side-tool:flex">
         {actions}

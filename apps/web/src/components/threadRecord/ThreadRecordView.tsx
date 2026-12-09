@@ -15,7 +15,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   SideToolCopyButton,
   SideToolEmpty,
-  SideToolSearch,
   SideToolStrip,
   SideToolTable,
   SideToolTabs,
@@ -152,16 +151,16 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
         }
         summary={preview.data ? <RecordBudget budget={preview.data.budget} /> : null}
         search={
-          view === "entries" ? (
-            <SideToolSearch
-              label="Search record entries"
-              value={search}
-              onChange={(value) => {
-                setSearch(value);
-                setCursors([]);
-              }}
-            />
-          ) : null
+          view === "entries"
+            ? {
+                label: "Search record entries",
+                value: search,
+                onChange: (value) => {
+                  setSearch(value);
+                  setCursors([]);
+                },
+              }
+            : null
         }
         filter={
           view === "entries" ? (
