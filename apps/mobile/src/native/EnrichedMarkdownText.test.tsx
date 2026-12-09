@@ -30,6 +30,12 @@ vi.mock("react-native", () => ({
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark", mathRenderingEnabled: false }),
 }));
+vi.mock("../lib/contextChipIcons.generated", () => ({
+  CONTEXT_CHIP_ICON_SOURCES: {},
+  PROVIDER_CHIP_ICONS: {},
+}));
+vi.mock("../lib/markdownFileIcons.generated", () => ({ MARKDOWN_FILE_ICON_SOURCES: {} }));
+vi.mock("../lib/markdownLinkIcons.generated", () => ({ SOURCE_CONTROL_LINK_ICON_SOURCES: {} }));
 vi.mock("../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 vi.mock("./HighlightedCodeBlock", () => ({ HighlightedCodeBlock: () => null }));
 vi.mock("./MermaidCodeBlock", () => ({ MermaidCodeBlock: () => null }));
