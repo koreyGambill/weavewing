@@ -2756,3 +2756,11 @@ it("keeps the Feed overflow count inline and opens Feed from Waiting", async () 
   await item.click();
   await expect.element(screen.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
 });
+
+it("finds Open Feed when the palette searches for channels", async () => {
+  const { stack } = await mountApp([threadWithHistory("feed-command", 1)], 1280);
+  await using _app = stack;
+  await act(() => openCommandPalette());
+  await userEvent.fill(page.getByPlaceholder("Search commands..."), ">channels");
+  await expect.element(page.getByRole("option", { name: /Open Feed/ })).toBeVisible();
+});
