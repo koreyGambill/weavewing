@@ -17,7 +17,9 @@ vi.mock("react-native-enriched-markdown", () => ({
     bridge.current = props;
     useEffect(() => {
       props.onLinksChange?.([
-        { url: "/etc/passwd" } as Parameters<NonNullable<typeof props.onLinksChange>>[0][number],
+        { url: "https://example.test", label: "Example" } as Parameters<
+          NonNullable<typeof props.onLinksChange>
+        >[0][number],
       ]);
     }, []);
     return null;
@@ -26,6 +28,7 @@ vi.mock("react-native-enriched-markdown", () => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { hairlineWidth: 1 },
+  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Image: { resolveAssetSource: () => ({ uri: "test-icon" }) },
   useWindowDimensions: () => ({ fontScale: 1 }),
@@ -77,12 +80,12 @@ it("passes neither file chips nor an image URL through the untrusted native boun
         untrusted
         textStyle={textStyle}
         markdown="[secret](/etc/passwd)"
-        onLinkPress={openLink}
+        onUntrustedLinkPress={openLink}
         onImagePress={openLink}
       />,
     ),
   );
-  expect(bridge.current?.markdown).toBe("[secret](/etc/passwd)");
+  expect(bridge.current?.markdown).toBe("secret");
   expect(bridge.current?.markdownStyle?.linkVariants).toBeUndefined();
   expect(bridge.current?.linkPillContent).toBeUndefined();
   expect(bridge.current?.onImagePress).toBeUndefined();
@@ -91,8 +94,21 @@ it("passes neither file chips nor an image URL through the untrusted native boun
   expect(bridge.current?.renderers?.video?.({} as never)?.props).toEqual({});
   bridge.current?.onLinkPress?.({ url: "file:///example" });
   bridge.current?.onLinkPress?.({ url: "https://example.test" });
-  expect(openLink.mock.calls).toEqual([["https://example.test"]]);
+  expect(openLink.mock.calls).toEqual([["https://example.test", ["Example"]]]);
   const source = await bridge.current?.resolveImageSource?.(image);
   expect(source).toEqual({ uri: "" });
+  await act(async () => root.unmount());
+});
+
+it("renders excessive nesting as native plain text without calling the Markdown renderer", async () => {
+  bridge.current = undefined;
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const markdown = ">".repeat(799) + "a";
+  await act(async () =>
+    root.render(<MobileEnrichedMarkdownText untrusted markdown={markdown} textStyle={textStyle} />),
+  );
+  expect(bridge.current).toBeUndefined();
+  expect(element.textContent).toBe(markdown);
   await act(async () => root.unmount());
 });

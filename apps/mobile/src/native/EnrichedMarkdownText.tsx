@@ -13,7 +13,7 @@ import {
   neutralizeUntrustedMarkdown,
 } from "../lib/markdownDocument";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Platform, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
   type MarkdownCodeBlock,
@@ -224,15 +224,18 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel, untrusted } = props;
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
-  const { markdown, fileHrefs } = useMemo(() => {
+  const { markdown, fileHrefs, plainText } = useMemo(() => {
     if (untrusted) {
+      const clean = neutralizeUntrustedMarkdown(props.markdown);
       return {
-        markdown: markdownWithTableBreaks(neutralizeUntrustedMarkdown(props.markdown)),
+        markdown: clean === null ? "" : markdownWithTableBreaks(clean),
+        plainText: clean === null ? props.markdown : null,
         fileHrefs: new Set<string>(),
       };
     }
     if (!fileEmbedLabel) {
       return {
+        plainText: null,
         markdown: markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
         fileHrefs: new Set<string>(),
       };
@@ -242,10 +245,26 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    return { ...files, markdown: markdownWithTableBreaks(files.markdown) };
+    return { ...files, plainText: null, markdown: markdownWithTableBreaks(files.markdown) };
   }, [props.markdown, fileEmbedLabel, untrusted]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
+  const [untrustedLinks, setUntrustedLinks] = useState<{
+    markdown: string;
+    entries: readonly MarkdownLinkOccurrence[];
+  } | null>(null);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
+    if (untrusted) {
+      setUntrustedLinks((previous) =>
+        previous?.markdown === markdown &&
+        previous.entries.length === links.length &&
+        previous.entries.every(
+          (entry, index) => entry.url === links[index]?.url && entry.label === links[index]?.label,
+        )
+          ? previous
+          : { markdown, entries: links },
+      );
+      return;
+    }
     const urls = [...new Set(links.map((link) => link.url))];
     setParsedLinkUrls((previous) =>
       previous.length === urls.length && previous.every((url, index) => url === urls[index])
@@ -282,7 +301,13 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { fileContextMenu, onFileContextMenuAction } = props;
   const onLinkPress = (url: string) => {
     if (untrusted) {
-      if (/^https?:\/\//i.test(url)) props.onLinkPress?.(url);
+      if (/^https?:\/\//i.test(url)) {
+        const labels =
+          untrustedLinks?.markdown === markdown
+            ? untrustedLinks.entries.filter((link) => link.url === url).map((link) => link.label)
+            : [];
+        props.onUntrustedLinkPress?.(url, labels);
+      }
       return;
     }
     const model = enrichedModelReference(url, props.models);
@@ -461,7 +486,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           enableCodeBlockWrapToggle
           spoilerOverlay="solid"
           onLinkPress={
-            props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
+            (untrusted ? props.onUntrustedLinkPress : props.onLinkPress || props.onImagePress)
+              ? ({ url }) => onLinkPress(url)
+              : undefined
           }
           {...(untrusted ? { enableLinkPreview: false } : {})}
           onLinkLongPress={onLinkLongPress}
@@ -471,6 +498,25 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       </View>
     );
   };
+
+  const hasUnsupportedLink =
+    untrustedLinks?.markdown === markdown &&
+    untrustedLinks.entries.some(({ url }) => !/^https?:\/\//i.test(url));
+  if (untrusted && (plainText !== null || hasUnsupportedLink)) {
+    return (
+      <Text
+        selectable={props.selectable ?? true}
+        style={{
+          color: props.textStyle.color,
+          fontFamily: props.textStyle.fontFamily,
+          fontSize: props.textStyle.fontSize,
+          lineHeight: props.textStyle.lineHeight,
+        }}
+      >
+        {plainText ?? props.markdown}
+      </Text>
+    );
+  }
 
   return !untrusted && Platform.OS === "android" && props.fileContextMenu ? (
     <Menu

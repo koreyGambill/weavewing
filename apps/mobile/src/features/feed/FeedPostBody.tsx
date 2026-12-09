@@ -13,17 +13,12 @@ export function FeedPostBody({ body, collapsed }: { body: string; collapsed?: bo
       untrusted
       markdown={collapsed ? boundedMarkdownPreview(body) : body}
       selectable={!collapsed}
-      {...(collapsed ? {} : { onLinkPress: openFeedLink })}
+      {...(collapsed ? {} : { onUntrustedLinkPress: openFeedLink })}
       textStyle={textStyle}
     />
   );
   return collapsed ? (
-    <View
-      className="max-h-52 overflow-hidden"
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
+    <View className="max-h-52 overflow-hidden" pointerEvents="none">
       {markdown}
     </View>
   ) : (

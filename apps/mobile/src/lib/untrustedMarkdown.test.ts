@@ -6,6 +6,8 @@ import {
   neutralizeUntrustedMarkdown,
 } from "./markdownDocument";
 
+import mobilePackage from "../../package.json";
+
 const flags = { latexMath: false, admonitions: true, preserveWindowsPaths: true };
 const video = '<video src="https://example.test/clip.mp4"';
 const hostileMarkdown = [
@@ -16,6 +18,12 @@ const hostileMarkdown = [
   `- ${video}`,
   '<video\nsrc="https://example.test/clip.mp4"\n>',
   "| Attachment |\n| --- |\n| ![x](https://example.test/a|b) |",
+  'a `\n<video src="https://example.test/clip.mp4">\n` b',
+  `[a](https://x.test "\n<video\nsrc='https://example.test/clip.mp4' ")`,
+  `[a]: https://x.test "\n<video src='https://example.test/clip.mp4'>\n"`,
+  '[a](\n<video src="https://example.test/clip.mp4">)',
+  "https://x.test/![x](https://example.test/a.png)",
+  "https://x.test/![x](file:///example.png)",
 ];
 
 it("detects media in the original text with the bundled parser", async () => {
@@ -24,10 +32,9 @@ it("detects media in the original text with the bundled parser", async () => {
 });
 
 it.each(hostileMarkdown)("blocks media in the native parser for %s", async (markdown) => {
-  const ast = await parseMarkdown(
-    markdownWithTableBreaks(neutralizeUntrustedMarkdown(markdown)),
-    flags,
-  );
+  const clean = neutralizeUntrustedMarkdown(markdown);
+  expect(clean).not.toBeNull();
+  const ast = await parseMarkdown(markdownWithTableBreaks(clean ?? ""), flags);
   expect(JSON.stringify(ast)).not.toMatch(/"type":"(?:Image|Video)"/);
 });
 
@@ -47,4 +54,36 @@ it("closes the preview fence using complete code lines and a bounded source pref
 
 it("drops an incomplete block after a complete block", () => {
   expect(boundedMarkdownPreview("Summary\n\n[" + "x".repeat(900))).toBe("Summary");
+});
+
+it("keeps video playback compiled out of the mobile Markdown renderer", () => {
+  // Feed content is untrusted and the native parser can disagree with the sanitizer.
+  expect(mobilePackage["enriched-markdown"].enableVideo).toBe(false);
+});
+
+it.each([">".repeat(799) + "a", ">".repeat(16_384), "*_".repeat(8192), "> ".repeat(20) + "nested"])(
+  "uses plain text for pathological Markdown %#",
+  (source) => expect(neutralizeUntrustedMarkdown(source)).toBeNull(),
+);
+
+it.each([
+  "javascript:alert(1)",
+  "file:///example",
+  "intent://example",
+  "tel:123",
+  "mailto:a@example.test",
+])("renders %s links as plain text", async (url) => {
+  const clean = neutralizeUntrustedMarkdown(`[Example](${url})\n\n[Other][ref]\n\n[ref]: ${url}`);
+  expect(clean).not.toBeNull();
+  const ast = await parseMarkdown(clean ?? "", flags);
+  expect(JSON.stringify(ast)).not.toContain('"type":"Link"');
+  expect(JSON.stringify(ast)).toContain("Example");
+  expect(JSON.stringify(ast)).toContain("Other");
+});
+
+it("previews a long single paragraph without showing its Markdown delimiters", async () => {
+  const preview = boundedMarkdownPreview(`**${"Words ".repeat(400).trimEnd()}**`);
+  const ast = await parseMarkdown(preview, flags);
+  expect(JSON.stringify(ast)).toContain("Words Words");
+  expect(JSON.stringify(ast)).not.toContain("*");
 });

@@ -51,34 +51,107 @@ function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
   return parts.join("");
 }
 
-export function neutralizeUntrustedMarkdown(markdown: string): string {
+function plainMarkdown(text: string): string {
+  return text.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+function untrustedTree(markdown: string): Root | null {
+  if (
+    markdown.length > 16_384 ||
+    /(?:>[ \t]*){17}/.test(markdown) ||
+    (markdown.match(/[><!*_~`|[\]\\]/g)?.length ?? 0) > 512
+  )
+    return null;
+  try {
+    const root = parse(markdown);
+    const pending: { node: MarkdownNode; depth: number }[] = [{ node: root, depth: 0 }];
+    while (pending.length) {
+      const { node, depth } = pending.pop()!;
+      if (depth > 16) return null;
+      if ("children" in node) {
+        for (const child of node.children) pending.push({ node: child, depth: depth + 1 });
+      }
+    }
+    return root;
+  } catch {
+    return null;
+  }
+}
+
+function markdownText(node: MarkdownNode): string {
+  if ("value" in node) return node.value;
+  if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
+  if (node.type === "break") return "\n";
+  return "children" in node ? node.children.map(markdownText).join("") : "";
+}
+
+export function neutralizeUntrustedMarkdown(markdown: string): string | null {
+  try {
+    return cleanUntrustedMarkdown(markdown);
+  } catch {
+    return null;
+  }
+}
+
+function cleanUntrustedMarkdown(markdown: string): string | null {
+  const root = untrustedTree(markdown);
+  if (!root) return null;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
+  const inlineCode: { start: number; end: number }[] = [];
+  const definitions = new Map<string, string>();
+  const collectDefinitions = (node: MarkdownNode) => {
+    if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node.url);
+    if ("children" in node) node.children.forEach(collectDefinitions);
+  };
+  collectDefinitions(root);
   const visit = (node: MarkdownNode) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
-      if (node.type === "html" || node.type === "image" || node.type === "imageReference") {
-        const content =
-          node.type === "html"
-            ? node.value.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`)
-            : "Image blocked";
+      if (node.type === "inlineCode") inlineCode.push({ start, end });
+      const url =
+        node.type === "link"
+          ? node.url
+          : node.type === "linkReference"
+            ? (definitions.get(node.identifier) ?? "")
+            : undefined;
+      const content =
+        node.type === "code"
+          ? source.slice(start, end)
+          : node.type === "html"
+            ? plainMarkdown(node.value)
+            : node.type === "image" || node.type === "imageReference"
+              ? "Image blocked"
+              : url !== undefined && !/^https?:\/\//i.test(url)
+                ? plainMarkdown(markdownText(node))
+                : undefined;
+      if (content !== undefined) {
         edits.push({ start, end, content });
         return;
-      }
-      if (node.type === "link" && (source[start] === "<" || isBareLink(node, source))) return;
-      if (node.type === "text") {
-        const raw = source.slice(start, end);
-        const content = raw
-          .replace(/<(?=\s*\/?\s*[a-z!?])/gi, "&#60;")
-          .replace(/!(?=\[)/g, "&#33;");
-        if (content !== raw) edits.push({ start, end, content });
       }
     }
     if ("children" in node) node.children.forEach(visit);
   };
-  visit(parse(markdown));
-  return applyMarkdownEdits(markdown, edits);
+  visit(root);
+  const ranges = [...edits];
+  for (const match of source.matchAll(/!(?=\[)|<(?=\s*\/?\s*[a-z!?])/gi)) {
+    const start = match.index;
+    if (ranges.some((range) => range.start <= start && start < range.end)) continue;
+    if (match[0] === "<") {
+      if (/^<https?:\/\//i.test(source.slice(start, start + 9))) continue;
+      const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+      const leadsBlock = /^[ \t>+*\d.()-]*$/.test(source.slice(lineStart, start));
+      if (!leadsBlock && inlineCode.some((range) => range.start <= start && start < range.end))
+        continue;
+    }
+    edits.push({ start, end: start + 1, content: match[0] === "<" ? "&#60;" : "&#33;" });
+  }
+  return applyMarkdownEdits(
+    markdown,
+    edits.sort((a, b) => a.start - b.start),
+  );
 }
 
 export function boundedMarkdownPreview(markdown: string): string {
@@ -90,7 +163,7 @@ export function boundedMarkdownPreview(markdown: string): string {
     .join("\n");
   if (prefix === markdown) return prefix;
   const [bom, source] = splitLeadingBom(prefix);
-  const blocks = parse(prefix).children;
+  const blocks = untrustedTree(prefix)?.children ?? [];
   const last = blocks.at(-1);
   const offset = last?.position?.start.offset;
   if (last?.type === "code" && offset !== undefined) {
@@ -106,7 +179,9 @@ export function boundedMarkdownPreview(markdown: string): string {
     ? last?.position?.end.offset
     : blocks.at(-2)?.position?.end.offset;
   if (end !== undefined) return bom + source.slice(0, end);
-  return prefix.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
+  const first = untrustedTree(markdown)?.children[0];
+  const text = first?.type === "paragraph" ? markdownText(first).slice(0, prefix.length) : prefix;
+  return plainMarkdown(text.replace(/[\uD800-\uDBFF]$/, ""));
 }
 
 function decodeCodePoint(codePoint: number, entity: string): string {
