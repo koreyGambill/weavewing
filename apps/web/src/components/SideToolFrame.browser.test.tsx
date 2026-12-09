@@ -139,6 +139,7 @@ it("finds a delegated role and the model used in each run after the thread switc
   await search.fill("review second-model");
   await expect.element(first).not.toBeInTheDocument();
   await expect.element(second).toBeVisible();
-  await search.press("Escape");
+  search.element().focus();
+  await userEvent.keyboard("{Escape}");
   await expect.element(first).toBeVisible();
 });

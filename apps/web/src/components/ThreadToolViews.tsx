@@ -534,12 +534,14 @@ export function ThreadLinks({
     ...(marks.data ?? []).map((mark): LinkRow => {
       const environmentId = mark.link?.xwingEnvironmentId;
       const label = mark.name ?? mark.url.replace(/^xwing-environment:/, "Xwing ");
-      const openEnvironment = () =>
-        useThreadContextSidebarStore.getState().show("details", {
-          thread: threadRef,
-          environmentId,
-          section: "details:environments",
-        });
+      const openEnvironment = environmentId
+        ? () =>
+            useThreadContextSidebarStore.getState().show("details", {
+              thread: threadRef,
+              environmentId,
+              section: "details:environments",
+            })
+        : null;
       const copyText = [
         formatSideToolTime(mark.timestamp, preferences.utc) + (preferences.utc ? " UTC" : ""),
         mark.service,
@@ -564,7 +566,7 @@ export function ThreadLinks({
           >
             {label}
           </Link>
-        ) : environmentId ? (
+        ) : openEnvironment ? (
           <button type="button" className={`${linkClass} text-left`} onClick={openEnvironment}>
             {label}
           </button>
@@ -588,7 +590,7 @@ export function ThreadLinks({
             {mark.description ? (
               <MenuItem onClick={() => copy(mark.description)}>Copy description</MenuItem>
             ) : null}
-            {environmentId ? (
+            {openEnvironment ? (
               <MenuItem onClick={openEnvironment}>Open in Details</MenuItem>
             ) : mark.contextSource ? null : (
               <MenuItem render={<a href={mark.url} target="_blank" rel="noreferrer" />}>

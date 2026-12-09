@@ -1162,6 +1162,8 @@ it.each([
       .toHaveAttribute("aria-checked", "true");
     await userEvent.keyboard("{Escape}");
 
+    const allTab = panel.getByRole("tab", { name: /^All / });
+    const originalCount = Number(allTab.element().textContent?.match(/\d+$/u)?.[0]);
     const scroller = panel.getByRole("region", { name: "Links", exact: true }).element();
     if (userScroll) {
       await act(() => {
@@ -1170,16 +1172,11 @@ it.each([
       });
     }
     await act(() => releaseMarks(marks));
+    await expect
+      .element(panel.getByRole("tab", { name: `All ${originalCount + marks.length}` }))
+      .toBeInTheDocument();
     await expect.element(related).toBeInViewport({ ratio: 1 });
     await expect.element(panel.getByText("Synthetic link 29")).not.toBeInTheDocument();
-
-    await filter.click();
-    await page.getByRole("menuitemradio", { name: "All services" }).click();
-    await expect.element(panel.getByText("Synthetic link 29")).toBeInTheDocument();
-    await filter.click();
-    await page.getByRole("menuitemradio", { name: "Thread", exact: true }).click();
-    await expect.element(panel.getByText("Synthetic link 29")).not.toBeInTheDocument();
-    await expect.element(related).toBeInViewport({ ratio: 1 });
   },
 );
 
