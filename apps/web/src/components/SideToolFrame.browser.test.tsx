@@ -216,8 +216,12 @@ it("keeps link controls and rows within the host and groups references from mess
   );
   await search.fill("missing");
   await expect.element(panel.getByText("No links match.")).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await expect.element(strip.getByRole("button", { name: "Close search" })).not.toBeVisible();
+  const clear = strip.getByRole("button", { name: "Clear search" });
+  expect(clear.elements()).toHaveLength(1);
+  await clear.click();
   await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(strip.getByRole("button", { name: "Link types: Files 1" })).toBeVisible();
 

@@ -101,9 +101,18 @@ export function SideToolStrip({
           ref={searchButton}
           variant={search.value && !searchOpen ? "secondary" : "ghost"}
           size="icon-sm"
-          aria-label={searchOpen ? "Close search" : search.label}
+          aria-label={searchOpen ? (search.value ? "Clear search" : "Close search") : search.label}
           aria-expanded={searchOpen}
-          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+          onClick={() => {
+            if (!searchOpen) {
+              setSearchOpen(true);
+            } else if (search.value) {
+              search.onChange("");
+              inputRef.current?.focus();
+            } else {
+              closeSearch();
+            }
+          }}
         >
           {searchOpen ? <XIcon /> : <SearchIcon />}
         </Button>
@@ -228,7 +237,7 @@ function SideToolSearchField({
         }}
       />
       {value ? (
-        <InputGroupAddon align="inline-end">
+        <InputGroupAddon align="inline-end" className="@max-[520px]/side-tool:hidden">
           <Button
             variant="ghost"
             aria-label="Clear search"
