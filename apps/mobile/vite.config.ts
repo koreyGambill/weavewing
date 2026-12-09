@@ -39,6 +39,7 @@ const reactTests = [
   "src/features/settings/components/SettingsDragHandle.test.tsx",
   "src/features/feed/feedRendering.test.tsx",
   "src/native/EnrichedMarkdownText.test.tsx",
+  "src/native/EnrichedMarkdownText.untrusted.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",
   "src/features/threads/ComposerContextMeter.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
