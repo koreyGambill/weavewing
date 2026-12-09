@@ -506,6 +506,8 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   currentThreadId: Schema.NullOr(ThreadId),
   threads: Schema.Array(OrchestratorMcpThreadListItem),
+  /** Settled delegates hidden when listing unsettled threads in the selected project and title scope. */
+  hiddenSettledDelegates: Schema.optionalKey(NonNegativeInt),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });

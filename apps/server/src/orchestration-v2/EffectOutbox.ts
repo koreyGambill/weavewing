@@ -7,6 +7,7 @@ import {
   NodeId,
   NonNegativeInt,
   ProviderSessionId,
+  ProjectId,
   RunAttemptId,
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
@@ -140,6 +141,11 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("delegated-tasks.settle"),
+    scope: Schema.Literals(["delivery", "parent", "thread", "project"]),
+    projectId: Schema.optional(ProjectId),
+  }),
   Schema.Struct({ type: Schema.Literal("message-summary.generate"), messageId: MessageId }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
@@ -156,6 +162,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "attachment.cleanup",
   "thread-title.generate",
   "delegated-tasks.stop",
+  "delegated-tasks.settle",
   "message-summary.generate",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 

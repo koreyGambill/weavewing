@@ -217,6 +217,7 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
         ),
       );
   }
+  if (command.type === "thread.settle-delegates") return yield* threads.settleDelegates(command);
   if (
     command.type !== "message.dispatch" &&
     (command.type !== "queued-run.edit" || command.attachments === undefined)

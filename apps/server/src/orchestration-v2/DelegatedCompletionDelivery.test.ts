@@ -61,6 +61,7 @@ import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
@@ -208,6 +209,7 @@ const seedParentWithTerminalTask = (input: {
   readonly completionWake?: "always" | "settled_only";
   readonly deliveryTaskIds?: ReadonlyArray<NodeId>;
   readonly parentRunStatus?: "running" | "completed";
+  readonly existingProject?: boolean;
   readonly siblingTasks?: ReadonlyArray<{
     readonly id: NodeId;
     readonly deliveryState: "delivered" | "claimed";
@@ -222,12 +224,14 @@ const seedParentWithTerminalTask = (input: {
       `provider-thread:${String(input.threadId).replace("thread:", "")}`,
     );
 
-    yield* projects.create({
-      commandId: CommandId.make(`command:seed-project:${input.threadId}`),
-      projectId: input.projectId,
-      title: "Delegated completion delivery",
-      workspaceRoot: `/workspace/${input.projectId}`,
-    });
+    if (input.existingProject !== true) {
+      yield* projects.create({
+        commandId: CommandId.make(`command:seed-project:${input.threadId}`),
+        projectId: input.projectId,
+        title: "Delegated completion delivery",
+        workspaceRoot: `/workspace/${input.projectId}`,
+      });
+    }
 
     yield* orchestrator.dispatch({
       type: "thread.create",
@@ -1617,7 +1621,7 @@ const seedRestartCancelledChild = (input: {
   readonly completionWake: "always" | "settled_only";
   readonly completionGroup?: string;
   readonly continuationPending: boolean;
-  readonly runStatus?: "cancelled" | "completed" | "running";
+  readonly runStatus?: "cancelled" | "completed" | "failed" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly title?: string;
   readonly now: DateTime.Utc;
@@ -1730,6 +1734,247 @@ const seedRestartCancelledChild = (input: {
     });
     return { taskId, childThreadId, childRunId };
   });
+
+it.layer(layerTest)("delegate thread settlement", (it) => {
+  const seedParent = Effect.fn("test.seedDelegateSettlementParent")(function* (
+    name: string,
+    existingProject?: ProjectId,
+  ) {
+    const projectId = existingProject ?? ProjectId.make(`project:${name}`);
+    const parentThreadId = ThreadId.make(`thread:${name}`);
+    const parentRunId = RunId.make(`run:${name}`);
+    const rootNodeId = NodeId.make(`node:${name}`);
+    const now = yield* DateTime.now;
+    yield* seedParentWithTerminalTask({
+      threadId: parentThreadId,
+      projectId,
+      runId: parentRunId,
+      rootNodeId,
+      taskId: NodeId.make(`task:${name}`),
+      parentRunStatus: "completed",
+      existingProject: existingProject !== undefined,
+      deliveryState: "acknowledged",
+      now,
+    });
+    return { parentThreadId, parentRunId, projectId, rootNodeId, now };
+  });
+
+  it.effect.each(["acknowledged", "delivered"] as const)(
+    "settles a delegate when its result is %s and retains its child link on the parent",
+    (delivery) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const parent = yield* seedParent(`settle-after-${delivery}`);
+        const child = yield* seedRestartCancelledChild({
+          ...parent,
+          name: `settle-after-${delivery}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+        });
+        yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+        yield* worker.drain();
+        assert.isNull((yield* orchestrator.getThreadShell(child.childThreadId))!.settledAt);
+        if (delivery === "acknowledged") {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make("command:acknowledge-settlement-result"),
+            parentThreadId: parent.parentThreadId,
+            taskId: child.taskId,
+            observedByRunId: parent.parentRunId,
+          });
+        } else {
+          const projection = yield* orchestrator.getThreadProjection(parent.parentThreadId);
+          const claimed = projection.runs.find((run) => run.id === parent.parentRunId)!
+            .delegatedCompletion!.delivery!;
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [
+              {
+                type: "message.updated",
+                id: EventId.make("event:delegate-settlement-wake"),
+                threadId: parent.parentThreadId,
+                runId: parent.parentRunId,
+                occurredAt: parent.now,
+                payload: {
+                  id: claimed.messageId,
+                  threadId: parent.parentThreadId,
+                  runId: parent.parentRunId,
+                  nodeId: parent.rootNodeId,
+                  role: "user",
+                  text: "Delegated task completed",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "server",
+                  createdAt: parent.now,
+                  updatedAt: parent.now,
+                  delegatedCompletion: {
+                    parentRunId: parent.parentRunId,
+                    generation: claimed.generation,
+                    taskIds: claimed.taskIds,
+                  },
+                },
+              },
+            ],
+          });
+          yield* orchestrator.dispatch({
+            type: "notification.delivery.accept",
+            commandId: CommandId.make("command:accept-delivery-for-settlement"),
+            threadId: parent.parentThreadId,
+            messageId: claimed.messageId,
+          });
+        }
+        yield* worker.drain();
+        const shell = yield* orchestrator.getThreadShell(child.childThreadId);
+        assert.equal(shell?.settledOverride, "settled");
+        assert.isNull(shell?.archivedAt);
+        const report = yield* orchestrator.getThreadRecords(parent.parentThreadId, [
+          "subagents",
+          "contextTransfers",
+        ]);
+        const task = report.subagents.find((task) => task.id === child.taskId);
+        assert.isString(task?.result);
+        assert.equal(task?.completionDelivery?.state, delivery);
+        assert.equal(task?.childThreadId, child.childThreadId);
+        assert.isTrue(
+          report.contextTransfers.some(
+            (transfer) =>
+              transfer.type === "subagent_result" &&
+              transfer.sourceThreadId === child.childThreadId,
+          ),
+        );
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(task!.childThreadId!, ["runs"])).runs[0]?.status,
+          "completed",
+        );
+      }),
+  );
+
+  it.effect(
+    "settles successful children with their parent and leaves unsuccessful or blocked children open",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const parent = yield* seedParent("settle-parent");
+        const outcomes = [
+          ["success", "completed"],
+          ["failure", "failed"],
+          ["cancel", "cancelled"],
+          ["question", "completed"],
+          ["deferred-question", "completed"],
+        ] as const;
+        const children = yield* Effect.forEach(outcomes, ([name, runStatus]) =>
+          seedRestartCancelledChild({
+            ...parent,
+            name: `settle-parent-${name}`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus,
+          }),
+        );
+        for (const child of children) yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+        const requestId = RuntimeRequestId.make("request:settle-parent-pending-child");
+        const nodeId = NodeId.make("node:settle-parent-pending-child");
+        yield* sink.write({
+          events: [
+            {
+              type: "runtime-request.updated",
+              id: EventId.make("event:settle-parent-pending-child"),
+              threadId: children[3]!.childThreadId,
+              nodeId,
+              occurredAt: parent.now,
+              payload: {
+                id: requestId,
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: parent.now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.waiting.sync",
+          commandId: CommandId.make("command:settle-parent-deferred-question"),
+          threadId: children[4]!.childThreadId,
+          items: [
+            { kind: "question", ref: "Q1", key: "Q1", title: "Which branch?", state: "deferred" },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("command:settle-parent-with-delegates"),
+          threadId: parent.parentThreadId,
+        });
+        yield* worker.drain();
+        // A later periodic sweep also leaves failed and blocked delegates open.
+        for (const { childThreadId } of children.slice(1)) {
+          const shell = (yield* orchestrator.getThreadShell(childThreadId))!;
+          yield* orchestrator.dispatch({
+            type: "thread.auto-settle",
+            commandId: CommandId.make(`command:sweep-after-parent-settle:${childThreadId}`),
+            threadId: childThreadId,
+            snapshotAt: shell.updatedAt,
+          });
+        }
+        assert.deepEqual(
+          yield* Effect.forEach(children, ({ childThreadId }) =>
+            orchestrator
+              .getThreadShell(childThreadId)
+              .pipe(Effect.map((shell) => shell?.settledOverride)),
+          ),
+          ["settled", null, null, null, null],
+        );
+      }),
+  );
+
+  it.effect.each(["thread", "project"] as const)(
+    "settles existing finished delegates only within the requested %s scope",
+    (scope) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const parent = yield* seedParent(`bulk-${scope}`);
+        const neighbor = yield* seedParent(`bulk-${scope}-neighbor`, parent.projectId);
+        const outside = yield* seedParent(`bulk-${scope}-outside`);
+        const children = yield* Effect.forEach([parent, neighbor, outside], (entry) =>
+          seedRestartCancelledChild({
+            ...entry,
+            name: `${entry.parentThreadId}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "completed",
+          }),
+        );
+        for (const child of children) yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+        yield* threads.settleDelegates({
+          type: "thread.settle-delegates",
+          commandId: CommandId.make(`command:bulk-settle-${scope}`),
+          threadId: parent.parentThreadId,
+          scope,
+        });
+        yield* worker.drain();
+        assert.deepEqual(
+          yield* Effect.forEach(children, ({ childThreadId }) =>
+            orchestrator
+              .getThreadShell(childThreadId)
+              .pipe(Effect.map((shell) => shell?.settledOverride)),
+          ),
+          ["settled", scope === "project" ? "settled" : null, null],
+        );
+        assert.isNull((yield* orchestrator.getThreadShell(parent.parentThreadId))!.settledAt);
+      }),
+  );
+});
 
 it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
   const cases = (["completed", "interrupted", "failed", "cancelled"] as const).flatMap((status) =>
@@ -2794,6 +3039,12 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         "disposed",
       );
       assert.equal(afterLateResult.thread.settledOverride, "settled");
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* worker.drain();
+      assert.equal(
+        (yield* orchestrator.getThreadShell(sibling.childThreadId!))?.settledOverride,
+        "settled",
+      );
     }),
   );
 });

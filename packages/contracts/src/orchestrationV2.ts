@@ -3694,6 +3694,13 @@ export const OrchestrationV2Command = Schema.Union([
     expectedLatestRunId: Schema.optional(RunId),
     settledAt: Schema.optional(Schema.DateTimeUtc),
   }),
+  /** Settles completed delegates below this thread or in its project. */
+  Schema.Struct({
+    type: Schema.Literal("thread.settle-delegates"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    scope: Schema.Literals(["thread", "project"]),
+  }),
   /** Rejects changes since snapshotAt or any explicit settled override to preserve user actions. */
   Schema.Struct({
     type: Schema.Literal("thread.auto-settle"),
@@ -4194,6 +4201,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.delegate.settle"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    basis: Schema.Literals(["delivery", "parent", "bulk"]),
+    projectId: Schema.optional(ProjectId),
+  }),
   /** Replaces the thread's waiting items with everything its three stores report now. */
   Schema.Struct({
     type: Schema.Literal("thread.waiting.sync"),

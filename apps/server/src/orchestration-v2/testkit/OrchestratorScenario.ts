@@ -143,6 +143,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.unarchive":
     case "thread.delete":
     case "thread.settle":
+    case "thread.settle-delegates":
     case "thread.auto-settle":
     case "thread.unsettle":
     case "thread.snooze":

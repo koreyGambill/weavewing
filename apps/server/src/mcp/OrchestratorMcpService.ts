@@ -75,6 +75,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
@@ -3965,14 +3966,14 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
-      const candidates = projectThreads
+      const matchingTitle = projectThreads.filter(
+        (thread) =>
+          titleContains === undefined || thread.title.toLocaleLowerCase().includes(titleContains),
+      );
+      const candidates = matchingTitle
         .filter(
           (thread) =>
             input.settled === undefined || threadSettlement(thread).settled === input.settled,
-        )
-        .filter(
-          (thread) =>
-            titleContains === undefined || thread.title.toLocaleLowerCase().includes(titleContains),
         )
         // Only a snooze that ends later can hold, so the rest skip building a shell.
         .filter(
@@ -4015,6 +4016,13 @@ const make = Effect.gen(function* () {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
         threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        ...(input.settled === false && input.includeSubagents !== false
+          ? {
+              hiddenSettledDelegates: matchingTitle.filter(
+                (thread) => isDelegatedAppThread(thread) && threadSettlement(thread).settled,
+              ).length,
+            }
+          : {}),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;

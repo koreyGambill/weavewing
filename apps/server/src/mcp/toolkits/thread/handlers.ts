@@ -634,53 +634,75 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  weave_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
-        return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+  weave_thread_organize: McpToolAccess.either(
+    (input) => input.action === "settle_delegates",
+    McpToolAccess.writesEnvironment((input) =>
+      Effect.gen(function* () {
+        const { threads, projection } = yield* readThread(input.threadId);
+        const { sequence } = yield* threads
+          .settleDelegates({
+            type: "thread.settle-delegates",
+            commandId: yield* newCommandId(),
+            threadId: projection.thread.id,
+            scope: input.scope ?? "thread",
+          })
           .pipe(Effect.mapError(dispatchFailure));
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          if (input.snoozedUntil === undefined) {
+        return { sequence };
+      }),
+    ),
+    writesThread((input) =>
+      Effect.gen(function* () {
+        const { threads, projection, caller } = yield* readThread(input.threadId);
+        const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+        if (input.action === "settle") {
+          return yield* threads
+            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+            .pipe(Effect.mapError(dispatchFailure));
+        }
+        let command: OrchestrationV2Command;
+        switch (input.action) {
+          case "snooze":
+            if (input.snoozedUntil === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "snooze requires snoozedUntil.",
+              });
+            }
+            command = {
+              ...common,
+              type: "thread.snooze",
+              snoozedUntil:
+                input.snoozedUntil === "indefinitely"
+                  ? INDEFINITE_THREAD_SNOOZE_UNTIL
+                  : input.snoozedUntil,
+            };
+            break;
+          case "unsnooze":
+          case "unsettle":
+            command = { ...common, type: `thread.${input.action}`, reason: "user" };
+            break;
+          case "mark_unread":
+            command = { ...common, type: "thread.mark-unread" };
+            break;
+          case "pin": {
+            // Always send a key, as the client does: the reducer ignores it for a
+            // thread that is already pinned, and a projection read before this
+            // command can be stale if an unpin commits in between.
+            const orderKey = yield* topOfPinnedRunKey(threads);
+            command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+            break;
+          }
+          case "settle_delegates":
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
-              message: "snooze requires snoozedUntil.",
+              message: "Bulk settlement requires full access.",
             });
-          }
-          command = {
-            ...common,
-            type: "thread.snooze",
-            snoozedUntil:
-              input.snoozedUntil === "indefinitely"
-                ? INDEFINITE_THREAD_SNOOZE_UNTIL
-                : input.snoozedUntil,
-          };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+          default:
+            command = { ...common, type: `thread.${input.action}` };
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+        return { sequence: result.sequence };
+      }),
+    ),
   ),
 });

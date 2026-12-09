@@ -720,6 +720,26 @@ export const layerExecutor: Layer.Layer<
               threadId: effect.threadId,
               messageId: effect.request.messageId,
             });
+          case "delegated-tasks.settle":
+            return threads
+              .applyDelegateSettlement({
+                commandId: effect.commandId,
+                threadId: effect.threadId,
+                scope: effect.request.scope,
+                ...(effect.request.projectId === undefined
+                  ? {}
+                  : { projectId: effect.request.projectId }),
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({

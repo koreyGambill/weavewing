@@ -76,7 +76,7 @@ const ContextReadTool = Tool.make("weave_context_read", {
 
 const ThreadOrganizeTool = Tool.make("weave_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark unread. Omit threadId for this thread. Snooze needs snoozedUntil (future ISO time or indefinitely). Self-settle applies at turn end if successful and nothing is queued.",
+    "Pin, snooze, settle, archive, or mark unread. Omit threadId for this thread. Snooze needs snoozedUntil (future ISO time or indefinitely). Self-settle applies at turn end if successful and nothing is queued. Use settle_delegates to queue settlement of completed delegates below the target thread. Pass scope: project to cover its whole project.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -90,8 +90,10 @@ const ThreadOrganizeTool = Tool.make("weave_thread_organize", {
       "archive",
       "unarchive",
       "mark_unread",
+      "settle_delegates",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    scope: Schema.optional(Schema.Literals(["thread", "project"])),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,

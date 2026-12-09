@@ -91,6 +91,7 @@ import {
   sameWaitingItems,
   sameWaitingAnswers,
   waitingMirror,
+  isWaitingItemState,
   waitingTotalWithAnswers,
 } from "@weave/contracts";
 import { claudeMcpServerRule } from "@weave/shared/mcpApp";
@@ -741,6 +742,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.waiting.sync":
     case "thread.settle":
     case "thread.auto-settle":
+    case "thread.delegate.settle":
+    case "thread.settle-delegates":
     case "thread.unsettle":
     case "thread.snooze":
     case "thread.unsnooze":
@@ -2317,6 +2320,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } as Event;
     });
 
+  const delegateSettlementEffect = (
+    commandId: CommandId,
+    threadId: ThreadId,
+    request: Omit<
+      Extract<OrchestrationEffectRequestV2, { type: "delegated-tasks.settle" }>,
+      "type"
+    >,
+  ): PendingOrchestrationEffectV2 => ({
+    id: `effect:${commandId}:delegated-tasks.settle`,
+    commandId,
+    threadId,
+    request: { ...request, type: "delegated-tasks.settle" },
+  });
+
+  const delegateDeliverySettlementEffects = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+    events.flatMap((event) => {
+      if (
+        event.type !== "subagent.updated" ||
+        event.payload.origin !== "app_owned" ||
+        event.payload.status !== "completed" ||
+        event.payload.childThreadId === null
+      )
+        return [];
+      const state = event.payload.completionDelivery?.state;
+      if (state !== "delivered" && state !== "acknowledged" && state !== "disposed") return [];
+      return [
+        delegateSettlementEffect(
+          CommandId.make(`command:delegate-settlement:${event.id}`),
+          event.payload.childThreadId,
+          { scope: "delivery" },
+        ),
+      ];
+    });
+
   const writeSystemEvents =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (
@@ -2325,7 +2362,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options: { readonly updateDelegatedCompletionOnly?: boolean } = {},
     ) {
       const withIds = yield* Effect.forEach(events, (event) => makeSystemEvent(event));
-      yield* eventSink.writeWithEffects({ events: withIds, effects, ...options });
+      yield* eventSink.writeWithEffects({
+        events: withIds,
+        effects: [...effects, ...delegateDeliverySettlementEffects(withIds)],
+        ...options,
+      });
     });
 
   const completionDeliveryRun = (
@@ -6336,6 +6377,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+
+    if (
+      command.type === "thread.settle" &&
+      (yield* projectionStore.listAppOwnedChildThreadIds(thread.id).pipe(mapDispatchError(command)))
+        .length > 0
+    ) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        delegateSettlementEffect(command.commandId, thread.id, { scope: "parent" }),
+      ]);
+    }
 
     if (
       command.type === "thread.model-selection.set" &&
@@ -18016,6 +18068,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
   });
 
+  const canSettleDelegate = Effect.fn("Orchestrator.canSettleDelegate")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { type: "thread.delegate.settle" }>,
+  ) {
+    const thread = yield* projectionStore
+      .getThreadShell(command.threadId)
+      .pipe(mapDispatchError(command));
+    if (
+      thread === null ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.settledOverride === "settled" ||
+      thread.lineage.relationshipToParent !== "subagent" ||
+      thread.lineage.parentThreadId === null ||
+      thread.forkedFrom?.type !== "node" ||
+      (command.projectId !== undefined && thread.projectId !== command.projectId) ||
+      (command.basis !== "bulk" &&
+        (thread.settledOverride !== null ||
+          thread.pinnedAt != null ||
+          thread.autoSettleDisabledAt != null)) ||
+      waitingTotalWithAnswers(thread.waitingCounts) > 0 ||
+      (thread.waitingCounts?.liveQuestions ?? 0) > 0 ||
+      thread.waiting?.some((item) => item.kind === "question" && isWaitingItemState(item.state)) ||
+      thread.pendingRuntimeRequest !== null
+    )
+      return false;
+
+    const child = yield* projectionStore
+      .getThreadRecords(
+        thread.id,
+        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+        { messageRoles: ["user"], monitorNotificationsOnly: true },
+      )
+      .pipe(mapDispatchError(command));
+    if (
+      child.runtimeRequests.some((request) => request.status === "pending") ||
+      child.runs.some((run) => run.status === "queued" || isActiveRun(run))
+    )
+      return false;
+    const progress = delegatedTaskProgress(child);
+    const result = progress.resultRun;
+    if (
+      progress.state !== "result_available" ||
+      result === undefined ||
+      runOutcome(result) !== "completed" ||
+      (yield* childAwaitsRestartContinuation(child.runs, result).pipe(mapDispatchError(command)))
+    )
+      return false;
+
+    const taskId = result.delegatedTaskId ?? thread.forkedFrom.nodeId;
+    const parent = yield* projectionStore
+      .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], { subagentIds: [taskId] })
+      .pipe(mapDispatchError(command));
+    const task = parent.subagents.find(
+      (candidate) => candidate.origin === "app_owned" && candidate.childThreadId === thread.id,
+    );
+    if (task?.status !== "completed" || task.result === null || task.cancelledRunId !== undefined)
+      return false;
+    const state = task.completionDelivery?.state;
+    return (
+      command.basis !== "delivery" ||
+      state === "delivered" ||
+      state === "acknowledged" ||
+      (state === "disposed" && parent.thread.settledOverride === "settled")
+    );
+  });
+
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
@@ -18058,6 +18176,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.visit":
         yield* dispatchThreadVisit(command, events);
         break;
+      case "thread.settle-delegates": {
+        const { thread } = yield* loadProjectionForCommand(command, []);
+        if (thread.deletedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} is deleted.`,
+          });
+        }
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          delegateSettlementEffect(command.commandId, thread.id, {
+            scope: command.scope,
+            ...(command.scope === "project" ? { projectId: thread.projectId } : {}),
+          }),
+        ]);
+        break;
+      }
+      case "thread.delegate.settle":
+        if (yield* canSettleDelegate(command)) {
+          yield* dispatchThreadMutation(
+            { type: "thread.settle", commandId: command.commandId, threadId: command.threadId },
+            events,
+            effects,
+          );
+        }
+        break;
       case "thread.auto-settle": {
         // Recheck live state; changes and explicit overrides take precedence over the sweep snapshot.
         const thread = yield* projectionStore
@@ -18079,6 +18224,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} changed before automatic settlement.`,
           });
         }
+        if (
+          thread.lineage.relationshipToParent === "subagent" &&
+          !(yield* canSettleDelegate({
+            ...command,
+            type: "thread.delegate.settle",
+            basis: "parent",
+          }))
+        )
+          break;
         yield* dispatchThreadMutation(
           {
             type: "thread.settle",
@@ -18649,6 +18803,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
+          command.type === "thread.settle-delegates" ||
+          command.type === "thread.delegate.settle" ||
+          command.type === "thread.auto-settle" ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
@@ -18825,7 +18982,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   payload: cancelledTask,
                 }).pipe(mapDispatchError(command)),
               ],
-        effects: plan.effects,
+        effects: [...plan.effects, ...delegateDeliverySettlementEffects(plan.events)],
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
@@ -19019,6 +19176,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : dispatch,
       );
     // Answering a message-mode question can also start a follow-up.
+    if (command.type === "thread.delegate.settle" || command.type === "thread.auto-settle") {
+      const thread = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(mapDispatchError(command));
+      const parent = thread?.lineage.parentThreadId;
+      if (thread?.lineage.relationshipToParent === "subagent" && parent != null) {
+        return yield* threadDispatch.withLock(parent, dispatch);
+      }
+    }
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;

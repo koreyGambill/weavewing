@@ -1775,12 +1775,21 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
 );
 
 it.effect(
-  "weave_thread_list settled:false with an empty statuses list lists the unsettled threads",
+  "weave_thread_list settled:false with an empty statuses list lists open threads and counts hidden settled delegates",
   () => {
     const unsettled = McpToolAccessTestkit.liveThreadShell(ThreadId.make("unsettled-thread"));
     const settled = {
       ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("settled-thread")),
       settledOverride: "settled",
+    } as const;
+    const delegate = {
+      ...settled,
+      id: ThreadId.make("settled-delegate"),
+      lineage: {
+        parentThreadId: unsettled.id,
+        rootThreadId: unsettled.id,
+        relationshipToParent: "subagent",
+      },
     } as const;
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
@@ -1800,6 +1809,7 @@ it.effect(
       expect(result.structuredContent).toMatchObject({
         threads: [{ threadId: unsettled.id, settled: false }],
         total: 1,
+        hiddenSettledDelegates: 1,
       });
     }).pipe(
       Effect.provide(
@@ -1808,8 +1818,9 @@ it.effect(
           Layer.provide(NodeCrypto.layer),
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
-              listProjectThreads: () => Effect.succeed([unsettled, settled]),
-              getShellSnapshot: () => Effect.succeed({ threads: [unsettled, settled] } as never),
+              listProjectThreads: () => Effect.succeed([unsettled, settled, delegate]),
+              getShellSnapshot: () =>
+                Effect.succeed({ threads: [unsettled, settled, delegate] } as never),
             }),
           ),
           Layer.provide(ServerSettings.layerTest()),
