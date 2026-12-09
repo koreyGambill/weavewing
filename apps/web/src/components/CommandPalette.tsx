@@ -13,6 +13,7 @@ import { lastFocusedTerminalFind } from "~/lib/terminalFocus";
 import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmarkActions";
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
+import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
 import { viewPagePaletteDefinitions } from "../views/viewPage.logic";
 import { VIEW_DEFINITIONS, useUnavailableViews, viewDefinition } from "../views/viewRegistry";
 import { channelsAtom } from "../state/channels";
@@ -894,6 +895,13 @@ function OpenCommandPaletteDialog(props: {
   const openForgeLink = useOpenLink(previewPanelThreadRef);
   const canReadThreadRecord = useEnvironmentScope(
     activeThread?.environmentId ?? null,
+    AuthOrchestrationReadScope,
+  );
+  // Work's Activity tab reads the thread beside it, else the primary environment.
+  const canReadWorkActivity = useEnvironmentScope(
+    useGlobalViewEnvironmentId(
+      activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+    ),
     AuthOrchestrationReadScope,
   );
   const canReadActiveFiles = useEnvironmentScope(
@@ -2047,7 +2055,7 @@ function OpenCommandPaletteDialog(props: {
       useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" });
     },
   });
-  if (canReadThreadRecord) {
+  if (canReadWorkActivity) {
     actionItems.push({
       kind: "action",
       value: "action:work-activity",
@@ -2249,7 +2257,6 @@ function OpenCommandPaletteDialog(props: {
         "artifacts",
         "marks",
         "related threads",
-        "timeline",
         "details",
         "context",
       ],
