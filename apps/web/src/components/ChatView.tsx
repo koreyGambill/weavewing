@@ -4162,7 +4162,12 @@ export default function ChatView(props: ChatViewProps) {
                             />
                           ) : null}
                           {composerMounted && isServerThread && (
-                            <GoalsStrip environmentId={environmentId} threadId={threadId} />
+                            <div
+                              data-docked-tool-clearance
+                              className="pr-[var(--docked-tool-clearance,0px)]"
+                            >
+                              <GoalsStrip environmentId={environmentId} threadId={threadId} />
+                            </div>
                           )}
                           {!composerMounted ? null : (
                             <ChatComposer

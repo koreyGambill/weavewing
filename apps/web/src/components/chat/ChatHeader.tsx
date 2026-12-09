@@ -233,11 +233,14 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       className={cn(
         "@container/thread-header flex min-w-0 flex-1 items-center gap-1 min-[380px]:gap-2",
-        !compact &&
-          (rightPanelOpen
-            ? "pr-10 min-[480px]:pr-18"
-            : "pr-10 min-[480px]:pr-18 min-[981px]:pr-32"),
+        compact
+          ? "pr-[var(--docked-tool-clearance,0px)]"
+          : cn(
+              "pr-[max(2.5rem,var(--docked-tool-clearance,0px))] min-[480px]:pr-[max(4.5rem,var(--docked-tool-clearance,0px))]",
+              !rightPanelOpen && "min-[981px]:pr-[max(8rem,var(--docked-tool-clearance,0px))]",
+            ),
       )}
+      data-docked-tool-clearance
       onContextMenu={handleHeaderContextMenu}
     >
       <Tooltip>

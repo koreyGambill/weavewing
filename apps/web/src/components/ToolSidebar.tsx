@@ -149,6 +149,8 @@ import {
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
 const SIDE_AREA_COVER_VARIABLE = "--side-area-cover-right";
+const DOCKED_TOOL_CLEARANCE = "--docked-tool-clearance";
+const DOCKED_TOOL_TARGET = "[data-docked-tool-clearance]";
 /** The strip's width with icons only, and with each view's name beside its icon. */
 const STRIP_WIDTH_PX = 34;
 const EXPANDED_STRIP_WIDTH_PX = 176;
@@ -288,8 +290,6 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     : availableWidth < 640
       ? availableWidth
       : Math.min(width, availableWidth);
-  const dockedPanelWidth = isWide && open && !floating && !maximized ? panelWidth : 0;
-  const workspaceRightInset = stripWidth + dockedPanelWidth;
   const routeThreadKey = useRouterState({
     select: (state) => threadKey(resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})),
   });
@@ -422,7 +422,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           "isolate flex min-h-0 min-w-0 flex-1",
           coversContent && "invisible",
         )}
-        style={workspaceRightInset > 0 ? { paddingRight: workspaceRightInset } : undefined}
+        style={stripWidth > 0 ? { paddingRight: stripWidth } : undefined}
         inert={coversContent || undefined}
         data-workspace-content
       >
@@ -605,6 +605,51 @@ function SideArea({
       root.style.removeProperty(SIDE_AREA_COVER_VARIABLE);
     };
   }, [panel, wide, open, floating]);
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keep marked controls clear of the docked panel without reflowing the underlying workspace
+  useLayoutEffect(() => {
+    if (!panel || !wide || !open || floating || maximized) return;
+    const workspace = panel.closest("[data-tool-sidebar-layout]");
+    if (!workspace) return;
+
+    let targets: readonly HTMLElement[] = [];
+    let stopResize: (() => void) | undefined;
+    const clear = () => {
+      stopResize?.();
+      for (const target of targets) target.style.removeProperty(DOCKED_TOOL_CLEARANCE);
+    };
+    const measure = () => {
+      const edge = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
+      for (const target of targets) {
+        const bounds = target.getBoundingClientRect();
+        target.style.setProperty(DOCKED_TOOL_CLEARANCE, `${Math.max(0, bounds.right - edge)}px`);
+      }
+    };
+    const watch = () => {
+      clear();
+      targets = [...workspace.querySelectorAll<HTMLElement>(DOCKED_TOOL_TARGET)];
+      measure();
+      stopResize = observeResize([workspace, panel, ...targets], measure);
+    };
+    watch();
+    const observer = new MutationObserver((records) => {
+      if (
+        records.some((record) =>
+          [...record.addedNodes, ...record.removedNodes].some(
+            (node) =>
+              node instanceof Element &&
+              (node.matches(DOCKED_TOOL_TARGET) || node.querySelector(DOCKED_TOOL_TARGET)),
+          ),
+        )
+      )
+        watch();
+    });
+    observer.observe(workspace, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      clear();
+    };
+  }, [panel, wide, open, floating, maximized]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {
