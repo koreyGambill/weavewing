@@ -249,6 +249,7 @@ function ChannelFeed({
     onScroll,
     loadOlder,
     returnToLatest,
+    resetHistory,
     gap,
     hasOlder,
     isLoading,
@@ -355,7 +356,8 @@ function ChannelFeed({
                   onValueChange={(value) => {
                     const next = filters.find((item) => item.value === value);
                     if (!next) return;
-                    returnToLatest();
+                    if (next.value === filter) return;
+                    resetHistory();
                     setFilter(next.value);
                   }}
                 >
@@ -452,7 +454,7 @@ function ChannelFeed({
             >
               {isLoading ? (
                 <SideToolEmpty>Loading older posts…</SideToolEmpty>
-              ) : hasOlder ? (
+              ) : latest && hasOlder ? (
                 <Button size="sm" variant="ghost" onClick={loadOlder}>
                   {loadFailed ? "Retry loading older posts" : "Load older posts"}
                 </Button>

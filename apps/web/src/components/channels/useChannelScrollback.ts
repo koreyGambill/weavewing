@@ -117,13 +117,14 @@ export function useChannelScrollback({
   const cursor = (window.history.at(-1)?.page ?? window.head)?.nextCursor;
   const isLoading = olderRequest !== null && !olderRequest.failed;
 
-  const returnToLatest = () => {
+  const resetHistory = (head: ChannelPostsPage | null = null) => {
     pending.current.clear();
     anchor.current = null;
     setOlderRequest(null);
     setPinned(true);
-    setWindow(latest ? { ...EMPTY_SCROLLBACK, received: latest, head: latest } : EMPTY_SCROLLBACK);
+    setWindow(head ? { ...EMPTY_SCROLLBACK, received: head, head } : EMPTY_SCROLLBACK);
   };
+  const returnToLatest = () => resetHistory(latest);
 
   const rememberAnchor = useStableCallback((node: HTMLElement) => {
     const row = firstVisiblePost(node);
@@ -237,6 +238,7 @@ export function useChannelScrollback({
     onScroll,
     loadOlder,
     returnToLatest,
+    resetHistory,
     gap: window.gap,
     hasOlder: cursor != null,
     isLoading,

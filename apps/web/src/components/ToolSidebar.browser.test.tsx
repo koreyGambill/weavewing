@@ -14,6 +14,7 @@ import {
   type Channel,
   type ChannelPost,
   type ChannelPostsInput,
+  type ChannelPostsPage,
   type ChannelList,
   type ChannelPostInput,
   type ChannelDispatchInput,
@@ -2402,15 +2403,16 @@ it("marks live posts read at the bottom and leaves arrivals unread while browsin
 it("queries retained history for flagged and unacknowledged posts and shows an empty result", async () => {
   using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const filtered = Promise.withResolvers<ChannelPostsPage>();
   const read = vi.fn((input: ChannelPostsInput) =>
-    Effect.succeed({
-      posts: input.flagged
-        ? [{ ...alertPost, id: 5, title: "Earlier flagged report", flagged: true }]
-        : input.unacknowledged
-          ? []
-          : [{ ...alertPost, title: "Recent report" }],
-      nextCursor: null,
-    }),
+    input.unacknowledged
+      ? Effect.promise(() => filtered.promise)
+      : Effect.succeed({
+          posts: input.flagged
+            ? [{ ...alertPost, id: 5, title: "Earlier flagged report", flagged: true }]
+            : [{ ...alertPost, title: "Recent report" }],
+          nextCursor: input.flagged ? 5 : null,
+        }),
   );
   using _posts = answerRpc(WS_METHODS.channelsPosts, read);
   const { stack, screen } = await mountApp([threadWithHistory("server-filter", 1)], 1280);
@@ -2425,7 +2427,12 @@ it("queries retained history for flagged and unacknowledged posts and shows an e
     .element(screen.getByRole("button", { name: "Actions for Earlier flagged report" }))
     .toBeVisible();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ flagged: true }));
+  const older = screen.getByRole("button", { name: "Load older posts" });
+  await expect.element(older).toBeInTheDocument();
   await filter("Unacknowledged");
+  await expect.element(screen.getByText("Loading posts…")).toBeVisible();
+  expect(older.query()).toBeNull();
+  filtered.resolve({ posts: [], nextCursor: null });
   await expect.element(screen.getByText("No posts match this view.")).toBeVisible();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ unacknowledged: true }));
 });
