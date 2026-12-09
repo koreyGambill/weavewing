@@ -62,6 +62,9 @@ vi.mock(import("~/state/server"), async (original) => {
 });
 vi.mock(import("../terminal/useThreadTerminalActions"), () => ({
   useThreadTerminalActions: () => ({
+    canWrite: () => true,
+    allocateTerminalId: () => "vim-test",
+    closeTerminalSession: vi.fn(),
     launchTerminal: state.launchTerminal,
     writeToTerminal: state.writeToTerminal,
   }),
