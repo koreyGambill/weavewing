@@ -275,12 +275,12 @@ const make = Effect.gen(function* () {
       ORDER BY n.channel_sequence DESC LIMIT -1 OFFSET ${MAX_POSTS}
     )`;
   });
-  const notifies = sql`channel_id IN (
+  const notifies = sql`channel_notify_suppressed = 0 AND channel_id IN (
     SELECT id FROM channels WHERE unread_dot <> 'muted' AND
       (notify = 'every-post' OR (notify = 'failures-and-warnings' AND
         (notifications.outcome IN ('warn', 'fail') OR notifications.severity IN ('warning', 'critical'))))
   )`;
-  const ringing = sql`channel_id IN (
+  const ringing = sql`channel_notify_suppressed = 0 AND channel_id IN (
     SELECT id FROM channels WHERE raise_bell = 1 AND unread_dot <> 'muted'
   )`;
   const legacy = sql`CASE WHEN json_valid(source_json) THEN
@@ -675,15 +675,15 @@ const make = Effect.gen(function* () {
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE
-        WHEN c.slug = 'alerts' AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id
-        WHEN c.slug <> 'alerts' AND n.channel_sequence > c.read_through THEN n.id
+        WHEN n.channel_notify_suppressed = 0 AND c.slug = 'alerts' AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id
+        WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through THEN n.id
       END) AS unreadCount,
-      count(CASE WHEN c.slug <> 'alerts' AND n.channel_sequence > c.read_through
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through
         AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
-      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id END) AS unacknowledgedCount,
-      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id END) AS unacknowledgedCount,
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity = 'critical' THEN n.id END) AS urgent,
-      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity <> 'critical' THEN n.id END) AS important
       FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}) n
         ON n.channel_id = c.id

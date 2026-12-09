@@ -1007,3 +1007,42 @@ it.effect("permits protected unacknowledged posts above the ordinary cap", () =>
     );
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("keeps quiet automation reports visible without raising attention counts", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "system", id: "automation" } as const;
+    const post = yield* service.postChannel(
+      { name: "Quiet", title: "Quiet failure", outcome: "fail" },
+      author,
+      { suppressNotification: true },
+    );
+    const channel = (yield* service.listChannels()).find((item) => item.id === post.channelId);
+    if (!channel) return yield* Effect.die("Expected the quiet feed");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: channel.id,
+        settings: {
+          ...channel.settings,
+          notify: "every-post",
+          raiseBell: true,
+          mustAcknowledge: true,
+        },
+      },
+      author,
+    );
+    const summary = (yield* service.listChannels()).find((item) => item.id === post.channelId);
+    assert.strictEqual(summary?.unreadCount, 0);
+    assert.strictEqual(summary?.unacknowledgedCount, 0);
+    assert.strictEqual(summary?.unreadHasIssues, false);
+    assert.strictEqual(
+      (yield* service.pageChannel({ channelId: channel.id })).posts[0]?.notificationSuppressed,
+      true,
+    );
+    const legacy = yield* subscribe;
+    const snapshot = yield* Queue.take(legacy);
+    assert.strictEqual(snapshot.unreadCount, 0);
+    assert.isEmpty(snapshot.items);
+  }).pipe(Effect.provide(testLayer)),
+);
