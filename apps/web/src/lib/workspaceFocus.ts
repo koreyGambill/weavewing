@@ -322,23 +322,32 @@ export function createWorkspaceFocusController(doc: Document) {
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
-      if (tile && isWorkspaceElementVisible(tile)) {
-        const preferred = Array.from(
-          tile.querySelectorAll<HTMLElement>("[data-workspace-focus-default]"),
-        ).find((element) => isWorkspaceElementVisible(element) && !element.matches(":disabled"));
-        (preferred ?? tile).focus({ preventScroll: true });
-        return;
-      }
-      const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+      const usable = (element: HTMLElement) =>
+        isWorkspaceElementVisible(element) && !element.matches(":disabled");
+      const visibleTile = tile && isWorkspaceElementVisible(tile) ? tile : undefined;
+      const remounted = Array.from(
+        (visibleTile ?? doc).querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).find(
         (element) =>
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
             (label && element.getAttribute("aria-label") === label)) &&
-          isWorkspaceElementVisible(element) &&
-          !element.matches(":disabled"),
+          usable(element),
       );
       if (remounted) remounted.focus({ preventScroll: true });
-      else if (!recoveryArea || !focus(recoveryArea)) focus("content");
+      else if (visibleTile) {
+        // A chat tile's own controls sit outside its areas, so its composer comes first.
+        const composer = Array.from(
+          visibleTile.querySelectorAll<HTMLElement>('[data-workspace-area="composer"]'),
+        ).find(isWorkspaceElementVisible);
+        if (composer && focusArea(composer)) return;
+        const preferred = Array.from(
+          visibleTile.querySelectorAll<HTMLElement>("[data-workspace-focus-default]"),
+        ).find(usable);
+        preferred?.focus({ preventScroll: true });
+        if (!preferred || doc.activeElement !== preferred)
+          visibleTile.focus({ preventScroll: true });
+      } else if (!recoveryArea || !focus(recoveryArea)) focus("content");
     });
   };
   doc.addEventListener("focusout", recover);

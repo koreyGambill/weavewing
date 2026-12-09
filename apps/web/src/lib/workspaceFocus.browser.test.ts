@@ -315,6 +315,49 @@ describe("workspace area focus", () => {
     },
   );
 
+  it("recovers to a chat tile's composer, not its timeline, after a banner control unmounts", async () => {
+    using fixture = setup();
+    const tile = fixture.append('<section data-tile-content="conversation"></section>');
+    fixture.area("conversation", 1, tile).element.append(conversationScroller(50));
+    const composer = fixture.area("composer", 2, tile);
+    const dismiss = document.createElement("button");
+    dismiss.textContent = "Dismiss";
+    tile.append(dismiss);
+    dismiss.focus();
+    dismiss.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+  });
+
+  it("keeps focus on a control that remounts inside a file tile", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const tile = fixture.append(
+      '<section data-tile-content="file" tabindex="-1"><button data-workspace-focus-default>File view</button><button aria-label="Next match">Next</button></section>',
+    );
+    const next = tile.querySelector<HTMLElement>('[aria-label="Next match"]')!;
+    next.focus();
+    const moved = next.cloneNode(true) as HTMLElement;
+    next.remove();
+    tile.append(moved);
+    await vi.waitFor(() => expect(document.activeElement).toBe(moved));
+  });
+
+  it.each(["hidden", "removed"])(
+    "falls back to the composer when the lost control's tile is %s",
+    async (change) => {
+      using fixture = setup();
+      const composer = fixture.area("composer", 2);
+      const tile = fixture.append(
+        '<section data-tile-content="file" tabindex="-1"><button data-workspace-focus-default>File view</button><button>Close find</button></section>',
+      );
+      const close = tile.querySelector<HTMLElement>("button:not([data-workspace-focus-default])")!;
+      close.focus();
+      if (change === "hidden") tile.hidden = true;
+      else tile.remove();
+      await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+    },
+  );
+
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
