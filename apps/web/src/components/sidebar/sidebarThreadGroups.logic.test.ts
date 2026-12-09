@@ -68,6 +68,31 @@ describe("arrangeSidebarThreadGroups", () => {
     expect(heads(fixed.ungrouped)).toEqual(["d", "b", "e", "f"]);
   });
 
+  it("moves one appearance without changing the thread's other group order", () => {
+    const initial = state([
+      ["first", ["b", "a"]],
+      ["second", ["a", "c"]],
+      ["third", ["d"]],
+    ]);
+    const arrangement = arrangeSidebarThreadGroups(initial, families("a", "b", "c", "d"), {
+      hideEmptyGroups: false,
+    });
+    expect(arrangement.groups.map((group) => heads(group.families))).toEqual([
+      ["b", "a"],
+      ["a", "c"],
+      ["d"],
+    ]);
+    const target = resolveSidebarGroupDrop(
+      arrangement,
+      "a",
+      { kind: "header", groupId: "third" },
+      "first",
+    );
+    expect(target).toEqual({ groupId: "third", beforeKey: "d" });
+    const moved = placeSidebarThreads(initial, arrangement, ["a"], target!, "first");
+    expect(moved.groups.map((group) => group.threadKeys)).toEqual([["b"], ["a", "c"], ["a", "d"]]);
+  });
+
   it("keeps a fork with its parent wherever the parent is placed", () => {
     const arranged = arrangeSidebarThreadGroups(
       state([["demo", ["p"]]]),

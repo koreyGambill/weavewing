@@ -1,21 +1,33 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+  GroupId,
+  GroupMembershipId,
+  IsoDateTime,
+  type GroupProjection,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import { randomUUID } from "~/lib/utils";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 // The drop indicator is positioned from measured layout, which needs the app's styles.
 import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import { getRouter } from "~/router";
 import {
   dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
+  PROJECT_ID,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
@@ -39,7 +51,86 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 it("drops a thread into a group at the indicator, and a grouped thread still drags onto Pinned", async () => {
   await page.viewport(1400, 900);
   const [grouped, loose] = [threadWithHistory("grouped", 1), threadWithHistory("loose", 1)];
-  using _environment = installFakeEnvironment([grouped, loose], { acceptCommands: true });
+  const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+  const goalId = GroupId.make("86b733ac-ece5-4565-9c7c-bf1ca5b6fdce");
+  const secondGroupId = GroupId.make("02c97ad2-d496-4c28-9929-a4129344dd46");
+  const membership = (groupId: GroupId, thread: typeof grouped, order: number) => ({
+    id: GroupMembershipId.make(randomUUID()),
+    groupId,
+    thread: scopeThreadRef(ENVIRONMENT_ID, thread.id),
+    relation: "member" as const,
+    order,
+    addedBy: { kind: "user" as const },
+    createdAt: now,
+    updatedAt: now,
+  });
+  const group = (id: GroupId, name: string) => ({
+    id,
+    name,
+    homeProject: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+    parentId: null,
+    kind: "group" as const,
+    notes: "",
+    notesEditedAt: null,
+    order: name === "Demo" ? 0 : 1,
+    status: null,
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+  let snapshot: GroupProjection = { sequence: 0, groups: [], memberships: [] };
+  const imported = vi.fn((id: GroupId) => {
+    snapshot = {
+      sequence: 1,
+      groups: [
+        group(id, "Demo"),
+        {
+          ...group(secondGroupId, "Also here"),
+          kind: "initiative",
+          status: "active",
+          statusChangedAt: now,
+        },
+        { ...group(goalId, "Finish rollout"), kind: "goal", parentId: secondGroupId },
+      ],
+      memberships: [membership(id, grouped, 0), membership(secondGroupId, grouped, 0)],
+    };
+    return snapshot;
+  });
+  const mutations = vi.fn();
+  const scopes = [...AuthStandardClientScopes];
+  using _environment = installFakeEnvironment([grouped, loose], {
+    acceptCommands: true,
+    scopes,
+    groups: {
+      snapshot,
+      importGroups: ({ groups }) => imported(groups[0]!.groupId),
+      dispatch: ({ commands }) => {
+        mutations(commands);
+        let members = [...snapshot.memberships];
+        for (const command of commands) {
+          if (
+            command.type !== "membership.add" &&
+            command.type !== "membership.reorder" &&
+            command.type !== "membership.remove"
+          )
+            continue;
+          const thread = command.threadId === loose.id ? loose : grouped;
+          members = members.filter(
+            (entry) =>
+              entry.groupId !== command.groupId || entry.thread.threadId !== command.threadId,
+          );
+          if (command.type !== "membership.remove") {
+            members.push(membership(command.groupId, thread, command.order ?? members.length));
+          }
+        }
+        snapshot = { ...snapshot, sequence: snapshot.sequence + 1, memberships: members };
+        return snapshot;
+      },
+    },
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -55,7 +146,14 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       ungroupedCollapsed: false,
     }),
   );
-  using _storage = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
+  using _storage = {
+    [Symbol.dispose]: () => {
+      localStorage.removeItem(storageKey);
+      localStorage.removeItem(`weave:sidebar:groups-import:v1:${ENVIRONMENT_ID}`);
+      localStorage.removeItem("weave:sidebar:group-presentation:v1");
+      localStorage.removeItem("weave:settings:initiatives:v1");
+    },
+  };
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${grouped.id}`] }),
   );
@@ -68,6 +166,15 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(thread))}"]`);
   const header = page.getByRole("button", { name: /^Demo(?! group actions)/ });
   await expect.element(header).toBeVisible();
+  expect(imported).toHaveBeenCalledTimes(1);
+  const otherHeader = page
+    .getByTestId("sidebar-thread-group")
+    .filter({ hasText: "Also here" })
+    .getByRole("button", { name: /Also here(?! group actions)/ });
+  await expect.element(otherHeader).toBeVisible();
+  expect(
+    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`),
+  ).toHaveLength(2);
   await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
   const pointer = (type: string, x: number, y: number) =>
     new PointerEvent(type, {
@@ -108,7 +215,7 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   };
   const drop = await startDrag(loose, headerY);
   const indicator = page.getByTestId("sidebar-group-drop-indicator");
-  await expect.element(indicator).toBeInTheDocument();
+  expect(indicator.query()).not.toBeNull();
   // The line sits on the gap above the group's first row, where the thread will land.
   expect(
     Math.abs(
@@ -121,22 +228,30 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     expect(
       row(loose)!.compareDocumentPosition(row(grouped)!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(JSON.parse(localStorage.getItem(storageKey)!).groups[0].threadKeys).toEqual([
-      keyOf(loose),
-      keyOf(grouped),
+    expect(mutations).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "membership.add", threadId: loose.id, order: 0 }),
+      ]),
+    );
+  });
+  expect(imported).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(localStorage.getItem(storageKey)!).groups[0].threadKeys).toEqual([
+    keyOf(grouped),
+  ]);
+
+  _clock.mockReturnValue(2e12);
+  const betweenGroups = await startDrag(loose, () => centerY(otherHeader.element()));
+  expect(indicator.query()).not.toBeNull();
+  await betweenGroups();
+  await vi.waitFor(() => {
+    expect(mutations).toHaveBeenCalledTimes(2);
+    expect(snapshot.memberships.filter((entry) => entry.thread.threadId === loose.id)).toEqual([
+      expect.objectContaining({ groupId: secondGroupId, order: 0 }),
     ]);
   });
-  // Membership travels with the thread so other machines group it the same way.
-  expect(dispatchedCommands()).toContainEqual(
-    expect.objectContaining({
-      type: "thread.sidebar-group.set",
-      threadId: loose.id,
-      group: "Demo",
-    }),
-  );
 
   // The drop moved rows, so the guard's window starts again.
-  _clock.mockReturnValue(2e12);
+  _clock.mockReturnValue(3e12);
   const pinnedTop = () =>
     document.querySelector('[data-testid="sidebar-pinned-header"]')!.getBoundingClientRect().top +
     2;
@@ -148,8 +263,39 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       expect.objectContaining({ type: "thread.pin", threadId: loose.id }),
     ),
   );
-  // Pinning leaves the group membership for when the thread is unpinned.
-  expect(JSON.parse(localStorage.getItem(storageKey)!).groups[0].threadKeys).toContain(
-    keyOf(loose),
+  expect(mutations).toHaveBeenCalledTimes(2);
+
+  await expect.element(page.getByText("Finish rollout")).toBeVisible();
+  const chip = page.getByRole("button", { name: "Also here +1", exact: true });
+  await expect.element(chip).toBeVisible();
+  await chip.click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Also here" }))
+    .toHaveAttribute("href", `/initiatives/${secondGroupId}`);
+
+  const remove = page.getByRole("menuitem", { name: "Remove from Also here" });
+  await expect.element(remove).toBeVisible();
+  scopes.splice(scopes.indexOf(AuthOrchestrationOperateScope), 1);
+  await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+  await expect.element(remove).not.toBeInTheDocument();
+  await expect.element(page.getByRole("menuitem", { name: "Also here" })).toBeVisible();
+
+  await act(() => router.navigate({ to: "/settings/labs" }));
+  const toggle = page.getByRole("switch", { name: "Initiatives" });
+  await expect.element(toggle).toBeChecked();
+  await toggle.click();
+  await expect.element(toggle).not.toBeChecked();
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: {
+        environmentId: ENVIRONMENT_ID,
+        threadId: grouped.id,
+      },
+    }),
   );
+  await expect.element(page.getByRole("button", { name: "Demo +1", exact: true })).toBeVisible();
+  await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
+  expect(imported).toHaveBeenCalledTimes(1);
+  expect(mutations).toHaveBeenCalledTimes(2);
 });

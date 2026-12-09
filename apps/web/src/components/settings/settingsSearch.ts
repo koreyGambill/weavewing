@@ -560,6 +560,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "initiatives",
+    title: msg("Initiatives"),
+    to: "/settings/labs",
+    searchTerms: ["groups", "goals"],
+  },
+  {
     id: "linked-environments-beta",
     title: "Linked environments",
     to: "/settings/labs",

@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
+import { ChevronDownIcon, EllipsisIcon, PauseIcon, TargetIcon } from "lucide-react";
 import {
   memo,
   useRef,
@@ -10,8 +10,13 @@ import {
 
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import {
+  resolveSidebarFolderDot,
+  resolveSidebarThreadStatus,
+  resolveThreadLastVisitedAt,
+} from "../Sidebar.logic";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { SidebarDropVerb } from "../Sidebar.logic";
 import type {
   SidebarGroupDropTarget,
@@ -97,6 +102,11 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   name: string;
   labelAccent?: boolean;
   count: number;
+  nested?: boolean;
+  navigationRowId?: string;
+  navigationParent?: string;
+  initiativeStatus?: string | null;
+  spanningProjects?: number;
   collapsed: boolean;
   renaming: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
@@ -106,7 +116,8 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   onCancelRename?: () => void;
 }) {
   const { groupId, collapsed, hiddenThreads } = props;
-  const rowId = sidebarThreadGroupRowId(groupId);
+  const InitiativeIcon = props.initiativeStatus === "paused" ? PauseIcon : TargetIcon;
+  const rowId = props.navigationRowId ?? sidebarThreadGroupRowId(groupId);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
     ? resolveSidebarFolderDot(
@@ -130,7 +141,10 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
     <li
       data-sidebar-group-header={groupId ?? ""}
       data-testid="sidebar-thread-group"
-      className="group/thread-group relative mt-2 list-none first:mt-0 @max-[15rem]/thread-list:mt-1 @max-[15rem]/thread-list:first:mt-0"
+      className={cn(
+        "group/thread-group relative mt-2 list-none first:mt-0 @max-[15rem]/thread-list:mt-1 @max-[15rem]/thread-list:first:mt-0",
+        props.nested && "ms-4",
+      )}
     >
       {props.renaming ? (
         <div className="flex h-8 items-center px-2 @max-[15rem]/thread-list:h-7">
@@ -144,6 +158,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
         <button
           type="button"
           data-sidebar-row={rowId}
+          data-sidebar-parent={props.navigationParent}
           aria-expanded={!collapsed}
           onClick={() => props.onToggle(groupId)}
           onContextMenu={
@@ -161,6 +176,12 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
             className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
           />
           {props.labelAccent ? <ThreadLabelDot label={props.name} /> : null}
+          {props.initiativeStatus ? (
+            <InitiativeIcon
+              aria-label={`Initiative ${props.initiativeStatus}`}
+              className="size-3 shrink-0 text-sidebar-muted-foreground"
+            />
+          ) : null}
           <span
             className={cn(
               "min-w-0 flex-1 truncate",
@@ -169,6 +190,16 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
           >
             {props.name}
           </span>
+          {props.spanningProjects ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="shrink-0 text-xs text-sidebar-muted-foreground" />}
+              >
+                +{props.spanningProjects}
+              </TooltipTrigger>
+              <TooltipPopup>Also in {props.spanningProjects} other projects</TooltipPopup>
+            </Tooltip>
+          ) : null}
           {dot ? (
             <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[dot])}>
               <span className="sr-only">{GROUP_DOT_LABEL[dot]}</span>
@@ -277,5 +308,34 @@ export function SidebarGroupDropIndicator(props: { store: SidebarGroupDropStore 
       className="pointer-events-none absolute inset-x-1 z-10 h-0.5 -translate-y-1/2 list-none rounded-full bg-primary"
       style={{ top: drop.top }}
     />
+  );
+}
+
+export function SidebarGoalRow(props: {
+  name: string;
+  shells: readonly EnvironmentThreadShell[];
+  count: number;
+}) {
+  const states = new Set(props.shells.map(resolveSidebarThreadStatus));
+  const status =
+    states.has("input") || states.has("approval") || states.has("limited")
+      ? "attention"
+      : states.has("failed")
+        ? "failed"
+        : states.has("working") || states.has("preparing")
+          ? "working"
+          : states.size === 1 && states.has("ready")
+            ? "unread"
+            : null;
+  return (
+    <li className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+      {status ? (
+        <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[status])}>
+          <span className="sr-only">{GROUP_DOT_LABEL[status]}</span>
+        </span>
+      ) : null}
+      <span className="min-w-0 flex-1 break-words">{props.name}</span>
+      <span aria-label={`${props.count} helping threads`}>{props.count}</span>
+    </li>
   );
 }

@@ -557,6 +557,7 @@ export function SortableThreadRow(
     id: sortableId,
     data: {
       threadKey: scopedThreadKey(scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id)),
+      membershipGroupId: rowProps.membershipGroupId,
     },
     disabled:
       sortableDisabled || !canOperateThread
@@ -657,6 +658,7 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   variant: "card" | "slim" | "dense";
   navigationParent?: string | undefined;
+  membershipGroupId?: string | undefined;
   familyDepth?: number | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -703,7 +705,11 @@ type SidebarThreadRowProps = {
   onCancelRename: () => void;
   isRenaming: boolean;
   renamingTitle: string;
-  onContextMenu: (threadRef: ScopedThreadRef, position: { x: number; y: number }) => void;
+  onContextMenu: (
+    threadRef: ScopedThreadRef,
+    position: { x: number; y: number },
+    membershipGroupId?: string,
+  ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1030,7 +1036,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
   const handleContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault();
-    onContextMenu(threadRef, { x: event.clientX, y: event.clientY });
+    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, props.membershipGroupId);
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
@@ -1537,6 +1543,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     return (
       <li
         data-thread-item={threadKey}
+        data-thread-group={props.membershipGroupId}
         {...sortableRootProps}
         style={{ marginInlineStart: familyIndent }}
         {...(fileDropHandlers ?? {})}
@@ -1788,6 +1795,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   return (
     <li
       data-thread-item={threadKey}
+      data-thread-group={props.membershipGroupId}
       {...sortableRootProps}
       style={{ marginInlineStart: familyIndent }}
       {...(fileDropHandlers ?? {})}

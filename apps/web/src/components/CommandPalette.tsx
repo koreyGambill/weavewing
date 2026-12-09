@@ -149,6 +149,13 @@ import { primaryServerSettingsAtom, serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { CommandId, GroupId } from "@weave/contracts";
+import { useInitiatives } from "../hooks/useInitiatives";
+import {
+  groupEnvironment,
+  groupProjectionsAtom,
+  writableGroupEnvironmentsAtom,
+} from "../state/groups";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
@@ -228,6 +235,7 @@ import {
   isMacPlatform,
   isWindowsPlatform,
   newProjectId,
+  randomUUID,
 } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
@@ -1346,6 +1354,92 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+
+  const [initiativesEnabled] = useInitiatives();
+  const writableGroupEnvironments = useAtomValue(writableGroupEnvironmentsAtom);
+  const groupProjections = useAtomValue(groupProjectionsAtom);
+  const dispatchGroup = useAtomCommand(groupEnvironment.dispatch);
+  const targetProject =
+    currentProject ??
+    projects.find((project) => writableGroupEnvironments.has(project.environmentId));
+  if (targetProject && writableGroupEnvironments.has(targetProject.environmentId)) {
+    const kinds = initiativesEnabled ? (["group", "initiative"] as const) : (["group"] as const);
+    for (const kind of kinds) {
+      actionItems.push({
+        kind: "action",
+        value: `action:new-${kind}`,
+        title: `New ${kind}`,
+        searchTerms: [kind, "create"],
+        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const name = window.prompt(`Name the ${kind}`)?.trim();
+          if (!name) return;
+          await dispatchGroup({
+            environmentId: targetProject.environmentId,
+            input: {
+              commandId: CommandId.make(randomUUID()),
+              commands: [
+                {
+                  type: "group.create",
+                  groupId: GroupId.make(randomUUID()),
+                  homeProjectId: targetProject.id,
+                  kind,
+                  name,
+                },
+              ],
+            },
+          });
+        },
+      });
+    }
+  }
+  if (activeThread && writableGroupEnvironments.has(activeThread.environmentId)) {
+    const projection = groupProjections.get(activeThread.environmentId);
+    const memberships = new Set(
+      projection?.memberships
+        .filter(
+          (member) => member.relation === "member" && member.thread.threadId === activeThread.id,
+        )
+        .map((member) => member.groupId),
+    );
+    const choices =
+      projection?.groups.filter((group) => group.kind !== "goal" && !memberships.has(group.id)) ??
+      [];
+    if (choices.length > 0) {
+      actionItems.push({
+        kind: "submenu",
+        value: "action:add-thread-to-group",
+        title: "Add thread to group",
+        searchTerms: ["group", "initiative", "membership"],
+        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+        addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
+        groups: [
+          {
+            value: "add-thread-to-group",
+            label: "Groups",
+            items: choices.map((group) => ({
+              kind: "action",
+              value: `action:add-thread-to-group:${group.id}`,
+              title: group.name,
+              searchTerms: [group.name],
+              icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                await dispatchGroup({
+                  environmentId: activeThread.environmentId,
+                  input: {
+                    commandId: CommandId.make(randomUUID()),
+                    commands: [
+                      { type: "membership.add", groupId: group.id, threadId: activeThread.id },
+                    ],
+                  },
+                });
+              },
+            })),
+          },
+        ],
+      });
+    }
+  }
 
   if (projects.length > 0) {
     // Without a current project this would repeat New thread's own entry below.

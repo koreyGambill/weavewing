@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
+import { useInitiatives } from "../../hooks/useInitiatives";
+import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
@@ -12,6 +14,7 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title="Beta">
+        <InitiativesRow />
         <LinkedEnvironmentsRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
@@ -145,6 +148,18 @@ function FastWorktreeCheckoutRow() {
           aria-label="Fast worktree checkout"
         />
       }
+    />
+  );
+}
+
+function InitiativesRow() {
+  const [enabled, setEnabled] = useInitiatives();
+  return (
+    <SettingsRow
+      devicePreference
+      {...searchableSetting("initiatives")}
+      description="Show initiative status, goals and thread links."
+      control={<Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Initiatives" />}
     />
   );
 }

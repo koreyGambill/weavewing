@@ -10,11 +10,14 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
+  GroupId,
+  GroupMembershipId,
+  type GroupProjection,
   ThreadId,
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { isMacPlatform } from "@weave/shared/keybindings";
-import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -31,7 +34,7 @@ import {
   updateClientSettings,
 } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import {
   useCatalogEnvironmentIds,
@@ -47,13 +50,20 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { EMPTY_SIDEBAR_THREAD_GROUPS } from "./sidebar/sidebarThreadGroups.logic";
+import { groupProjectionsAtom } from "../state/groups";
 import { SidebarRowSettings } from "./settings/SidebarRowSettings";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
+});
+vi.mock(import("../state/groups"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original()),
+    groupProjectionsAtom: Atom.make(new Map<EnvironmentId, GroupProjection>()),
+  };
 });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
@@ -96,6 +106,63 @@ function project(id: string): Project {
     updatedAt: "2026-01-01T00:00:00.000Z",
     scripts: [],
   };
+}
+
+function installGroupProjection(
+  stack: DisposableStack,
+  host: Project,
+  threadId: ReturnType<typeof ThreadId.make>,
+  name: string,
+) {
+  const id = GroupId.make("7e55ef0d-0180-4ab8-a104-29d9aaf6db8e");
+  const date = "2026-01-01T00:00:00.000Z";
+  const projection: GroupProjection = {
+    sequence: 1,
+    groups: [
+      {
+        id,
+        name,
+        parentId: null,
+        kind: "group",
+        order: 0,
+        homeProject: { environmentId: host.environmentId, projectId: host.id },
+        notes: "",
+        notesEditedAt: null,
+        status: null,
+        statusChangedAt: null,
+        leadThread: null,
+        trackerLinks: [],
+        briefRef: null,
+        createdAt: date,
+        updatedAt: date,
+      },
+    ],
+    memberships: [
+      {
+        id: GroupMembershipId.make("2bd450fc-df23-4456-95b1-afd8dbac62b1"),
+        groupId: id,
+        order: 0,
+        relation: "member",
+        addedBy: { kind: "user" },
+        thread: scopeThreadRef(host.environmentId, threadId),
+        createdAt: date,
+        updatedAt: date,
+      },
+    ],
+  };
+  const atom = groupProjectionsAtom as ReturnType<
+    typeof import("effect/reactivity").Atom.make<Map<EnvironmentId, GroupProjection>>
+  >;
+  stack.defer(appAtomRegistry.mount(atom));
+  const presentationKey = "weave:sidebar:group-presentation:v1";
+  const previous = localStorage.getItem(presentationKey);
+  stack.defer(() => {
+    if (previous === null) localStorage.removeItem(presentationKey);
+    else localStorage.setItem(presentationKey, previous);
+  });
+  localStorage.removeItem(presentationKey);
+  appAtomRegistry.set(atom, new Map([[host.environmentId, projection]]));
+  stack.defer(() => appAtomRegistry.set(atom, new Map()));
 }
 
 describe("sidebar header new thread", () => {
@@ -297,38 +364,22 @@ it("keeps each group disclosure before its name when toggled", async () => {
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
 
   using storage = new DisposableStack();
-  for (const [key, value] of [
-    ["weave:sidebar:group-by", "named"],
-    [
-      "weave:sidebar:thread-groups:v1",
-      {
-        ...EMPTY_SIDEBAR_THREAD_GROUPS,
-        groups: [
-          {
-            id: "planning",
-            name: "Planning",
-            collapsed: false,
-            threadKeys: [scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
-          },
-        ],
-      },
-    ],
-  ] as const) {
-    const previous = localStorage.getItem(key);
-    storage.defer(() => {
-      if (previous === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, previous);
-    });
-    localStorage.setItem(key, JSON.stringify(value));
-  }
+  installGroupProjection(storage, activeProject, thread.id, "Planning");
+  const key = "weave:sidebar:group-by";
+  const previous = localStorage.getItem(key);
+  storage.defer(() => {
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  });
+  localStorage.setItem(key, JSON.stringify("named"));
 
   await using screen = await render(
-    <>
+    <AppAtomRegistryProvider>
       <style>{appCss}</style>
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>
-    </>,
+    </AppAtomRegistryProvider>,
   );
   for (const [name, grouping] of [
     ["Planning", null],
@@ -835,7 +886,6 @@ describe("sidebar computer filter", () => {
   const desk = EnvironmentId.make("desk-env");
   const laptopThreadId = ThreadId.make("laptop-1");
   const deskThreadId = ThreadId.make("desk-1");
-  const groupsKey = "weave:sidebar:thread-groups:v1";
 
   // Two servers on two computers, one project and one thread on each.
   function computerFixture(
@@ -1042,26 +1092,18 @@ describe("sidebar computer filter", () => {
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([]);
   });
 
-  it("shows only a mixed group's threads on chosen servers while filtered", async () => {
+  it("shows the group projection for the chosen server while filtered", async () => {
     using stack = new DisposableStack();
-    localStorage.setItem(
-      groupsKey,
-      JSON.stringify({
-        groups: [
-          {
-            id: "mixed",
-            name: "Mixed",
-            collapsed: false,
-            threadKeys: [`${laptop}:${laptopThreadId}`, `${desk}:${deskThreadId}`],
-          },
-        ],
-        ungroupedOrder: [],
-        ungroupedCollapsed: false,
-      }),
+    installGroupProjection(
+      stack,
+      { ...project("alpha"), environmentId: laptop },
+      laptopThreadId,
+      "Mixed",
     );
-    stack.defer(() => localStorage.removeItem(groupsKey));
     computerFixture(stack, { chosen: [laptop] });
-    await using screen = await render(sidebar());
+    await using screen = await render(
+      <AppAtomRegistryProvider>{sidebar()}</AppAtomRegistryProvider>,
+    );
 
     await expect.element(screen.getByRole("button", { name: /^Mixed\s*1$/ })).toBeVisible();
     await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();

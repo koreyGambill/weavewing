@@ -3,6 +3,9 @@
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
   type AssetCreateUrlResult,
+  type GroupImportInput,
+  type GroupDispatchInput,
+  type GroupProjection,
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
   EnvironmentId,
@@ -473,7 +476,38 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
+interface FakeGroups {
+  snapshot: GroupProjection;
+  importGroups: (input: GroupImportInput) => GroupProjection;
+  dispatch: (input: GroupDispatchInput) => GroupProjection;
+}
+
+let fakeGroups: FakeGroups | undefined;
+const groupSubscribers = new Set<Queue.Queue<GroupProjection>>();
+
+function publishGroups(snapshot: GroupProjection) {
+  if (fakeGroups) fakeGroups.snapshot = snapshot;
+  for (const queue of groupSubscribers) Effect.runSync(Queue.offer(queue, snapshot));
+  return { sequence: snapshot.sequence };
+}
+
 const handlers: Record<string, (input: never) => unknown> = {
+  [WS_METHODS.groupsSubscribe]: () =>
+    subscribe<GroupProjection>(
+      [fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] }],
+      (queue) => {
+        groupSubscribers.add(queue);
+        return () => {
+          groupSubscribers.delete(queue);
+        };
+      },
+    ),
+  [WS_METHODS.groupsImport]: (input: GroupImportInput) =>
+    Effect.sync(() =>
+      fakeGroups ? publishGroups(fakeGroups.importGroups(input)) : { sequence: 0 },
+    ),
+  [WS_METHODS.groupsDispatch]: (input: GroupDispatchInput) =>
+    Effect.sync(() => (fakeGroups ? publishGroups(fakeGroups.dispatch(input)) : { sequence: 0 })),
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -602,6 +636,7 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
     readonly fileAttachmentMaxBytes?: number;
@@ -654,6 +689,8 @@ export function installFakeEnvironment(
       },
     };
   }
+  fakeGroups = options?.groups;
+  publishGroups(fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] });
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
@@ -697,6 +734,7 @@ export function installFakeEnvironment(
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;
+      fakeGroups = undefined;
       projects = [project];
       holdCommand = () => false;
       pendingDispatches = [];

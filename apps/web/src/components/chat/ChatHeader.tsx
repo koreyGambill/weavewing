@@ -1,3 +1,4 @@
+import { ThreadInitiativeChip } from "./ThreadInitiativeChip";
 import { ThreadHandoffLink } from "./ThreadHandoffDialog";
 import { Button } from "../ui/button";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -379,6 +380,7 @@ export const ChatHeader = memo(function ChatHeader({
           )}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread ? <ThreadInitiativeChip thread={activeThreadRef} /> : null}
       {relationship ? <ThreadRelationshipChip relationship={relationship} /> : null}
       <div className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
         {relationship ? <ThreadRelationshipAction relationship={relationship} /> : null}

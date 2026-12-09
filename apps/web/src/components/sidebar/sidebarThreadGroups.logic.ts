@@ -89,7 +89,12 @@ export interface SidebarGroupDropTarget {
 
 export type SidebarGroupHit =
   | { readonly kind: "header"; readonly groupId: string | null }
-  | { readonly kind: "thread"; readonly key: string; readonly after: boolean };
+  | {
+      readonly kind: "thread";
+      readonly key: string;
+      readonly after: boolean;
+      readonly groupId?: string | null;
+    };
 
 /** Lays out active thread families, given in display order, into the user's groups. */
 export function arrangeSidebarThreadGroups(
@@ -103,14 +108,17 @@ export function arrangeSidebarThreadGroups(
   },
 ): SidebarThreadGroupArrangement {
   const familyByHead = new Map(families.map((family) => [family[0]!, family]));
+  const visibleKeys = new Set(families.flat());
+  const explicitKeys = new Set(state.groups.flatMap((group) => group.threadKeys));
   const grouped = new Set<string>();
   const groups = state.groups.map((group) => {
     const members: Family[] = [];
     for (const key of group.threadKeys) {
-      const family = familyByHead.get(key);
-      if (family === undefined || grouped.has(key)) continue;
-      grouped.add(key);
-      members.push(family);
+      if (!visibleKeys.has(key)) continue;
+      const family = familyByHead.get(key) ?? [key];
+      const visible = family.filter((member) => member === key || !explicitKeys.has(member));
+      for (const member of visible) grouped.add(member);
+      members.push(visible);
     }
     return { group, families: members };
   });
@@ -118,9 +126,10 @@ export function arrangeSidebarThreadGroups(
   const fresh: Family[] = [];
   const ranked: Family[] = [];
   for (const family of families) {
-    const head = family[0]!;
-    if (grouped.has(head)) continue;
-    (manualRank.has(head) ? ranked : fresh).push(family);
+    const remaining = family.filter((key) => !grouped.has(key));
+    const head = remaining[0];
+    if (head === undefined) continue;
+    (manualRank.has(head) ? ranked : fresh).push(remaining);
   }
   ranked.sort((left, right) => manualRank.get(left[0]!)! - manualRank.get(right[0]!)!);
   const ungroupedIndex = state.ungroupedName === null ? 0 : state.ungroupedIndex;
@@ -150,12 +159,17 @@ function containerFamilies(
     : arrangement.groups.find((entry) => entry.group.id === groupId)?.families;
 }
 
-function locate(arrangement: SidebarThreadGroupArrangement, key: string) {
+function locate(
+  arrangement: SidebarThreadGroupArrangement,
+  key: string,
+  preferredGroup?: string | null,
+) {
   const containers: Array<[string | null, Family[]]> = [
     ...arrangement.groups.map((entry) => [entry.group.id, entry.families] as [string, Family[]]),
     [null, arrangement.ungrouped],
   ];
   for (const [groupId, families] of containers) {
+    if (preferredGroup !== undefined && groupId !== preferredGroup) continue;
     const index = families.findIndex((family) => family.includes(key));
     if (index !== -1) return { groupId, families, index, isHead: families[index]![0] === key };
   }
@@ -170,8 +184,9 @@ export function resolveSidebarGroupDrop(
   arrangement: SidebarThreadGroupArrangement,
   draggedKey: string,
   hit: SidebarGroupHit,
+  sourceGroup?: string | null,
 ): SidebarGroupDropTarget | null {
-  const source = locate(arrangement, draggedKey);
+  const source = locate(arrangement, draggedKey, sourceGroup);
   if (source !== null && !source.isHead) return null;
   const headsWithout = (families: readonly Family[]) =>
     families.map((family) => family[0]!).filter((key) => key !== draggedKey);
@@ -181,7 +196,7 @@ export function resolveSidebarGroupDrop(
     if (families === undefined) return null;
     target = { groupId: hit.groupId, beforeKey: headsWithout(families)[0] ?? null };
   } else {
-    const over = locate(arrangement, hit.key);
+    const over = locate(arrangement, hit.key, hit.groupId);
     if (over === null) return null;
     const head = over.families[over.index]![0]!;
     if (head === draggedKey) return null;
@@ -215,6 +230,7 @@ export function placeSidebarThreads(
   arrangement: SidebarThreadGroupArrangement,
   keys: readonly string[],
   target: SidebarGroupDropTarget,
+  sourceGroupId?: string | null,
 ): SidebarThreadGroups {
   if (target.groupId !== null && !state.groups.some((group) => group.id === target.groupId)) {
     return state;
@@ -237,7 +253,8 @@ export function placeSidebarThreads(
   };
   const groups = state.groups.map((group) => {
     if (group.id === target.groupId) return { ...group, threadKeys: insert(group.threadKeys) };
-    return group.threadKeys.some((candidate) => moving.has(candidate))
+    return (sourceGroupId === undefined || sourceGroupId === group.id) &&
+      group.threadKeys.some((candidate) => moving.has(candidate))
       ? { ...group, threadKeys: group.threadKeys.filter((candidate) => !moving.has(candidate)) }
       : group;
   });
@@ -271,8 +288,13 @@ export function placeSidebarThreads(
   };
 }
 
-function stepTarget(arrangement: SidebarThreadGroupArrangement, key: string, delta: -1 | 1) {
-  const source = locate(arrangement, key);
+function stepTarget(
+  arrangement: SidebarThreadGroupArrangement,
+  key: string,
+  delta: -1 | 1,
+  groupId?: string,
+) {
+  const source = locate(arrangement, key, groupId);
   if (source === null || !source.isHead) return null;
   const neighbor = source.families[source.index + delta];
   if (neighbor === undefined) return null;
@@ -286,9 +308,12 @@ export function stepSidebarThread(
   arrangement: SidebarThreadGroupArrangement,
   key: string,
   delta: -1 | 1,
+  groupId?: string,
 ): SidebarThreadGroups | null {
-  const target = stepTarget(arrangement, key, delta);
-  return target === null ? null : placeSidebarThread(state, arrangement, key, target);
+  const target = stepTarget(arrangement, key, delta, groupId);
+  return target === null
+    ? null
+    : placeSidebarThreads(state, arrangement, [key], target, target.groupId);
 }
 
 /**
@@ -488,9 +513,6 @@ export function sidebarThreadGroupNameOf(state: SidebarThreadGroups, key: string
 }
 
 /** The group a thread belongs to, or null for Ungrouped. */
-export function sidebarThreadGroupOf(state: SidebarThreadGroups, key: string): string | null {
-  return state.groups.find((group) => group.threadKeys.includes(key))?.id ?? null;
-}
 
 export function addSidebarThreadGroup(
   state: SidebarThreadGroups,
@@ -666,6 +688,7 @@ export type SidebarGroupHitRow =
   | {
       readonly kind: "thread";
       readonly key: string;
+      readonly groupId?: string | null;
       readonly top: number;
       readonly bottom: number;
     };
@@ -690,7 +713,12 @@ export function resolveSidebarGroupHit(
   }
   if (hit === undefined) return null;
   if (hit.kind === "thread") {
-    return { kind: "thread", key: hit.key, after: y >= (hit.top + hit.bottom) / 2 };
+    return {
+      kind: "thread",
+      key: hit.key,
+      after: y >= (hit.top + hit.bottom) / 2,
+      ...(hit.groupId === undefined ? {} : { groupId: hit.groupId }),
+    };
   }
   return { kind: "header", groupId: hit.groupId };
 }
