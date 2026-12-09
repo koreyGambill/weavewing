@@ -23,7 +23,7 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
-import { openFeedLink } from "./openFeedLink";
+import { openFeedDestination } from "./openFeedLink";
 import { parseFeedDestination, revealFeedLinkControls } from "../../lib/feedLinkDestination";
 import { postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
@@ -354,7 +354,7 @@ function TimelineList({
                       label={`${revealFeedLinkControls(linkLabel)} · ${destination.host}`}
                       size="compact"
                       tone="text"
-                      onPress={() => openFeedLink(destination, [linkLabel])}
+                      onPress={() => openFeedDestination(destination)}
                     />
                   ) : null}
                   {openThread ? (

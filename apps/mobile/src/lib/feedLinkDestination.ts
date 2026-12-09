@@ -1,4 +1,4 @@
-const invisible = /[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
+const invisible = /[\p{Cf}͏︀-️\u{E0100}-\u{E01EF}]/u;
 
 export function parseFeedDestination(value: string | undefined) {
   if (!value || !/^https?:\/\//i.test(value)) return null;
@@ -15,7 +15,7 @@ export function parseFeedDestination(value: string | undefined) {
       needsConfirmation:
         invisible.test(value) ||
         Boolean(parsed.username || parsed.password) ||
-        /[@\u0080-\uFFFF]/u.test(authority) ||
+        /[@\u0080-\u{10FFFF}]/u.test(authority) ||
         hostname.startsWith("[") ||
         /^\d+(?:\.\d+){3}$/.test(hostname) ||
         /(?:^|\.)xn--/i.test(hostname),
@@ -27,28 +27,18 @@ export function parseFeedDestination(value: string | undefined) {
 
 export type FeedDestination = NonNullable<ReturnType<typeof parseFeedDestination>>;
 
+/**
+ * Whether opening a tapped link needs the user to confirm its destination first.
+ * A link skips confirmation only when every visible label is the destination URL
+ * itself, written in printable ASCII, so what the reader saw is what opens.
+ */
 export function confirmFeedDestination(destination: FeedDestination, labels: readonly string[]) {
   return (
     destination.needsConfirmation ||
     labels.length === 0 ||
     labels.some((label) => {
-      if (invisible.test(label)) return true;
-      const addresses = label.matchAll(
-        /\[[a-f\d:]+\](?::\d+)?|[\p{L}\d-]+(?:[.。．｡][\p{L}\d-]+)*(?::\d+)?/giu,
-      );
-      for (const [address] of addresses) {
-        const normalized = address.replace(/[。．｡]/gu, ".");
-        const name = normalized.replace(/:\d+$/, "");
-        if (
-          !name.startsWith("[") &&
-          !/\.[\p{L}][\p{L}\d-]*$/u.test(name) &&
-          !/^\d+(?:\.\d+){3}$/.test(name)
-        )
-          continue;
-        const host = parseFeedDestination(`https://${normalized}`)?.host;
-        if (host?.replace(/\.$/, "") !== destination.host.replace(/\.$/, "")) return true;
-      }
-      return false;
+      const text = label.trim();
+      return !/^[\x21-\x7E]+$/.test(text) || parseFeedDestination(text)?.url !== destination.url;
     })
   );
 }
