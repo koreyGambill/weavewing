@@ -3044,7 +3044,8 @@ export function ThreadTileWorkspace(props: {
             );
           })}
           {geometry.splits.map((line) => {
-            const aligned = alignedTileDividers(geometry.splits, [line]).length > 1;
+            const aligned =
+              alignedTileDividers(geometry.splits, [line]).length > 1 || resizeGrid(line) !== null;
             const highlighted = highlightedEdgeIds.includes(line.id);
             const adjusting = gestureResize?.some((change) => change.splitId === line.id);
             const segment =

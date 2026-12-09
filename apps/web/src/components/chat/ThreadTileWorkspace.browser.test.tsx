@@ -995,6 +995,10 @@ it.each([
     const highlighted = () =>
       edges.elements().map((item) => item.hasAttribute("data-resize-highlighted"));
 
+    if (shared) {
+      await expect.element(firstEdge).toHaveAttribute("aria-description", /Hold Shift/);
+    }
+
     if (!nested) {
       const visibleStrokes = () =>
         edges.elements().flatMap((item) => {
