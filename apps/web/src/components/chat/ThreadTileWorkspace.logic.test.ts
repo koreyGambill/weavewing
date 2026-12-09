@@ -7,6 +7,7 @@ import {
   TILE_MIN_WIDTH_PX,
 } from "../../threadTileLayout";
 import {
+  countHiddenTileTabs,
   fitTileTabs,
   splitTooNarrow,
   tileCloseConfirmation,
@@ -57,6 +58,24 @@ describe("tileCloseConfirmation", () => {
     expect(
       tileCloseConfirmation({ tabIds, surfaces, runningTerminalIds, terminalLabelsById: labels }),
     ).toEqual(expected);
+  });
+});
+
+describe("countHiddenTileTabs", () => {
+  const tabs = [
+    { start: 0, end: 40 },
+    { start: 40, end: 90 },
+    { start: 90, end: 150 },
+  ];
+
+  it.each([
+    [0, 150, 0, 0],
+    [0, 40, 0, 2],
+    [20, 100, 1, 1],
+    [90, 60, 2, 0],
+    [40.25, 49.5, 1, 1],
+  ])("at scroll position %s with a viewport of %s", (left, width, before, after) => {
+    expect(countHiddenTileTabs(tabs, left, width)).toEqual({ before, after });
   });
 });
 

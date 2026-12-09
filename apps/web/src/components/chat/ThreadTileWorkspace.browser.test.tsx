@@ -1356,6 +1356,51 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
   ).toBe("diff");
 });
 
+it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", async () => {
+  await using fixture = await setup(true);
+  const { threadRef, store } = fixture;
+  const { tile, resize } = fourTabTile(fixture);
+  const groupId = "conversation-group";
+  for (let index = 0; index < 8; index++) {
+    store.applyTileAction(threadRef, {
+      type: "new-tab",
+      groupId,
+      tabId: newTabId(`extra-${index}`),
+    });
+  }
+  const first = getTileGroups(fixture.layout()).find((group) => group.id === groupId)!.tabs[0]!;
+  store.applyTileAction(threadRef, { type: "activate", groupId, tabId: first });
+  resize(1 / 3);
+
+  const right = page.getByRole("button", { name: "Scroll tabs right" });
+  const left = page.getByRole("button", { name: "Scroll tabs left" });
+  const rightCount = page.getByRole("button", { name: /more tabs? to the right, show all tabs/ });
+  await expect.element(rightCount).toBeVisible();
+  const track = tile().querySelector('[role="tablist"]')!;
+  const viewportRight = track.parentElement!.getBoundingClientRect().right;
+  const hidden = [...track.children].filter(
+    (tab) => tab.getBoundingClientRect().right > viewportRight + 0.5,
+  ).length;
+  expect(hidden).toBeGreaterThan(0);
+  await expect.element(rightCount).toHaveTextContent(new RegExp(`^\\+${hidden}$`));
+  const newTab = tile().querySelector('[aria-label="New tab"]:is(button:not([role="tab"]))')!;
+  expect(rightCount.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    newTab.getBoundingClientRect().left,
+  );
+  await expect.element(left).not.toBeInTheDocument();
+  await right.click();
+  await expect.element(left).toBeVisible();
+
+  await page.getByRole("button", { name: /more tabs? to the left, show all tabs/ }).click();
+  const current = page.getByRole("menuitem", { name: /^1\. Main chat/ });
+  await expect.element(current).toHaveAttribute("aria-current", "true");
+  await page.getByRole("menuitem", { name: /^12\. New tab/ }).click();
+  expect(tile().querySelector('[aria-selected="true"]')?.getAttribute("data-tab-id")).toBe(
+    newTabId("extra-7"),
+  );
+  await expect.element(right).not.toBeInTheDocument();
+});
+
 it("moves focus to the overflow menu when the focused tab folds", async () => {
   await using fixture = await setup(true);
   const { tile, shownTabs, resize } = fourTabTile(fixture);

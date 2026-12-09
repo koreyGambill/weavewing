@@ -104,6 +104,20 @@ export type TileTabFit = {
 const FIT_EPSILON = 0.5;
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
+export function countHiddenTileTabs(
+  tabs: readonly { start: number; end: number }[],
+  left: number,
+  width: number,
+) {
+  let before = 0;
+  let after = 0;
+  for (const tab of tabs) {
+    if (tab.start < left - FIT_EPSILON) before++;
+    if (tab.end > left + width + FIT_EPSILON) after++;
+  }
+  return { before, after };
+}
+
 export function fitTileTabs(input: {
   room: number;
   controls: readonly number[];

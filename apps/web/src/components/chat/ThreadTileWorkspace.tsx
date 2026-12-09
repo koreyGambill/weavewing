@@ -158,6 +158,7 @@ import { ThreadGlyph } from "../ThreadGlyph";
 import { isElectron } from "../../env";
 import {
   dockedTiles,
+  countHiddenTileTabs,
   fitTileTabs,
   ownsTileInput,
   shownDockedRoot,
@@ -1203,11 +1204,23 @@ export function ThreadTileWorkspace(props: {
     apply({ type: "restore-minimized", groupId });
     if (groupId) focus(groupId);
   };
-  const tabMenuItems = (group: TileGroup, tabIds: readonly string[]) =>
-    tabIds.map((tabId) => {
+  const tabMenuItems = (
+    group: TileGroup,
+    tabIds: readonly string[],
+    reveal?: (tabId: string) => void,
+  ) =>
+    tabIds.map((tabId, index) => {
       const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
       return (
-        <MenuItem key={tabId} onClick={() => activate(group, tabId)}>
+        <MenuItem
+          key={tabId}
+          aria-current={reveal && tabId === group.activeTabId ? "true" : undefined}
+          onClick={() => {
+            activate(group, tabId);
+            reveal?.(tabId);
+          }}
+        >
+          {reveal && <span className="tabular-nums text-muted-foreground">{index + 1}.</span>}
           {surface ? (
             <SurfaceIcon
               surface={surface}
@@ -2124,7 +2137,7 @@ export function ThreadTileWorkspace(props: {
                   activeTabId={group.activeTabId}
                   controls={compact ? COMPACT_TILE_CONTROLS : TILE_CONTROL_PRIORITY}
                 >
-                  {(fit, tabAreaRef) => {
+                  {(fit, tabAreaRef, viewportRef, counts, scrollTabs, revealTab) => {
                     const foldedTabs = group.tabs.filter((tabId) => !fit.shown.has(tabId));
                     const actionsOpen = openMenu?.kind === "actions" && openMenu.groupId === id;
                     const menuAnchor = actionsOpen ? openMenu.anchor : undefined;
@@ -2132,6 +2145,40 @@ export function ThreadTileWorkspace(props: {
                       (actionsOpen ? openMenu.tabId : undefined) ?? group.activeTabId;
                     const showActions = compact || fit.overflow || actionsOpen;
                     const fullActions = actionsOpen && openMenu.full;
+                    const overflowEdge = (direction: "left" | "right", count: number) => (
+                      <div
+                        className="flex shrink-0 items-center"
+                        style={{ width: `${tabOverflowEdgeRem(group.tabs.length)}rem` }}
+                      >
+                        {count > 0 && (
+                          <>
+                            <Button
+                              size="icon-micro"
+                              variant="ghost"
+                              aria-label={`Scroll tabs ${direction}`}
+                              title={`Scroll tabs ${direction}`}
+                              onClick={() => scrollTabs(direction)}
+                            >
+                              {direction === "left" ? <ChevronLeft /> : <ChevronRight />}
+                            </Button>
+                            <Menu>
+                              <MenuTrigger
+                                render={
+                                  <Button
+                                    size="micro"
+                                    variant="ghost"
+                                    aria-label={`${count} more ${count === 1 ? "tab" : "tabs"} to the ${direction}, show all tabs`}
+                                  />
+                                }
+                              >
+                                +{count}
+                              </MenuTrigger>
+                              <MenuPopup>{tabMenuItems(group, group.tabs, revealTab)}</MenuPopup>
+                            </Menu>
+                          </>
+                        )}
+                      </div>
+                    );
                     return (
                       <div
                         className="workspace-tile-titlebar flex min-w-0 shrink-0 cursor-grab items-center justify-end gap-0.5 px-0.5 active:cursor-grabbing"
@@ -2233,200 +2280,213 @@ export function ThreadTileWorkspace(props: {
                               "invisible absolute",
                           )}
                         >
+                          {fit.scroll && overflowEdge("left", counts.before)}
                           <div
-                            className="flex min-w-0 items-center px-1"
-                            role="tablist"
-                            aria-label="Tile tabs"
+                            ref={viewportRef}
+                            className={cn(
+                              "min-w-0",
+                              fit.scroll && "flex-1 overflow-x-auto [scrollbar-width:none]",
+                            )}
                           >
-                            {group.tabs.map((tabId) => {
-                              const tabFit = !fit.shown.has(tabId)
-                                ? "folded"
-                                : tabId === group.activeTabId
-                                  ? fit.mode
-                                  : "full";
-                              const surface = props.panels.surfaces.find(
-                                (entry) => entry.id === tabId,
-                              );
-                              const session =
-                                surface?.kind === "preview" && surface.resourceId
-                                  ? props.panels.previewSessions[surface.resourceId]
-                                  : null;
-                              const previewUrl =
-                                session && session.navStatus._tag !== "Idle"
-                                  ? session.navStatus.url
-                                  : null;
-                              const isRenaming =
-                                renamingTab?.groupId === id && renamingTab.tabId === tabId;
-                              return (
-                                <div
-                                  key={tabId}
-                                  className={cn(
-                                    "workspace-tile-tab relative flex max-w-44 items-center rounded-sm",
-                                    tabFit === "folded"
-                                      ? "pointer-events-none invisible absolute w-max"
-                                      : tabFit === "truncated"
-                                        ? "min-w-0 shrink"
-                                        : "shrink-0",
-                                  )}
-                                  data-active={group.activeTabId === tabId}
-                                  data-fit-tab={tabId}
-                                  data-fit={tabFit}
-                                  onContextMenu={(event) => {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    const anchor = cursorMenuAnchor(event);
-                                    setOpenMenu({
-                                      kind: "actions",
-                                      groupId: id,
-                                      full: true,
-                                      tabId,
-                                      ...(anchor ? { anchor } : {}),
-                                    });
-                                  }}
-                                >
-                                  {isRenaming ? (
-                                    <input
-                                      aria-label="Tab name"
-                                      data-tile-tab-rename
-                                      autoFocus
-                                      defaultValue={tabNames[tabId] ?? defaultTitle(tabId)}
-                                      placeholder={defaultTitle(tabId)}
-                                      className="h-5 w-28 min-w-0 rounded-sm border border-ring bg-background px-1.5 text-2xs text-foreground outline-none"
-                                      onFocus={(event) => event.currentTarget.select()}
-                                      onPointerDown={(event) => event.stopPropagation()}
-                                      onClick={(event) => event.stopPropagation()}
-                                      onDoubleClick={(event) => event.stopPropagation()}
-                                      onBlur={(event) => {
-                                        renameTab(tabId, event.currentTarget.value);
-                                        setRenamingTab((current) =>
-                                          current?.tabId === tabId ? null : current,
-                                        );
-                                      }}
-                                      onKeyDown={(event) => {
-                                        event.stopPropagation();
-                                        if (event.key === "Enter") {
-                                          event.preventDefault();
-                                          event.currentTarget.blur();
-                                        }
-                                        if (event.key === "Escape") {
-                                          event.preventDefault();
-                                          event.currentTarget.value = tabNames[tabId] ?? "";
-                                          event.currentTarget.blur();
-                                        }
-                                      }}
-                                    />
-                                  ) : (
-                                    <>
-                                      <Tooltip>
-                                        <TooltipTrigger
-                                          render={
+                            <div
+                              className={cn(
+                                "flex min-w-0 items-center px-1",
+                                fit.scroll && "relative w-max",
+                              )}
+                              role="tablist"
+                              aria-label="Tile tabs"
+                            >
+                              {group.tabs.map((tabId) => {
+                                const tabFit = !fit.shown.has(tabId)
+                                  ? "folded"
+                                  : tabId === group.activeTabId
+                                    ? fit.mode
+                                    : "full";
+                                const surface = props.panels.surfaces.find(
+                                  (entry) => entry.id === tabId,
+                                );
+                                const session =
+                                  surface?.kind === "preview" && surface.resourceId
+                                    ? props.panels.previewSessions[surface.resourceId]
+                                    : null;
+                                const previewUrl =
+                                  session && session.navStatus._tag !== "Idle"
+                                    ? session.navStatus.url
+                                    : null;
+                                const isRenaming =
+                                  renamingTab?.groupId === id && renamingTab.tabId === tabId;
+                                return (
+                                  <div
+                                    key={tabId}
+                                    className={cn(
+                                      "workspace-tile-tab relative flex max-w-44 items-center rounded-sm",
+                                      tabFit === "folded"
+                                        ? "pointer-events-none invisible absolute w-max"
+                                        : tabFit === "truncated"
+                                          ? "min-w-0 shrink"
+                                          : "shrink-0",
+                                    )}
+                                    data-active={group.activeTabId === tabId}
+                                    data-fit-tab={tabId}
+                                    data-fit={tabFit}
+                                    onContextMenu={(event) => {
+                                      event.preventDefault();
+                                      event.stopPropagation();
+                                      const anchor = cursorMenuAnchor(event);
+                                      setOpenMenu({
+                                        kind: "actions",
+                                        groupId: id,
+                                        full: true,
+                                        tabId,
+                                        ...(anchor ? { anchor } : {}),
+                                      });
+                                    }}
+                                  >
+                                    {isRenaming ? (
+                                      <input
+                                        aria-label="Tab name"
+                                        data-tile-tab-rename
+                                        autoFocus
+                                        defaultValue={tabNames[tabId] ?? defaultTitle(tabId)}
+                                        placeholder={defaultTitle(tabId)}
+                                        className="h-5 w-28 min-w-0 rounded-sm border border-ring bg-background px-1.5 text-2xs text-foreground outline-none"
+                                        onFocus={(event) => event.currentTarget.select()}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => event.stopPropagation()}
+                                        onDoubleClick={(event) => event.stopPropagation()}
+                                        onBlur={(event) => {
+                                          renameTab(tabId, event.currentTarget.value);
+                                          setRenamingTab((current) =>
+                                            current?.tabId === tabId ? null : current,
+                                          );
+                                        }}
+                                        onKeyDown={(event) => {
+                                          event.stopPropagation();
+                                          if (event.key === "Enter") {
+                                            event.preventDefault();
+                                            event.currentTarget.blur();
+                                          }
+                                          if (event.key === "Escape") {
+                                            event.preventDefault();
+                                            event.currentTarget.value = tabNames[tabId] ?? "";
+                                            event.currentTarget.blur();
+                                          }
+                                        }}
+                                      />
+                                    ) : (
+                                      <>
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <button
+                                                type="button"
+                                                role="tab"
+                                                data-tab-id={tabId}
+                                                aria-selected={group.activeTabId === tabId}
+                                                aria-label={title(tabId)}
+                                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-1.5 py-0.5 text-2xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                                draggable={!maximized}
+                                                onDragStart={(event) => {
+                                                  event.stopPropagation();
+                                                  if (maximized) {
+                                                    event.preventDefault();
+                                                    return;
+                                                  }
+                                                  event.dataTransfer.setData(TAB_DRAG_TYPE, tabId);
+                                                  event.dataTransfer.effectAllowed = "move";
+                                                  setDragging({ kind: "tab", id: tabId });
+                                                }}
+                                                onDragEnd={() => {
+                                                  setDragging(null);
+                                                  setDropTarget(null);
+                                                }}
+                                                onMouseDown={(event) => {
+                                                  if (event.button === 1) event.preventDefault();
+                                                }}
+                                                onAuxClick={(event) => {
+                                                  if (event.button !== 1) return;
+                                                  event.preventDefault();
+                                                  event.stopPropagation();
+                                                  closeTab(tabId);
+                                                }}
+                                                onClick={() => activate(group, tabId)}
+                                                onDoubleClick={(event) => {
+                                                  event.preventDefault();
+                                                  event.stopPropagation();
+                                                  activate(group, tabId);
+                                                  setRenamingTab({ groupId: id, tabId });
+                                                }}
+                                              />
+                                            }
+                                          >
+                                            <span
+                                              data-tile-tab-glyph
+                                              className="flex shrink-0 items-center"
+                                            >
+                                              {surface ? (
+                                                <SurfaceIcon
+                                                  surface={surface}
+                                                  previewUrl={previewUrl}
+                                                  previewCapturedUrl={null}
+                                                  theme={resolvedTheme}
+                                                  environmentId={props.threadRef.environmentId}
+                                                  pullRequestStatusSeed={undefined}
+                                                />
+                                              ) : isNewTab(tabId) ? (
+                                                <PanelTop className="size-3 shrink-0" />
+                                              ) : tabId === CONVERSATION_TAB_ID &&
+                                                props.sharedTitlebar ? (
+                                                <span aria-hidden="true" className="flex shrink-0">
+                                                  <ThreadGlyph
+                                                    threadId={props.threadRef.threadId}
+                                                    seed={props.sharedTitlebar.glyphSeed}
+                                                    className="size-3"
+                                                  />
+                                                </span>
+                                              ) : (
+                                                <MessagesSquare className="size-3 shrink-0" />
+                                              )}
+                                            </span>
+                                            <span
+                                              data-fit-label
+                                              className={cn(
+                                                "min-w-0 truncate",
+                                                tabFit === "icon" && "hidden",
+                                              )}
+                                            >
+                                              {title(tabId)}
+                                            </span>
+                                            <span
+                                              aria-hidden
+                                              data-fit-title
+                                              className="pointer-events-none invisible absolute w-max"
+                                            >
+                                              {title(tabId)}
+                                            </span>
+                                          </TooltipTrigger>
+                                          <TooltipPopup>{title(tabId)}</TooltipPopup>
+                                        </Tooltip>
+                                        {!lastBlankTab &&
+                                          tabFit !== "icon" &&
+                                          tabFit !== "folded" && (
                                             <button
                                               type="button"
-                                              role="tab"
-                                              data-tab-id={tabId}
-                                              aria-selected={group.activeTabId === tabId}
-                                              aria-label={title(tabId)}
-                                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-1.5 py-0.5 text-2xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                                              draggable={!maximized}
-                                              onDragStart={(event) => {
-                                                event.stopPropagation();
-                                                if (maximized) {
-                                                  event.preventDefault();
-                                                  return;
-                                                }
-                                                event.dataTransfer.setData(TAB_DRAG_TYPE, tabId);
-                                                event.dataTransfer.effectAllowed = "move";
-                                                setDragging({ kind: "tab", id: tabId });
-                                              }}
-                                              onDragEnd={() => {
-                                                setDragging(null);
-                                                setDropTarget(null);
-                                              }}
-                                              onMouseDown={(event) => {
-                                                if (event.button === 1) event.preventDefault();
-                                              }}
-                                              onAuxClick={(event) => {
-                                                if (event.button !== 1) return;
-                                                event.preventDefault();
-                                                event.stopPropagation();
-                                                closeTab(tabId);
-                                              }}
-                                              onClick={() => activate(group, tabId)}
-                                              onDoubleClick={(event) => {
-                                                event.preventDefault();
-                                                event.stopPropagation();
-                                                activate(group, tabId);
-                                                setRenamingTab({ groupId: id, tabId });
-                                              }}
-                                            />
-                                          }
-                                        >
-                                          <span
-                                            data-tile-tab-glyph
-                                            className="flex shrink-0 items-center"
-                                          >
-                                            {surface ? (
-                                              <SurfaceIcon
-                                                surface={surface}
-                                                previewUrl={previewUrl}
-                                                previewCapturedUrl={null}
-                                                theme={resolvedTheme}
-                                                environmentId={props.threadRef.environmentId}
-                                                pullRequestStatusSeed={undefined}
-                                              />
-                                            ) : isNewTab(tabId) ? (
-                                              <PanelTop className="size-3 shrink-0" />
-                                            ) : tabId === CONVERSATION_TAB_ID &&
-                                              props.sharedTitlebar ? (
-                                              <span aria-hidden="true" className="flex shrink-0">
-                                                <ThreadGlyph
-                                                  threadId={props.threadRef.threadId}
-                                                  seed={props.sharedTitlebar.glyphSeed}
-                                                  className="size-3"
-                                                />
-                                              </span>
-                                            ) : (
-                                              <MessagesSquare className="size-3 shrink-0" />
-                                            )}
-                                          </span>
-                                          <span
-                                            data-fit-label
-                                            className={cn(
-                                              "min-w-0 truncate",
-                                              tabFit === "icon" && "hidden",
-                                            )}
-                                          >
-                                            {title(tabId)}
-                                          </span>
-                                          <span
-                                            aria-hidden
-                                            data-fit-title
-                                            className="pointer-events-none invisible absolute w-max"
-                                          >
-                                            {title(tabId)}
-                                          </span>
-                                        </TooltipTrigger>
-                                        <TooltipPopup>{title(tabId)}</TooltipPopup>
-                                      </Tooltip>
-                                      {!lastBlankTab &&
-                                        tabFit !== "icon" &&
-                                        tabFit !== "folded" && (
-                                          <button
-                                            type="button"
-                                            data-tile-tab-close
-                                            aria-label={`Close ${title(tabId)}`}
-                                            className="absolute left-1.5 flex size-3 items-center justify-center rounded-sm outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
-                                            onClick={() => closeTab(tabId)}
-                                          >
-                                            <X className="size-3" />
-                                          </button>
-                                        )}
-                                    </>
-                                  )}
-                                </div>
-                              );
-                            })}
+                                              data-tile-tab-close
+                                              aria-label={`Close ${title(tabId)}`}
+                                              className="absolute left-1.5 flex size-3 items-center justify-center rounded-sm outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                                              onClick={() => closeTab(tabId)}
+                                            >
+                                              <X className="size-3" />
+                                            </button>
+                                          )}
+                                      </>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
+                          {fit.scroll && overflowEdge("right", counts.after)}
                           <div
                             data-fit-control="new-tab"
                             data-fit-hidden={fit.hiddenControls.has("new-tab")}
@@ -3331,6 +3391,22 @@ export function ThreadTileWorkspace(props: {
   );
 }
 
+function revealTileTab(viewport: HTMLElement, tabId: string) {
+  const tab = viewport.querySelector<HTMLElement>(`[data-fit-tab="${CSS.escape(tabId)}"]`);
+  if (!tab) return;
+  const start = tab.offsetLeft;
+  const end = start + tab.offsetWidth;
+  if (start < viewport.scrollLeft || tab.offsetWidth > viewport.clientWidth) {
+    viewport.scrollTo(start, 0);
+  } else if (end > viewport.scrollLeft + viewport.clientWidth) {
+    viewport.scrollTo(end - viewport.clientWidth, 0);
+  }
+}
+
+function tabOverflowEdgeRem(tabCount: number) {
+  return 3.5 + Math.max(0, String(tabCount).length - 2) * 0.5;
+}
+
 const COMPACT_TILE_CONTROLS: readonly TileControlKey[] = ["close", "new-tab"];
 
 type TileBarFit = {
@@ -3339,6 +3415,7 @@ type TileBarFit = {
   hiddenControls: ReadonlySet<TileControlKey>;
   showGrip: boolean;
   overflow: boolean;
+  scroll: boolean;
 };
 
 /**
@@ -3349,15 +3426,25 @@ function FittedTileBar(props: {
   tabIds: readonly string[];
   activeTabId: string;
   controls: readonly TileControlKey[];
-  children: (fit: TileBarFit, tabAreaRef: (element: HTMLDivElement | null) => void) => ReactNode;
+  children: (
+    fit: TileBarFit,
+    tabAreaRef: (element: HTMLDivElement | null) => void,
+    viewportRef: (element: HTMLDivElement | null) => void,
+    counts: ReturnType<typeof countHiddenTileTabs>,
+    scrollTabs: (direction: "left" | "right") => void,
+    revealTab: (tabId: string) => void,
+  ) => ReactNode;
 }) {
   const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const [counts, setCounts] = useState({ before: 0, after: 0 });
   const [fit, setFit] = useState<TileBarFit>(() => ({
     shown: new Set(props.tabIds),
     mode: "full",
     hiddenControls: new Set(),
     showGrip: true,
     overflow: false,
+    scroll: false,
   }));
   const tabKey = props.tabIds.join("\n");
   const controlKey = props.controls.join(" ");
@@ -3402,7 +3489,8 @@ function FittedTileBar(props: {
       const tabChrome =
         (Number.parseFloat(listStyle.paddingLeft) || 0) +
         (Number.parseFloat(listStyle.paddingRight) || 0);
-      const minTab = 2.5 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const minTab = 2.5 * rootFontSize;
       const tabWidths = tabs.map((tab, index) =>
         Math.min(
           maxTab,
@@ -3432,10 +3520,22 @@ function FittedTileBar(props: {
         activeLabel: Math.min(tabWidths[activeIndex] ?? 0, activeIcon + tabGap + 8),
       };
       const next = fitTileTabs(input);
-      const shown = next.shown.map((index) => tabIds[index]!);
-      const hidden = controls.slice(0, next.hiddenControls);
+      const edgeRoom = 2 * tabOverflowEdgeRem(tabIds.length) * rootFontSize;
+      const scrollRoom = edgeRoom + 2 * minTab + input.grip + input.overflow;
+      let hiddenCount = 0;
+      let remaining = room - input.controls.reduce((total, width) => total + width, 0);
+      while (remaining < scrollRoom && hiddenCount < controls.length - 1) {
+        remaining += input.controls[hiddenCount]!;
+        hiddenCount++;
+      }
+      const scroll =
+        remaining >= scrollRoom && (next.mode !== "full" || next.shown.length < tabIds.length);
+      const shown = scroll ? tabIds : next.shown.map((index) => tabIds[index]!);
+      const hidden = controls.slice(0, scroll ? hiddenCount : next.hiddenControls);
+      const mode = scroll ? "full" : next.mode;
       setFit((current) =>
-        current.mode === next.mode &&
+        current.mode === mode &&
+        current.scroll === scroll &&
         current.showGrip === next.showGrip &&
         current.overflow === next.overflow &&
         current.shown.size === shown.length &&
@@ -3445,7 +3545,8 @@ function FittedTileBar(props: {
           ? current
           : {
               shown: new Set(shown),
-              mode: next.mode,
+              mode,
+              scroll,
               hiddenControls: new Set(hidden),
               showGrip: next.showGrip,
               overflow: next.overflow,
@@ -3467,7 +3568,55 @@ function FittedTileBar(props: {
     const target = bar.querySelector<HTMLElement>("[data-fit-menu]");
     target?.focus({ preventScroll: true });
   });
-  return props.children(fit, setArea);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- track layout and scrolling belong to the DOM
+  useLayoutEffect(() => {
+    if (!viewport || !fit.scroll || !tabKey) return;
+    const track = viewport.firstElementChild;
+    if (!track) return;
+    const tabs = [...track.querySelectorAll<HTMLElement>(":scope > [data-fit-tab]")];
+    let bounds: { start: number; end: number }[] = [];
+    let width = 0;
+    const update = () => {
+      const next = countHiddenTileTabs(bounds, viewport.scrollLeft, width);
+      setCounts((current) =>
+        current.before === next.before && current.after === next.after ? current : next,
+      );
+    };
+    const measure = () => {
+      const viewportBounds = viewport.getBoundingClientRect();
+      const origin = viewportBounds.left - viewport.scrollLeft;
+      bounds = tabs.map((tab) => {
+        const rect = tab.getBoundingClientRect();
+        return { start: rect.left - origin, end: rect.right - origin };
+      });
+      width = viewportBounds.width;
+      update();
+    };
+    measure();
+    viewport.addEventListener("scroll", update, { passive: true });
+    const stop = observeResize([viewport, ...tabs], measure);
+    return () => {
+      stop();
+      viewport.removeEventListener("scroll", update);
+    };
+  }, [viewport, fit.scroll, tabKey]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reveal workspace activations in the scroll viewport
+  useLayoutEffect(() => {
+    if (viewport && fit.scroll) revealTileTab(viewport, activeTabId);
+  }, [viewport, fit.scroll, activeTabId]);
+  return props.children(
+    fit,
+    setArea,
+    setViewport,
+    counts,
+    (direction) => {
+      if (!viewport) return;
+      viewport.scrollBy((direction === "left" ? -1 : 1) * viewport.clientWidth, 0);
+    },
+    (tabId) => {
+      if (viewport && fit.scroll) revealTileTab(viewport, tabId);
+    },
+  );
 }
 
 function TerminalMoveMenuItem({ menu }: { menu: TerminalMoveMenu }) {
