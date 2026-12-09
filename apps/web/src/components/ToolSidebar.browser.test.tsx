@@ -21,6 +21,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { openCommandPalette } from "~/commandPaletteBus";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
 import "~/index.css";
@@ -1092,7 +1093,14 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    for (const view of ["checklist", "questions", "artifacts", "links", "activity"] as const) {
+    for (const view of [
+      "checklist",
+      "questions",
+      "thread-record",
+      "artifacts",
+      "links",
+      "activity",
+    ] as const) {
       panel.dispatch({ type: "setHidden", view, hidden: true });
     }
     openInbox();
@@ -1522,4 +1530,9 @@ it("counts a waiting record draft before opening the tool and previews the serve
   expect(
     Array.from(table.element().querySelectorAll("pre"), (node) => node.textContent).join(""),
   ).toBe(header + delivered);
+  await rail.click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await act(() => openCommandPalette({ query: "thread record" }));
+  await page.getByRole("option", { name: "Open thread record", exact: true }).click();
+  await expect.element(panel.getByRole("region", { name: "Thread record" })).toBeVisible();
 });

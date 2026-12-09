@@ -162,7 +162,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                 setCursors([]);
               }}
             >
-              <SelectTrigger aria-label="Filter record entries" size="sm">
+              <SelectTrigger aria-label="Filter record entries" size="xs">
                 <SelectValue>{filters[filter]}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
@@ -178,7 +178,9 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
         actions={
           view === "entries" ? (
             <>
-              {editor === null ? <SideToolUtcToggle utc={utc} onChange={setUtc} /> : null}
+              <fieldset disabled={editor !== null}>
+                <SideToolUtcToggle utc={utc} onChange={setUtc} />
+              </fieldset>
               {canRead && canAdd ? (
                 <Button
                   size="xs"
@@ -193,7 +195,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
             <SideToolCopyButton
               label="Copy delivered record"
               copied={copy.isCopied("preview")}
-              disabled={!preview.data?.text}
+              disabled={preview.error !== null || !preview.data?.text}
               onCopy={() => {
                 if (preview.data?.text) void copy.copy(preview.data.text, "preview");
               }}
