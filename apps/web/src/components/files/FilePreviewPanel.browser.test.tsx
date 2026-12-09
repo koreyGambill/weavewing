@@ -380,7 +380,9 @@ describe("source file focus", () => {
       resources.defer(() => page.viewport(viewport.width, viewport.height));
       await page.viewport(1100, 800);
       const previous = useRightPanelStore.getState().byThreadKey;
-      resources.defer(() => useRightPanelStore.setState({ byThreadKey: previous }));
+      resources.defer(() => {
+        useRightPanelStore.setState({ byThreadKey: previous });
+      });
       const store = useRightPanelStore.getState();
       store.openFile(threadRef, "tasks.md");
       const layout = () =>
