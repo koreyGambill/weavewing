@@ -198,3 +198,10 @@ it("counts a display-math opener with text after a table as one of its rows", ()
   const body = "| A | B |\n| - | - |\n| 1 | 2 |\n$$ x\n| 3 | 4 |\n| 5 | 6 |\n| 7 | 8 |\n";
   expect(channelMarkdownPreview(body)).toBe("| A | B |\n| - | - |\n| 1 | 2 |\n$$ x\n| 3 | 4 |\n");
 });
+
+it("reads a one-column heading that starts with a pipe as a setext heading", () => {
+  const body = "| Title\n---\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\nLine 9\n";
+  expect(channelMarkdownPreview(body)).toBe(body);
+  const table = "| Title\n:---\n| 1\n| 2\n| 3\n| 4\n";
+  expect(channelMarkdownPreview(table)).toBe("| Title\n:---\n| 1\n| 2\n| 3\n");
+});

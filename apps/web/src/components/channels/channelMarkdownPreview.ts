@@ -54,6 +54,8 @@ function tableStarts(lines: readonly Line[], index: number): boolean {
   return (
     /(^|[^\\])\|/.test(header) &&
     TABLE_DELIMITER.test(delimiter) &&
+    // A bare run of hyphens under a one-column header underlines a setext heading instead.
+    !SETEXT.test(delimiter) &&
     tableColumns(header) === tableColumns(delimiter)
   );
 }
