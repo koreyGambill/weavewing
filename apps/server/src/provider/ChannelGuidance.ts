@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import type { NotificationService } from "../notifications/NotificationService.ts";
 
-const INTRO = "Owner's notes on when to post to each channel with weave_channel_post.";
+const INTRO =
+  "Owner's notes on when to post to each channel. Use weave_channel_post for feeds and weave_notify for Alerts.";
 const MORE = "More channels have guidance. Use weave_channel_read to list them.";
 const MAX_CHANNELS = 20;
 const MAX_BYTES = 2000;
@@ -20,7 +21,8 @@ export function renderChannelGuidance(
       .replaceAll(">", "\\u003e")
       .replaceAll("\u2028", "\\u2028")
       .replaceAll("\u2029", "\\u2029");
-    const line = `${slug} ${quoted}`;
+    const destination = slug === "alerts" ? "alerts (weave_notify)" : slug;
+    const line = `${destination} ${quoted}`;
     bytes += encoder.encode(line).byteLength + 1;
     if (bytes > MAX_BYTES) break;
     lines.push(line);

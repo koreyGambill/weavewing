@@ -214,6 +214,16 @@ it("bounds the dynamic guidance separately and keeps quoted notes on one line", 
     guidance: "Finished reports.",
   }));
   const byCount = renderChannelGuidance(many).split("\n");
+  expect(
+    renderChannelGuidance([
+      { slug: "alerts", guidance: "Report P1 incidents." },
+      { slug: "builds", guidance: "Post finished builds." },
+    ]).split("\n"),
+  ).toEqual([
+    "Owner's notes on when to post to each channel. Use weave_channel_post for feeds and weave_notify for Alerts.",
+    'alerts (weave_notify) "Report P1 incidents."',
+    'builds "Post finished builds."',
+  ]);
   expect(byCount).toHaveLength(22);
   expect(byCount[20]).toContain("feed-19");
   expect(byCount.at(-1)).toContain("weave_channel_read");

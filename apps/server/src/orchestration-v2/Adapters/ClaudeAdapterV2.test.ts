@@ -12143,7 +12143,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const hookOutput = (note: string) => ({
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit" as const,
-          additionalContext: `Owner's notes on when to post to each channel with weave_channel_post.\nbuilds "${note}"`,
+          additionalContext: `Owner's notes on when to post to each channel. Use weave_channel_post for feeds and weave_notify for Alerts.\nbuilds "${note}"`,
         },
       });
       assert.deepEqual(yield* prompt(), hookOutput("Post finished builds."));
