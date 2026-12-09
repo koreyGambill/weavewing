@@ -1,6 +1,17 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { CheckIcon, CopyIcon, SearchIcon, XIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  EllipsisIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { cn } from "../lib/utils";
+import { CheckedLabel } from "./ToolFilterMenuTrigger";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Button } from "./ui/button";
@@ -17,6 +28,7 @@ export function SideToolStrip({
   search,
   filter,
   actions,
+  overflowActions,
 }: {
   name: string;
   views?: ReactNode;
@@ -24,55 +36,151 @@ export function SideToolStrip({
   search: ReactNode;
   filter: ReactNode;
   actions: ReactNode;
+  overflowActions: ReactNode;
 }) {
   return (
-    <div className="sticky top-0 z-[1] overflow-x-auto border-b bg-background">
-      <div className="flex min-w-max items-center gap-1.5 px-2 py-1 text-xs">
-        <h3 className="shrink-0 font-semibold">{name}</h3>
-        {views}
-        {summary}
-        <div className="min-w-20 flex-1">{search}</div>
-        {filter}
-        <div className="flex shrink-0 items-center gap-1">{actions}</div>
+    <div
+      aria-label={`${name} controls`}
+      role="group"
+      className="sticky top-0 z-[1] flex min-w-0 items-center gap-1 px-2 py-1 text-xs border-b bg-background"
+    >
+      {views}
+      {summary ? (
+        <div className="min-w-0 truncate @max-[520px]/side-tool:flex-1">{summary}</div>
+      ) : null}
+      {search}
+      {filter}
+      <div className="hidden shrink-0 items-center gap-1 @min-[400px]/side-tool:flex">
+        {actions}
+      </div>
+      <div className="shrink-0 @min-[400px]/side-tool:hidden">
+        <Menu>
+          <MenuTrigger
+            render={<Button variant="ghost" size="icon-sm" aria-label={`${name} actions`} />}
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">{overflowActions}</MenuPopup>
+        </Menu>
       </div>
     </div>
   );
 }
 
-/** Keyboard-navigable tabs for a strip inside a Base UI Tabs root. */
+/** Keyboard-navigable tabs with a compact selector when the host runs out of space. */
 export function SideToolTabs({
   label,
   tabs,
-}: {
-  label: string;
-  tabs: ReadonlyArray<{ value: string; label: string; count: number }>;
-}) {
-  return (
-    <Tabs.List aria-label={label} className="flex shrink-0 items-center gap-0.5">
-      {tabs.map((tab) => (
-        <Tabs.Tab
-          key={tab.value}
-          value={tab.value}
-          className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-accent data-active:text-foreground pointer-coarse:min-h-8"
-        >
-          {tab.label} <span className="tabular-nums opacity-75">{tab.count}</span>
-        </Tabs.Tab>
-      ))}
-    </Tabs.List>
-  );
-}
-
-/** Search within a tool. Escape clears the query before it can close the host. */
-export function SideToolSearch({
-  label,
   value,
   onChange,
 }: {
   label: string;
+  tabs: ReadonlyArray<{ value: string; label: string; count: number }>;
   value: string;
   onChange: (value: string) => void;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const selected = tabs.find((tab) => tab.value === value);
+  return (
+    <>
+      <Tabs.List
+        aria-label={label}
+        className="hidden shrink-0 items-center gap-0.5 @min-[500px]/side-tool:flex"
+      >
+        {tabs.map((tab) => (
+          <Tabs.Tab
+            key={tab.value}
+            value={tab.value}
+            className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-accent data-active:text-foreground pointer-coarse:min-h-8"
+          >
+            {tab.label} <span className="tabular-nums opacity-75">{tab.count}</span>
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+      <div className="mr-auto min-w-0 @min-[500px]/side-tool:hidden">
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`${label}: ${selected?.label} ${selected?.count}`}
+              />
+            }
+          >
+            <span className="truncate">
+              {selected?.label} {selected?.count}
+            </span>
+            <ChevronDownIcon />
+          </MenuTrigger>
+          <MenuPopup align="start">
+            <MenuRadioGroup value={value} onValueChange={(next) => onChange(String(next))}>
+              {tabs.map((tab) => (
+                <MenuRadioItem key={tab.value} value={tab.value} closeOnClick>
+                  <CheckedLabel>
+                    {tab.label} {tab.count}
+                  </CheckedLabel>
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
+      </div>
+    </>
+  );
+}
+
+interface SideToolSearchProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+/** An inline search field that opens from an icon in compact tool hosts. */
+export function SideToolSearch(props: SideToolSearchProps) {
+  const compactRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <div className="hidden min-w-0 flex-1 @min-[520px]/side-tool:block">
+        <SideToolSearchField {...props} />
+      </div>
+      <div className="ml-auto shrink-0 @min-[520px]/side-tool:hidden">
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                variant={props.value ? "secondary" : "ghost"}
+                size="icon-sm"
+                aria-label={props.label}
+              />
+            }
+          >
+            <SearchIcon />
+          </PopoverTrigger>
+          <PopoverPopup
+            aria-label={props.label}
+            initialFocus={compactRef}
+            width="sm"
+            align="end"
+            padding="compact"
+          >
+            <SideToolSearchField {...props} focusRef={compactRef} />
+          </PopoverPopup>
+        </Popover>
+      </div>
+    </>
+  );
+}
+
+function SideToolSearchField({
+  label,
+  value,
+  onChange,
+  focusRef,
+}: SideToolSearchProps & {
+  focusRef?: RefObject<HTMLInputElement | null>;
+}) {
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const inputRef = focusRef ?? fieldRef;
   return (
     <InputGroup>
       <InputGroupAddon>
@@ -112,34 +220,37 @@ export function SideToolSearch({
   );
 }
 
-/** Compact, semantic columns with space to scroll on narrow hosts. */
+/** Compact, semantic columns sized by each tool to fit its host. */
 export function SideToolTable({
   label,
   headings,
+  className,
   children,
 }: {
   label: string;
   headings: Readonly<Record<string, ReactNode>>;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="overflow-x-auto">
-      <table
-        aria-label={label}
-        className="w-full min-w-100 text-left text-xs [&_td]:px-2 [&_td]:py-1 [&_td]:align-middle [&_th]:px-2 [&_th]:py-1.5 [&_tr]:border-b [&_tbody_tr]:hover:bg-muted/40"
-      >
-        <thead className="whitespace-nowrap text-muted-foreground">
-          <tr>
-            {Object.entries(headings).map(([key, heading]) => (
-              <th scope="col" className="font-medium" key={key}>
-                {heading}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
+    <table
+      aria-label={label}
+      className={cn(
+        "w-full table-fixed text-left text-xs [&_td]:px-2 [&_td]:py-1 [&_td]:align-middle [&_th]:px-2 [&_th]:py-1.5 [&_tr]:border-b [&_tbody_tr]:hover:bg-muted/40",
+        className,
+      )}
+    >
+      <thead className="whitespace-nowrap text-muted-foreground">
+        <tr>
+          {Object.entries(headings).map(([key, heading]) => (
+            <th scope="col" className="font-medium" data-column={key} key={key}>
+              {heading}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>{children}</tbody>
+    </table>
   );
 }
 
@@ -174,7 +285,9 @@ const dateFormatters = {
 /** The same date and clock format in either time zone. */
 export function formatSideToolTime(value: string | number, utc: boolean): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : dateFormatters[utc ? "utc" : "local"].format(date);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : dateFormatters[utc ? "utc" : "local"].format(date).replace(",", "");
 }
 
 /** A timestamp with its exact instant available on hover. */

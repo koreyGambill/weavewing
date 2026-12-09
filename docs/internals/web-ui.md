@@ -81,9 +81,10 @@ marks handlers that leave a large component, as described above.
 Use the shared [side tool frame](../../apps/web/src/components/SideToolFrame.tsx) so people
 can find the same controls in every tool.
 
-- Give the tool one compact strip with its name, tabs for multiple views, search and filter
-  together on the same line, then actions. Keep the strip on one line in narrow hosts and
-  let it scroll horizontally when necessary.
+- Give each tool one compact strip with tabs for multiple views, search and filter together,
+  then actions. Use the host's title when it already names the tool. In compact hosts, open
+  search from an icon, use a selector for tabs, and group actions in a menu. Keep every
+  control reachable without horizontal scrolling.
 - Render a single view directly. Put multiple views in the strip's tabs so each is reachable
   without opening a collapsible section.
 - Align list values in columns under a header row. Give each row a copy action and use the

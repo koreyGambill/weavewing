@@ -632,7 +632,11 @@ function SideArea({
     return observeResize([panel, ...[navigation, controls].filter((node) => node != null)], update);
   }, [panel, wide, floating]);
 
-  const resize = useResizeDrag<HTMLButtonElement>((event) => {
+  const {
+    cancel: _cancelResize,
+    refresh: _refreshResize,
+    ...resizeHandlers
+  } = useResizeDrag<HTMLButtonElement>((event) => {
     const pane = event.currentTarget.parentElement;
     if (!pane || maximized || !wide) return null;
     motion.animation.current?.cancel();
@@ -709,7 +713,7 @@ function SideArea({
           type="button"
           aria-label="Resize side panel"
           className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none hover:bg-border focus-visible:bg-border"
-          {...resize}
+          {...resizeHandlers}
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             event.preventDefault();

@@ -43,8 +43,10 @@ import {
   useSideToolCopy,
 } from "./SideToolFrame";
 import { Button } from "./ui/button";
+import { MiddleTruncate } from "./ui/middle-truncate";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuPopup,
@@ -192,13 +194,31 @@ function TimelineChart({
     if (hover?.run !== found.run) setHover({ run: found.run, element: found.element });
   };
   const showRows = timeline.runs.length > 0 && rows.length > 0;
+  const zoomOptions = zooms.length ? (
+    <MenuGroup>
+      <MenuGroupLabel>Time window</MenuGroupLabel>
+      <MenuRadioGroup
+        value={String(windowMs ?? "all")}
+        onValueChange={(next) => onZoom(next === "all" ? null : Number(next))}
+      >
+        <MenuRadioItem value="all">
+          <CheckedLabel>Whole thread</CheckedLabel>
+        </MenuRadioItem>
+        {zooms.map((option) => (
+          <MenuRadioItem key={option.ms} value={String(option.ms)}>
+            <CheckedLabel>{option.label}</CheckedLabel>
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+    </MenuGroup>
+  ) : null;
 
   return (
-    <div className="space-y-2 text-xs">
+    <div className="@container/side-tool min-w-0 space-y-2 text-xs">
       <SideToolStrip
         name="Activity"
         summary={
-          <p className="shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
+          <p className="truncate text-muted-foreground tabular-nums">
             Wall{" "}
             <span
               ref={tickTextContent(
@@ -261,45 +281,43 @@ function TimelineChart({
                   </TooltipTrigger>
                   <TooltipPopup>Time window</TooltipPopup>
                 </Tooltip>
-                <MenuPopup align="end">
-                  <MenuGroup>
-                    <MenuGroupLabel>Time window</MenuGroupLabel>
-                    <MenuRadioGroup
-                      value={String(windowMs ?? "all")}
-                      onValueChange={(next) => onZoom(next === "all" ? null : Number(next))}
-                    >
-                      <MenuRadioItem value="all">
-                        <CheckedLabel>Whole thread</CheckedLabel>
-                      </MenuRadioItem>
-                      {zooms.map((option) => (
-                        <MenuRadioItem key={option.ms} value={String(option.ms)}>
-                          <CheckedLabel>{option.label}</CheckedLabel>
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuGroup>
-                </MenuPopup>
+                <MenuPopup align="end">{zoomOptions}</MenuPopup>
               </Menu>
             ) : null}
+          </>
+        }
+        overflowActions={
+          <>
+            <MenuCheckboxItem checked={utc} onCheckedChange={setUtc}>
+              Show times in UTC
+            </MenuCheckboxItem>
+            {zoomOptions}
           </>
         }
       />
       {showRows ? (
         <SideToolTable
           label="Thread activity"
+          className="[&_[data-column=run]]:w-[38%] @min-[480px]/side-tool:[&_[data-column=run]]:w-[clamp(9rem,30%,18rem)] [&_[data-column=role]]:hidden @min-[480px]/side-tool:[&_[data-column=role]]:table-cell [&_[data-column=role]]:w-28 [&_[data-column=model]]:w-[clamp(4rem,20%,7rem)] [&_[data-column=actions]]:w-12"
           headings={{
             run: "Run",
             role: "Role",
             model: "Model",
             timeline: (
-              <div className="flex min-w-36 justify-between gap-2 tabular-nums">
-                <SideToolTime value={layout.start} utc={utc} />
-                {time(layout.end) === time(layout.start) ? (
-                  `+${formatDuration(layout.spanMs)}`
-                ) : (
-                  <SideToolTime value={layout.end} utc={utc} />
-                )}
-              </div>
+              <>
+                <span className="@min-[650px]/side-tool:hidden">
+                  {utc ? "UTC timeline" : "Timeline"}
+                </span>
+                <div className="hidden justify-between gap-2 tabular-nums @min-[650px]/side-tool:flex">
+                  <SideToolTime value={layout.start} utc={utc} />
+                  {utc ? <span>UTC</span> : null}
+                  {time(layout.end) === time(layout.start) ? (
+                    `+${formatDuration(layout.spanMs)}`
+                  ) : (
+                    <SideToolTime value={layout.end} utc={utc} />
+                  )}
+                </div>
+              </>
             ),
             actions: <span className="sr-only">Actions</span>,
           }}
@@ -313,31 +331,39 @@ function TimelineChart({
             };
             return (
               <tr key={key}>
-                <td className="w-full">
+                <td data-column="run">
                   <div
-                    className="flex min-w-24 items-start gap-1.5"
+                    className="flex min-w-0 items-start gap-1.5"
                     style={{ paddingLeft: `${Math.min(lane.depth, 4) * 4}px` }}
                   >
                     <ThreadGlyph threadId={lane.threadId} seed={seed} className="size-4" />
-                    <div>
+                    <div className="min-w-0">
                       <Link
                         {...route}
-                        className="break-words font-medium hover:underline focus-visible:underline"
+                        aria-label={title}
+                        className="block whitespace-nowrap font-medium hover:underline focus-visible:underline"
                       >
-                        {title}
+                        <MiddleTruncate value={title} tail={0} />
                       </Link>
-                      {lane.relation !== "self" || relation !== "self" ? (
-                        <div className="text-3xs text-muted-foreground">{label}</div>
-                      ) : null}
+                      <div className="flex min-w-0 items-center gap-1 text-3xs text-muted-foreground">
+                        {relation !== "self" ? <span className="truncate">{label}</span> : null}
+                        {role ? (
+                          <div className="min-w-0 @min-[480px]/side-tool:hidden">
+                            <DelegateRoleChip role={role} />
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 </td>
-                <td className="text-muted-foreground">
+                <td data-column="role" className="text-muted-foreground">
                   <DelegateRoleChip role={role} />
                   {role ? null : "–"}
                 </td>
-                <td className="text-muted-foreground [overflow-wrap:anywhere]">{model || "–"}</td>
-                <td className="w-2/5">
+                <td className="text-muted-foreground">
+                  <MiddleTruncate value={model || "–"} tail={0} />
+                </td>
+                <td>
                   <div
                     className="relative h-2 overflow-hidden rounded-sm bg-muted/50"
                     onPointerOver={onPointerOver}

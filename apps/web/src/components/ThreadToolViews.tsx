@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { AuthOrchestrationReadScope, ThreadId, type ScopedThreadRef } from "@weave/contracts";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import {
   ChevronLeftIcon,
   FilesIcon,
@@ -11,6 +12,7 @@ import {
   MoreHorizontalIcon,
   RefreshCwIcon,
 } from "lucide-react";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { use, useLayoutEffect, useState, type ReactNode } from "react";
 import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
@@ -82,9 +84,11 @@ import { ToolHeaderButton } from "./threadToolsHost";
 import { ArtifactsPanel } from "./reviews/ThreadWorkspacePanel";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { MiddleTruncate } from "./ui/middle-truncate";
 import { Empty, EmptyDescription, EmptyMedia } from "./ui/empty";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -276,7 +280,15 @@ const linkTabs = [
   { value: "file", label: "Files" },
 ] as const;
 
-const linkClass = "font-mono text-primary [overflow-wrap:anywhere] hover:underline";
+const linkClass =
+  "block min-w-0 max-w-full whitespace-nowrap font-mono text-primary hover:underline";
+
+const emptyLinkTab: Record<LinksTab, string> = {
+  all: "Tickets, pull requests, links and files appear here.",
+  ticket: "No tickets linked in this thread yet.",
+  "pull-request": "No pull requests linked in this thread yet.",
+  file: "No files linked in this thread yet.",
+};
 
 /** Links, files, and related threads for the current tool target. */
 export function ThreadLinks({
@@ -384,12 +396,24 @@ export function ThreadLinks({
     projection?.subagents ?? [],
   );
   const ticketStates = workspace.data?.items.flatMap((item) => item.linkStates ?? []) ?? [];
+  const mentionedTickets = new Map<string, string | undefined>();
+  for (const message of linkableMessages) {
+    for (const [ticket] of message.text.matchAll(/\bBW-\d+\b/g)) {
+      if (!mentionedTickets.get(ticket)) {
+        mentionedTickets.set(
+          ticket,
+          message.startedAt ? DateTime.formatIso(message.startedAt) : undefined,
+        );
+      }
+    }
+  }
   const tickets = [
-    ...new Set(
-      workspace.data?.items.flatMap((item) =>
+    ...new Set([
+      ...(workspace.data?.items.flatMap((item) =>
         item.links.filter((link) => link.type === "ticket").map((link) => link.target),
-      ) ?? [],
-    ),
+      ) ?? []),
+      ...mentionedTickets.keys(),
+    ]),
   ];
   const pullRequests = shell?.pullRequests ?? [];
   const directPrKeys = new Set(
@@ -450,9 +474,12 @@ export function ThreadLinks({
         link: url ? (
           <ExternalToolLink href={url}>{ticket}</ExternalToolLink>
         ) : (
-          <span className="font-mono">{ticket}</span>
+          <span className="block font-mono">
+            <MiddleTruncate value={ticket} />
+          </span>
         ),
         title: state?.title ?? "Ticket details unavailable",
+        added: mentionedTickets.get(ticket),
         state: (
           <Badge
             size="sm"
@@ -547,6 +574,18 @@ export function ThreadLinks({
       ),
     })),
     ...(marks.data ?? []).map((mark): LinkRow => {
+      const url = URL.parse(mark.url);
+      const pr =
+        url?.hostname === "github.com"
+          ? sourceControlClients.parseChangeRequestUrl(mark.url)?.link
+          : undefined;
+      const fallbackTitle = pr
+        ? `${pr.repository} #${pr.number}`
+        : url?.hostname
+          ? [url.hostname, url.pathname.split("/").filter(Boolean).at(-1)]
+              .filter(Boolean)
+              .join(" / ")
+          : undefined;
       const environmentId = mark.link?.xwingEnvironmentId;
       const label = mark.name ?? mark.url.replace(/^xwing-environment:/, "Xwing ");
       const openEnvironment = environmentId
@@ -568,7 +607,7 @@ export function ThreadLinks({
         .join(" ");
       return {
         key: `mark:${mark.url}`,
-        kind: "mark",
+        kind: pr ? "pull-request" : "mark",
         service: mark.service,
         label,
         link: mark.contextSource ? (
@@ -579,24 +618,30 @@ export function ThreadLinks({
               threadId: mark.contextSource.threadId,
             })}
             className={linkClass}
+            aria-label={label}
           >
-            {label}
+            <MiddleTruncate value={label} />
           </Link>
         ) : openEnvironment ? (
-          <button type="button" className={`${linkClass} text-left`} onClick={openEnvironment}>
-            {label}
+          <button
+            type="button"
+            className={`${linkClass} text-left`}
+            onClick={openEnvironment}
+            aria-label={label}
+          >
+            <MiddleTruncate value={label} />
           </button>
         ) : (
           <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
         ),
-        title: mark.description,
+        title: mark.description || fallbackTitle,
         added: mark.timestamp,
         state: (
           <Badge size="sm" variant="outline">
             {mark.service}
           </Badge>
         ),
-        search: [mark.url, mark.description, time],
+        search: [mark.url, mark.description, fallbackTitle, time],
         copyText,
         copyValue: mark.url,
         menu: (
@@ -623,7 +668,7 @@ export function ThreadLinks({
       service: "File",
       label: file.basename,
       link: (
-        <div className="flex items-start gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <PierreEntryIcon
             pathValue={file.basename}
             kind="file"
@@ -634,14 +679,15 @@ export function ThreadLinks({
             type="button"
             className={`${linkClass} text-left`}
             onClick={() => openFileLink(file)}
+            aria-label={file.basename}
           >
-            {file.basename}
+            <MiddleTruncate value={file.basename} title={file.filePath} />
           </button>
         </div>
       ),
       title: (
         <>
-          <div>{file.displayPath}</div>
+          <MiddleTruncate value={file.panelPath} />
           {file.ranges.length ? (
             <div className="mt-0.5 flex flex-wrap gap-1">
               {file.ranges.map((range) => {
@@ -703,8 +749,9 @@ export function ThreadLinks({
             to="/$environmentId/$threadId"
             params={buildThreadRouteParams(ref)}
             className={linkClass}
+            aria-label={entry.title}
           >
-            {entry.title}
+            <MiddleTruncate value={entry.title} />
           </Link>
         ),
         title: <DelegateRoleChip role={entry.role} />,
@@ -734,8 +781,8 @@ export function ThreadLinks({
     ...new Set(linkRows.map((row) => row.service).filter((value) => value !== "Thread")),
   ].toSorted();
   const shown = selectLinks(linkRows, {
-    tab: tab,
-    service: service,
+    tab,
+    service,
     search,
     sort: preferences.sort,
   });
@@ -749,28 +796,35 @@ export function ThreadLinks({
     (tab === "ticket" && workspace.isPending) ||
     (tab === "all" && service === "all" && (marks.isPending || workspace.isPending));
 
+  const rowsInService =
+    service === "all" ? linkRows : linkRows.filter((row) => row.service === service);
+  const selectTab = (value: string) => {
+    const next = linkTabs.find((entry) => entry.value === value);
+    if (next) setTab(next.value);
+  };
+  const copyLinks = () => copy(shown.map((row) => row.copyText).join("\n"), "all");
+  const refreshLinks = () => {
+    marks.refresh();
+    workspace.refresh();
+    threadWorkMap.refresh();
+  };
+
   if (!canRead) return <SideToolEmpty>This connection cannot read links.</SideToolEmpty>;
   return (
-    <Tabs.Root
-      value={tab}
-      onValueChange={(value) => {
-        const next = linkTabs.find((entry) => entry.value === value);
-        if (!next) return;
-        setTab(next.value);
-        setService("all");
-      }}
-    >
+    <Tabs.Root className="@container/side-tool min-w-0" value={tab} onValueChange={selectTab}>
       <SideToolStrip
         name="Links"
         views={
           <SideToolTabs
             label="Link types"
+            value={tab}
+            onChange={selectTab}
             tabs={linkTabs.map((entry) => ({
               ...entry,
               count:
                 entry.value === "all"
-                  ? linkRows.length
-                  : linkRows.filter((row) => row.kind === entry.value).length,
+                  ? rowsInService.length
+                  : rowsInService.filter((row) => row.kind === entry.value).length,
             }))}
           />
         }
@@ -783,27 +837,23 @@ export function ThreadLinks({
               active={service !== "all"}
             />
             <MenuPopup align="end">
-              {tab === "all" ? (
-                <>
-                  <MenuGroup>
-                    <MenuGroupLabel>Service</MenuGroupLabel>
-                    <MenuRadioGroup
-                      value={service}
-                      onValueChange={(value) => setService(String(value))}
-                    >
-                      <MenuRadioItem value="all">
-                        <CheckedLabel>All services</CheckedLabel>
-                      </MenuRadioItem>
-                      {services.map((name) => (
-                        <MenuRadioItem key={name} value={name}>
-                          <CheckedLabel>{name}</CheckedLabel>
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuGroup>
-                  <MenuSeparator />
-                </>
-              ) : null}
+              <MenuGroup>
+                <MenuGroupLabel>Service</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={service}
+                  onValueChange={(value) => setService(String(value))}
+                >
+                  <MenuRadioItem value="all">
+                    <CheckedLabel>All services</CheckedLabel>
+                  </MenuRadioItem>
+                  {services.map((name) => (
+                    <MenuRadioItem key={name} value={name}>
+                      <CheckedLabel>{name}</CheckedLabel>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+              <MenuSeparator />
               <MenuGroup>
                 <MenuGroupLabel>Sort links</MenuGroupLabel>
                 <MenuRadioGroup
@@ -842,18 +892,22 @@ export function ThreadLinks({
               label={copyLabel}
               copied={isCopied("all")}
               disabled={!shown.length}
-              onCopy={() => copy(shown.map((row) => row.copyText).join("\n"), "all")}
+              onCopy={copyLinks}
             />
-            <ToolHeaderButton
-              label="Refresh links"
-              onClick={() => {
-                marks.refresh();
-                workspace.refresh();
-                threadWorkMap.refresh();
-              }}
-            >
+            <ToolHeaderButton label="Refresh links" onClick={refreshLinks}>
               <RefreshCwIcon />
             </ToolHeaderButton>
+          </>
+        }
+        overflowActions={
+          <>
+            <MenuCheckboxItem checked={preferences.utc} onCheckedChange={preferences.setUtc}>
+              Show times in UTC
+            </MenuCheckboxItem>
+            <MenuItem disabled={!shown.length} onClick={copyLinks}>
+              {isCopied("all") ? "Copied" : copyLabel}
+            </MenuItem>
+            <MenuItem onClick={refreshLinks}>Refresh links</MenuItem>
           </>
         }
       />
@@ -861,22 +915,31 @@ export function ThreadLinks({
         {shown.length ? (
           <SideToolTable
             label="Thread links"
+            className="[&_[data-column=state]]:hidden [&_[data-column=added]]:hidden [&_[data-column=title]]:hidden @min-[500px]/side-tool:[&_[data-column=state]]:table-cell @min-[500px]/side-tool:[&_[data-column=added]]:table-cell @min-[500px]/side-tool:[&_[data-column=title]]:table-cell @min-[500px]/side-tool:[&_[data-column=link]]:w-1/3 [&_[data-column=state]]:w-20 [&_[data-column=added]]:w-26 [&_[data-column=actions]]:w-20"
             headings={{
               link: "Link",
               title: "Title",
               state: "State",
-              added: "Added",
+              added: preferences.utc ? "Added (UTC)" : "Added",
               actions: <span className="sr-only">Actions</span>,
             }}
           >
             {shown.map((row) => (
               <tr key={row.key}>
-                <td className="w-1/4">{row.link}</td>
-                <td className="w-full text-muted-foreground [overflow-wrap:anywhere]">
+                <td data-column="link">
+                  {row.link}
+                  <div className="flex min-w-0 items-center gap-1 @min-[500px]/side-tool:hidden">
+                    <div className="min-w-0 flex-1 truncate text-muted-foreground">{row.title}</div>
+                    <div className="max-w-24 shrink-0 truncate">{row.state}</div>
+                  </div>
+                </td>
+                <td data-column="title" className="truncate text-muted-foreground">
                   {row.title ?? "–"}
                 </td>
-                <td>{row.state ?? "–"}</td>
-                <td className="text-muted-foreground">
+                <td data-column="state" className="truncate">
+                  {row.state ?? "–"}
+                </td>
+                <td data-column="added" className="text-muted-foreground">
                   {row.added ? <SideToolTime value={row.added} utc={preferences.utc} /> : "–"}
                 </td>
                 <td>
@@ -901,9 +964,9 @@ export function ThreadLinks({
               ? "Loading links…"
               : service === "Thread" && !search.trim()
                 ? "Threads this one delegates to, forks or messages appear here."
-                : filtered
+                : service !== "all" || search.trim()
                   ? "No links match."
-                  : "Tickets, pull requests, links and files appear here."}
+                  : emptyLinkTab[tab]}
           </SideToolEmpty>
         )}
         {showsFileHistory ? (
@@ -937,10 +1000,10 @@ export function ThreadLinks({
   );
 }
 
-function ExternalToolLink({ href, children }: { href: string; children: ReactNode }) {
+function ExternalToolLink({ href, children }: { href: string; children: string }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className={linkClass}>
-      {children}
+    <a href={href} target="_blank" rel="noreferrer" className={linkClass} aria-label={children}>
+      <MiddleTruncate value={children} />
     </a>
   );
 }

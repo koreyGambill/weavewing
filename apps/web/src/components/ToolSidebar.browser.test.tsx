@@ -321,7 +321,11 @@ it("moves focus into the side panel, tabs through it and out while pinned, and r
 it("lets a filter clear on Escape first, then closes the panel on the next Escape", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("escape", 1)], 1280);
   await using _app = stack;
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "resize", width: 560 });
+  });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const filter = panel.getByRole("searchbox", { name: "Filter links" });
   await userEvent.click(filter);
@@ -1162,8 +1166,6 @@ it.each([
       .toHaveAttribute("aria-checked", "true");
     await userEvent.keyboard("{Escape}");
 
-    const allTab = panel.getByRole("tab", { name: /^All / });
-    const originalCount = Number(allTab.element().textContent?.match(/\d+$/u)?.[0]);
     const scroller = panel.getByRole("region", { name: "Links", exact: true }).element();
     if (userScroll) {
       await act(() => {
@@ -1172,9 +1174,13 @@ it.each([
       });
     }
     await act(() => releaseMarks(marks));
+    filter.element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect
-      .element(panel.getByRole("tab", { name: `All ${originalCount + marks.length}` }))
-      .toBeInTheDocument();
+      .element(page.getByRole("menuitemradio", { name: "web", exact: true }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(panel.getByRole("button", { name: "Link types: All 0" })).toBeVisible();
     await expect.element(related).toBeInViewport({ ratio: 1 });
     await expect.element(panel.getByText("Synthetic link 29")).not.toBeInTheDocument();
   },

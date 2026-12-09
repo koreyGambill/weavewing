@@ -34,6 +34,9 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 async function mountTools(threads: ReadonlyArray<FakeThread>) {
   const stack = new AsyncDisposableStack();
   try {
+    const { innerWidth, innerHeight } = window;
+    stack.defer(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     stack.use(installFakeEnvironment(threads));
     __setClientSettingsForTests({
@@ -68,23 +71,142 @@ it("opens link tab results from the keyboard and switches the displayed time zon
   );
   const { stack } = await mountTools([thread]);
   await using _app = stack;
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  using consoleErrors = vi.spyOn(console, "error");
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "resize", width: 560 });
+  });
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const tab = panel.getByRole("tab", { name: /^All / });
   const table = panel.getByRole("table", { name: "Thread links" });
-  await expect.element(table.getByText("Design reference")).toBeVisible();
+  await expect.element(table.getByRole("cell", { name: /Design reference/ })).toBeVisible();
   const utc = panel.getByRole("button", { name: "Show times in UTC" });
   await expect.element(utc).toHaveAttribute("aria-pressed", "false");
   await utc.click();
   await expect.element(utc).toHaveAttribute("aria-pressed", "true");
-  await expect.element(table.getByText(/8 Dec.*18:27/)).toHaveAttribute("datetime", timestamp);
+  await expect.element(table.getByText("8 Dec 18:27")).toHaveAttribute("datetime", timestamp);
+  await expect.element(table.getByRole("columnheader", { name: "Added (UTC)" })).toBeVisible();
   await utc.click();
   tab.element().focus();
   await userEvent.keyboard("{ArrowRight}{Enter}");
   await expect
     .element(panel.getByRole("tab", { name: "Tickets 0" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(table.getByText("Design reference")).not.toBeInTheDocument();
+  await expect
+    .element(table.getByRole("cell", { name: /Design reference/ }))
+    .not.toBeInTheDocument();
+  expect(
+    consoleErrors.mock.calls.some(
+      (args) =>
+        String(args[0]).includes("Invalid values for props") &&
+        args.some((arg) => String(arg).includes("cancel")),
+    ),
+  ).toBe(false);
+});
+
+it("keeps link controls and rows within the host and groups references from messages", async () => {
+  const original = threadWithHistory("compact-links", 1);
+  const thread = {
+    ...original,
+    worktreePath: "/repo/worktree",
+    items: original.items.map((item) =>
+      item.type === "user_message"
+        ? {
+            ...item,
+            text: "See BW-123 and [file](/repo/worktree/src/components/LongFileName.tsx:13).",
+          }
+        : item.type === "assistant_message"
+          ? { ...item, text: "Checked the file." }
+          : item,
+    ),
+  };
+  const url = "https://github.com/example/project-with-a-very-long-name/pull/439";
+  const marks = vi.fn(() =>
+    Effect.succeed([
+      { url, service: "GitHub", description: "", timestamp: "2026-12-08T18:27:00.000Z" },
+    ]),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, marks);
+  const { stack } = await mountTools([thread]);
+  await using _app = stack;
+  using consoleErrors = vi.spyOn(console, "error");
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  const strip = panel.getByRole("group", { name: "Links controls" });
+  const table = panel.getByRole("table", { name: "Thread links" });
+
+  for (const width of [300, 364, 560]) {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
+    await vi.waitFor(() => {
+      const bounds = strip.element().getBoundingClientRect();
+      expect(bounds.width).toBeCloseTo(width, 0);
+      expect(strip.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
+      expect(table.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
+    });
+    const link = table.getByRole("link", { name: url }).element();
+    expect(getComputedStyle(link).whiteSpace).toBe("nowrap");
+    expect(link.querySelector("[title]")?.getAttribute("title")).toBe(url);
+  }
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+  await vi.waitFor(() => {
+    const width = strip.element().getBoundingClientRect().width;
+    expect(width).toBeGreaterThan(640);
+    expect(table.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(width));
+  });
+  expect(getComputedStyle(table.getByRole("link", { name: url }).element()).whiteSpace).toBe(
+    "nowrap",
+  );
+
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "restore" });
+    panel.dispatch({ type: "resize", width: 300 });
+  });
+  const selector = strip.getByRole("button", { name: /^Link types: All / });
+  await selector.click();
+  await page.getByRole("menuitemradio", { name: "Pull requests 1" }).click();
+  await expect
+    .element(table.getByRole("cell", { name: /example\/project-with-a-very-long-name #439/ }))
+    .toBeVisible();
+  const prs = strip.getByRole("button", { name: "Link types: Pull requests 1" });
+  prs.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await page.getByRole("menuitemradio", { name: "Tickets 1" }).click();
+  await expect.element(table.getByText("BW-123")).toBeVisible();
+  const tickets = strip.getByRole("button", { name: "Link types: Tickets 1" });
+  tickets.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await page.getByRole("menuitemradio", { name: "Files 1" }).click();
+  const fileRow = table.getByRole("row", { name: /LongFileName/ });
+  await expect
+    .element(fileRow.getByRole("button", { name: "Copy path: LongFileName.tsx" }))
+    .toBeVisible();
+  expect(
+    fileRow.element().querySelector('[title="src/components/LongFileName.tsx"]'),
+  ).not.toBeNull();
+
+  await strip.getByRole("button", { name: "Filter links" }).click();
+  const search = page.getByRole("searchbox", { name: "Filter links" });
+  await expect.element(search).toHaveFocus();
+  await search.fill("missing");
+  await expect.element(panel.getByText("No links match.")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await userEvent.keyboard("{Escape}");
+
+  const before = marks.mock.calls.length;
+  await strip.getByRole("button", { name: "Links actions" }).click();
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Show times in UTC" }))
+    .toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Copy shown links" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Refresh links" }).click();
+  await vi.waitFor(() => expect(marks.mock.calls.length).toBeGreaterThan(before));
+  expect(
+    consoleErrors.mock.calls.some((args) => String(args[0]).includes("Invalid values for props")),
+  ).toBe(false);
 });
 
 it("applies a Related reveal to the pinned Links panel for the current thread only", async () => {
@@ -114,7 +236,11 @@ it("applies a Related reveal to the pinned Links panel for the current thread on
 
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` }));
   await expect
-    .element(panel.getByRole("table", { name: "Thread links" }).getByText(`Link for ${next.id}`))
+    .element(
+      panel
+        .getByRole("table", { name: "Thread links" })
+        .getByRole("cell", { name: new RegExp(`Link for ${next.id}`) }),
+    )
     .toBeVisible();
 });
 
@@ -161,7 +287,11 @@ it("finds a delegated role and the model used in each run after the thread switc
   using _timeline = answerRpc(WS_METHODS.threadTimelineGet, () => Effect.succeed(timeline));
   const { stack } = await mountTools([thread, child]);
   await using _app = stack;
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "activity" }));
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "activity" });
+    panel.dispatch({ type: "resize", width: 560 });
+  });
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const chart = panel.getByRole("table", { name: "Thread activity" });
   const first = chart.getByRole("row", { name: /Delegate review first-model/ });
@@ -175,4 +305,19 @@ it("finds a delegated role and the model used in each run after the thread switc
   search.element().focus();
   await userEvent.keyboard("{Escape}");
   await expect.element(first).toBeVisible();
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
+  await expect.element(panel.getByRole("button", { name: "Activity actions" })).toBeVisible();
+  await expect.element(panel.getByRole("button", { name: "Search runs" })).toBeVisible();
+  const bounds = chart.element().getBoundingClientRect();
+  expect(chart.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
+  const run = chart.getByRole("link", { name: child.title }).first().element();
+  expect(getComputedStyle(run).whiteSpace).toBe("nowrap");
+  const timelineCell = first.element().querySelector("td:nth-last-child(2)")!;
+  const narrowTimelineWidth = timelineCell.getBoundingClientRect().width;
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+  await vi.waitFor(() =>
+    expect(timelineCell.getBoundingClientRect().width).toBeGreaterThan(narrowTimelineWidth * 2),
+  );
 });
