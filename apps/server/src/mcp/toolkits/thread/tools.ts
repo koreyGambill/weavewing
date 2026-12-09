@@ -348,10 +348,17 @@ const NotifyTool = Tool.make("weave_notify", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const {
+  name: channelName,
+  outcome: channelOutcome,
+  importance: _alertImportance,
+  dedupeKey: alertDedupeKey,
+  ...channelReportFields
+} = ChannelPostInput.fields;
 const ChannelPostTool = Tool.make("weave_channel_post", {
   description:
     "Post a finished report to a named feed. Keep it short. For P0 or P1 alerts that need the human, use weave_notify.",
-  parameters: ChannelPostInput.omit("importance", "dedupeKey"),
+  parameters: Schema.Struct({ name: channelName, outcome: channelOutcome, ...channelReportFields }),
   success: ChannelPost,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -367,7 +374,8 @@ const ChannelPostTool = Tool.make("weave_channel_post", {
 const ChannelAlertTool = Tool.make("weave_channel_alert", {
   description: "Post a P0 or P1 alert from an authenticated outside client.",
   parameters: Schema.Struct({
-    ...ChannelPostInput.omit("name", "outcome").fields,
+    ...channelReportFields,
+    dedupeKey: alertDedupeKey,
     importance: NotificationImportance,
   }),
   success: ChannelPost,
