@@ -301,7 +301,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
   event: OrchestrationV2DomainEvent,
   creation?: GroupCreationMembership,
 ) {
-  if (event.type !== "thread.created" && event.type !== "thread.deleted") return;
+  if (event.type !== "thread.created" && event.type !== "thread.deleted") return false;
   const created = event.type === "thread.created";
   const source = creation !== undefined && "groupId" in creation ? creation : undefined;
   const assignment = creation !== undefined && "goalId" in creation ? creation : undefined;
@@ -311,12 +311,12 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       ? (source?.parentThreadId ?? event.payload.lineage.parentThreadId)
       : null;
   const memberOf = created ? parentId : event.threadId;
-  if (memberOf === null && creation === undefined) return;
+  if (memberOf === null && creation === undefined) return false;
   if (creation === undefined) {
     const rows = yield* sql`
       SELECT 1 FROM orchestration_group_membership_projection WHERE thread_id = ${memberOf} LIMIT 1
     `;
-    if (rows.length === 0) return;
+    if (rows.length === 0) return false;
   }
 
   const before = yield* readGroupProjection(sql);
@@ -398,11 +398,12 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       if (membership.thread.threadId === event.threadId) decision.removeThread(membership.thread);
     }
   }
-  yield* recordGroupChange(sql, {
+  const sequence = yield* recordGroupChange(sql, {
     type: created ? "memberships.inherited" : "memberships.thread-deleted",
     before,
     after: decision.snapshot(),
     now,
     actor,
   });
+  return sequence !== before.sequence;
 });

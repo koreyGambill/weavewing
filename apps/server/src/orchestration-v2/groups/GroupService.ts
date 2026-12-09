@@ -127,7 +127,7 @@ const make = Effect.gen(function* () {
         `;
           if (receipt !== undefined) {
             return receipt.request_digest === requestDigest
-              ? { sequence: receipt.sequence }
+              ? { sequence: receipt.sequence, committed: false }
               : yield* new GroupError({ reason: "command-id-conflict" });
           }
 
@@ -207,6 +207,7 @@ const make = Effect.gen(function* () {
           }
 
           return {
+            committed: true,
             sequence: yield* recordGroupChange(sql, {
               type: input.type === "import" ? "groups.imported" : "groups.dispatched",
               command: { id: commandId, requestDigest },

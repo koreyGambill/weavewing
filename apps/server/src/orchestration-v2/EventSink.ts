@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type GroupCommandResult,
   MessageId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -276,9 +277,9 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   /** Serialize group commands with thread creation and publish only after commit. */
-  readonly commitGroupChange: <A, E>(
-    transaction: Effect.Effect<A, E>,
-  ) => Effect.Effect<A, E | SqlError.SqlError>;
+  readonly commitGroupChange: <E>(
+    transaction: Effect.Effect<GroupCommandResult & { readonly committed: boolean }, E>,
+  ) => Effect.Effect<GroupCommandResult, E | SqlError.SqlError>;
   readonly subscribeGroupChanges: ReturnType<typeof PubSub.subscribe<void>>;
   readonly commitRejectedProjectCommand: (input: {
     readonly commandId: CommandId;
@@ -351,22 +352,17 @@ const layerBase: Layer.Layer<
         .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
     );
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
+    const publishGroupChange = PubSub.publish(groupChanges, undefined).pipe(Effect.asVoid);
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
-      outcomes: ReadonlyArray<RunOutcome>,
+      projection: { readonly outcomes: ReadonlyArray<RunOutcome>; readonly groupChanged: boolean },
     ) =>
       runOutcomes
-        .record(outcomes)
+        .record(projection.outcomes)
         .pipe(
           Effect.andThen(eventStore.publishCommitted(events)),
           Effect.andThen(publishLiveEvents(events)),
-          Effect.andThen(
-            events.some(
-              ({ event }) => event.type === "thread.created" || event.type === "thread.deleted",
-            )
-              ? PubSub.publish(groupChanges, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          ),
+          Effect.andThen(projection.groupChanged ? publishGroupChange : Effect.void),
         );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
@@ -526,17 +522,19 @@ const layerBase: Layer.Layer<
         storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
         groupSource?: GroupCreationMembership,
       ) {
+        let groupChanged = false;
         for (const { event } of storedEvents) {
           yield* projectionStore.apply(event);
           if (event.type === "context-transfer.created" && event.payload.type === "fork") {
             yield* threadRecord.snapshotFork(event.payload);
           }
           if (event.type === "thread.created" || event.type === "thread.deleted") {
-            yield* recordThreadGroupChanges(
+            const changed = yield* recordThreadGroupChanges(
               sql,
               event,
               event.type === "thread.created" ? groupSource : undefined,
             );
+            groupChanged ||= changed;
           }
         }
         const sequence = storedEvents.at(-1)?.sequence;
@@ -546,7 +544,7 @@ const layerBase: Layer.Layer<
           else yield* recordProjectedSequence(sequence);
         }
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
-        return yield* runOutcomes.prepare(storedEvents);
+        return { outcomes: yield* runOutcomes.prepare(storedEvents), groupChanged };
       });
 
     // The enclosing write or commit span already traces this per-event projection merge.
@@ -586,7 +584,7 @@ const layerBase: Layer.Layer<
         projectedThreadIds(input.events),
         Effect.gen(function* () {
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
+            return { committed: [], projection: { outcomes: [], groupChanged: false } };
           }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
@@ -600,7 +598,8 @@ const layerBase: Layer.Layer<
                 AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
-            if (owners.length > 0) return { committed: [], outcomes: [] };
+            if (owners.length > 0)
+              return { committed: [], projection: { outcomes: [], groupChanged: false } };
           }
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -616,16 +615,16 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-          const outcomes = yield* applyStoredEvents(committed);
+          const projection = yield* applyStoredEvents(committed);
           yield* effectOutbox.enqueue(input.effects);
-          return { committed, outcomes };
+          return { committed, projection };
         }).pipe(Effect.withTracerEnabled(false)),
-        ({ committed, outcomes }) =>
+        ({ committed, projection }) =>
           Effect.gen(function* () {
             if (input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
             }
-            yield* publishStoredEvents(committed, outcomes);
+            yield* publishStoredEvents(committed, projection);
           }),
       );
       return committed;
@@ -707,9 +706,9 @@ const layerBase: Layer.Layer<
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               events: normalized,
             });
-            const outcomes = yield* applyStoredEvents(storedEvents);
+            const projection = yield* applyStoredEvents(storedEvents);
             yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, outcomes };
+            return { committed: true as const, storedEvents, projection };
           }),
           (result) =>
             Effect.gen(function* () {
@@ -717,7 +716,7 @@ const layerBase: Layer.Layer<
               if (input.effects !== undefined && input.effects.length > 0) {
                 yield* effectOutbox.notifyAvailable(input.effects.length);
               }
-              yield* publishStoredEvents(result.storedEvents, result.outcomes);
+              yield* publishStoredEvents(result.storedEvents, result.projection);
             }),
         );
       },
@@ -773,12 +772,12 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-          const outcomes = yield* applyStoredEvents(storedEvents);
-          return { committed: true as const, storedEvents, outcomes };
+          const projection = yield* applyStoredEvents(storedEvents);
+          return { committed: true as const, storedEvents, projection };
         }),
         (result) =>
           result.committed
-            ? publishStoredEvents(result.storedEvents, result.outcomes)
+            ? publishStoredEvents(result.storedEvents, result.projection)
             : Effect.void,
       );
     });
@@ -802,12 +801,12 @@ const layerBase: Layer.Layer<
 
           const normalized = yield* normalizeEvents(events);
           const storedEvents = yield* eventStore.append({ events: normalized });
-          const outcomes = yield* applyStoredEvents(storedEvents);
-          return { committed: true as const, storedEvents, outcomes };
+          const projection = yield* applyStoredEvents(storedEvents);
+          return { committed: true as const, storedEvents, projection };
         }),
         (result) =>
           result.committed
-            ? publishStoredEvents(result.storedEvents, result.outcomes)
+            ? publishStoredEvents(result.storedEvents, result.projection)
             : Effect.void,
       );
 
@@ -970,7 +969,7 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-          const outcomes = yield* applyStoredEvents(storedEvents, input.groupSource);
+          const projection = yield* applyStoredEvents(storedEvents, input.groupSource);
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -997,7 +996,13 @@ const layerBase: Layer.Layer<
                   threadId: input.threadId,
                   ...input.cancelUnsettledEffects,
                 });
-          return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
+          return {
+            receipt,
+            storedEvents,
+            projection,
+            committed: true as const,
+            cancelledEffectIds,
+          };
         }),
         (result) =>
           Effect.gen(function* () {
@@ -1005,7 +1010,8 @@ const layerBase: Layer.Layer<
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
             }
-            if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
+            if (result.committed)
+              yield* publishStoredEvents(result.storedEvents, result.projection);
           }),
       );
       return {
@@ -1396,9 +1402,9 @@ const layerBase: Layer.Layer<
           ),
         ),
       commitGroupChange: (transaction) =>
-        commitThenPublishNow(transaction, () =>
-          PubSub.publish(groupChanges, undefined).pipe(Effect.asVoid),
-        ),
+        commitThenPublishNow(transaction, (result) =>
+          result.committed ? publishGroupChange : Effect.void,
+        ).pipe(Effect.map(({ sequence }) => ({ sequence }))),
       subscribeGroupChanges: PubSub.subscribe(groupChanges),
       commitRejectedProjectCommand: (input) =>
         commitRejectedProjectCommandEffect(input).pipe(

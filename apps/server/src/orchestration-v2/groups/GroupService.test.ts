@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -772,5 +773,26 @@ it.effect("limits tracker links across commands", () =>
     );
     assert.equal(refused.reason, "tracker-link-limit");
     assert.lengthOf((yield* groups.list()).groups[0]!.trackerLinks, 50);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("publishes only new group sequences", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const sink = yield* EventSinkV2;
+    const groups = yield* Groups.GroupService;
+    const changes = yield* sink.subscribeGroupChanges;
+    yield* createThread(parentThread);
+    assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), []);
+    const input = {
+      commandId: CommandId.make("only-one-publication"),
+      commands: [createGroup(first)],
+    };
+    yield* groups.dispatch(input);
+    assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), [undefined]);
+    yield* groups.dispatch(input);
+    assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), []);
+    yield* createThread(memberThread, projectId, { groupId: first });
+    assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), [undefined]);
   }).pipe(Effect.provide(layer)),
 );
