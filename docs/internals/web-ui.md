@@ -83,13 +83,13 @@ can find the same controls in every tool.
 
 - Give each tool one compact strip with tabs for multiple views, search and filter together,
   then actions. Use the host's title when it already names the tool. In compact hosts, open
-  search from an icon, use a selector for tabs, and group actions in a menu. Keep every
-  control reachable without horizontal scrolling.
+  search within the strip from an icon, use a selector for tabs, and group actions in a
+  menu. Keep every control reachable without horizontal scrolling.
 - Render a single view directly. Put multiple views in the strip's tabs so each is reachable
   without opening a collapsible section.
 - Align list values in columns under a header row. Give each row a copy action and use the
   shared empty state when there are no rows.
-- Use one timestamp format throughout the tool. A UTC toggle switches the displayed time
-  zone for the whole tool.
+- Use one timestamp format throughout the tool. Share the time zone selected by the UTC
+  toggle across tools and their hosts.
 - Record a decision when removing or reshaping an existing pattern. Explain what changes and
   why so a rewrite preserves the choices it inherits.

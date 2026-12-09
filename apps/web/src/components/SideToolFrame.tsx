@@ -7,11 +7,13 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import type { LinkSort } from "./threadToolFilters.logic";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Button } from "./ui/button";
@@ -19,6 +21,25 @@ import { Empty, EmptyDescription, EmptyMedia } from "./ui/empty";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+
+/** Time zone shared by side tools, with the saved Links sorting preference. */
+export const useSideToolPreferences = create(
+  persist<{
+    utc: boolean;
+    sort: LinkSort;
+    setUtc: (utc: boolean) => void;
+    setSort: (sort: LinkSort) => void;
+  }>(
+    (set) => ({
+      utc: false,
+      sort: "newest",
+      setUtc: (utc) => set({ utc }),
+      setSort: (sort) => set({ sort }),
+    }),
+    // Preserve the time zone and sort choices from the Marks panel.
+    { name: "weave-workspace-mark-columns" },
+  ),
+);
 
 /** A tool's own strip, in reading order. The tool host supplies window controls. */
 export function SideToolStrip({
@@ -33,22 +54,60 @@ export function SideToolStrip({
   name: string;
   views?: ReactNode;
   summary?: ReactNode;
-  search: ReactNode;
+  search: SideToolSearchProps;
   filter: ReactNode;
   actions: ReactNode;
   overflowActions: ReactNode;
 }) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    searchButton.current?.focus();
+  };
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Focus the input after the compact strip has made it visible.
+  useLayoutEffect(() => {
+    if (searchOpen) inputRef.current?.focus();
+  }, [searchOpen]);
+
   return (
     <div
       aria-label={`${name} controls`}
       role="group"
       className="sticky top-0 z-[1] flex min-w-0 items-center gap-1 px-2 py-1 text-xs border-b bg-background"
     >
-      {views}
-      {summary ? (
-        <div className="min-w-0 truncate @max-[520px]/side-tool:flex-1">{summary}</div>
-      ) : null}
-      {search}
+      <div className={cn("contents", searchOpen && "@max-[520px]/side-tool:hidden")}>
+        {views}
+        {summary ? (
+          <div className="min-w-0 truncate @max-[520px]/side-tool:flex-1">{summary}</div>
+        ) : null}
+      </div>
+      <div className={cn("min-w-0 flex-1", !searchOpen && "hidden @min-[520px]/side-tool:block")}>
+        <SideToolSearchField
+          {...search}
+          inputRef={inputRef}
+          onEmptyEscape={(event) => {
+            if (!searchOpen || !searchButton.current?.offsetWidth) return;
+            event.stopPropagation();
+            closeSearch();
+          }}
+        />
+      </div>
+      <div className="ml-auto shrink-0 @min-[520px]/side-tool:hidden">
+        <Button
+          ref={searchButton}
+          variant={search.value && !searchOpen ? "secondary" : "ghost"}
+          size="icon-sm"
+          aria-label={searchOpen ? "Close search" : search.label}
+          aria-expanded={searchOpen}
+          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+        >
+          {searchOpen ? <XIcon /> : <SearchIcon />}
+        </Button>
+      </div>
       {filter}
       <div className="hidden shrink-0 items-center gap-1 @min-[400px]/side-tool:flex">
         {actions}
@@ -135,52 +194,16 @@ interface SideToolSearchProps {
   onChange: (value: string) => void;
 }
 
-/** An inline search field that opens from an icon in compact tool hosts. */
-export function SideToolSearch(props: SideToolSearchProps) {
-  const compactRef = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <div className="hidden min-w-0 flex-1 @min-[520px]/side-tool:block">
-        <SideToolSearchField {...props} />
-      </div>
-      <div className="ml-auto shrink-0 @min-[520px]/side-tool:hidden">
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button
-                variant={props.value ? "secondary" : "ghost"}
-                size="icon-sm"
-                aria-label={props.label}
-              />
-            }
-          >
-            <SearchIcon />
-          </PopoverTrigger>
-          <PopoverPopup
-            aria-label={props.label}
-            initialFocus={compactRef}
-            width="sm"
-            align="end"
-            padding="compact"
-          >
-            <SideToolSearchField {...props} focusRef={compactRef} />
-          </PopoverPopup>
-        </Popover>
-      </div>
-    </>
-  );
-}
-
 function SideToolSearchField({
   label,
   value,
   onChange,
-  focusRef,
+  inputRef,
+  onEmptyEscape,
 }: SideToolSearchProps & {
-  focusRef?: RefObject<HTMLInputElement | null>;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onEmptyEscape: (event: React.KeyboardEvent<HTMLInputElement>) => void;
 }) {
-  const fieldRef = useRef<HTMLInputElement>(null);
-  const inputRef = focusRef ?? fieldRef;
   return (
     <InputGroup>
       <InputGroupAddon>
@@ -195,9 +218,12 @@ function SideToolSearchField({
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && value) {
+          if (event.key !== "Escape") return;
+          if (value) {
             event.stopPropagation();
             onChange("");
+          } else {
+            onEmptyEscape(event);
           }
         }}
       />
@@ -236,7 +262,7 @@ export function SideToolTable({
     <table
       aria-label={label}
       className={cn(
-        "w-full table-fixed text-left text-xs [&_td]:px-2 [&_td]:py-1 [&_td]:align-middle [&_th]:px-2 [&_th]:py-1.5 [&_tr]:border-b [&_tbody_tr]:hover:bg-muted/40",
+        "w-full table-auto text-left text-xs [&_td]:px-2 [&_td]:py-1 [&_td]:align-middle [&_th]:px-2 [&_th]:py-1.5 [&_tr]:border-b [&_tbody_tr]:hover:bg-muted/40",
         className,
       )}
     >

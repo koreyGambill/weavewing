@@ -121,7 +121,7 @@ it("keeps link controls and rows within the host and groups references from mess
           : item,
     ),
   };
-  const url = "https://github.com/example/project-with-a-very-long-name/pull/439";
+  const url = "https://github.com/ExampleOrg/Long-Project-Name/pull/439";
   const marks = vi.fn(() =>
     Effect.succeed([
       { url, service: "GitHub", description: "", timestamp: "2026-12-08T18:27:00.000Z" },
@@ -144,6 +144,13 @@ it("keeps link controls and rows within the host and groups references from mess
       expect(strip.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
       expect(table.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
     });
+    if (width === 560) {
+      const title = table.getByRole("columnheader", { name: "Title" }).element();
+      const linkHeading = table.getByRole("columnheader", { name: "Link", exact: true }).element();
+      expect(title.getBoundingClientRect().width).toBeGreaterThan(
+        linkHeading.getBoundingClientRect().width,
+      );
+    }
     const link = table.getByRole("link", { name: url }).element();
     expect(getComputedStyle(link).whiteSpace).toBe("nowrap");
     expect(link.querySelector("[title]")?.getAttribute("title")).toBe(url);
@@ -168,7 +175,7 @@ it("keeps link controls and rows within the host and groups references from mess
   await selector.click();
   await page.getByRole("menuitemradio", { name: "Pull requests 1" }).click();
   await expect
-    .element(table.getByRole("cell", { name: /example\/project-with-a-very-long-name #439/ }))
+    .element(table.getByRole("cell", { name: /ExampleOrg\/Long-Project-Name #439/ }))
     .toBeVisible();
   const prs = strip.getByRole("button", { name: "Link types: Pull requests 1" });
   prs.element().focus();
@@ -187,14 +194,32 @@ it("keeps link controls and rows within the host and groups references from mess
     fileRow.element().querySelector('[title="src/components/LongFileName.tsx"]'),
   ).not.toBeNull();
 
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await fileRow.getByRole("button", { name: "Copy path: LongFileName.tsx" }).click();
+  await vi.waitFor(() =>
+    expect(clipboard).toHaveBeenCalledWith("src/components/LongFileName.tsx:13"),
+  );
+  await fileRow.getByRole("button", { name: "Actions for LongFileName.tsx" }).click();
+  await page.getByRole("menuitem", { name: "Copy absolute path" }).click();
+  await vi.waitFor(() =>
+    expect(clipboard).toHaveBeenCalledWith("/repo/worktree/src/components/LongFileName.tsx"),
+  );
+
   await strip.getByRole("button", { name: "Filter links" }).click();
-  const search = page.getByRole("searchbox", { name: "Filter links" });
+  const search = strip.getByRole("searchbox", { name: "Filter links" });
   await expect.element(search).toHaveFocus();
+  await expect
+    .element(strip.getByRole("button", { name: "Link types: Files 1" }))
+    .not.toBeInTheDocument();
+  expect(search.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    table.element().getBoundingClientRect().top,
+  );
   await search.fill("missing");
   await expect.element(panel.getByText("No links match.")).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).toHaveValue("");
   await userEvent.keyboard("{Escape}");
+  await expect.element(strip.getByRole("button", { name: "Link types: Files 1" })).toBeVisible();
 
   const before = marks.mock.calls.length;
   await strip.getByRole("button", { name: "Links actions" }).click();
@@ -298,6 +323,8 @@ it("finds a delegated role and the model used in each run after the thread switc
   const second = chart.getByRole("row", { name: /Delegate review second-model/ });
   await expect.element(first).toBeVisible();
   await expect.element(second).toBeVisible();
+  const roleHeading = chart.getByRole("columnheader", { name: "Role" }).element();
+  expect(roleHeading.getBoundingClientRect().width).toBeLessThan(90);
   const search = panel.getByRole("searchbox", { name: "Search runs" });
   await search.fill("review second-model");
   await expect.element(first).not.toBeInTheDocument();
@@ -309,8 +336,8 @@ it("finds a delegated role and the model used in each run after the thread switc
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
   await expect.element(panel.getByRole("button", { name: "Activity actions" })).toBeVisible();
   await expect.element(panel.getByRole("button", { name: "Search runs" })).toBeVisible();
-  const bounds = chart.element().getBoundingClientRect();
-  expect(chart.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
+  const strip = panel.getByRole("group", { name: "Activity controls" });
+  expect(chart.element().scrollWidth).toBeLessThanOrEqual(strip.element().clientWidth);
   const run = chart.getByRole("link", { name: child.title }).first().element();
   expect(getComputedStyle(run).whiteSpace).toBe("nowrap");
   const timelineCell = first.element().querySelector("td:nth-last-child(2)")!;
@@ -320,4 +347,17 @@ it("finds a delegated role and the model used in each run after the thread switc
   await vi.waitFor(() =>
     expect(timelineCell.getBoundingClientRect().width).toBeGreaterThan(narrowTimelineWidth * 2),
   );
+  expect(
+    timelineCell.getBoundingClientRect().width / chart.element().getBoundingClientRect().width,
+  ).toBeGreaterThan(0.5);
+
+  await panel.getByRole("button", { name: "Show times in UTC" }).click();
+  const bar = timelineCell.querySelector("[data-run]")!;
+  await userEvent.hover(bar);
+  await expect.element(page.getByText("Started 8 Dec 00:00 UTC", { exact: true })).toBeVisible();
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  const linksUtc = panel.getByRole("button", { name: "Show times in UTC" });
+  await expect.element(linksUtc).toHaveAttribute("aria-pressed", "true");
+  await linksUtc.click();
 });

@@ -35,12 +35,12 @@ import {
   formatSideToolTime,
   SideToolCopyButton,
   SideToolEmpty,
-  SideToolSearch,
   SideToolStrip,
   SideToolTable,
   SideToolTime,
   SideToolUtcToggle,
   useSideToolCopy,
+  useSideToolPreferences,
 } from "./SideToolFrame";
 import { Button } from "./ui/button";
 import { MiddleTruncate } from "./ui/middle-truncate";
@@ -132,7 +132,8 @@ function TimelineChart({
   const [zoom, onZoom] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [relationFilter, setRelationFilter] = useState("all");
-  const [utc, setUtc] = useState(false);
+  const utc = useSideToolPreferences((preferences) => preferences.utc);
+  const setUtc = useSideToolPreferences((preferences) => preferences.setUtc);
   const { copy, isCopied } = useSideToolCopy();
   const shells = useQuietThreadShells();
   const projection = useQuietThreadProjection(threadRef)?.projection;
@@ -237,7 +238,7 @@ function TimelineChart({
             {timeline.totals.runs.toLocaleString()} {timeline.totals.runs === 1 ? "run" : "runs"}
           </p>
         }
-        search={<SideToolSearch label="Search runs" value={search} onChange={setSearch} />}
+        search={{ label: "Search runs", value: search, onChange: setSearch }}
         filter={
           <Menu>
             <ToolFilterMenuTrigger label="Filter runs" active={relationFilter !== "all"} />
@@ -298,17 +299,17 @@ function TimelineChart({
       {showRows ? (
         <SideToolTable
           label="Thread activity"
-          className="[&_[data-column=run]]:w-[38%] @min-[480px]/side-tool:[&_[data-column=run]]:w-[clamp(9rem,30%,18rem)] [&_[data-column=role]]:hidden @min-[480px]/side-tool:[&_[data-column=role]]:table-cell [&_[data-column=role]]:w-28 [&_[data-column=model]]:w-[clamp(4rem,20%,7rem)] [&_[data-column=actions]]:w-12"
+          className="[&_[data-column=run]]:w-[clamp(7rem,34cqw,21rem)] [&_[data-column=role]]:hidden @min-[480px]/side-tool:[&_[data-column=role]]:table-cell [&_[data-column=role]]:w-px [&_[data-column=model]]:w-px [&_[data-column=actions]]:w-12"
           headings={{
             run: "Run",
             role: "Role",
             model: "Model",
             timeline: (
               <>
-                <span className="@min-[650px]/side-tool:hidden">
+                <div className="truncate [contain:inline-size] @min-[740px]/side-tool:hidden">
                   {utc ? "UTC timeline" : "Timeline"}
-                </span>
-                <div className="hidden justify-between gap-2 tabular-nums @min-[650px]/side-tool:flex">
+                </div>
+                <div className="hidden justify-between gap-2 tabular-nums @min-[740px]/side-tool:flex">
                   <SideToolTime value={layout.start} utc={utc} />
                   {utc ? <span>UTC</span> : null}
                   {time(layout.end) === time(layout.start) ? (
@@ -333,7 +334,7 @@ function TimelineChart({
               <tr key={key}>
                 <td data-column="run">
                   <div
-                    className="flex min-w-0 items-start gap-1.5"
+                    className="flex min-w-0 items-start gap-1.5 [contain:inline-size]"
                     style={{ paddingLeft: `${Math.min(lane.depth, 4) * 4}px` }}
                   >
                     <ThreadGlyph threadId={lane.threadId} seed={seed} className="size-4" />
@@ -357,11 +358,15 @@ function TimelineChart({
                   </div>
                 </td>
                 <td data-column="role" className="text-muted-foreground">
-                  <DelegateRoleChip role={role} />
-                  {role ? null : "–"}
+                  <div className="max-w-[min(6rem,16cqw)] truncate">
+                    <DelegateRoleChip role={role} />
+                    {role ? null : "–"}
+                  </div>
                 </td>
                 <td className="text-muted-foreground">
-                  <MiddleTruncate value={model || "–"} tail={0} />
+                  <div className="max-w-[clamp(3.5rem,18cqw,7rem)] whitespace-nowrap">
+                    <MiddleTruncate value={model || "–"} tail={0} />
+                  </div>
                 </td>
                 <td>
                   <div
@@ -425,7 +430,11 @@ function TimelineChart({
       <Tooltip open={hover !== null} onOpenChange={(open) => (open ? undefined : setHover(null))}>
         {hover ? (
           <TooltipPopup anchor={hover.element} side="bottom">
-            <RunDetails timeline={timeline} run={hover.run} time={time} />
+            <RunDetails
+              timeline={timeline}
+              run={hover.run}
+              time={(ms) => `${time(ms)}${utc ? " UTC" : ""}`}
+            />
           </TooltipPopup>
         ) : null}
       </Tooltip>

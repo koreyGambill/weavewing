@@ -17,8 +17,6 @@ import * as Option from "effect/Option";
 import { use, useLayoutEffect, useState, type ReactNode } from "react";
 import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
 import type { DetailsHostKind } from "./ToolSidebar.logic";
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { SidebarSearchField } from "./sidebar/SidebarSearchField";
 import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
@@ -31,25 +29,20 @@ import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { formatElapsedDurationLabel } from "../timestampFormat";
-import {
-  matchesToolFilter,
-  selectLinks,
-  type LinksTab,
-  type LinkSort,
-} from "./threadToolFilters.logic";
+import { matchesToolFilter, selectLinks, type LinksTab } from "./threadToolFilters.logic";
 import { Tabs } from "@base-ui/react/tabs";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import {
   formatSideToolTime,
   SideToolCopyButton,
   SideToolEmpty,
-  SideToolSearch,
   SideToolStrip,
   SideToolTable,
   SideToolTabs,
   SideToolTime,
   SideToolUtcToggle,
   useSideToolCopy,
+  useSideToolPreferences,
 } from "./SideToolFrame";
 import {
   conversationFileLinks,
@@ -171,24 +164,6 @@ function DetailsElsewhere({
 export function SectionHeading({ children }: { children: ReactNode }) {
   return <h3 className="text-xs font-medium text-muted-foreground">{children}</h3>;
 }
-
-const useLinkPreferences = create(
-  persist<{
-    utc: boolean;
-    sort: LinkSort;
-    setUtc: (utc: boolean) => void;
-    setSort: (sort: LinkSort) => void;
-  }>(
-    (set) => ({
-      utc: false,
-      sort: "newest",
-      setUtc: (utc) => set({ utc }),
-      setSort: (sort) => set({ sort }),
-    }),
-    // Preserve the time zone and sort choices from the Marks panel.
-    { name: "weave-workspace-mark-columns" },
-  ),
-);
 
 export function ToolFilterInput({
   label,
@@ -334,7 +309,7 @@ export function ThreadLinks({
     reportFailure: false,
   });
   const theme = useRenderedAppearance();
-  const preferences = useLinkPreferences();
+  const preferences = useSideToolPreferences();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<LinksTab>("all");
   const [service, setService] = useState("all");
@@ -478,7 +453,7 @@ export function ThreadLinks({
             <MiddleTruncate value={ticket} />
           </span>
         ),
-        title: state?.title ?? "Ticket details unavailable",
+        title: state?.title,
         added: mentionedTickets.get(ticket),
         state: (
           <Badge
@@ -579,13 +554,14 @@ export function ThreadLinks({
         url?.hostname === "github.com"
           ? sourceControlClients.parseChangeRequestUrl(mark.url)?.link
           : undefined;
-      const fallbackTitle = pr
-        ? `${pr.repository} #${pr.number}`
-        : url?.hostname
-          ? [url.hostname, url.pathname.split("/").filter(Boolean).at(-1)]
-              .filter(Boolean)
-              .join(" / ")
-          : undefined;
+      const fallbackTitle =
+        pr && url
+          ? `${url.pathname.split("/").slice(1, 3).join("/")} #${pr.number}`
+          : url?.hostname
+            ? [url.hostname, url.pathname.split("/").filter(Boolean).at(-1)]
+                .filter(Boolean)
+                .join(" / ")
+            : undefined;
       const environmentId = mark.link?.xwingEnvironmentId;
       const label = mark.name ?? mark.url.replace(/^xwing-environment:/, "Xwing ");
       const openEnvironment = environmentId
@@ -716,11 +692,10 @@ export function ThreadLinks({
       ),
       search: [file.displayPath, ...file.ranges.map(formatFileLinkRange)],
       copyText: fileLinkCopyText(file),
-      copyValue: file.filePath,
       copyLabel: "Copy path",
       menu: (
         <>
-          <MenuItem onClick={() => copy(file.filePath, `file:${file.key}`)}>Copy path</MenuItem>
+          <MenuItem onClick={() => copy(file.filePath)}>Copy absolute path</MenuItem>
           {file.ranges.length ? (
             <MenuItem onClick={() => copy(fileLinkCopyText(file))}>Copy path and lines</MenuItem>
           ) : null}
@@ -828,7 +803,7 @@ export function ThreadLinks({
             }))}
           />
         }
-        search={<SideToolSearch label="Filter links" value={search} onChange={setSearch} />}
+        search={{ label: "Filter links", value: search, onChange: setSearch }}
         filter={
           <Menu>
             <ToolFilterMenuTrigger
@@ -915,7 +890,7 @@ export function ThreadLinks({
         {shown.length ? (
           <SideToolTable
             label="Thread links"
-            className="[&_[data-column=state]]:hidden [&_[data-column=added]]:hidden [&_[data-column=title]]:hidden @min-[500px]/side-tool:[&_[data-column=state]]:table-cell @min-[500px]/side-tool:[&_[data-column=added]]:table-cell @min-[500px]/side-tool:[&_[data-column=title]]:table-cell @min-[500px]/side-tool:[&_[data-column=link]]:w-1/3 [&_[data-column=state]]:w-20 [&_[data-column=added]]:w-26 [&_[data-column=actions]]:w-20"
+            className="@max-[500px]/side-tool:table-fixed [&_[data-column=state]]:hidden [&_[data-column=added]]:hidden [&_[data-column=title]]:hidden @min-[500px]/side-tool:[&_[data-column=state]]:table-cell @min-[500px]/side-tool:[&_[data-column=added]]:table-cell @min-[500px]/side-tool:[&_[data-column=title]]:table-cell @min-[500px]/side-tool:[&_[data-column=link]]:w-px [&_[data-column=state]]:w-px [&_[data-column=added]]:w-px [&_[data-column=actions]]:w-20"
             headings={{
               link: "Link",
               title: "Title",
@@ -927,20 +902,24 @@ export function ThreadLinks({
             {shown.map((row) => (
               <tr key={row.key}>
                 <td data-column="link">
-                  {row.link}
+                  <div className="@min-[500px]/side-tool:w-max @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
+                    {row.link}
+                  </div>
                   <div className="flex min-w-0 items-center gap-1 @min-[500px]/side-tool:hidden">
                     <div className="min-w-0 flex-1 truncate text-muted-foreground">{row.title}</div>
                     <div className="max-w-24 shrink-0 truncate">{row.state}</div>
                   </div>
                 </td>
-                <td data-column="title" className="truncate text-muted-foreground">
-                  {row.title ?? "–"}
+                <td data-column="title" className="text-muted-foreground">
+                  <div className="truncate [contain:inline-size]">{row.title}</div>
                 </td>
-                <td data-column="state" className="truncate">
-                  {row.state ?? "–"}
+                <td data-column="state">
+                  <div className="max-w-24 truncate">{row.state ?? "–"}</div>
                 </td>
                 <td data-column="added" className="text-muted-foreground">
-                  {row.added ? <SideToolTime value={row.added} utc={preferences.utc} /> : "–"}
+                  <div className="max-w-24 truncate">
+                    {row.added ? <SideToolTime value={row.added} utc={preferences.utc} /> : "–"}
+                  </div>
                 </td>
                 <td>
                   <RowActions
@@ -1030,8 +1009,8 @@ function PullRequestLinkState({ state }: { state?: string | undefined }) {
 
 function fileLinkCopyText(file: ConversationFileLink): string {
   return file.ranges.length
-    ? `${file.displayPath}:${file.ranges.map(formatFileLinkRange).join(", ")}`
-    : file.displayPath;
+    ? file.ranges.map((range) => `${file.panelPath}:${formatFileLinkRange(range)}`).join("\n")
+    : file.panelPath;
 }
 
 export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
