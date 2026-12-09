@@ -2236,7 +2236,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         switch (clicked.value) {
           case "new-group":
-            createThreadGroup();
+            if (record) setGroupCreation({ kind: "group", project: record.homeProject });
+            else createThreadGroup();
             return;
           case "rename":
             setRenamingGroupId(groupId ?? UNGROUPED_RENAME_ID);

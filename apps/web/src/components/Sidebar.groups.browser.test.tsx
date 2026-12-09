@@ -306,6 +306,19 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     }),
   ]);
 
+  async function groupBy(name: string) {
+    await page.getByRole("button", { name: /^View:/ }).click();
+    await page.getByRole("menuitemradio", { name, exact: true }).click();
+  }
+  await groupBy("Project");
+  await page.getByRole("button", { name: "Demo group actions" }).click();
+  await page.getByRole("menuitem", { name: "New group", exact: true }).click();
+  await expect.element(page.getByRole("textbox", { name: "Group name" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Group name" }).fill("Project group");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();
+  await groupBy("Named groups");
+
   await expect.element(page.getByText("Finish rollout")).toBeVisible();
   await expect.element(otherHeader.getByLabelText("Initiative active")).toBeInTheDocument();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
@@ -352,5 +365,5 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
     .not.toHaveAttribute("href");
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
-  expect(mutations).toHaveBeenCalledTimes(3);
+  expect(mutations).toHaveBeenCalledTimes(4);
 });
