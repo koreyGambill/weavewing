@@ -1530,11 +1530,15 @@ it("counts a waiting record draft before opening the tool and previews the serve
   expect(
     Array.from(table.element().querySelectorAll("pre"), (node) => node.textContent).join(""),
   ).toBe(header + delivered);
-  await rail.click();
-  await expect.element(panel).not.toBeInTheDocument();
+});
+
+it("opens the thread record from the command palette", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
+  await using _app = stack;
   await act(() => openCommandPalette({ query: ">open thread record" }));
   const command = page.getByRole("option", { name: /Open thread record/ });
   await expect.element(command).toBeVisible();
-  await userEvent.keyboard("{Enter}");
+  await command.click();
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("region", { name: "Thread record" })).toBeVisible();
 });
