@@ -898,11 +898,7 @@ const PostMessage = memo(function PostMessage({
       {post.body ? (
         <>
           <div
-            className={
-              showPreview
-                ? "relative max-h-21 overflow-clip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-background"
-                : undefined
-            }
+            className={showPreview ? "max-h-21 overflow-clip" : undefined}
             inert={showPreview || undefined}
           >
             <ChatMarkdown
@@ -913,6 +909,11 @@ const PostMessage = memo(function PostMessage({
               untrustedContent
             />
           </div>
+          {showPreview ? (
+            <div className="text-xs text-muted-foreground" aria-hidden>
+              …
+            </div>
+          ) : null}
           {longPost ? (
             <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
               {showPreview ? "Show full" : "Collapse"}

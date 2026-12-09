@@ -2920,6 +2920,7 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
   expect(formattedPreview.element().tagName).toBe("STRONG");
   expect(preview).not.toBeNull();
   expect(preview?.contains(show.element())).toBe(false);
+  await expect.element(article.getByText("…", { exact: true })).toBeVisible();
   for (const control of [link, load]) {
     const bounds = control.getBoundingClientRect();
     expect(bounds.top).toBeGreaterThanOrEqual(preview!.getBoundingClientRect().bottom);
