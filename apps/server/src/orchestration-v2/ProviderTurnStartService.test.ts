@@ -2363,7 +2363,7 @@ effectIt.effect("refuses unsupported resume instead of manufacturing a user prom
   }),
 );
 
-effectIt.effect.each([
+effectIt.effect.each(([
   { contextRun: "current", runtimeMode: "full-access", context: "SIDE_CHAT_CONTEXT" },
   { contextRun: "failed", runtimeMode: "full-access", context: "SIDE_CHAT_CONTEXT" },
   { contextRun: "cancelled", runtimeMode: "full-access", context: "SIDE_CHAT_CONTEXT" },
@@ -2543,9 +2543,9 @@ effectIt.effect.each([
   ["muse", true],
   ["opencode", true],
   ["pi", true],
-] as const)(
-  "uses %s's record delivery policy after the first prompt",
-  (driver, observesCompaction) =>
+] as const).map(([driver, observesCompaction]) => ({ driver, observesCompaction })))(
+  "uses $driver's record delivery policy after the first prompt",
+  ({ driver, observesCompaction }) =>
     Effect.gen(function* () {
       const threadRecord = "A confirmed release record.";
       for (const latest of [0, 12]) {
@@ -2585,6 +2585,7 @@ effectIt.effect.each(["goal", "resume"] as const)(
         manualContinuation: mode === "resume",
         sideChat: { contextRun: "delivered" },
       });
+      deferred.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
       yield* deferred.start;
       expect(deferred.startTurn).toHaveBeenCalledOnce();
       expect(deferred.startTurn.mock.calls[0]?.[0].message.text).not.toContain(common.threadRecord);
