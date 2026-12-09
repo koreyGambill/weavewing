@@ -1364,6 +1364,22 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
   expect(
     getTileGroups(layout()).find((group) => group.id === "conversation-group")?.activeTabId,
   ).toBe("diff");
+
+  // Folded tabs keep their numbers from the tile's full tab order.
+  resize(0.085);
+  await vi.waitFor(() => expect(shownTabs()).toContain("diff"));
+  const order = ["Main chat", "diff", "notes", "New tab"];
+  const folded = order.filter((name) => !shownTabs().includes(name));
+  expect(folded).toContain("notes");
+  const foldedMenu = page.elementLocator(tile().querySelector("[data-fit-menu]")!);
+  await expect.element(foldedMenu).toBeVisible();
+  await foldedMenu.click();
+  await screen.getByRole("menuitem", { name: "Switch tab" }).click();
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
+    ).toEqual(folded.map((name) => `${order.indexOf(name) + 1}.${name}`)),
+  );
 });
 
 function overflowTile(fixture: Fixture, ratio = 1 / 3) {

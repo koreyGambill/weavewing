@@ -1215,7 +1215,7 @@ export function ThreadTileWorkspace(props: {
     tabIds: readonly string[],
     selectTab?: (tabId: string) => void,
   ) =>
-    tabIds.map((tabId, index) => {
+    tabIds.map((tabId) => {
       const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
       const icon = surface ? (
         <SurfaceIcon
@@ -1245,9 +1245,9 @@ export function ThreadTileWorkspace(props: {
           <span className="flex items-center gap-2">
             <span
               className="shrink-0 text-right tabular-nums text-muted-foreground"
-              style={{ width: `${String(tabIds.length).length + 1}ch` }}
+              style={{ width: `${String(group.tabs.length).length + 1}ch` }}
             >
-              {index + 1}.
+              {group.tabs.indexOf(tabId) + 1}.
             </span>
             {icon}
             {label}
