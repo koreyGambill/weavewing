@@ -4,7 +4,6 @@ import {
   ChartGanttIcon,
   ChartNoAxesColumnIcon,
   SettingsIcon,
-  CircleHelpIcon,
   KeyboardIcon,
   FilesIcon,
   EyeIcon,
@@ -35,7 +34,6 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   "work-map": WorkflowIcon,
   usage: ChartNoAxesColumnIcon,
   settings: SettingsIcon,
-  "quick-help": CircleHelpIcon,
   "shortcut-reference": KeyboardIcon,
   "tool-settings": EyeIcon,
 };

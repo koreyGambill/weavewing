@@ -116,7 +116,6 @@ import {
   resolveSideAreaWidth,
   resolveViewLayout,
   type LockedThreadState,
-  type ViewId,
   SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
@@ -893,7 +892,7 @@ function SideArea({
       )}
       {!wide && (
         <div className="flex shrink-0 justify-end gap-1 border-t px-2 py-1">
-          <ToolHelpActions views={HELP_VIEWS} active={definition.id} />
+          <ShortcutReferenceAction active={definition.id === "shortcut-reference"} />
         </div>
       )}
     </aside>
@@ -1391,39 +1390,33 @@ function SortableToolVisibility({
   );
 }
 
-const HELP_VIEWS = [viewDefinition("quick-help"), viewDefinition("shortcut-reference")];
+const shortcutReference = viewDefinition("shortcut-reference");
 
-function ToolHelpActions({
-  views,
-  active,
-}: {
-  views: ReadonlyArray<ViewDefinition>;
-  active: ViewId | null;
-}) {
+function ShortcutReferenceAction({ active }: { active: boolean }) {
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
-  return views.map((entry) => (
-    <Tooltip key={entry.id}>
+  return (
+    <Tooltip>
       <TooltipTrigger
         render={
           <Button
-            data-strip-view={entry.id}
-            aria-label={entry.title}
-            aria-pressed={active === entry.id}
+            data-strip-view={shortcutReference.id}
+            aria-label={shortcutReference.title}
+            aria-pressed={active}
             size="icon-sm"
             variant="ghost-toggle"
-            {...toolTileDragProps(entry, tileOwner, null)}
-            onClick={() => dispatch({ type: "pressStripView", view: entry.id })}
+            {...toolTileDragProps(shortcutReference, tileOwner, null)}
+            onClick={() => dispatch({ type: "pressStripView", view: shortcutReference.id })}
           />
         }
       >
-        <entry.icon />
+        <shortcutReference.icon />
       </TooltipTrigger>
-      <TooltipPopup side="left">{entry.title}</TooltipPopup>
+      <TooltipPopup side="left">{shortcutReference.title}</TooltipPopup>
     </Tooltip>
-  ));
+  );
 }
 
 function StripViewMark({

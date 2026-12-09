@@ -1,4 +1,5 @@
 import type { KeybindingCommand } from "@weave/contracts";
+import { RELEASE_REPOSITORY } from "@weave/shared/releaseIdentity";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import {
@@ -134,6 +135,14 @@ function ShortcutReferenceContent({ compact = false }: { compact?: boolean }) {
         </Button>
       </div>
       <DialogPanel>
+        <a
+          className="mb-4 inline-block text-sm underline"
+          href={`https://github.com/${RELEASE_REPOSITORY}/tree/main/docs/user`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Weavewing user guides
+        </a>
         <div inert={!canWriteSettings} className="flex flex-col gap-6">
           {isAddingBinding ? (
             <SettingsGroup>

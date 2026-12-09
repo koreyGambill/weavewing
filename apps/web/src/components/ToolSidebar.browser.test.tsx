@@ -571,7 +571,7 @@ it("closes a page view's panel on the first Escape after a thread view was maxim
   await expect.element(panel).not.toBeInTheDocument();
 });
 
-it.each(["Pull requests", "Quick help", "Usage"])(
+it.each(["Pull requests", "Usage"])(
   "opens %s in the same side panel from the tools rail",
   async (name) => {
     const { stack, screen } = await mountApp([threadWithHistory("picker", 1)], 1280);
@@ -593,6 +593,7 @@ it("opens Shortcut reference from beside Settings in the Threads footer", async 
   await threads.getByRole("button", { name: "Shortcut reference", exact: true }).click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("heading", { name: "Shortcut reference" })).toBeVisible();
+  await expect.element(panel.getByRole("link", { name: "Weavewing user guides" })).toBeVisible();
 });
 
 it("shows a way back for a view id with no page", async () => {
@@ -952,23 +953,24 @@ it("opens a tool from overflow and brings its button back when the window grows"
   const { stack, screen } = await mountApp([threadWithHistory("tool-overflow", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const quickHelp = toolbar.getByRole("button", { name: "Quick help" });
-  await expect.element(quickHelp).toBeVisible();
+  const usage = toolbar.getByRole("button", { name: "Usage", exact: true });
+  await expect.element(toolbar.getByRole("button", { name: "Quick help" })).not.toBeInTheDocument();
+  await expect.element(usage).toBeVisible();
 
-  await page.viewport(1280, 385);
-  await expect.element(quickHelp).not.toBeInTheDocument();
+  await page.viewport(1280, 350);
+  await expect.element(usage).not.toBeInTheDocument();
   await expect.element(toolbar.getByRole("button", { name: "Side panel settings" })).toBeVisible();
   await toolbar.getByRole("button", { name: "More tools" }).click();
-  const overflowHelp = page.getByRole("menuitem", { name: "Quick help" });
-  await expect.element(overflowHelp).toHaveAttribute("draggable", "true");
-  await overflowHelp.click();
+  const overflowUsage = page.getByRole("menuitem", { name: "Usage", exact: true });
+  await expect.element(overflowUsage).toHaveAttribute("draggable", "true");
+  await overflowUsage.click();
   await expect.element(screen.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   await expect
     .element(toolbar.getByRole("button", { name: "More tools" }))
     .toHaveAttribute("aria-pressed", "true");
 
   await page.viewport(1280, 800);
-  await expect.element(quickHelp).toHaveAttribute("aria-pressed", "true");
+  await expect.element(usage).toHaveAttribute("aria-pressed", "true");
   await expect.element(toolbar.getByRole("button", { name: "More tools" })).not.toBeInTheDocument();
 });
 
@@ -1028,7 +1030,7 @@ it("applies a tools theme independently of the workspace", async () => {
   await expect.element(page.getByLabelText("Tools accent")).toHaveValue("#bd93f9");
   await userEvent.keyboard("{Escape}");
   await expect.element(toolbar).not.toHaveAttribute("data-tools-theme");
-  await toolbar.getByRole("button", { name: "Quick help", exact: true }).click();
+  await toolbar.getByRole("button", { name: "Usage", exact: true }).click();
   await expect.element(toolbar).toHaveAttribute("data-tools-theme", "dracula");
   await expect
     .element(screen.getByRole("complementary", { name: "Side panel" }))
@@ -1043,17 +1045,17 @@ it("applies a tools theme independently of the workspace", async () => {
   expect(document.documentElement.dataset.themeId).toBe(appTheme);
 });
 
-it("drags Quick Help from the tool rail into a tile", async () => {
-  const { stack, screen } = await mountApp([threadWithHistory("help-tile", 1)], 1280);
+it("drags Usage from the tool rail into a tile", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("usage-tile", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const quickHelp = toolbar.getByRole("button", { name: "Quick help", exact: true });
-  await expect.element(quickHelp).toHaveAttribute("draggable", "true");
+  const usage = toolbar.getByRole("button", { name: "Usage", exact: true });
+  await expect.element(usage).toHaveAttribute("draggable", "true");
   const canvas = screen.container.querySelector(".workspace-tile-canvas")!;
   const bounds = canvas.getBoundingClientRect();
   const dataTransfer = new DataTransfer();
   await act(() =>
-    quickHelp.element().dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer })),
+    usage.element().dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer })),
   );
   await act(() =>
     canvas.dispatchEvent(
@@ -1066,7 +1068,7 @@ it("drags Quick Help from the tool rail into a tile", async () => {
       }),
     ),
   );
-  await expect.element(screen.getByRole("tab", { name: "Quick help", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Usage", exact: true })).toBeVisible();
 });
 
 it("explains why the last visible thread view cannot be hidden", async () => {

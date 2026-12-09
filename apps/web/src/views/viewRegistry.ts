@@ -23,7 +23,6 @@ import { WorkMapView } from "./WorkMapView";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
-import { useToolSidebarStore } from "../toolSidebarStore";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
 import { ArtifactsCount, ChecklistCount, LinksCount, QuestionsCount } from "./threadViewCounts";
@@ -43,7 +42,6 @@ const UsageTool = lazy(async () => ({
 const ToolSettingsView = lazy(async () => ({
   default: (await import("../components/ToolSidebar")).ToolSettingsView,
 }));
-const QuickHelp = lazy(() => import("../components/sidebar/QuickHelp"));
 const ShortcutReference = lazy(async () => ({
   default: (await import("../components/sidebar/ShortcutReferenceDialog")).ShortcutReference,
 }));
@@ -241,24 +239,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     hosts: ["panel", "tile"],
     minWidthPx: 0,
     render: () => createElement(Suspense, { fallback: null }, createElement(UsageTool)),
-  },
-  "quick-help": {
-    id: "quick-help",
-    title: VIEW_TITLES["quick-help"],
-    icon: VIEW_ICONS["quick-help"],
-    about: "Tips for using tools, agents, and conversation history.",
-    scope: "global",
-    hosts: ["panel", "tile"],
-    minWidthPx: 0,
-    render: () =>
-      createElement(
-        Suspense,
-        { fallback: null },
-        createElement(QuickHelp, {
-          onShortcuts: () =>
-            useToolSidebarStore.getState().dispatch({ type: "show", view: "shortcut-reference" }),
-        }),
-      ),
   },
   "tool-settings": {
     id: "tool-settings",

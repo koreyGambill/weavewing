@@ -68,9 +68,32 @@ describe("side area", () => {
     expect(
       restoreSideArea({
         ...basePanel,
-        toolOrder: ["usage", "settings", "unknown", "usage", "checklist"],
+        toolOrder: ["usage", "quick-help", "settings", "unknown", "usage", "checklist"],
       }).toolOrder,
     ).toEqual(reordered.toolOrder);
+  });
+
+  it("closes a saved Quick Help panel while retaining its sidebar preferences", () => {
+    expect(
+      restoreSideArea({
+        ...basePanel,
+        open: true,
+        view: "quick-help",
+        width: 420,
+        pinned: true,
+        stripExpanded: true,
+        hidden: ["quick-help", "usage"],
+        threadView: "links",
+      }),
+    ).toMatchObject({
+      open: false,
+      view: "details",
+      width: 420,
+      pinned: true,
+      stripExpanded: true,
+      hidden: ["usage"],
+      threadView: "links",
+    });
   });
 
   it("keeps the Inbox first, whatever order was stored or dragged", () => {
@@ -178,7 +201,6 @@ describe("side area", () => {
       "work-map",
       "usage",
       "settings",
-      "quick-help",
       "shortcut-reference",
       "tool-settings",
     ]);

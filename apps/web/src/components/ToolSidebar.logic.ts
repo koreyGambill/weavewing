@@ -20,7 +20,6 @@ const GLOBAL_VIEW_IDS = [
   "work-map",
   "usage",
   "settings",
-  "quick-help",
   "shortcut-reference",
   "tool-settings",
 ] as const;
@@ -76,7 +75,6 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   "work-map": "Work map",
   usage: "Usage",
   settings: "Settings",
-  "quick-help": "Quick help",
   "shortcut-reference": "Shortcut reference",
   "tool-settings": "Tool settings",
 };
@@ -240,12 +238,12 @@ export function restoreSideArea(value: unknown): SideAreaState {
     const { open, width, pinned, locked } = current.value;
     const shown =
       migrateViewTarget(current.value.selectedView) ?? migrateViewTarget(current.value.view);
-    if (shown === null) return INITIAL_SIDE_AREA;
-    const { view } = shown;
+    if (shown === null && current.value.view !== "quick-help") return INITIAL_SIDE_AREA;
+    const view = shown?.view ?? INITIAL_SIDE_AREA.view;
     const remembered = migrateViewTarget(current.value.threadView);
     const last = remembered && isThreadViewId(remembered.view) ? remembered : shown;
     return {
-      open,
+      open: open && shown !== null,
       stripVisible: current.value.stripVisible ?? INITIAL_SIDE_AREA.stripVisible,
       stripExpanded: current.value.stripExpanded ?? INITIAL_SIDE_AREA.stripExpanded,
       view,
@@ -257,9 +255,9 @@ export function restoreSideArea(value: unknown): SideAreaState {
       arrival: null,
       hidden: restoreHiddenViews(current.value.hidden),
       toolOrder: restoreToolOrder(current.value.toolOrder),
-      revealSection: shown.section ?? null,
-      threadView: isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
-      threadSection: last.section ?? null,
+      revealSection: shown?.section ?? null,
+      threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
+      threadSection: last?.section ?? null,
     };
   }
   const legacy = decodeLegacyToolSidebar(value);
