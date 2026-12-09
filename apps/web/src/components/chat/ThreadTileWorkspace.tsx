@@ -3097,8 +3097,9 @@ export function ThreadTileWorkspace(props: {
                           if (
                             !current ||
                             current.ids[0] !== line.id ||
-                            dividerSegmentAt(hoveredGrid.segmentLines, current.position)?.id ===
-                              dividerSegmentAt(hoveredGrid.segmentLines, position)?.id
+                            (current.shift === shift &&
+                              dividerSegmentAt(hoveredGrid.segmentLines, current.position)?.id ===
+                                dividerSegmentAt(hoveredGrid.segmentLines, position)?.id)
                           )
                             return current;
                           return { ...current, shift, position };

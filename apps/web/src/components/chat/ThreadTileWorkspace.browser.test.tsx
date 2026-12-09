@@ -1035,6 +1035,10 @@ it.each([
       await userEvent.keyboard("{/Shift}");
       await vi.waitFor(() => expect(visibleStrokes()).toEqual([[0, 50]]));
       if (shared) {
+        pointer("pointermove", edge, 0, true);
+        await vi.waitFor(() => expect(visibleStrokes()).toEqual([[0, 100]]));
+        pointer("pointermove", edge, 0);
+        await vi.waitFor(() => expect(visibleStrokes()).toEqual([[0, 50]]));
         await hoverAt(0.75);
         await vi.waitFor(() => expect(visibleStrokes()).toEqual([[50, 100]]));
       }
