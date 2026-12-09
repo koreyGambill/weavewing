@@ -163,8 +163,11 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
+import { hasOpenDelegateBelow, openDelegateInProject } from "../state/delegateSettlement.logic";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -1292,6 +1295,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const settleFinishedDelegates = useSettleFinishedDelegates();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -1769,6 +1773,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (group: SidebarProjectSnapshot, position: { x: number; y: number }) => {
       const api = readLocalApi();
       if (!api) return;
+      const shells = readThreadShells();
+      const delegateTargets = group.memberProjectRefs.flatMap((project) => {
+        if (!readCanSettleDelegates(project.environmentId)) return [];
+        const threadId = openDelegateInProject(shells, project);
+        return threadId === null ? [] : [{ environmentId: project.environmentId, threadId }];
+      });
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1790,6 +1800,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: "Pin project", icon: "pin" },
                   ]
                 : []),
+              ...(delegateTargets.length > 0
+                ? [
+                    {
+                      id: "settle-delegates",
+                      label: "Settle finished delegates",
+                      icon: "circle-check",
+                    },
+                  ]
+                : []),
               { id: "project-settings", label: "Project settings", icon: "settings" },
             ],
             position,
@@ -1797,6 +1816,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
+          case "settle-delegates":
+            void settleFinishedDelegates(delegateTargets, "project");
+            return;
           case "new-thread":
             startThreadInProjectFolder(group);
             return;
@@ -3902,6 +3924,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...buildThreadActionMenuItems({
                 canHandoffThread:
                   thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
+                canSettleDelegates:
+                  readCanSettleDelegates(threadRef.environmentId) &&
+                  hasOpenDelegateBelow(readThreadShells(), threadRef),
                 canOperate: readEnvironmentScope(
                   threadRef.environmentId,
                   AuthOrchestrationOperateScope,
@@ -4066,6 +4091,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unsettle":
             attemptUnsettle(threadRef);
+            return;
+          case "settle-delegates":
+            void settleFinishedDelegates([threadRef], "thread");
             return;
           case "unsnooze":
             attemptUnsnooze(threadRef);

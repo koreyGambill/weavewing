@@ -34,8 +34,11 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
+  readThreadShells,
   useProjects,
 } from "../state/entities";
+import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
+import { hasOpenDelegateBelow } from "../state/delegateSettlement.logic";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -99,6 +102,7 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const settleFinishedDelegates = useSettleFinishedDelegates();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -153,6 +157,9 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canHandoffThread:
           thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
+        canSettleDelegates:
+          readCanSettleDelegates(threadRef.environmentId) &&
+          hasOpenDelegateBelow(readThreadShells(), threadRef),
         canChangeFolder: true,
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
@@ -245,6 +252,9 @@ export function useThreadActionMenu(input: {
           return;
         case "unsettle":
           await reportFailure("Failed to un-settle thread", () => unsettleThread(threadRef));
+          return;
+        case "settle-delegates":
+          await settleFinishedDelegates([threadRef], "thread");
           return;
         case "unsnooze":
           await reportFailure("Failed to wake thread", () => unsnoozeThread(threadRef));

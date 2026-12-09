@@ -19,6 +19,9 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  canSettleDelegates: new Set<string>(),
+  shells: [] as unknown[],
+  settledDelegates: [] as unknown[],
   effects: [] as string[],
   completed: deferred<void>(),
   show: vi.fn<
@@ -53,7 +56,15 @@ vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
 }));
+vi.mock("../state/delegateSettlement", () => ({
+  readCanSettleDelegates: (environmentId: string) => state.canSettleDelegates.has(environmentId),
+  useSettleFinishedDelegates: () => async (targets: unknown, scope: unknown) => {
+    state.settledDelegates.push({ targets, scope });
+    recordEffect("settle-delegates");
+  },
+}));
 vi.mock("../state/entities", () => ({
+  readThreadShells: () => state.shells,
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readThreadShell: () => ({
@@ -165,6 +176,9 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 
 beforeEach(() => {
   state.granted = new Set(["primary"]);
+  state.canSettleDelegates = new Set();
+  state.shells = [];
+  state.settledDelegates = [];
   state.effects = [];
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
@@ -197,5 +211,55 @@ describe("thread menu permissions", () => {
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+  });
+});
+
+describe("settle finished delegates", () => {
+  const openDelegate = {
+    environmentId: "secondary",
+    id: "delegate",
+    projectId: "project",
+    lineage: { parentThreadId: "thread", relationshipToParent: "subagent", rootThreadId: "thread" },
+    forkedFrom: { type: "node", nodeId: "node" },
+    settledOverride: null,
+    pinnedAt: null,
+    archivedAt: null,
+  };
+  const offered = () => state.show.mock.calls[0]![0].some((item) => item.id === "settle-delegates");
+
+  it("settles the delegates below the thread when one is open and dispatch is allowed", async () => {
+    state.granted.add("secondary");
+    state.canSettleDelegates.add("secondary");
+    state.shells = [openDelegate];
+    state.show.mockResolvedValue("settle-delegates");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(offered()).toBe(true);
+    expect(state.settledDelegates).toEqual([{ targets: [target], scope: "thread" }]);
+  });
+
+  it("is not offered without dispatch permission", async () => {
+    state.granted.add("secondary");
+    state.shells = [openDelegate];
+    state.show.mockImplementation(async () => {
+      state.completed.resolve();
+      return null;
+    });
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(offered()).toBe(false);
+  });
+
+  it("is not offered when every delegate below is settled", async () => {
+    state.granted.add("secondary");
+    state.canSettleDelegates.add("secondary");
+    state.shells = [{ ...openDelegate, settledOverride: "settled" }];
+    state.show.mockImplementation(async () => {
+      state.completed.resolve();
+      return null;
+    });
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(offered()).toBe(false);
   });
 });

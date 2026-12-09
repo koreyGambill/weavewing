@@ -15,6 +15,7 @@ export type ThreadActionMenuId =
   | "unpin"
   | "settle"
   | "unsettle"
+  | "settle-delegates"
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
@@ -82,6 +83,8 @@ export function buildDraftActionMenuItems(options: {
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   readonly canHandoffThread?: boolean;
+  /** Set when a delegate below the thread is still open and this connection may settle it. */
+  readonly canSettleDelegates?: boolean;
   readonly canFind?: boolean;
   readonly canOpenChanges?: boolean;
   readonly showThreadTools?: boolean;
@@ -183,6 +186,15 @@ export function buildThreadActionMenuItems(
           state.isSettled
             ? { id: "unsettle" as const, label: "Un-settle thread", icon: "circle-check" }
             : { id: "settle" as const, label: "Settle thread", icon: "circle-check" },
+        ]
+      : []),
+    ...(state.canSettleDelegates
+      ? [
+          {
+            id: "settle-delegates" as const,
+            label: "Settle finished delegates",
+            icon: "circle-check",
+          },
         ]
       : []),
     ...(state.supports.snooze
