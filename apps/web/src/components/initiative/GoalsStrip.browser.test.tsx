@@ -313,6 +313,10 @@ it("shows page loading and missing states and edits initiative status and metada
   const heading = page.getByRole("heading", { name: "Improve navigation", level: 1 });
   await expect.element(heading, { timeout: 3500 }).toBeVisible();
   expect(heading.element().closest("[data-sidebar-resize-width]")).not.toBeNull();
+  const addGoal = page.getByRole("button", { name: "Add goal" });
+  await expect.element(addGoal).toBeVisible();
+  expect(getComputedStyle(addGoal.element()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+
   const status = page.getByRole("combobox", { name: "Initiative status" });
   await expect.element(status, { timeout: 3500 }).toHaveTextContent("Active");
   await status.click();

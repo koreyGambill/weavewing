@@ -230,16 +230,23 @@ function InitiativeContent({
         )}
       </header>
       <section aria-labelledby="initiative-goals-title">
-        <h2 id="initiative-goals-title" className="font-medium">
-          Goals
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="initiative-goals-title" className="font-medium">
+            Goals
+          </h2>
+          {canEdit && (
+            <Button size="sm" onClick={() => setAdding(true)}>
+              Add goal
+            </Button>
+          )}
+        </div>
         <GoalList
           environmentId={environmentId}
           initiative={initiative}
           threads={threads}
           rows={rows}
           allRows={rows}
-          onAdd={canEdit ? () => setAdding(true) : undefined}
+          onAdd={undefined}
         />
       </section>
       <section aria-labelledby="initiative-threads-title">
