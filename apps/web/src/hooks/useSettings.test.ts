@@ -21,6 +21,8 @@ import {
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
 } from "./useSettings";
+import * as Schema from "effect/Schema";
+import { removeLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
 import { applyServerSettingsPatch } from "@weave/shared/serverSettings";
 
 beforeEach(() => {
@@ -41,6 +43,42 @@ describe("client settings hydration", () => {
   };
   const onboardingCompletedAt = "2026-09-05T12:00:00.000Z";
   const complete = (current: ClientSettings) => ({ ...current, onboardingCompletedAt });
+
+  it.each([false, true])("restores legacy dense rows with wrapping set to %s", async (wrap) => {
+    const legacyKey = "weave:sidebar:dense-rows";
+    setLocalStorageItem(legacyKey, true, Schema.Boolean);
+    try {
+      persistenceMocks.getClientSettings.mockResolvedValue({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarThreadTitleWrap: wrap,
+      });
+
+      await ensureClientSettingsHydrated();
+
+      expect(getClientSettings()).toMatchObject({
+        sidebarThreadTitleWrap: wrap,
+        sidebarThreadDenseRows: !wrap,
+      });
+    } finally {
+      removeLocalStorageItem(legacyKey);
+    }
+  });
+
+  it("keeps wrapping when both row preferences were saved as enabled", async () => {
+    const conflictingSettings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarThreadTitleWrap: true,
+      sidebarThreadDenseRows: true,
+    };
+    persistenceMocks.getClientSettings.mockResolvedValue(conflictingSettings);
+
+    await ensureClientSettingsHydrated();
+
+    expect(getClientSettings()).toMatchObject({
+      sidebarThreadTitleWrap: true,
+      sidebarThreadDenseRows: false,
+    });
+  });
 
   it("waits for saved model preferences before applying the first server edit", async () => {
     const provider = ProviderInstanceId.make("codex_work");
@@ -167,6 +205,27 @@ describe("client settings hydration", () => {
 });
 
 describe("persistClientSettingsPatch", () => {
+  it("turns off the other sidebar row preference in the same settings write", async () => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    await persistClientSettingsPatch({ sidebarThreadTitleWrap: true });
+
+    const dense = { sidebarThreadDenseRows: true };
+    const secondWrite = persistClientSettingsPatch(dense);
+    expect(getClientSettings()).toMatchObject({ ...dense, sidebarThreadTitleWrap: false });
+    await secondWrite;
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...dense, sidebarThreadTitleWrap: false }),
+    );
+
+    const wrapped = { sidebarThreadTitleWrap: true };
+    const thirdWrite = persistClientSettingsPatch(wrapped);
+    expect(getClientSettings()).toMatchObject({ ...wrapped, sidebarThreadDenseRows: false });
+    await thirdWrite;
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...wrapped, sidebarThreadDenseRows: false }),
+    );
+  });
+
   it("waits for settings writes in request order", async () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     let finishFirst!: () => void;

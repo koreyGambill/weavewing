@@ -44,6 +44,7 @@ import {
   resolveModelPreferences,
 } from "@weave/shared/serverSettings";
 import * as Equal from "effect/Equal";
+import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -53,6 +54,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { getLocalStorageItem } from "./useLocalStorage";
 import { useTheme } from "./useTheme";
 import {
   environmentSession,
@@ -64,6 +66,7 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
+const LEGACY_DENSE_ROWS_KEY = "weave:sidebar:dense-rows";
 
 type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
@@ -88,6 +91,32 @@ function emitClientSettingsHydrationChange() {
   for (const listener of clientSettingsHydrationListeners) {
     listener();
   }
+}
+
+function normalizeSidebarRowDisplay<T extends ClientSettingsPatch>(
+  settings: T,
+  preferDense = false,
+): T {
+  if (settings.sidebarThreadTitleWrap && !(preferDense && settings.sidebarThreadDenseRows)) {
+    return { ...settings, sidebarThreadDenseRows: false };
+  }
+  return settings.sidebarThreadDenseRows
+    ? { ...settings, sidebarThreadTitleWrap: false }
+    : settings;
+}
+
+function restoreClientSettings(persisted: ClientSettings | null): ClientSettings {
+  const settings = { ...DEFAULT_CLIENT_SETTINGS, ...persisted };
+  if (settings.sidebarThreadDenseRows === undefined) {
+    try {
+      const dense = getLocalStorageItem(LEGACY_DENSE_ROWS_KEY, Schema.Boolean);
+      if (dense !== null)
+        return normalizeSidebarRowDisplay({ ...settings, sidebarThreadDenseRows: dense });
+    } catch {
+      // An unavailable legacy preference must not block loading the current settings.
+    }
+  }
+  return normalizeSidebarRowDisplay(settings);
 }
 
 function getClientSettingsSnapshot(): ClientSettings {
@@ -151,9 +180,7 @@ async function hydrateClientSettings(): Promise<void> {
       if (hydrationGeneration !== clientSettingsHydrationGeneration) {
         return;
       }
-      if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
-      }
+      replaceClientSettingsSnapshot(restoreClientSettings(persistedSettings));
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
       );
@@ -184,7 +211,7 @@ function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
-      replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      replaceClientSettingsSnapshot(restoreClientSettings(persistedSettings));
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {
@@ -207,9 +234,10 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
 }
 
 export function persistClientSettingsPatch(
-  patch: ClientSettingsPatch,
+  input: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
+  const patch = normalizeSidebarRowDisplay(input);
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -255,7 +283,11 @@ export async function persistClientSettingsUpdate(
     }
     for (;;) {
       const current = getClientSettingsSnapshot();
-      const next = update(current);
+      const updated = update(current);
+      const preferDense =
+        updated.sidebarThreadDenseRows !== current.sidebarThreadDenseRows &&
+        updated.sidebarThreadTitleWrap === current.sidebarThreadTitleWrap;
+      const next = normalizeSidebarRowDisplay(updated, preferDense);
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);

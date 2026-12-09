@@ -443,7 +443,6 @@ const SNOOZED_SHELF_EXPANDED_KEY = "weave:sidebar:snoozed-expanded";
 const GROUP_BY_KEY = "weave:sidebar:group-by";
 // Entries are `${groupBy}:${section key}`, so each grouping remembers its own closed sections.
 const GROUP_BY_COLLAPSED_KEY = "weave:sidebar:group-by-collapsed";
-const DENSE_ROWS_KEY = "weave:sidebar:dense-rows";
 const THREAD_NUMBERS_KEY = "weave:sidebar:thread-numbers";
 const DENSE_PROJECT_ICONS_KEY = "weave:sidebar:dense-project-icons";
 const THREAD_ORDER_KEY = "weave:sidebar:thread-order";
@@ -1362,7 +1361,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const [denseRows, setDenseRows] = useLocalStorage(DENSE_ROWS_KEY, false, Schema.Boolean);
+  const denseRows = useClientSettings((settings) => settings.sidebarThreadDenseRows ?? false);
   const [showProjectIcons, setShowProjectIcons] = useLocalStorage(
     DENSE_PROJECT_ICONS_KEY,
     true,
@@ -4465,14 +4464,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           </MenuCheckboxItem>
                           <MenuCheckboxItem
                             variant="switch"
-                            checked={groupBy === "project" || denseRows}
+                            checked={
+                              denseRows || (groupBy === "project" && !sidebarThreadTitleWrap)
+                            }
                             disabled={groupBy === "project"}
                             aria-description={
                               groupBy === "project"
-                                ? "Project folders use compact rows."
+                                ? "Project folders use compact rows when title wrapping is off."
                                 : undefined
                             }
-                            onCheckedChange={(checked) => setDenseRows(Boolean(checked))}
+                            onCheckedChange={(checked) =>
+                              updateClientSettings({ sidebarThreadDenseRows: Boolean(checked) })
+                            }
                           >
                             Dense rows
                           </MenuCheckboxItem>
@@ -4771,7 +4774,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               )
                             : undefined;
                         const isCard =
-                          section === "active" || section === "pinned" || section === "working";
+                          sidebarThreadTitleWrap ||
+                          section === "active" ||
+                          section === "pinned" ||
+                          section === "working";
                         const rowVariant = folderRow
                           ? "folder"
                           : isCard

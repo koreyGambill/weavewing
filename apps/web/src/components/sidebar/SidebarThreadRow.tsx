@@ -1129,7 +1129,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const showSnoozeButton =
-    canOperateThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
+    variantAction === "settle" &&
+    canOperateThread &&
+    props.snoozeSupported &&
+    canSnooze(thread, { now: snoozeGateNow });
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
@@ -1481,10 +1484,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
   const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
   const detailsLocality = rowLayout.details.includes("machine") ? computerLocalityIcon : null;
-  const indefiniteWakeLabel =
-    variantAction === "unsnooze" && isIndefiniteThreadSnooze(thread.snoozedUntil)
-      ? props.snoozeWakeLabelText
-      : null;
+  const wakeLabel = variantAction === "unsnooze" ? props.snoozeWakeLabelText : null;
+  const indefiniteWakeLabel = isIndefiniteThreadSnooze(thread.snoozedUntil) ? wakeLabel : null;
+  const timedWakeLabel =
+    wakeLabel !== null && indefiniteWakeLabel === null ? (
+      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+        {/* The clock tells a wake time from an age at a glance. */}
+        <AlarmClockIcon aria-hidden className="size-3" />
+        {wakeLabel}
+      </span>
+    ) : null;
+  const activityTimestamp =
+    variantAction === "unsettle"
+      ? resolveSettledThreadTimestamp(thread)
+      : resolveThreadActivityTimestamp(thread);
   const detailsLine =
     detailsItems.length === 0 &&
     detailsAutomation === null &&
@@ -1637,13 +1650,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
-                    {indefiniteWakeLabel !== null ? null : variantAction === "unsnooze" &&
-                      props.snoozeWakeLabelText !== null ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
-                        {/* The clock tells a wake time from an age at a glance. */}
-                        <AlarmClockIcon aria-hidden className="size-3" />
-                        {props.snoozeWakeLabelText}
-                      </span>
+                    {indefiniteWakeLabel !== null ? null : timedWakeLabel !== null ? (
+                      timedWakeLabel
                     ) : (inFolder ? isWokeStatus : isWoke) ? (
                       <Tooltip>
                         <TooltipTrigger
@@ -1674,13 +1682,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </span>
                     ) : rowVisibility.activityTime !== "hidden" ? (
                       <span className="text-xs">
-                        <RelativeTimeLabel
-                          timestamp={
-                            variantAction === "unsettle"
-                              ? resolveSettledThreadTimestamp(thread)
-                              : resolveThreadActivityTimestamp(thread)
-                          }
-                        />
+                        <RelativeTimeLabel timestamp={activityTimestamp} />
                       </span>
                     ) : null}
                   </span>
@@ -1756,6 +1758,28 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </li>
     );
   }
+
+  const cardAction =
+    variantAction === "unsnooze"
+      ? {
+          supported: props.snoozeSupported,
+          label: "Wake thread now",
+          Icon: AlarmClockOffIcon,
+          click: handleUnsnoozeClick,
+        }
+      : variantAction === "unsettle"
+        ? {
+            supported: props.settlementSupported,
+            label: "Un-settle thread",
+            Icon: Undo2Icon,
+            click: handleUnsettleClick,
+          }
+        : {
+            supported: props.settlementSupported,
+            label: "Settle thread",
+            Icon: CheckIcon,
+            click: handleSettleClick,
+          };
 
   return (
     <li
@@ -1866,7 +1890,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   )}
                 >
                   <span className="flex items-center self-center justify-self-end tabular-nums text-secondary-label">
-                    {topStatus ? (
+                    {indefiniteWakeLabel !== null ? null : timedWakeLabel !== null ? (
+                      timedWakeLabel
+                    ) : topStatus && variantAction !== "unsettle" ? (
                       isWokeStatus ? (
                         <Tooltip>
                           <TooltipTrigger
@@ -1917,7 +1943,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         </span>
                       )
                     ) : rowVisibility.activityTime !== "hidden" ? (
-                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                      <RelativeTimeLabel timestamp={activityTimestamp} />
                     ) : null}
                   </span>
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
@@ -1929,7 +1955,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {!showsDropVerb &&
             !isRenaming &&
             props.sweepAction === null &&
-            (props.settlementSupported || showSnoozeButton || hasUnsentDraft) ? (
+            (cardAction.supported || showSnoozeButton || hasUnsentDraft) ? (
               <span
                 className={cn(
                   // Mouse clicks leave Settle focused; focus-within would pin controls over
@@ -1964,23 +1990,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     environmentId={thread.environmentId}
                   />
                 ) : null}
-                {props.settlementSupported ? (
+                {cardAction.supported ? (
                   <Tooltip>
                     <TooltipTrigger
                       render={
                         <button
                           type="button"
-                          aria-label="Settle thread"
-                          onClick={handleSettleClick}
+                          aria-label={cardAction.label}
+                          onClick={cardAction.click}
                           onPointerDown={handleActionPointerDown}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
                         />
                       }
                     >
-                      <CheckIcon className="size-3.5" />
-                      Settle
+                      <cardAction.Icon className="size-3.5" />
+                      {variantAction === "settle" ? "Settle" : null}
                     </TooltipTrigger>
-                    <TooltipPopup>Settle thread</TooltipPopup>
+                    <TooltipPopup>{cardAction.label}</TooltipPopup>
                   </Tooltip>
                 ) : null}
               </span>

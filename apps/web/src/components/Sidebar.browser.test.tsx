@@ -42,6 +42,7 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SidebarRowSettings } from "./settings/SidebarRowSettings";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -280,6 +281,139 @@ it("lets the View menu hide and restore the thread icon", async () => {
   await expect
     .element(screen.getByRole("menuitemcheckbox", { name: "Ungrouped header" }))
     .toBeDisabled();
+});
+
+it("shows mutually exclusive row display options in the View menu", async () => {
+  const activeProject = project("active");
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+  using storage = new DisposableStack();
+  const previousSettings = getClientSettings();
+  storage.defer(() => __setClientSettingsForTests(previousSettings));
+  for (const key of [
+    "weave:client-settings:v1",
+    "weave:sidebar:group-by",
+    "weave:sidebar:dense-rows",
+  ]) {
+    const previous = localStorage.getItem(key);
+    storage.defer(() => {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    });
+    localStorage.removeItem(key);
+  }
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+
+  await using screen = await render(
+    <>
+      <style>{appCss}</style>
+      <SidebarRowSettings />
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
+  const wrap = screen.getByRole("menuitemcheckbox", { name: "Wrap thread titles" });
+  const dense = screen.getByRole("menuitemcheckbox", { name: "Dense rows" });
+  await userEvent.click(dense);
+  await expect.element(dense).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(wrap);
+  expect(wrap.element()).toHaveAttribute("aria-checked", "true");
+  expect(dense.element()).toHaveAttribute("aria-checked", "false");
+  await userEvent.click(dense);
+  expect(dense.element()).toHaveAttribute("aria-checked", "true");
+  expect(wrap.element()).toHaveAttribute("aria-checked", "false");
+
+  await userEvent.keyboard("{Escape}");
+  const settingsWrap = screen.getByRole("switch", { name: "Wrap thread titles" });
+  await expect.element(settingsWrap).not.toBeChecked();
+  await userEvent.click(settingsWrap);
+  await expect.element(settingsWrap).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
+  await expect.element(wrap).toHaveAttribute("aria-checked", "true");
+  await expect.element(dense).toHaveAttribute("aria-checked", "false");
+
+  await userEvent.click(screen.getByRole("menuitemradio", { name: "Project", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: /^View: grouped by project/ }));
+  await expect.element(dense).toHaveAttribute("aria-checked", "false");
+});
+
+it("lays wrapped snoozed and settled titles out in standard thread cards", async () => {
+  await page.viewport(1280, 800);
+  const activeProject = project("active");
+  const longTitle = "A long title with enough words to wrap across several lines of the sidebar";
+  const threads = [
+    { ...threadShell(activeProject.id, 0), title: `Active: ${longTitle}` },
+    {
+      ...threadShell(activeProject.id, 1),
+      title: `Snoozed: ${longTitle}`,
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+      snoozedAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      ...threadShell(activeProject.id, 2),
+      title: `Settled: ${longTitle}`,
+      settledOverride: "settled" as const,
+      settledAt: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        activeProject.environmentId,
+        {
+          scratchWorkspaceRoot: null,
+          shellThreadFamilies: false,
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
+
+  const previousSettings = getClientSettings();
+  using settings = new DisposableStack();
+  settings.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadTitleWrap: true });
+
+  await using screen = await render(
+    <>
+      <style>{appCss}</style>
+      <SidebarProvider style={{ height: 700, minHeight: 700 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </>,
+  );
+  for (const shelf of ["snoozed", "settled"]) {
+    const header = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="shelf:${shelf}"]`,
+    );
+    if (header?.getAttribute("aria-expanded") === "false") await act(() => header.click());
+  }
+
+  for (const thread of threads) {
+    const title = screen.getByText(thread.title, { exact: true });
+    await expect.element(title).toBeVisible();
+    const row = title.element().closest("[data-sidebar-row]");
+    if (thread.title.startsWith("Snoozed:")) {
+      expect(row).toHaveAttribute("data-sidebar-parent", "shelf:snoozed");
+    }
+    if (thread.title.startsWith("Settled:")) {
+      expect(row).toHaveAttribute("data-sidebar-parent", "shelf:settled");
+    }
+    expect(row).toHaveAttribute("data-testid", "sidebar-row-card");
+    const lines = document.createRange();
+    lines.selectNodeContents(title.element());
+    expect(lines.getClientRects().length).toBeGreaterThan(1);
+  }
+  await expect.element(screen.getByRole("button", { name: "Wake thread now" })).toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Un-settle thread" }))
+    .toBeInTheDocument();
 });
 
 it("alternates the current thread border color only on ordinary row clicks", async () => {
