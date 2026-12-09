@@ -1,3 +1,4 @@
+import { useVimStartFolder } from "~/editorPreferences";
 import {
   DownloadIcon,
   CopyIcon,
@@ -109,7 +110,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { openEditorFind, SearchableSource } from "./fileFind";
 import { resolveFileHeaderActions } from "./fileHeaderActions.logic";
 import { FileRemoteHeaderActions, useFileLinkState } from "./FileRemoteActions";
-import { fileVimCommand } from "./fileVimCommand";
+import { fileVimCommand, resolveVimDirectory } from "./fileVimCommand";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
@@ -1330,15 +1331,16 @@ export default function FilePreviewPanel({
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
-  const breadcrumbPath =
-    attachment !== undefined ? null : (relativePath ?? (folderTrail === undefined ? null : ""));
+  const breadcrumbPath = attachment !== undefined ? null : (relativePath ?? "");
   // Reset crumbs when a host trail reaches the workspace root and no longer passes through the current path.
   const breadcrumbTrail =
     breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
   // A trail implies a folder before reads settle, preventing file-preview flashes while navigating up.
   const isFolder =
     attachment === undefined &&
-    (file.isNotFile || (folderTrail !== undefined && file.data === null && file.error === null));
+    (relativePath === null ||
+      file.isNotFile ||
+      (folderTrail !== undefined && file.data === null && file.error === null));
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
   const treeRoot = hostFolderPath ?? filesRoot ?? cwd;
   const rootedTree = treeRoot !== cwd;
@@ -1582,7 +1584,7 @@ export default function FilePreviewPanel({
   };
   const absolutePath =
     breadcrumbPath === ""
-      ? cwd
+      ? (filesRoot ?? cwd)
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
@@ -1603,9 +1605,13 @@ export default function FilePreviewPanel({
     file.isFile &&
     !showsLargeText &&
     (isMedia || isPdf || (!isDocument && file.readError?.failure !== "binary_file"));
+  const [vimStartFolder] = useVimStartFolder();
+  const windows = serverConfig?.environment.platform.os === "windows";
+  const vimDirectory =
+    absolutePath === null ? null : resolveVimDirectory(absolutePath, cwd, isFolder, vimStartFolder);
   const vimCommand =
-    previewPath && absolutePath && !attachment && canOperateTerminal
-      ? fileVimCommand(absolutePath, serverConfig?.environment.platform.os === "windows")
+    absolutePath && vimDirectory && !attachment && canOperateTerminal
+      ? fileVimCommand(vimDirectory, isFolder ? null : absolutePath, windows)
       : null;
   const fileLink = useFileLinkState({
     environmentId,
@@ -1618,13 +1624,15 @@ export default function FilePreviewPanel({
     absolutePath,
     isFolder,
     isHostFile,
-    openInSupported: shouldShowOpenInPicker({
-      activeProjectName: projectName,
-      activeThreadEnvironmentId: environmentId,
-      primaryEnvironmentId,
-      hostEnvironmentId,
-      remoteOpenMode: remoteOpenState.mode,
-    }),
+    openInSupported:
+      vimCommand !== null ||
+      shouldShowOpenInPicker({
+        activeProjectName: projectName,
+        activeThreadEnvironmentId: environmentId,
+        primaryEnvironmentId,
+        hostEnvironmentId,
+        remoteOpenMode: remoteOpenState.mode,
+      }),
     searchableText: file.data !== null && !isMedia && !isDocument && !isPdf,
     truncated: file.data?.truncated === true,
     fileLink: fileLink.state,
@@ -1641,16 +1649,19 @@ export default function FilePreviewPanel({
       toastManager.add({ type: "error", title: "Could not copy path", description: error.message }),
   });
   const openInVim = async () => {
-    if (!vimCommand) return;
+    if (!vimCommand || !vimDirectory) return false;
     const launched = terminalActions.launchTerminal({
       freshSession: true,
+      // Windows PowerShell and cmd have different directory-change syntax.
+      ...(windows ? { location: { cwd: vimDirectory, worktreePath: null } } : {}),
       place: (terminalId) => useRightPanelStore.getState().openTerminal(threadRef, terminalId),
     });
-    if (!launched) return;
+    if (!launched) return false;
     focusTerminal(threadRef, launched.terminalId);
-    if ((await launched.result)._tag === "Success") {
-      await terminalActions.writeToTerminal(launched.terminalId, vimCommand);
-    }
+    if ((await launched.result)._tag !== "Success") return false;
+    return (
+      (await terminalActions.writeToTerminal(launched.terminalId, vimCommand))?._tag === "Success"
+    );
   };
   const onFilePostRender = useFileLineReveal(
     relativePath,
@@ -1815,10 +1826,10 @@ export default function FilePreviewPanel({
               availableEditors={availableEditors}
               enableShortcut={openInShortcutEnabled}
               openInCwd={absolutePath}
-              openInCwdIsFile={file.isFile}
+              openInCwdIsFile={!isFolder && file.isFile}
               compact
               revealFileManager={revealsInFileManager}
-              {...(vimCommand ? { onOpenInVim: () => void openInVim() } : {})}
+              {...(vimCommand ? { onOpenInVim: openInVim } : {})}
             />
           ) : headerActions.openIn ? (
             <FileSurfaceAction

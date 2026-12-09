@@ -83,12 +83,12 @@ import { useComposerMenuState } from "./useComposerMenuState";
 type OpenInOption = {
   label: string;
   Icon: Icon;
-  value: EditorId;
+  value: EditorId | "vim";
   kind: "brand" | "generic";
 };
 
 const resolveOpenInOptions = (platform: string, availableEditors: ReadonlyArray<EditorId>) => {
-  const baseOptions: ReadonlyArray<Omit<OpenInOption, "label">> = [
+  const baseOptions: ReadonlyArray<Omit<OpenInOption, "label" | "value"> & { value: EditorId }> = [
     {
       Icon: CursorIcon,
       value: "cursor",
@@ -232,7 +232,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
   revealFileManager?: boolean;
-  onOpenInVim?: () => void;
+  onOpenInVim?: () => Promise<boolean>;
 }) {
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
@@ -248,12 +248,23 @@ export const OpenInPicker = memo(function OpenInPicker({
   const environmentLabel = useEnvironment(environmentId)?.label ?? "this machine";
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
-  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  const [preferredEditor, setPreferredEditor] = usePreferredEditor(
+    onOpenInVim ? [...(canOpenEditor ? effectiveEditors : []), "vim"] : effectiveEditors,
+  );
 
-  const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
+  const openInEditor = async (
+    editorId: EditorId | "vim" | null,
+    remember = false,
+  ): Promise<boolean> => {
     if (!openInCwd) return false;
     const editor = editorId ?? preferredEditor;
     if (!editor) return false;
+    if (editor === "vim") {
+      if (!onOpenInVim) return false;
+      const opened = await onOpenInVim();
+      if (opened) setPreferredEditor(editor);
+      return opened;
+    }
     if (remote.mode === "remote-unavailable") return false;
     if (remote.mode === "remote-links") {
       const url = buildRemoteOpenUrl({
@@ -268,7 +279,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       const opened = await openRemoteEditorUrl(url);
       if (!opened) return false;
       markRemoteHintSeen();
-      setPreferredEditor(editor);
+      if (remember) setPreferredEditor(editor);
       return true;
     }
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
@@ -280,8 +291,9 @@ export const OpenInPicker = memo(function OpenInPicker({
         ...(revealFileManager && editor === "file-manager" ? { reveal: true } : {}),
       },
     });
-    setPreferredEditor(editor);
-    return (await result)._tag === "Success";
+    const opened = (await result)._tag === "Success";
+    if (opened && remember) setPreferredEditor(editor);
+    return opened;
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -290,7 +302,16 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options = resolveOpenInOptions(navigator.platform, effectiveEditors);
+  const options: OpenInOption[] = resolveOpenInOptions(navigator.platform, effectiveEditors);
+  if (onOpenInVim)
+    options.unshift({
+      label: "Vim",
+      Icon: TerminalIcon,
+      value: "vim",
+      kind: "generic",
+    });
+  const canOpen = (editor: EditorId | "vim" | null) =>
+    Boolean(openInCwd && (editor === "vim" ? onOpenInVim : canOpenEditor));
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel ? `Open in ${primaryOption?.label ?? "editor"}` : "Open";
 
@@ -303,13 +324,7 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const editorItems = (
     <>
-      {onOpenInVim ? (
-        <MenuItem onClick={onOpenInVim}>
-          <TerminalIcon aria-hidden="true" />
-          <MenuItemLabel>Open in Vim</MenuItemLabel>
-        </MenuItem>
-      ) : null}
-      {unavailableReason !== null ? (
+      {unavailableReason !== null && !onOpenInVim ? (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
           {unavailableReason}
         </MenuItem>
@@ -323,18 +338,18 @@ export const OpenInPicker = memo(function OpenInPicker({
           {options.map(({ label, Icon, value, kind }) => (
             <MenuItem
               density={presentation === "menu" ? "touch" : "default"}
-              disabled={!openInCwd || !canOpenEditor}
+              disabled={!canOpen(value)}
               key={value}
               onClick={() => {
-                if (presentation === "menu") {
-                  void openInEditor(value);
+                if (presentation === "menu" || value === "vim") {
+                  void openInEditor(value, true);
                 } else {
                   setPreferredEditor(value);
                 }
               }}
             >
               <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
-              <MenuItemLabel>{label}</MenuItemLabel>
+              <MenuItemLabel>{value === "vim" ? "Open in Vim" : label}</MenuItemLabel>
               {value === preferredEditor && openFavoriteEditorShortcutLabel && (
                 <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
               )}
@@ -356,7 +371,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
 
-            disabled={!openInCwd || !canOpenEditor}
+            disabled={!canOpen(preferredEditor)}
             onClick={() => openInEditor(preferredEditor)}
           >
             <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
@@ -377,7 +392,11 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
-  const primaryControlLabel = compact ? "Open file in preferred editor" : primaryLabel;
+  const primaryControlLabel = compact
+    ? preferredEditor === "vim"
+      ? "Open in Vim"
+      : "Open file in preferred editor"
+    : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
       aria-label={primaryControlLabel}
@@ -387,11 +406,11 @@ export const OpenInPicker = memo(function OpenInPicker({
       variant={isPanel ? "ghost" : "outline"}
       part="primary"
       panel={isPanel}
-      disabled={!preferredEditor || !openInCwd || !canOpenEditor}
+      disabled={!preferredEditor || !canOpen(preferredEditor)}
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
         if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+        const label = primaryOption?.label;
         void openInEditor(preferredEditor).then((opened) => {
           if (opened) announce(`Opened in ${label}`);
         });

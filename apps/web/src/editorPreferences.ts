@@ -46,35 +46,49 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   }
 }
 
-export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
-  const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
+const ClientEditorId = Schema.Union([EditorId, Schema.Literal("vim")]);
+type ClientEditorId = typeof ClientEditorId.Type;
 
-  const effectiveEditor =
-    lastEditor && availableEditors.includes(lastEditor)
-      ? lastEditor
-      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
-
-  return [effectiveEditor, setLastEditor] as const;
+export function resolvePreferredEditor<T extends ClientEditorId>(
+  stored: ClientEditorId | null,
+  available: readonly T[],
+): T | null {
+  const fallback = EDITORS.find(({ id }) => available.some((value) => value === id))?.id;
+  return (
+    available.find((editor) => editor === stored) ??
+    available.find((editor) => editor === fallback) ??
+    available[0] ??
+    null
+  );
 }
 
-function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
-  const availableEditorIds = new Set(availableEditors);
-  let stored: EditorId | null = null;
+export function usePreferredEditor<T extends ClientEditorId>(availableEditors: readonly T[]) {
+  const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, ClientEditorId);
+  return [resolvePreferredEditor(lastEditor, availableEditors), setLastEditor] as const;
+}
+
+const VimStartFolder = Schema.Literals(["file-folder", "project-root"]);
+
+export function useVimStartFolder() {
+  return useLocalStorage("weave:vim-start-folder", "project-root", VimStartFolder);
+}
+
+function readPreferredHostEditor(availableEditors: readonly EditorId[]): EditorId | null {
+  let stored: ClientEditorId | null = null;
   try {
-    stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
+    stored = getLocalStorageItem(LAST_EDITOR_KEY, ClientEditorId);
   } catch (error) {
     console.warn("Could not read the preferred editor.", error);
   }
-  if (stored && availableEditorIds.has(stored)) return stored;
-  const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
-  if (editor) {
+  const editor = resolvePreferredEditor(stored, availableEditors);
+  if (editor && stored !== "vim" && stored !== editor) {
     try {
-      setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
+      setLocalStorageItem(LAST_EDITOR_KEY, editor, ClientEditorId);
     } catch (error) {
       console.warn("Could not save the preferred editor.", error);
     }
   }
-  return editor ?? null;
+  return editor;
 }
 
 export function useOpenInPreferredEditor(
@@ -117,7 +131,7 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
-    const editor = resolveAndPersistPreferredEditor(availableEditors);
+    const editor = readPreferredHostEditor(availableEditors);
     if (!editor) {
       return AsyncResult.failure(
         Cause.fail(

@@ -1,3 +1,4 @@
+import { useVimStartFolder } from "~/editorPreferences";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -802,6 +803,7 @@ function useTranslatedSearchableSetting() {
 }
 
 export function GeneralSettingsPanel() {
+  const [vimStartFolder, setVimStartFolder] = useVimStartFolder();
   const gt = useGT();
   const m = useMessages();
   const setting = useTranslatedSearchableSetting();
@@ -816,6 +818,30 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="editor" title="Editor">
+        <SettingsRow
+          title="Vim starting folder"
+          description="Use the file’s folder when it is outside the Files workspace."
+          control={
+            <Select
+              value={vimStartFolder}
+              onValueChange={(value) => {
+                if (value === "file-folder" || value === "project-root") setVimStartFolder(value);
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="Vim starting folder">
+                <SelectValue>
+                  {vimStartFolder === "file-folder" ? "File’s folder" : "Files workspace root"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="file-folder">File’s folder</SelectItem>
+                <SelectItem value="project-root">Files workspace root</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="notifications" title={gt("Notifications")}>
         <NotificationSettings />
         <SettingsRow

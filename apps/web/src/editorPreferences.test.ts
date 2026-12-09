@@ -27,7 +27,7 @@ vi.mock("./hooks/useLocalStorage", () => ({
   useLocalStorage: vi.fn(),
 }));
 
-import { useOpenInPreferredEditor } from "./editorPreferences";
+import { resolvePreferredEditor, useOpenInPreferredEditor } from "./editorPreferences";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
@@ -110,3 +110,10 @@ it.each([
     });
   },
 );
+
+it("uses Vim when it is preferred and the entry point supports it", () => {
+  expect(resolvePreferredEditor("vim", ["vscode", "vim"])).toBe("vim");
+  expect(resolvePreferredEditor("vim", ["vscode"])).toBe("vscode");
+  expect(resolvePreferredEditor("vim", [])).toBeNull();
+  expect(resolvePreferredEditor(null, ["vim"])).toBe("vim");
+});

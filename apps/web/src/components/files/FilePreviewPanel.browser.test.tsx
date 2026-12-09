@@ -152,7 +152,7 @@ function markdownPreview(truncated: boolean, contents = "- [ ] Keep the rest of 
   return filePreview("tasks.md");
 }
 
-function filePreview(relativePath: string, workspaceMutationId: string | null = null) {
+function filePreview(relativePath: string | null, workspaceMutationId: string | null = null) {
   return (
     <FilePreviewPanel
       environmentId={environmentId}
@@ -194,6 +194,13 @@ function deepActiveElement() {
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   return active;
 }
+
+it("offers Vim as the primary folder action without graphical editors", async () => {
+  using _settings = setup();
+  await using screen = await render(filePreview(null));
+  await expect.element(screen.getByRole("tree")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Open in Vim" })).toBeEnabled();
+});
 
 describe("source file focus", () => {
   it.each([false, true])("preserves a disk reload with mixed line endings=%s", async (mixed) => {

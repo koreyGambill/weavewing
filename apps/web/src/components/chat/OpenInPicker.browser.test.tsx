@@ -50,7 +50,7 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    usePreferredEditor: (available: readonly EditorId[]) => {
+    usePreferredEditor: <T extends EditorId | "vim">(available: readonly T[]) => {
       const [preferred, setPreferred] = actual.usePreferredEditor(available);
       const recordPreferred: typeof setPreferred = (editor) => {
         state.setPreferred(editor);
@@ -120,7 +120,15 @@ async function setup(keybindings = DEFAULT_RESOLVED_KEYBINDINGS) {
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", revealFileManager = false } = {},
+    {
+      openInCwd = "/work/project",
+      revealFileManager = false,
+      onOpenInVim,
+    }: {
+      openInCwd?: string;
+      revealFileManager?: boolean;
+      onOpenInVim?: () => Promise<boolean>;
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -131,6 +139,7 @@ async function setup(keybindings = DEFAULT_RESOLVED_KEYBINDINGS) {
           availableEditors={availableEditors}
           openInCwd={openInCwd}
           revealFileManager={revealFileManager}
+          {...(onOpenInVim ? { onOpenInVim } : {})}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
         />
@@ -320,4 +329,23 @@ describe("open in editor announcement", () => {
     await pressOpenFavorite();
     expect(await spoken()).toBe("Opened in VS Code");
   });
+});
+
+it("remembers Vim after opening it and uses it for the favorite-editor shortcut", async () => {
+  await using fixture = await setup();
+  const { screen, renderPicker, byLabel, click, pressOpenFavorite } = fixture;
+  const onOpenInVim = vi.fn().mockResolvedValue(true);
+  state.allowed.add(selected);
+  await renderPicker(editors, false, { onOpenInVim });
+  using _timers = fakeTimers();
+  await click(byLabel("Choose editor"));
+  await expect.element(screen.getByRole("menuitem", { name: "Open in Vim" })).toBeVisible();
+  await act(async () =>
+    (screen.getByRole("menuitem", { name: "Open in Vim" }).element() as HTMLElement).click(),
+  );
+  expect(onOpenInVim).toHaveBeenCalledTimes(1);
+  expect(byLabel("Open in Vim").disabled).toBe(false);
+  expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
+  expect(onOpenInVim).toHaveBeenCalledTimes(2);
+  await act(async () => vi.runAllTimers());
 });
