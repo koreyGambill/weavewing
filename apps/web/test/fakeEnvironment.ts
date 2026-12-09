@@ -865,3 +865,14 @@ export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> 
   if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");
   await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
 }
+
+/** Updates the connected fake server's media preference and emits its config snapshot. */
+export function setFakeAutoLoadRemoteMedia(enabled: boolean) {
+  baseServerConfig = {
+    ...baseServerConfig,
+    settings: { ...baseServerConfig.settings, autoLoadRemoteMedia: enabled },
+  };
+  for (const queue of serverConfigSubscribers) {
+    Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));
+  }
+}

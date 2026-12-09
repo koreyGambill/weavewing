@@ -41,6 +41,7 @@ import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { RemoteMediaGate } from "./chat/RemoteMediaGate";
 import { environmentSession } from "~/state/session";
+import { serverEnvironment } from "~/state/server";
 import { threadListRead } from "~/state/threadWorkspace";
 import { openInbox } from "./inbox/openInbox";
 import { openChannels } from "./channels/channelNavigation";
@@ -56,6 +57,7 @@ import {
   answerStream,
   dispatchedCommands,
   installFakeEnvironment,
+  setFakeAutoLoadRemoteMedia,
   threadWithHistory,
   type FakeDriver,
   type FakeThread,
@@ -1936,7 +1938,14 @@ it("requires channel post image consent even after the same URL was approved in 
   );
   const { stack, screen } = await mountApp([threadWithHistory("post-media", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await act(() => setFakeAutoLoadRemoteMedia(true));
+  await vi.waitFor(() =>
+    expect(
+      appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))?.settings
+        .autoLoadRemoteMedia,
+    ).toBe(true),
+  );
+  await act(() => openInbox());
   const feed = screen.getByRole("region", { name: "Channels" });
   const load = feed.getByRole("button", { name: "Load image from example.com" });
   await expect.element(load).toBeVisible();
@@ -2354,4 +2363,46 @@ it("queries retained history for flagged and unacknowledged posts and shows an e
   await filter("Unacknowledged");
   await expect.element(screen.getByText("No posts match this view.")).toBeVisible();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ unacknowledged: true }));
+});
+
+it("keeps raw HTML literal and allows only safe web links in channel Markdown bodies", async () => {
+  const channelId = "00000000-0000-4000-8000-000000000015" as Channel["id"];
+  const raw =
+    '<script>report</script><img src="https://example.com/raw.png"><a href="https://example.com/">Raw link</a>';
+  const body = [
+    raw,
+    "",
+    "[Web](https://example.com/report) [HTTP](http://example.com/report)",
+    "[Script](javascript:alert%281%29) [File](file:///workspace/report.txt)",
+    "[Mail](mailto:report@example.com) [Editor](vscode://file/workspace/report.txt)",
+  ].join("\n");
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () =>
+    Stream.make([{ ...alertChannel, id: channelId }]),
+  );
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [{ ...alertPost, channelId, body }], nextCursor: null }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("post-body-policy", 1)], 1280);
+  await using _app = stack;
+  await act(() => openInbox());
+  const article = screen.getByRole("article");
+  await expect.element(article).toBeVisible();
+  const node = article.element();
+  expect(node.textContent).toContain(raw);
+  expect(node.querySelectorAll("script,img")).toHaveLength(0);
+  expect(
+    [...node.querySelectorAll("a")].map((link) => ({
+      href: link.getAttribute("href"),
+      target: link.getAttribute("target"),
+      rel: link.getAttribute("rel"),
+    })),
+  ).toEqual(
+    ["https://example.com/report", "http://example.com/report"].map((href) => ({
+      href,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    })),
+  );
+  for (const label of ["Script", "File", "Mail", "Editor"])
+    expect(node.textContent).toContain(label);
 });
