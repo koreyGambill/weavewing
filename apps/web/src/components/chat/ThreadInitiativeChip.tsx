@@ -7,7 +7,7 @@ import { TargetIcon, PlusIcon, FolderIcon } from "lucide-react";
 import { randomUUID } from "~/lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
 import { groupEnvironment, groupProjectionsAtom } from "../../state/groups";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { useGroupMutation } from "../sidebar/useGroupMutation";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 
@@ -15,7 +15,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
   const enabled = useClientSettings((settings) => settings.initiativesEnabled);
   const groups = useAtomValue(groupProjectionsAtom).get(thread.environmentId);
   const canEdit = useAtomValue(groupEnvironment.dispatch.permissionAtom(thread.environmentId));
-  const dispatch = useAtomCommand(groupEnvironment.dispatch);
+  const dispatch = useGroupMutation();
   if (groups === undefined) return null;
 
   const memberIds = new Set(

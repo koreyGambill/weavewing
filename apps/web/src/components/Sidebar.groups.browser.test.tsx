@@ -129,6 +129,13 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
       snapshot,
       importGroups: ({ groups }) => imported(groups[0]!.groupId),
       dispatch: ({ commands }) => {
+        if (
+          commands.some(
+            (command) => command.type === "group.create" && command.name === "Rejected group",
+          )
+        ) {
+          throw new Error("Group name rejected");
+        }
         mutations(commands);
         let members = [...snapshot.memberships];
         const groups = [...snapshot.groups];
@@ -359,6 +366,12 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await page.getByRole("button", { name: "Demo group actions" }).click();
   await page.getByRole("menuitem", { name: "New group", exact: true }).click();
   await expect.element(page.getByRole("textbox", { name: "Group name" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Group name" }).fill("Rejected group");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.element(page.getByText("Could not create group")).toBeVisible();
+  await expect
+    .element(page.getByRole("textbox", { name: "Group name" }))
+    .toHaveValue("Rejected group");
   await page.getByRole("textbox", { name: "Group name" }).fill("Project group");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();

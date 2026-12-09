@@ -152,6 +152,7 @@ import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { CommandId } from "@weave/contracts";
+import { useGroupMutation } from "./sidebar/useGroupMutation";
 import { isSidebarGroupVisible } from "./sidebar/useServerThreadGroups";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import {
@@ -1391,7 +1392,7 @@ function OpenCommandPaletteDialog(props: {
   const initiativesEnabled = useClientSettings((settings) => settings.initiativesEnabled);
   const writableGroupEnvironments = useAtomValue(writableGroupEnvironmentsAtom);
   const groupProjections = useAtomValue(groupProjectionsAtom);
-  const dispatchGroup = useAtomCommand(groupEnvironment.dispatch);
+  const dispatchGroup = useGroupMutation();
   const targetProject =
     currentProject ??
     projects.find((project) => writableGroupEnvironments.has(project.environmentId));

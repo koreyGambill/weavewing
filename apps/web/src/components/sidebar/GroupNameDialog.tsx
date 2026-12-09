@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { randomUUID } from "~/lib/utils";
 
 import { groupEnvironment } from "../../state/groups";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { useGroupMutation } from "./useGroupMutation";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -18,7 +18,8 @@ export interface GroupCreationTarget {
 export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: () => void }) {
   const { kind, project } = props.target;
   const canCreate = useAtomValue(groupEnvironment.dispatch.permissionAtom(project.environmentId));
-  const dispatch = useAtomCommand(groupEnvironment.dispatch);
+  const dispatch = useGroupMutation(`Could not create ${kind}`);
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const trimmedName = name.trim();
@@ -37,10 +38,11 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
         <DialogPanel>
           <form
             className="flex gap-2"
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault();
-              if (!canCreate || !trimmedName) return;
-              void dispatch({
+              if (!canCreate || !trimmedName || saving) return;
+              setSaving(true);
+              const result = await dispatch({
                 environmentId: project.environmentId,
                 input: {
                   commandId: CommandId.make(randomUUID()),
@@ -55,17 +57,19 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
                   ],
                 },
               });
-              props.onClose();
+              setSaving(false);
+              if (result._tag === "Success") props.onClose();
             }}
           >
             <Input
               ref={inputRef}
               aria-label={kind === "group" ? "Group name" : "Initiative name"}
               value={name}
+              readOnly={saving}
               maxLength={MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH}
               onChange={(event) => setName(event.currentTarget.value)}
             />
-            <Button type="submit" disabled={!canCreate || !trimmedName}>
+            <Button type="submit" disabled={!canCreate || !trimmedName || saving}>
               Create
             </Button>
           </form>

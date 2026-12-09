@@ -29,6 +29,7 @@ import {
   writableGroupEnvironmentsAtom,
 } from "../../state/groups";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { reportGroupMutation, useGroupMutation } from "./useGroupMutation";
 import {
   EMPTY_SIDEBAR_THREAD_GROUPS,
   SidebarThreadGroups,
@@ -82,7 +83,7 @@ export function useServerThreadGroups(
   const projections = useAtomValue(groupProjectionsAtom);
   const writable = useAtomValue(writableGroupEnvironmentsAtom);
   const importable = useAtomValue(importableGroupEnvironmentsAtom);
-  const dispatch = useAtomCommand(groupEnvironment.dispatch);
+  const dispatch = useGroupMutation();
   const runImport = useAtomCommand(groupEnvironment.importGroups);
   const attemptedImports = useRef(new Set<EnvironmentId>());
 
@@ -132,7 +133,10 @@ export function useServerThreadGroups(
       importInFlight.add(environmentId);
       void runImport({ environmentId, input }).then((result) => {
         importInFlight.delete(environmentId);
-        if (!AsyncResult.isSuccess(result)) return;
+        if (!AsyncResult.isSuccess(result)) {
+          reportGroupMutation(result, "Could not import groups");
+          return;
+        }
         localStorage.setItem(key, "done");
         const collapsed = input.groups.flatMap((group, index) =>
           eligible[index]?.collapsed
