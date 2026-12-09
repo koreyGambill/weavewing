@@ -90,7 +90,10 @@ function ChannelName({ entry }: { entry: Entry }) {
       ) : channel.settings.mustAcknowledge && channel.unacknowledgedCount > 0 ? (
         <>
           <span aria-hidden>{channel.unacknowledgedCount}</span>
-          <span className="sr-only">{channel.unacknowledgedCount} unacknowledged posts</span>
+          <span className="sr-only">
+            {channel.unacknowledgedCount} unacknowledged{" "}
+            {channel.unacknowledgedCount === 1 ? "post" : "posts"}
+          </span>
         </>
       ) : dot ? (
         <>
@@ -108,7 +111,12 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
   const total = critical + warning;
   if (!total && !unreadPosts) return null;
   const amount = total > 99 ? "99+" : total;
-  const label = total ? `${total} posts need acknowledgment` : "Unread channel posts";
+  const label =
+    total === 1
+      ? "1 post needs acknowledgment"
+      : total
+        ? `${total} posts need acknowledgment`
+        : "Unread channel posts";
   if (!mark) return <MenuItemDetail>{total ? amount : label}</MenuItemDetail>;
   const dot = mark === "dot" || !total;
   const color = critical ? "bg-destructive" : warning ? "bg-warning" : "bg-muted-foreground";

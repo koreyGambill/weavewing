@@ -1684,6 +1684,9 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await vi.waitFor(() =>
     expect(bell.element().querySelector("[data-view-mark]")?.textContent).toBe("1"),
   );
+  await expect
+    .element(bell.getByText("1 post needs acknowledgment", { exact: true }))
+    .toBeInTheDocument();
   await userEvent.click(bell);
   await expect.element(screen.getByText("New", { exact: true })).toBeVisible();
   const formattedPreview = screen.getByText("Markdown", { exact: true });
@@ -2631,7 +2634,9 @@ it("counts a suppressed unacknowledged post in its channel row without raising t
     useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
   });
   const channelList = screen.getByRole("navigation", { name: "Channel list" });
-  await expect.element(channelList.getByText(/^1 unacknowledged post/)).toBeInTheDocument();
+  await expect
+    .element(channelList.getByText("1 unacknowledged post", { exact: true }))
+    .toBeInTheDocument();
   await expect
     .element(screen.getByRole("button", { name: "Actions for Nightly build failed" }))
     .toBeVisible();
