@@ -1119,7 +1119,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               )}
             </WorkLogIconSlot>
             {outgoing ? (
-              <OutgoingMessageLabel card={outgoing} themeAppearance={props.themeAppearance} />
+              <OutgoingMessageLabel
+                card={outgoing}
+                expanded={expanded}
+                themeAppearance={props.themeAppearance}
+              />
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}

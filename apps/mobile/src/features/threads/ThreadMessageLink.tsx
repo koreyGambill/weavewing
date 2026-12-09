@@ -1,4 +1,5 @@
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
+import { messageThreadParent } from "@weave/client-runtime/user-message";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { Pressable, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -27,6 +28,7 @@ export function useThreadCardTarget(ref: ScopedThreadRef | null, fallbackTitle?:
   const metadata = ref && lookup.data ? lookup.data[ref.threadId] : undefined;
   return {
     shell,
+    metadata,
     title: shell?.title.trim() || metadata?.title.trim() || fallbackTitle?.trim() || "Thread",
     reachable:
       ref !== null &&
@@ -35,6 +37,18 @@ export function useThreadCardTarget(ref: ScopedThreadRef | null, fallbackTitle?:
         shellKnown: shell !== null,
         lookupFound: metadata !== undefined,
       }),
+  };
+}
+
+/** Resolve the linked thread and the parent named on a cross-thread message card. */
+export function useMessageCardTarget(ref: ScopedThreadRef | null, fallbackTitle?: string) {
+  const target = useThreadCardTarget(ref, fallbackTitle);
+  const parent = messageThreadParent(ref, target.shell, target.metadata?.subagentParent);
+  const parentTarget = useThreadCardTarget(parent);
+  const parentTitle = parentTarget.shell?.title.trim() || parentTarget.metadata?.title.trim();
+  return {
+    ...target,
+    parent: parent && parentTitle ? { ...parent, title: parentTitle } : parent,
   };
 }
 

@@ -11,6 +11,7 @@ import {
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 
 import {
+  messageThreadParent,
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
   resolveUserMessagePresentation,
@@ -278,6 +279,14 @@ describe("senderCardDetails", () => {
       event: "message",
       ...fields,
     }) as const;
+  const topLevel = {
+    delegatedFrom: null,
+    lineage: {
+      parentThreadId: null,
+      rootThreadId: ThreadId.make("sender"),
+      relationshipToParent: null,
+    },
+  };
   const subagentOf = (parentThreadId: ThreadId) => ({
     delegatedFrom: null,
     lineage: {
@@ -300,44 +309,45 @@ describe("senderCardDetails", () => {
       "the receiver's subagent",
       fromThread(),
       subagentOf(receiver.threadId),
-      "Message from child thread",
+      "Message from your subagent",
     ],
     [
       "the receiver's delegated task",
       fromThread(),
       delegatedBy(receiver.threadId),
-      "Message from child thread",
+      "Message from your subagent",
     ],
     [
       "another thread's child",
       fromThread(),
       subagentOf(ThreadId.make("other")),
-      "Message from thread",
+      "Message from another thread's subagent",
     ],
     [
       "another thread's delegated task",
       fromThread(),
       delegatedBy(ThreadId.make("other")),
-      "Message from thread",
+      "Message from subagent of Lead",
     ],
+    ["a top-level peer", fromThread(), topLevel, "Message from thread"],
     ["an unloaded peer", fromThread(), null, "Message from thread"],
     [
       "a same-id subagent on another environment",
       fromThread({ environmentId: EnvironmentId.make("remote") }),
       subagentOf(receiver.threadId),
-      "Message from thread",
+      "Message from another thread's subagent",
     ],
     [
       "a child's reply",
       fromThread({ event: "reply" }),
       subagentOf(receiver.threadId),
-      "Reply from child thread",
+      "Reply from your subagent",
     ],
     [
       "an idle child whose shell the client never loaded",
       fromThread({ relationship: "child" }),
       null,
-      "Message from child thread",
+      "Message from your subagent",
     ],
     [
       "a peer answering a message",
@@ -346,12 +356,24 @@ describe("senderCardDetails", () => {
       "Reply from thread",
     ],
   ] as const)("labels a message from %s", (_name, origin, senderShell, label) => {
-    expect(
-      senderCardDetails(origin, "  First line\r\nFull message", receiver, senderShell),
-    ).toEqual({
+    const parent = messageThreadParent(origin, senderShell);
+    expect(senderCardDetails(origin, "  First line\r\nFull message", receiver, parent)).toEqual({
       label,
       name: "Matrix L2",
       preview: "First line",
+    });
+  });
+
+  it("names an archived peer's parent from link metadata and keeps the peer's own title", () => {
+    const origin = fromThread();
+    const parent = messageThreadParent(origin, null, {
+      threadId: ThreadId.make("other"),
+      title: "Release lead",
+    });
+    expect(senderCardDetails(origin, "Done", receiver, parent)).toEqual({
+      label: "Message from subagent of Release lead",
+      name: "Matrix L2",
+      preview: "Done",
     });
   });
 

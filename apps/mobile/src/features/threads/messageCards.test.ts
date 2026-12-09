@@ -17,7 +17,6 @@ import type { ThreadFeedMessage } from "../../lib/threadActivity";
 import {
   createMessageReactionReader,
   incomingMessageCard,
-  senderCardRowLabel,
   threadCardReachable,
 } from "./messageCards";
 
@@ -158,18 +157,6 @@ describe("threadCardReachable", () => {
     [{ phase: null, shellKnown: false, lookupFound: false }, false],
   ] as const)("opens %o: %s", (input, reachable) => {
     expect(threadCardReachable(input)).toBe(reachable);
-  });
-});
-
-describe("senderCardRowLabel", () => {
-  it.each([
-    ["Reply from child thread", true, false, "Reply"],
-    ["Failure report from child thread", true, false, "Failure report"],
-    ["Message from thread", true, true, "Message from thread"],
-    ["Wake", false, false, "Wake"],
-    ["Weavewing · idle compaction", false, false, "Weavewing · idle compaction"],
-  ])("shows %s (named %s, wide %s) as %s", (label, named, wide, shown) => {
-    expect(senderCardRowLabel(label, named, wide)).toBe(shown);
   });
 });
 

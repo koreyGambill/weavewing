@@ -1,5 +1,5 @@
-import { isChildThread, type ScopedThreadRef } from "@weave/contracts";
-import type { EnvironmentThreadShell } from "./state/shell.ts";
+import type { ScopedThreadRef } from "@weave/contracts";
+import { messageThreadRole, type MessageThreadParent } from "./userMessage.ts";
 import type { WeaveMcpToolSummaryAction } from "@weave/shared/weaveMcpToolPresentation";
 import { resolveWeaveMcpMessageTool } from "@weave/shared/weaveMcpToolPresentation";
 import { toolResultErrorText } from "@weave/shared/toolOutput";
@@ -138,15 +138,14 @@ export function outgoingWeaveMessage(
   };
 }
 
+/** Labels a sent or failed message with the target's relationship to its sender. */
 export function outgoingWeaveMessageLabel(
   message: OutgoingWeaveMessage,
   source: ScopedThreadRef | null,
-  target: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom"> | null,
+  targetParent: MessageThreadParent | null,
 ): string {
-  const child =
-    message.relationship === "delegated task" ||
-    isChildThread(source, message.environmentId, target);
-  return `${message.event === "failed" ? "Tried to send to" : "Sent to"} ${child ? "child thread" : "thread"}`;
+  const role = messageThreadRole(source, targetParent, message.relationship === "delegated task");
+  return `${message.event === "failed" ? "Tried to send to" : "Sent to"} ${role}`;
 }
 
 function countEntities(ids: ReadonlyArray<string | undefined>): number {

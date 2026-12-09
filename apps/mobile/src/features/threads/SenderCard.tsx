@@ -11,14 +11,12 @@ import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { CopyTextButton } from "./CopyTextButton";
 import { MessageReactionChip } from "./MessageReactionChip";
-import { senderCardRowLabel, type IncomingOrigin } from "./messageCards";
+import type { IncomingOrigin } from "./messageCards";
 import { useMessageReaction } from "./useMessageReaction";
 import { ThreadDisclosureChevron } from "./thread-work-log";
-import { ThreadMessageLink, useThreadCardTarget } from "./ThreadMessageLink";
+import { ThreadMessageLink, useMessageCardTarget } from "./ThreadMessageLink";
 import { WorkLogIconSlot } from "./work-log-layout";
 
-// Web's breakpoints for the card: below them the relation label shortens, then the time leaves.
-const LABEL_MIN_WIDTH = 576;
 const TIMESTAMP_MIN_WIDTH = 384;
 /** The expanded body's left margin, border and padding (`ml-7 border-l-2 pl-3`). */
 export const SENDER_CARD_BODY_INSET = 42;
@@ -40,7 +38,7 @@ export function SenderCard(props: {
   readonly children: ReactNode;
 }) {
   const sender = "threadId" in props.origin ? props.origin : null;
-  const target = useThreadCardTarget(sender, sender?.title);
+  const target = useMessageCardTarget(sender, sender?.title);
   const reaction = useMessageReaction(props.threadRef, props.messageId);
   const summariesOn =
     useEnvironmentServerConfig(props.threadRef.environmentId)?.settings.incomingCardSummaries !==
@@ -49,7 +47,7 @@ export function SenderCard(props: {
     props.origin,
     props.text,
     props.threadRef,
-    target.shell,
+    target.parent,
     summariesOn ? props.summary : undefined,
   );
   const name = sender ? target.title : details.name;
@@ -117,7 +115,7 @@ export function SenderCard(props: {
             />
           </WorkLogIconSlot>
           <Text numberOfLines={1} className="min-w-0 shrink text-sm text-foreground-muted">
-            {senderCardRowLabel(details.label, Boolean(name), props.width >= LABEL_MIN_WIDTH)}
+            {details.label}
           </Text>
           {sender && !canOpen ? (
             <View className="min-w-0 max-w-[45%] shrink">

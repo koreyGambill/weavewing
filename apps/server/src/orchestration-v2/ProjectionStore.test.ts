@@ -2310,7 +2310,10 @@ const restartCancelledWorkSurvivesStaleRunUpdate = Effect.gen(function* () {
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
-  const create = (id: string, input: { worktreePath: string | null; archived?: boolean }) => {
+  const create = (
+    id: string,
+    input: { worktreePath: string | null; archived?: boolean; subagentOf?: ThreadId },
+  ) => {
     const threadId = ThreadId.make(id);
     const thread = {
       createdBy: "user" as const,
@@ -2325,7 +2328,11 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       branch: input.worktreePath === null ? null : id,
       worktreePath: input.worktreePath,
       activeProviderThreadId: null,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: {
+        parentThreadId: input.subagentOf ?? null,
+        relationshipToParent: input.subagentOf === undefined ? null : ("subagent" as const),
+        rootThreadId: input.subagentOf ?? threadId,
+      },
       forkedFrom: null,
       createdAt: now,
       updatedAt: now,
@@ -2345,8 +2352,12 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       })
       .pipe(Effect.as(thread));
   };
-  yield* create("thread:active", { worktreePath: "/worktrees/active" });
-  yield* create("thread:archived", { worktreePath: "/worktrees/archived", archived: true });
+  const active = yield* create("thread:active", { worktreePath: "/worktrees/active" });
+  yield* create("thread:archived", {
+    worktreePath: "/worktrees/archived",
+    archived: true,
+    subagentOf: active.id,
+  });
   yield* create("thread:local", { worktreePath: null });
   const deleted = yield* create("thread:deleted", { worktreePath: "/worktrees/deleted" });
   yield* store.apply({
@@ -2379,6 +2390,7 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: {
         title: "Title for thread:archived",
         projectId: ProjectId.make("project:worktree-paths"),
+        subagentParent: { threadId: active.id },
       },
     },
   );

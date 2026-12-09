@@ -7,10 +7,10 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationV2UserMessageInputIntent,
   type ScheduledTaskId,
   type ScopedThreadRef,
-  isChildThread,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
@@ -145,25 +145,64 @@ export function resolveUserMessageGrouping(
   };
 }
 
+export type MessageThreadParent = ScopedThreadRef & { readonly title?: string };
+
+/** Resolves the peer's subagent parent from its shell or its link metadata. */
+export function messageThreadParent(
+  peer: ScopedThreadRef | null,
+  shell: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom"> | null,
+  metadata?: OrchestrationV2ThreadLinkMetadata["subagentParent"],
+): MessageThreadParent | null {
+  if (peer === null) return null;
+  if (shell === null) {
+    return metadata
+      ? { ...metadata, environmentId: metadata.environmentId ?? peer.environmentId }
+      : null;
+  }
+  if (shell.delegatedFrom != null) return shell.delegatedFrom;
+  const { relationshipToParent, parentThreadId } = shell.lineage;
+  return relationshipToParent === "subagent" && parentThreadId !== null
+    ? { environmentId: peer.environmentId, threadId: parentThreadId }
+    : null;
+}
+
+/** Names a thread's relationship to the other side of a message row. */
+export function messageThreadRole(
+  self: ScopedThreadRef | null,
+  parent: MessageThreadParent | null,
+  ownSubagent: boolean,
+): string {
+  if (
+    ownSubagent ||
+    (parent !== null &&
+      self !== null &&
+      parent.environmentId === self.environmentId &&
+      parent.threadId === self.threadId)
+  ) {
+    return "your subagent";
+  }
+  if (parent === null) return "thread";
+  const title = parent.title?.trim();
+  return title ? `subagent of ${title}` : "another thread's subagent";
+}
+
 function senderOriginLabel(
   origin: Exclude<TurnOrigin, { kind: "user" }>,
   receiver: ScopedThreadRef | null,
-  senderShell: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom"> | null,
+  senderParent: MessageThreadParent | null,
 ): { readonly label: string; readonly name?: string } {
   switch (origin.kind) {
     case "thread": {
       const reply = origin.event === "reply" || origin.replyToMessageId !== undefined;
-      const child =
-        origin.relationship === "child" ||
-        isChildThread(receiver, origin.environmentId, senderShell);
+      const role = messageThreadRole(receiver, senderParent, origin.relationship === "child");
       return {
-        label: `${reply ? "Reply" : "Message"} from ${child ? "child thread" : "thread"}`,
+        label: `${reply ? "Reply" : "Message"} from ${role}`,
         name: origin.title || "Thread",
       };
     }
     case "subagent":
       return {
-        label: `${origin.event === "failed" ? "Failure report" : "Report"} from child thread`,
+        label: `${origin.event === "failed" ? "Failure report" : "Report"} from your subagent`,
         name: origin.title || "Agent",
       };
     case "scheduled-task":
@@ -190,11 +229,11 @@ export function senderCardDetails(
   origin: Exclude<TurnOrigin, { kind: "user" }>,
   text: string,
   receiver: ScopedThreadRef | null,
-  senderShell: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom"> | null,
+  senderParent: MessageThreadParent | null,
   summary?: string,
 ) {
   return {
-    ...senderOriginLabel(origin, receiver, senderShell),
+    ...senderOriginLabel(origin, receiver, senderParent),
     preview: summary || messageFirstLine(text),
   };
 }

@@ -6,7 +6,7 @@ import { View, type AccessibilityActionEvent } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedActivity } from "../../lib/threadActivity";
-import { ThreadMessageLink, useThreadCardTarget } from "./ThreadMessageLink";
+import { ThreadMessageLink, useMessageCardTarget } from "./ThreadMessageLink";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /** A message this thread sent another thread, or null when the row is other work. */
@@ -18,13 +18,13 @@ export function useOutgoingMessageCard(row: ThreadFeedActivity, environmentId: E
         ThreadId.make(outgoing.threadId),
       )
     : null;
-  const target = useThreadCardTarget(thread);
+  const target = useMessageCardTarget(thread);
   const openThread = useOpenLinkedThread();
   if (outgoing === null) return null;
   const label = outgoingWeaveMessageLabel(
     outgoing,
     scopeThreadRef(environmentId, row.projectedItem.sourceThreadId),
-    target.shell,
+    target.parent,
   );
   return {
     label,
@@ -50,13 +50,17 @@ export function useOutgoingMessageCard(row: ThreadFeedActivity, environmentId: E
 
 export function OutgoingMessageLabel(props: {
   readonly card: NonNullable<ReturnType<typeof useOutgoingMessageCard>>;
+  readonly expanded: boolean;
   readonly themeAppearance: "light" | "dark";
 }) {
   const { card } = props;
   return (
     // 44 pt tall so the target link has a full-size touch target.
     <View className="min-h-11 min-w-0 flex-1 flex-row items-center gap-1 overflow-hidden">
-      <Text numberOfLines={1} className="shrink-0 text-sm text-foreground-muted">
+      <Text
+        numberOfLines={props.expanded ? undefined : 1}
+        className="min-w-0 shrink text-sm text-foreground-muted"
+      >
         {card.label}
       </Text>
       {card.thread ? (

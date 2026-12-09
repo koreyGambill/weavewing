@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { messageThreadParent } from "@weave/client-runtime/user-message";
 import type { ThreadContextRecord, ProjectId, EnvironmentId, ThreadId } from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
@@ -14,10 +15,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 type ThreadChipRecord = Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
 
-export function useThreadContextMetadata(
-  record: ThreadChipRecord | null,
-  projectId?: ProjectId | null,
-) {
+function useThreadContextMetadata(record: ThreadChipRecord | null, projectId?: ProjectId | null) {
   const shell = useQuietThreadShell(record);
   const lookup = useEnvironmentQuery(
     record !== null && shell === null && projectId === undefined
@@ -30,8 +28,22 @@ export function useThreadContextMetadata(
   const metadata = record ? lookup.data?.[record.threadId] : undefined;
   return {
     shell,
+    metadata,
     projectId: shell?.projectId ?? projectId ?? metadata?.projectId,
     title: shell?.title?.trim() || metadata?.title.trim() || record?.title || "Thread",
+  };
+}
+
+/** Resolve the two titles shown on cross-thread message rows. */
+export function useMessageThreadMetadata(record: ThreadChipRecord | null) {
+  const target = useThreadContextMetadata(record);
+  const parent = messageThreadParent(record, target.shell, target.metadata?.subagentParent);
+  const parentRecord = parent && { ...parent, title: parent.title ?? "" };
+  const parentTarget = useThreadContextMetadata(parentRecord);
+  const parentTitle = parentTarget.shell?.title.trim() || parentTarget.metadata?.title.trim();
+  return {
+    ...target,
+    parent: parent && parentTitle ? { ...parent, title: parentTitle } : parent,
   };
 }
 

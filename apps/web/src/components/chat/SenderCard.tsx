@@ -10,7 +10,7 @@ import {
 import { ChevronRightIcon, MessageSquareIcon, SettingsIcon } from "lucide-react";
 import { senderCardDetails } from "@weave/client-runtime/user-message";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
-import { ThreadContextChip, useThreadContextMetadata } from "../ThreadContextChip";
+import { ThreadContextChip, useMessageThreadMetadata } from "../ThreadContextChip";
 import { useServerConfigs } from "../../state/entities";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "../../lib/utils";
@@ -37,7 +37,7 @@ export function SenderCard(props: {
   readonly children: ReactNode;
 }) {
   const sender = "threadId" in props.origin ? props.origin : null;
-  const { shell, title } = useThreadContextMetadata(sender);
+  const { shell, title, parent } = useMessageThreadMetadata(sender);
   const serverConfigs = useServerConfigs();
   const summariesOn =
     props.threadRef === null ||
@@ -46,10 +46,11 @@ export function SenderCard(props: {
     props.origin,
     props.text ?? "",
     props.threadRef,
-    shell,
+    parent,
     summariesOn ? props.summary : undefined,
   );
   const name = sender ? title : details.name;
+  const heading = [details.label, name].filter(Boolean).join(" ");
   const glyph = sender ? resolveThreadGlyph(sender.threadId, shell?.glyphSeed) : null;
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
@@ -64,9 +65,7 @@ export function SenderCard(props: {
       <WorkLogRow
         role="button"
         tabIndex={0}
-        aria-label={[`${details.label} ${name ?? ""}`.trim(), details.preview]
-          .filter(Boolean)
-          .join(": ")}
+        aria-label={[heading, details.preview].filter(Boolean).join(": ")}
         aria-expanded={expanded}
         onClick={toggle}
         onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
@@ -79,7 +78,6 @@ export function SenderCard(props: {
           }
         }}
         icon={
-          // Narrow columns hide the label; the icon keeps it as a tooltip.
           <Tooltip>
             <TooltipTrigger render={<span className="flex" />}>
               {sender ? (
@@ -88,15 +86,15 @@ export function SenderCard(props: {
                 <SettingsIcon aria-hidden className="size-4 text-icon-muted" />
               )}
             </TooltipTrigger>
-            <TooltipPopup side="top">{details.label}</TooltipPopup>
+            <TooltipPopup side="top">{heading}</TooltipPopup>
           </Tooltip>
         }
         label={
-          // The preview keeps a share of the row; the sender chip shrinks first, then the label
-          // hides below 36rem and the timestamp below 24rem.
           <span className="flex h-lh min-w-0 items-center gap-x-1 overflow-hidden text-foreground/80">
             <span className="flex min-w-0 max-w-full items-center gap-1">
-              <span className="min-w-0 truncate @max-[36rem]/sender:hidden">{details.label}</span>
+              <span className={cn("min-w-0 truncate", !sender && "@max-[36rem]/sender:hidden")}>
+                {details.label}
+              </span>
               {sender ? (
                 <span
                   className="flex min-w-14 max-w-40 shrink-[100000] @max-[24rem]/sender:min-w-5 @max-[24rem]/sender:max-w-24"
@@ -120,7 +118,12 @@ export function SenderCard(props: {
               ) : null}
             </span>
             {details.preview ? (
-              <span className="min-w-[50%] flex-1 basis-0 truncate text-muted-foreground @max-[24rem]/sender:min-w-[72%]">
+              <span
+                className={cn(
+                  "flex-1 basis-0 truncate text-muted-foreground",
+                  sender ? "min-w-[25%]" : "min-w-[50%] @max-[24rem]/sender:min-w-[72%]",
+                )}
+              >
                 · {details.preview}
               </span>
             ) : null}
@@ -155,7 +158,7 @@ export function SenderCard(props: {
         data-thread-find-fold={!expanded ? "" : undefined}
       >
         <section
-          aria-label={`${details.label} ${name ?? ""}`.trim()}
+          aria-label={heading}
           data-sender-card={props.origin.kind}
           className={cn(
             "ms-7 mt-0.5 mb-1.5 min-w-0 border-s-2 ps-3 text-sm text-foreground wrap-anywhere",

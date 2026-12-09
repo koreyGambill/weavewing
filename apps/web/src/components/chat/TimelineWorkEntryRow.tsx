@@ -43,7 +43,7 @@ import { ChevronRightIcon, CircleAlertIcon, XIcon, RotateCcwIcon } from "lucide-
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { useThreadShell } from "../../state/entities";
-import { ThreadContextChip, useThreadContextMetadata } from "../ThreadContextChip";
+import { ThreadContextChip, useMessageThreadMetadata } from "../ThreadContextChip";
 import {
   threadReadLabelPrefix,
   threadReadTargetId,
@@ -237,9 +237,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       )
     : null;
   const outgoingRecord = outgoingTarget ? { ...outgoingTarget, title: "Thread" } : null;
-  const { shell: outgoingShell, title: outgoingTitle } = useThreadContextMetadata(outgoingRecord);
+  const { parent: outgoingParent, title: outgoingTitle } = useMessageThreadMetadata(outgoingRecord);
   const outgoingLabel = outgoing
-    ? outgoingWeaveMessageLabel(outgoing, threadRef, outgoingShell)
+    ? outgoingWeaveMessageLabel(outgoing, threadRef, outgoingParent)
     : null;
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
@@ -502,7 +502,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       {...rowToggleProps}
       icon={
-        <WorkEntryIconTooltip label={iconLabel}>
+        <WorkEntryIconTooltip label={outgoing ? accessibleDisplayText : iconLabel}>
           <span className={iconWrapperClass}>
             <ToolActivityIconView
               icon={entryToolIcon}
@@ -536,9 +536,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 />
               ) : outgoing ? (
                 <span className="inline-flex max-w-full items-center gap-1">
-                  <span className="shrink-0">{outgoingLabel}</span>
+                  <span className="min-w-0 truncate">{outgoingLabel}</span>
                   {outgoingTarget ? (
-                    <span className="min-w-0" onClick={stopRowToggle} onKeyDown={stopRowToggle}>
+                    <span
+                      className="min-w-5 max-w-40 shrink-[100000]"
+                      onClick={stopRowToggle}
+                      onKeyDown={stopRowToggle}
+                    >
                       <ThreadContextChip
                         record={{ ...outgoingTarget, title: outgoingTitle }}
                         icon="thread"

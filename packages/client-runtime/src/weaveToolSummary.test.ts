@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { compactDynamicToolOutput, compactWeaveMessageInput } from "@weave/shared/toolOutput";
 
+import { messageThreadParent } from "./userMessage.ts";
 import {
   outgoingWeaveMessage,
   outgoingWeaveMessageLabel,
@@ -382,23 +383,32 @@ describe("outgoingWeaveMessageLabel", () => {
     expect(peer).not.toBeNull();
     expect(delegated).not.toBeNull();
     if (peer === null || delegated === null) throw new Error("Expected outgoing messages");
-    expect(outgoingWeaveMessageLabel(peer, source, child)).toBe("Sent to child thread");
-    expect(
-      outgoingWeaveMessageLabel(peer, { ...source, threadId: ThreadId.make("other") }, child),
-    ).toBe("Sent to thread");
-    expect(outgoingWeaveMessageLabel({ ...peer, environmentId: "remote" }, source, child)).toBe(
-      "Sent to thread",
+    const target = { environmentId: source.environmentId, threadId: ThreadId.make("target") };
+    const localParent = messageThreadParent(target, child);
+    const remoteParent = messageThreadParent(
+      { ...target, environmentId: EnvironmentId.make("remote") },
+      child,
     );
-    expect(
-      outgoingWeaveMessageLabel({ ...peer, environmentId: "remote" }, source, {
-        ...child,
-        delegatedFrom: { ...source, title: "Parent" },
-      }),
-    ).toBe("Sent to child thread");
+    const externalParent = messageThreadParent(target, null, {
+      threadId: ThreadId.make("other"),
+      title: "Release lead",
+    });
     expect(outgoingWeaveMessageLabel(peer, source, null)).toBe("Sent to thread");
-    expect(outgoingWeaveMessageLabel(delegated, source, null)).toBe("Sent to child thread");
-    expect(outgoingWeaveMessageLabel({ ...peer, event: "failed" }, source, child)).toBe(
-      "Tried to send to child thread",
+    expect(outgoingWeaveMessageLabel(peer, source, localParent)).toBe("Sent to your subagent");
+    expect(outgoingWeaveMessageLabel(peer, source, externalParent)).toBe(
+      "Sent to subagent of Release lead",
+    );
+    expect(outgoingWeaveMessageLabel(peer, source, remoteParent)).toBe(
+      "Sent to another thread's subagent",
+    );
+    const delegatedParent = messageThreadParent(
+      { ...target, environmentId: EnvironmentId.make("remote") },
+      { ...child, delegatedFrom: { ...source, title: "Parent" } },
+    );
+    expect(outgoingWeaveMessageLabel(peer, source, delegatedParent)).toBe("Sent to your subagent");
+    expect(outgoingWeaveMessageLabel(delegated, source, null)).toBe("Sent to your subagent");
+    expect(outgoingWeaveMessageLabel({ ...peer, event: "failed" }, source, localParent)).toBe(
+      "Tried to send to your subagent",
     );
   });
 });
