@@ -2283,6 +2283,24 @@ it("anchors prepended history and keeps one continuous list as the live page cha
     .element(screen.getByRole("button", { name: "Actions for History post 1", exact: true }))
     .toBeInTheDocument();
   expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
+  await screen.getByRole("button", { name: "Search posts" }).click();
+  const search = screen.getByRole("searchbox", { name: "Search posts" });
+  const anchor = position() - viewport.getBoundingClientRect().top;
+  await search.fill("History post 60");
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for History post 11", exact: true }))
+    .not.toBeInTheDocument();
+  await act(() => {
+    viewport.scrollTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await search.clear();
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for History post 11", exact: true }))
+    .toBeInTheDocument();
+  expect(Math.abs(position() - viewport.getBoundingClientRect().top - anchor)).toBeLessThanOrEqual(
+    1,
+  );
   rows = [{ ...rows[0]!, id: 61, title: "History post 61" }, ...rows];
   await list.emit([{ ...feed, postsRevision: 2 }]);
   await expect

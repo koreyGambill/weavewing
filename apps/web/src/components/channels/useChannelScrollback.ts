@@ -82,12 +82,14 @@ export function useChannelScrollback({
   revision,
   onRead,
   active,
+  searching,
 }: {
   target: Query;
   latest: ChannelPostsPage | null;
   revision: Revision;
   onRead: (postId: number | undefined) => void;
   active: boolean;
+  searching: boolean;
 }) {
   const readPage = useAtomQueryRunner(channelPosts, { reportFailure: false });
   const [window, setWindow] = useState(EMPTY_SCROLLBACK);
@@ -192,6 +194,7 @@ export function useChannelScrollback({
   };
 
   const onScroll = (node: HTMLElement) => {
+    if (searching) return;
     const atBottom = node.scrollHeight - node.clientHeight - node.scrollTop <= 32;
     setPinned(atBottom && !window.gap);
     if (atBottom && !window.gap) onRead(newestId);
@@ -203,7 +206,7 @@ export function useChannelScrollback({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Restores the viewport anchor and bottom position after the rendered posts commit.
   useLayoutEffect(() => {
     const node = viewport.current;
-    if (!active || !node || windowBoundary === null) return;
+    if (!active || searching || !node || windowBoundary === null) return;
     if (pinned && !window.gap) {
       node.scrollTop = node.scrollHeight;
       anchor.current = null;
@@ -223,6 +226,7 @@ export function useChannelScrollback({
     refreshVisibleHistory,
     rememberAnchor,
     revision,
+    searching,
     window.gap,
     windowBoundary,
   ]);

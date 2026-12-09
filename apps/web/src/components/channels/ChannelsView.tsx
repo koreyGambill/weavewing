@@ -257,6 +257,7 @@ function ChannelFeed({
     target,
     latest,
     active: !showingPost,
+    searching: Boolean(search.trim()),
     revision: channel.postsRevision ?? channel.latestPostAt,
     onRead,
   });
