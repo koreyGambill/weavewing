@@ -2421,10 +2421,13 @@ it("marks live posts read at the bottom and leaves arrivals unread while browsin
 it("queries retained history for flagged and unacknowledged posts and shows an empty result", async () => {
   using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
-  const filtered = Promise.withResolvers<ChannelPostsPage>();
+  let resolveFiltered!: (page: ChannelPostsPage) => void;
+  const filtered = new Promise<ChannelPostsPage>((resolve) => {
+    resolveFiltered = resolve;
+  });
   const read = vi.fn((input: ChannelPostsInput) =>
     input.unacknowledged
-      ? Effect.promise(() => filtered.promise)
+      ? Effect.promise(() => filtered)
       : Effect.succeed({
           posts: input.flagged
             ? [{ ...alertPost, id: 5, title: "Earlier flagged report", flagged: true }]
@@ -2450,7 +2453,7 @@ it("queries retained history for flagged and unacknowledged posts and shows an e
   await filter("Unacknowledged");
   await expect.element(screen.getByText("Loading posts…")).toBeVisible();
   expect(older.query()).toBeNull();
-  filtered.resolve({ posts: [], nextCursor: null });
+  resolveFiltered({ posts: [], nextCursor: null });
   await expect.element(screen.getByText("No posts match this view.")).toBeVisible();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ unacknowledged: true }));
 });
