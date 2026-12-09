@@ -926,14 +926,16 @@ const PostMessage = memo(function PostMessage({
             />
           </div>
           {showPreview ? (
-            <div className="text-xs text-muted-foreground" aria-hidden>
+            <div className="text-sm leading-none text-muted-foreground" aria-hidden>
               …
             </div>
           ) : null}
           {longPost ? (
-            <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
-              {showPreview ? "Show full" : "Collapse"}
-            </Button>
+            <div className="-ms-2">
+              <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
+                {showPreview ? "Show full" : "Collapse"}
+              </Button>
+            </div>
           ) : null}
         </>
       ) : null}
