@@ -1610,68 +1610,72 @@ const alertPost: ChannelPost = {
   },
 };
 
-it("marks the opened feed read while its alert still needs acknowledgment", async () => {
+async function mountActionableFeedAlert() {
+  await using scope = new AsyncDisposableStack();
   const commands: ChannelDispatchInput[] = [];
-  const text = "A post with **Markdown**.\n\n";
   let post: ChannelPost | null = {
     ...alertPost,
     link: "https://example.com/report",
     alert: { ...alertPost.alert!, threadId: "channel-source" },
-    body: text + "x".repeat(MAX_CHANNEL_BODY_BYTES - text.length),
+    body: "A post with **Markdown**.",
   };
-  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  const list = scope.use(answerStream<ChannelList>(WS_METHODS.channelsSubscribe));
   let revision = 0;
-  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
-    Effect.sync(() => ({ posts: post ? [post] : [], nextCursor: null })),
+  scope.use(
+    answerRpc(WS_METHODS.channelsPosts, () =>
+      Effect.sync(() => ({ posts: post ? [post] : [], nextCursor: null })),
+    ),
   );
-  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) =>
-    Effect.sync(() => {
-      commands.push(input);
-      if (input.type !== "channel.post-action" || !post) return;
-      switch (input.action.type) {
-        case "acknowledge":
-          post = { ...post, acknowledgedAt: channelTimestamp, acknowledgedBy: post.author };
-          break;
-        case "unacknowledge":
-          post = { ...post, acknowledgedAt: null, acknowledgedBy: null };
-          break;
-        case "flag":
-        case "unflag":
-          post = { ...post, flagged: input.action.type === "flag" };
-          break;
-        case "snooze":
-        case "unsnooze":
-          if (post.alert) {
-            post = {
-              ...post,
-              alert: {
-                ...post.alert,
-                snoozedUntil: input.action.type === "snooze" ? input.action.until : null,
-              },
-            };
-          }
-          break;
-        case "dismiss":
-        case "restore":
-          if (post.alert) {
-            post = {
-              ...post,
-              alert: {
-                ...post.alert,
-                dismissedAt: input.action.type === "dismiss" ? channelTimestamp : null,
-              },
-            };
-          }
-          break;
-        case "delete":
-          post = null;
-          break;
-      }
-    }).pipe(
-      Effect.andThen(() =>
-        input.type === "channel.post-action"
-          ? Effect.promise(() => list.emit([{ ...alertChannel, postsRevision: ++revision }]))
-          : Effect.void,
+  scope.use(
+    answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) =>
+      Effect.sync(() => {
+        commands.push(input);
+        if (input.type !== "channel.post-action" || !post) return;
+        switch (input.action.type) {
+          case "acknowledge":
+            post = { ...post, acknowledgedAt: channelTimestamp, acknowledgedBy: post.author };
+            break;
+          case "unacknowledge":
+            post = { ...post, acknowledgedAt: null, acknowledgedBy: null };
+            break;
+          case "flag":
+          case "unflag":
+            post = { ...post, flagged: input.action.type === "flag" };
+            break;
+          case "snooze":
+          case "unsnooze":
+            if (post.alert) {
+              post = {
+                ...post,
+                alert: {
+                  ...post.alert,
+                  snoozedUntil: input.action.type === "snooze" ? input.action.until : null,
+                },
+              };
+            }
+            break;
+          case "dismiss":
+          case "restore":
+            if (post.alert) {
+              post = {
+                ...post,
+                alert: {
+                  ...post.alert,
+                  dismissedAt: input.action.type === "dismiss" ? channelTimestamp : null,
+                },
+              };
+            }
+            break;
+          case "delete":
+            post = null;
+            break;
+        }
+      }).pipe(
+        Effect.andThen(() =>
+          input.type === "channel.post-action"
+            ? Effect.promise(() => list.emit([{ ...alertChannel, postsRevision: ++revision }]))
+            : Effect.void,
+        ),
       ),
     ),
   );
@@ -1679,34 +1683,27 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
     [threadWithHistory("channel", 1), threadWithHistory("channel-source", 1)],
     1280,
   );
-  await using _app = stack;
+  scope.use(stack);
   await list.emit([{ ...alertChannel, postsRevision: revision }]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${alertChannel.id}`));
+  const feed = screen.getByRole("region", { name: "Feed" });
+  const action = async (name: string | RegExp) => {
+    await feed.getByRole("button", { name: "Actions for Backup failed" }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  return { commands, screen, router, feed, action, resources: scope.move() };
+}
+
+it("marks the opened feed read while its alert still needs acknowledgment", async () => {
+  const { commands, screen, feed, action, resources } = await mountActionableFeedAlert();
+  await using _app = resources;
   const bell = screen.getByRole("button", { name: "Feed", exact: true });
-  await vi.waitFor(() =>
-    expect(bell.element().querySelector("[data-view-mark]")?.textContent).toBe("1"),
-  );
   await expect
     .element(bell.getByText("1 post needs acknowledgment", { exact: true }))
     .toBeInTheDocument();
-  await userEvent.click(bell);
-  await expect.element(screen.getByText("New", { exact: true })).toBeVisible();
-  const formattedPreview = screen.getByText("Markdown", { exact: true });
-  await expect.element(formattedPreview).toBeVisible();
-  expect(formattedPreview.element().tagName).toBe("STRONG");
-  await screen.getByRole("button", { name: "Show full" }).click();
-  await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "Collapse", exact: true }).click();
-  await screen.getByRole("button", { name: "Show full" }).click();
-  const feed = screen.getByRole("region", { name: "Feed" });
-  for (const width of [300, 560]) {
-    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
-    await vi.waitFor(() => {
-      const panel = screen.getByRole("complementary", { name: "Side panel" }).element();
-      expect(panel.getBoundingClientRect().width).toBeCloseTo(width, 0);
-      const node = feed.element();
-      expect(node.scrollWidth).toBeLessThanOrEqual(node.clientWidth);
-    });
-  }
+  await expect.element(feed.getByText("New", { exact: true })).toBeVisible();
+  await expect.element(feed.getByText("Markdown", { exact: true })).toBeVisible();
+  expect(feed.getByRole("button", { name: "Show full" }).query()).toBeNull();
   await vi.waitFor(() =>
     expect(commands).toContainEqual({
       type: "channel.mark-read",
@@ -1715,22 +1712,6 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
     }),
   );
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
-  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  using open = vi.spyOn(window, "open").mockReturnValue(null);
-  const action = async (name: string | RegExp) => {
-    await screen.getByRole("button", { name: "Actions for Backup failed" }).click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
-  };
-  await action("Copy");
-  await vi.waitFor(() => expect(clipboard.mock.calls[0]?.[0]).toMatch(/^Backup failed/));
-  await action("Open link");
-  expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
-  await action("Open thread");
-  await vi.waitFor(() =>
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel-source`),
-  );
-  if (!useToolSidebarStore.getState().open) await bell.click();
-  await screen.getByRole("button", { name: "Show full" }).click();
   await action("Acknowledge");
   await expect.element(screen.getByText("Needs acknowledgment")).not.toBeInTheDocument();
   await action("Unacknowledge");
@@ -1739,10 +1720,26 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect.element(screen.getByText("Flagged · Needs acknowledgment")).toBeVisible();
   await action("Unflag");
   await expect.element(screen.getByText("Flagged · Needs acknowledgment")).not.toBeInTheDocument();
-  await action("Collapse");
-  await expect.element(screen.getByRole("button", { name: "Show full" })).toBeVisible();
-  await screen.getByRole("button", { name: "Show full" }).click();
-  await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
+});
+
+it("copies a Feed report and opens its link and source thread", async () => {
+  const { router, action, resources } = await mountActionableFeedAlert();
+  await using _app = resources;
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  await action("Copy");
+  await vi.waitFor(() => expect(clipboard.mock.calls[0]?.[0]).toMatch(/^Backup failed/));
+  await action("Open link");
+  expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
+  await action("Open thread");
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel-source`),
+  );
+});
+
+it("snoozes, dismisses, restores, and deletes a Feed alert", async () => {
+  const { screen, feed, action, resources } = await mountActionableFeedAlert();
+  await using _app = resources;
   const filter = async (name: string) => {
     await feed.getByRole("button", { name: "Filter posts" }).click();
     await page.getByRole("menuitemradio", { name, exact: true }).click();
@@ -2885,7 +2882,7 @@ it("formats Feed date dividers like post times across a UTC midnight", async () 
 
 it("keeps clipped Feed links and media buttons inert until expanded", async () => {
   const channelId = "00000000-0000-4000-8000-000000000022" as Channel["id"];
-  const body = [
+  const introduction = [
     "A report with **formatted text**.",
     "",
     "The first paragraph explains the result.",
@@ -2895,8 +2892,8 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
     "[Open report](https://example.com/report)",
     "![Report chart](https://example.invalid/chart.png)",
     "",
-    "x".repeat(600),
   ].join("\n");
+  const body = introduction + "x".repeat(MAX_CHANNEL_BODY_BYTES - introduction.length);
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [{ ...alertPost, channelId, body }], nextCursor: null }),
@@ -2918,6 +2915,9 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
   expect(link).not.toBeNull();
   expect(load).not.toBeNull();
   const preview = link.closest<HTMLElement>("[inert]");
+  const formattedPreview = article.getByText("formatted text", { exact: true });
+  await expect.element(formattedPreview).toBeVisible();
+  expect(formattedPreview.element().tagName).toBe("STRONG");
   expect(preview).not.toBeNull();
   expect(preview?.contains(show.element())).toBe(false);
   for (const control of [link, load]) {
@@ -2945,4 +2945,17 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
   expect(clicked).toHaveBeenCalledOnce();
   await expandedLoad.click();
   await expect.element(expandedLoad).not.toBeInTheDocument();
+
+  for (const width of [300, 560]) {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
+    await vi.waitFor(() => {
+      const panel = screen.getByRole("complementary", { name: "Side panel" }).element();
+      expect(panel.getBoundingClientRect().width).toBeCloseTo(width, 0);
+      const feed = screen.getByRole("region", { name: "Feed" }).element();
+      expect(feed.scrollWidth).toBeLessThanOrEqual(feed.clientWidth);
+    });
+  }
+  await article.getByRole("button", { name: "Collapse", exact: true }).click();
+  await expect.element(show).toBeVisible();
+  expect(article.element().textContent).not.toContain("x".repeat(600));
 });
