@@ -1535,7 +1535,8 @@ it("counts a waiting record draft before opening the tool and previews the serve
 it("opens the thread record from the command palette", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
-  await act(() => openCommandPalette({ query: ">open thread record" }));
+  await act(() => openCommandPalette());
+  await userEvent.fill(page.getByPlaceholder("Search commands..."), ">open thread record");
   const command = page.getByRole("option", { name: /Open thread record/ });
   await expect.element(command).toBeVisible();
   await command.click();
