@@ -2183,9 +2183,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               threadRecord === undefined || key === undefined
                 ? null
                 : yield* threadRecord.pendingNativeRestore(key);
-            if (pending === null && !(yield* Ref.get(threadsAwaitingContextRestore)).has(threadId))
-              return;
-            const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
+            const needsInstructions = (yield* Ref.get(threadsAwaitingContextRestore)).has(threadId);
+            if (pending === null && !needsInstructions) return;
+            const context = needsInstructions
+              ? (yield* Ref.get(additionalContextByThread)).get(threadId)
+              : undefined;
             const record =
               threadRecord === undefined || owner === undefined
                 ? ""
@@ -2223,15 +2225,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         },
                       ],
               });
+            if (needsInstructions)
+              yield* Ref.update(threadsAwaitingContextRestore, (current) => {
+                const next = new Set(current);
+                next.delete(threadId);
+                return next;
+              });
             if (pending !== null && threadRecord !== undefined && key !== undefined) {
               yield* threadRecord.acknowledgeNativeRestore(key, pending);
             }
-            yield* Ref.update(threadsAwaitingContextRestore, (current) => {
-              if (!current.has(threadId)) return current;
-              const next = new Set(current);
-              next.delete(threadId);
-              return next;
-            });
           },
           Effect.timeout("10 seconds"),
         );
@@ -7722,18 +7724,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             const compacted = (yield* Ref.get(threadsAwaitingContextRestore)).has(payload.threadId);
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
-            if (compacted) {
-              const threadId = payload.threadId;
-              const owner =
-                context === undefined
-                  ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput
-                  : context.subagent === null
-                    ? context.input
-                    : undefined;
-              const restored = yield* Deferred.make<void>();
+            const threadId = payload.threadId;
+            if (compacted && !contextRestores.has(threadId)) {
+              const restored = Deferred.makeUnsafe<void>();
               contextRestores.set(threadId, restored);
               // Fork requests off the notification reader so it can read their responses.
-              yield* restoreAdditionalContext(threadId, owner).pipe(
+              yield* Effect.gen(function* () {
+                const owner =
+                  context === undefined
+                    ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput
+                    : context.subagent === null
+                      ? context.input
+                      : undefined;
+                yield* restoreAdditionalContext(threadId, owner);
+              }).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning(
                     "Failed to restore Codex additional context after compaction.",
