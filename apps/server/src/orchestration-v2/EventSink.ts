@@ -1,3 +1,4 @@
+import type { EnvironmentId, GroupThreadSource } from "@weave/contracts";
 import {
   CommandId,
   MessageId,
@@ -42,6 +43,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { recordThreadGroupChanges } from "./groups/GroupStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -237,6 +239,7 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
+    readonly groupSource?: GroupThreadSource & { readonly environmentId: EnvironmentId };
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: {
@@ -273,6 +276,11 @@ export interface EventSinkV2Shape {
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
   >;
+  /** Serialize group commands with thread creation and publish only after commit. */
+  readonly commitGroupChange: <A, E>(
+    transaction: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E | SqlError.SqlError>;
+  readonly subscribeGroupChanges: ReturnType<typeof PubSub.subscribe<void>>;
   readonly commitRejectedProjectCommand: (input: {
     readonly commandId: CommandId;
     readonly projectId: ProjectId;
@@ -321,6 +329,7 @@ const layerBase: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const threadRecord = yield* ThreadRecord.ThreadRecord;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+    const groupChanges = yield* PubSub.sliding<void>(1);
     const liveEventsByType = new Map<
       OrchestrationV2DomainEvent["type"],
       PubSub.PubSub<OrchestrationV2StoredEvent>
@@ -352,6 +361,13 @@ const layerBase: Layer.Layer<
         .pipe(
           Effect.andThen(eventStore.publishCommitted(events)),
           Effect.andThen(publishLiveEvents(events)),
+          Effect.andThen(
+            events.some(
+              ({ event }) => event.type === "thread.created" || event.type === "thread.deleted",
+            )
+              ? PubSub.publish(groupChanges, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
         );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
@@ -507,11 +523,21 @@ const layerBase: Layer.Layer<
 
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+      Effect.fnUntraced(function* (
+        storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+        groupSource?: GroupThreadSource & { readonly environmentId: EnvironmentId },
+      ) {
         for (const { event } of storedEvents) {
           yield* projectionStore.apply(event);
           if (event.type === "context-transfer.created" && event.payload.type === "fork") {
             yield* threadRecord.snapshotFork(event.payload);
+          }
+          if (event.type === "thread.created" || event.type === "thread.deleted") {
+            yield* recordThreadGroupChanges(
+              sql,
+              event,
+              event.type === "thread.created" ? groupSource : undefined,
+            );
           }
         }
         const sequence = storedEvents.at(-1)?.sequence;
@@ -945,7 +971,7 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-          const outcomes = yield* applyStoredEvents(storedEvents);
+          const outcomes = yield* applyStoredEvents(storedEvents, input.groupSource);
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -1370,6 +1396,11 @@ const layerBase: Layer.Layer<
               new EventSinkWriteError({ commandId: input.commandId, eventCount: 1, cause }),
           ),
         ),
+      commitGroupChange: (transaction) =>
+        commitThenPublishNow(transaction, () =>
+          PubSub.publish(groupChanges, undefined).pipe(Effect.asVoid),
+        ),
+      subscribeGroupChanges: PubSub.subscribe(groupChanges),
       commitRejectedProjectCommand: (input) =>
         commitRejectedProjectCommandEffect(input).pipe(
           Effect.mapError(

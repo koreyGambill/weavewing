@@ -74,6 +74,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+import * as GroupService from "./groups/GroupService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
@@ -493,6 +494,7 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
+  GroupService.layer.pipe(Layer.provide(layerEventSink)),
   layerMessageSummaryProvided,
   layerMonitoringDialogueProvided,
   WorktreeBranchSync.layer.pipe(

@@ -18985,6 +18985,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        ...(command.type === "thread.create" && command.groupSource !== undefined
+          ? {
+              groupSource: {
+                ...command.groupSource,
+                environmentId: yield* environmentIdentity.getEnvironmentId,
+              },
+            }
+          : {}),
         ...(command.type === "message.dispatch" &&
         command.replyRequested &&
         command.senderThreadId !== undefined

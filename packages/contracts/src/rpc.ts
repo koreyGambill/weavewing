@@ -1,3 +1,10 @@
+import {
+  GroupCommandResult,
+  GroupDispatchInput,
+  GroupError,
+  GroupImportInput,
+  GroupProjection,
+} from "./groups.ts";
 import { XwingRestoreResult } from "./xwingOperations.ts";
 import {
   ThreadWorktreeHandoffInput,
@@ -615,6 +622,9 @@ export const WS_METHODS = {
   threadArtifactRead: "threadWorkspace.artifactRead",
   threadArtifactList: "threadWorkspace.artifactList",
   threadListUpdate: "threadWorkspace.update",
+  groupsDispatch: "groups.dispatch",
+  groupsImport: "groups.import",
+  groupsSubscribe: "groups.subscribe",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
   threadArtifactAnswer: "threadWorkspace.artifactAnswer",
   threadArtifactSubmit: "threadWorkspace.artifactSubmit",
@@ -1807,6 +1817,23 @@ const WsThreadNotesSaveImageRpc = Rpc.make(WS_METHODS.threadNotesSaveImage, {
   error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
 });
 
+const WsGroupsDispatchRpc = Rpc.make(WS_METHODS.groupsDispatch, {
+  payload: GroupDispatchInput,
+  success: GroupCommandResult,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+const WsGroupsImportRpc = Rpc.make(WS_METHODS.groupsImport, {
+  payload: GroupImportInput,
+  success: GroupCommandResult,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
+  payload: Schema.Struct({}),
+  success: GroupProjection,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsThreadListReadRpc = Rpc.make(WS_METHODS.threadListRead, {
   payload: ThreadListReadInput,
   success: Schema.Array(ThreadListEntry),
@@ -2939,6 +2966,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadTrackMessageRpc,
   WsThreadUpdateAskRpc,
   WsThreadAsksReadRpc,
+  WsGroupsDispatchRpc,
+  WsGroupsImportRpc,
+  WsGroupsSubscribeRpc,
   WsThreadListReadRpc,
   WsThreadArtifactReadRpc,
   WsThreadArtifactListRpc,

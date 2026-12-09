@@ -1,3 +1,4 @@
+import * as Groups from "./orchestration-v2/groups/GroupService.ts";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
@@ -941,6 +942,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadRecord.ThreadRecord)({}),
   Layer.mock(NotificationService.NotificationService)({}),
+  Layer.mock(Groups.GroupService)({}),
   Layer.mock(MessageFollowUpService.MessageFollowUpService)({}),
   Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),
   Layer.mock(DocumentText.DocumentText)({}),

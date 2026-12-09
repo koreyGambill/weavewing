@@ -1,4 +1,9 @@
 import {
+  GroupCommandResult,
+  OrchestratorMcpGroupListResult,
+  OrchestratorMcpThreadGroupUpdateInput,
+} from "@weave/contracts";
+import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -265,9 +270,33 @@ const ThreadListTool = Tool.make("weave_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const GroupListTool = Tool.make("weave_group_list", {
+  description:
+    "List groups and initiatives in this environment with their ids and parents. Use an id from this list in weave_thread_group_update.",
+  success: OrchestratorMcpGroupListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List Weavewing groups")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true);
+
+const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
+  description:
+    "Add or remove one thread's group membership ('add' or 'remove'), or set or clear a group's lead ('set_lead' or 'clear_lead'). A lead must already be a member. Omit threadId for the current thread. Find group ids with weave_group_list.",
+  parameters: OrchestratorMcpThreadGroupUpdateInput,
+  success: GroupCommandResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Update a Weavewing thread's group")
+  .annotate(Tool.Destructive, true);
+
 const ThreadReadTool = Tool.make("weave_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+    "Read any thread by id, including its group memberships. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
   failure: OrchestratorMcpFailure,
@@ -392,6 +421,8 @@ export const OrchestratorToolkit = Toolkit.make(
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  GroupListTool,
+  ThreadGroupUpdateTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,

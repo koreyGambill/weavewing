@@ -1,3 +1,4 @@
+import { Group, GroupId } from "./groups.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -621,7 +622,29 @@ export const OrchestratorMcpThreadProgress = Schema.Struct({
 });
 export type OrchestratorMcpThreadProgress = typeof OrchestratorMcpThreadProgress.Type;
 
+const GroupSummary = Schema.Struct({
+  id: Group.fields.id,
+  name: Group.fields.name,
+  parentId: Group.fields.parentId,
+  homeProject: Group.fields.homeProject,
+  kind: Group.fields.kind,
+  order: Group.fields.order,
+  status: Group.fields.status,
+});
+export const OrchestratorMcpGroupListResult = Schema.Struct({ groups: Schema.Array(GroupSummary) });
+export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
+
+export const OrchestratorMcpThreadGroupUpdateInput = Schema.Struct({
+  groupId: GroupId,
+  action: Schema.Literals(["add", "remove", "set_lead", "clear_lead"]),
+  threadId: Schema.optionalKey(ThreadId),
+  clientRequestId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type OrchestratorMcpThreadGroupUpdateInput =
+  typeof OrchestratorMcpThreadGroupUpdateInput.Type;
+
 export const OrchestratorMcpThreadReadResult = Schema.Struct({
+  groups: Schema.optionalKey(Schema.Array(GroupSummary)),
   progress: Schema.optional(OrchestratorMcpThreadProgress),
   thread: OrchestratorMcpThreadDetail,
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),

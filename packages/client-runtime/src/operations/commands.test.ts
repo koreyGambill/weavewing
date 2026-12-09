@@ -1,3 +1,4 @@
+import { GroupId } from "@weave/contracts";
 import {
   CheckpointId,
   CheckpointRef,
@@ -362,11 +363,12 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("preserves an existing worktree and branch during first-message launch", () =>
+  it.effect("preserves group source, worktree and branch during first-message launch", () =>
     Effect.gen(function* () {
       const launches: OrchestrationV2ThreadLaunchInput[] = [];
       const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches });
 
+      const groupSource = { groupId: GroupId.make("00000000-0000-4000-8000-000000000001") };
       yield* startThreadTurn({
         commandId: CommandId.make("launch-existing-worktree"),
         threadId: v2ThreadId,
@@ -383,6 +385,7 @@ describe("V2 environment commands", () => {
         bootstrap: {
           createThread: {
             projectId: ProjectId.make("project-1"),
+            groupSource,
             title: "Thread",
             modelSelection: v2Projection.thread.modelSelection,
             runtimeMode: "full-access",
@@ -398,6 +401,7 @@ describe("V2 environment commands", () => {
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,
+        groupSource,
         workspaceStrategy: {
           type: "existing_worktree",
           worktreePath: "/workspace/project-worktrees/feature",

@@ -1,3 +1,4 @@
+import type { GroupThreadSource } from "@weave/contracts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -95,6 +96,7 @@ export interface ThreadLaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
+  readonly groupSource?: GroupThreadSource;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
@@ -1247,6 +1249,9 @@ const make = Effect.gen(function* () {
           "update-thread",
         )("Reusing an existing thread requires a thread id.");
       }
+      if (input.reuseExistingThread === true && input.groupSource !== undefined) {
+        return yield* mapError(input, "update-thread")("A group source is only for a new thread.");
+      }
       if (input.initialMessage?.refreshSideChatContext && input.reuseExistingThread !== true) {
         return yield* mapError(
           input,
@@ -1364,6 +1369,7 @@ const make = Effect.gen(function* () {
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 projectId: input.projectId,
+                ...(input.groupSource === undefined ? {} : { groupSource: input.groupSource }),
                 title: input.title,
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,

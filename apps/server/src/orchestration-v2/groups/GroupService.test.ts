@@ -1,0 +1,532 @@
+import { assert, it } from "@effect/vitest";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  GroupId,
+  GroupTrackerLinkId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type GroupCommand,
+  type GroupProjection,
+  type GroupThreadSource,
+} from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
+import { EventSinkV2 } from "../EventSink.ts";
+import { OrchestratorV2 } from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as Groups from "./GroupService.ts";
+
+const environmentId = EnvironmentId.make("environment:replay");
+const projectId = ProjectId.make("group-project");
+const anotherProjectId = ProjectId.make("second-group-project");
+const first = GroupId.make("00000000-0000-4000-8000-000000000001");
+const second = GroupId.make("00000000-0000-4000-8000-000000000002");
+const third = GroupId.make("00000000-0000-4000-8000-000000000003");
+const fourth = GroupId.make("00000000-0000-4000-8000-000000000004");
+const trackerLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000005");
+const anotherLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000006");
+const parentThread = ThreadId.make("group-parent-thread");
+const memberThread = ThreadId.make("group-member-thread");
+const thirdThread = ThreadId.make("group-third-thread");
+
+const driver = ProviderDriverKind.make("codex");
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "test-model" };
+const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  instanceId,
+  driver,
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () =>
+    Effect.die("These tests assert the creation commit before provider work starts."),
+};
+
+const database = SqlitePersistence.layerMemory;
+const orchestration = ProviderReplayHarness.layerWithRegistry(
+  { name: "group-service" },
+  ProviderAdapterRegistry.layerFromAdapters([adapter]),
+  { databaseLayer: database, runEffectWorker: false },
+);
+const layer = Groups.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      orchestration,
+      database,
+      Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
+    ),
+  ),
+);
+
+const createProject = Effect.fn("groupTest.createProject")(function* (id: ProjectId) {
+  const sink = yield* EventSinkV2;
+  const acceptedAt = yield* DateTime.now;
+  const timestamp = DateTime.formatIso(acceptedAt);
+  const commandId = CommandId.make(`create-project:${id}`);
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId: id,
+    commandType: "project.create",
+    acceptedAt,
+    event: {
+      eventId: EventId.make(commandId),
+      type: "project.created",
+      aggregateKind: "project",
+      aggregateId: id,
+      occurredAt: timestamp,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      payload: {
+        projectId: id,
+        title: id,
+        workspaceRoot: `/workspace/${id}`,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+    },
+  });
+});
+
+const createThread = Effect.fn("groupTest.createThread")(function* (
+  threadId: ThreadId,
+  project = projectId,
+  groupSource?: GroupThreadSource,
+) {
+  const engine = yield* OrchestratorV2;
+  return yield* engine.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`${threadId}:create`),
+    threadId,
+    projectId: project,
+    title: threadId,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+    ...(groupSource === undefined ? {} : { groupSource }),
+  });
+});
+
+const createGroup = (groupId: GroupId, parentId?: GroupId): GroupCommand => ({
+  type: "group.create",
+  groupId,
+  name: `Group ${groupId.slice(-1)}`,
+  homeProjectId: projectId,
+  ...(parentId === undefined ? {} : { parentId }),
+});
+
+it.effect("streams committed group edits, rejects cycles and promotes children on deletion", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    const worker = yield* OrchestrationEffectWorkerV2;
+    yield* worker.drain();
+    const service = yield* Groups.GroupService;
+    const snapshots = yield* Queue.unbounded<GroupProjection>();
+    yield* service.subscribe().pipe(
+      Stream.runForEach((item) => Queue.offer(snapshots, item)),
+      Effect.forkScoped,
+    );
+    assert.deepEqual(yield* Queue.take(snapshots), { sequence: 0, groups: [], memberships: [] });
+    const create = {
+      commandId: CommandId.make("create-groups"),
+      commands: [
+        createGroup(first),
+        createGroup(second, first),
+        createGroup(third, second),
+        createGroup(fourth),
+      ],
+    };
+    const accepted = yield* service.dispatch(create);
+    assert.equal((yield* Queue.take(snapshots)).sequence, accepted.sequence);
+    assert.deepEqual(yield* service.dispatch(create), accepted);
+    assert.equal(
+      (yield* Effect.flip(service.dispatch({ ...create, commands: [createGroup(third)] }))).reason,
+      "command-id-conflict",
+    );
+
+    const edit = yield* service.dispatch({
+      commandId: CommandId.make("edit-group"),
+      commands: [
+        { type: "group.rename", groupId: first, name: "Reliability" },
+        { type: "group.set-notes", groupId: first, notes: "Keep **requests** fast." },
+        { type: "group.set-kind", groupId: first, kind: "initiative" },
+        { type: "group.set-status", groupId: first, status: "paused" },
+        { type: "group.set-brief-ref", groupId: first, briefRef: "records/resume.md" },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        {
+          type: "group.add-tracker-link",
+          groupId: first,
+          link: {
+            id: trackerLink,
+            tracker: "linear",
+            target: "ticket",
+            key: "ACME-12",
+            title: "Trace the request",
+          },
+        },
+        {
+          type: "group.add-tracker-link",
+          groupId: first,
+          link: {
+            id: anotherLink,
+            tracker: "custom",
+            target: "project",
+            key: "reliability",
+          },
+        },
+        { type: "group.move", groupId: fourth, parentId: null, order: 0 },
+      ],
+    });
+    const edited = yield* Queue.take(snapshots);
+    assert.equal(edited.sequence, edit.sequence);
+    const group = edited.groups.find(({ id }) => id === first)!;
+    assert.equal(group.name, "Reliability");
+    assert.equal(group.notes, "Keep **requests** fast.");
+    assert.isNotNull(group.notesEditedAt);
+    assert.isNotNull(group.statusChangedAt);
+    assert.equal(group.kind, "initiative");
+    assert.equal(group.status, "paused");
+    assert.equal(group.briefRef, "records/resume.md");
+    assert.deepEqual(group.leadThread, { environmentId, threadId: parentThread });
+    assert.deepEqual(
+      group.trackerLinks.map(({ id, tracker, target }) => ({ id, tracker, target })),
+      [
+        { id: trackerLink, tracker: "linear", target: "ticket" },
+        { id: anotherLink, tracker: "custom", target: "project" },
+      ],
+    );
+    assert.equal(group.order, 1);
+    assert.equal(edited.memberships[0]?.thread.threadId, parentThread);
+
+    const failure = yield* Effect.flip(
+      service.dispatch({
+        commandId: CommandId.make("reject-cycle"),
+        commands: [
+          { type: "group.rename", groupId: third, name: "This must roll back" },
+          { type: "group.move", groupId: first, parentId: third, order: 0 },
+        ],
+      }),
+    );
+    assert.equal(failure.reason, "cycle");
+    assert.deepEqual(yield* service.list(), edited);
+
+    yield* service.dispatch({
+      commandId: CommandId.make("remove-link"),
+      commands: [{ type: "group.remove-tracker-link", groupId: first, linkId: anotherLink }],
+    });
+    const unlinked = yield* Queue.take(snapshots);
+    assert.deepEqual(
+      unlinked.groups.find(({ id }) => id === first)?.trackerLinks.map(({ id }) => id),
+      [trackerLink],
+    );
+
+    yield* service.dispatch({
+      commandId: CommandId.make("delete-group"),
+      commands: [
+        { type: "group.move", groupId: third, parentId: first, order: 0 },
+        { type: "group.delete", groupId: first },
+      ],
+    });
+    const deleted = yield* Queue.take(snapshots);
+    assert.deepEqual(
+      deleted.groups
+        .map(({ id, parentId, order }) => ({ id, parentId, order }))
+        .sort((a, b) => a.order - b.order),
+      [
+        { id: fourth, parentId: null, order: 0 },
+        { id: third, parentId: null, order: 1 },
+        { id: second, parentId: null, order: 2 },
+      ],
+    );
+    assert.deepEqual(deleted.memberships, []);
+    const engine = yield* OrchestratorV2;
+    assert.isNull((yield* engine.getThreadShell(parentThread))?.deletedAt);
+
+    const sql = yield* SqlClient.SqlClient;
+    const [event] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_group_events WHERE sequence = ${deleted.sequence}
+    `;
+    assert.deepInclude(JSON.parse(event!.payload_json), {
+      deletedGroupIds: [first],
+      deletedTrackerLinkIds: [trackerLink],
+      deletedMembershipIds: [edited.memberships[0]!.id],
+    });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "imports once, chooses the most common project, and keeps membership order and identity",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createProject(anotherProjectId);
+      yield* createThread(parentThread);
+      yield* createThread(memberThread, anotherProjectId);
+      yield* createThread(thirdThread, anotherProjectId);
+      yield* (yield* OrchestrationEffectWorkerV2).drain();
+      const service = yield* Groups.GroupService;
+      const request = {
+        commandId: CommandId.make("import-local-groups"),
+        groups: [
+          {
+            groupId: first,
+            name: "Imported",
+            threadIds: [
+              thirdThread,
+              parentThread,
+              memberThread,
+              thirdThread,
+              ThreadId.make("missing-thread"),
+            ],
+          },
+          { groupId: second, name: "Empty", threadIds: [], fallbackProjectId: projectId },
+        ],
+      };
+      const imported = yield* service.importGroups(request);
+      assert.deepEqual(yield* service.importGroups(request), imported);
+      const snapshot = yield* service.list();
+      assert.deepEqual(
+        snapshot.groups.map(({ homeProject }) => homeProject),
+        [
+          { environmentId, projectId: anotherProjectId },
+          { environmentId, projectId },
+        ],
+      );
+      assert.isTrue(
+        snapshot.groups.every((group) => group.kind === "group" && group.parentId === null),
+      );
+      const members = snapshot.memberships.toSorted((a, b) => a.order - b.order);
+      assert.deepEqual(
+        members.map(({ thread }) => thread.threadId),
+        [thirdThread, parentThread, memberThread],
+      );
+      assert.equal(new Set(members.map(({ id }) => id)).size, 3);
+
+      yield* service.dispatch({
+        commandId: CommandId.make("reorder-memberships"),
+        commands: [
+          { type: "membership.reorder", groupId: first, threadId: memberThread, order: 0 },
+        ],
+      });
+      const reordered = (yield* service.list()).memberships.toSorted((a, b) => a.order - b.order);
+      assert.deepEqual(
+        reordered.map(({ id }) => id),
+        [members[2]!.id, members[0]!.id, members[1]!.id],
+      );
+
+      yield* service.dispatch({
+        commandId: CommandId.make("move-memberships"),
+        commands: [
+          { type: "membership.add", groupId: second, threadId: memberThread },
+          {
+            type: "membership.move",
+            groupId: first,
+            toGroupId: second,
+            threadId: parentThread,
+            order: 0,
+          },
+          { type: "membership.remove", groupId: first, threadId: thirdThread },
+        ],
+      });
+      const moved = yield* service.list();
+      assert.deepEqual(
+        moved.memberships.filter((member) => member.groupId === first),
+        [{ ...members[2]!, order: 0 }],
+      );
+      assert.deepEqual(
+        moved.memberships
+          .filter((member) => member.groupId === second)
+          .toSorted((a, b) => a.order - b.order)
+          .map(({ id, thread, order }) => ({ id, threadId: thread.threadId, order })),
+        [
+          { id: members[1]!.id, threadId: parentThread, order: 0 },
+          {
+            id: moved.memberships.find(
+              (member) => member.thread.threadId === memberThread && member.groupId === second,
+            )!.id,
+            threadId: memberThread,
+            order: 1,
+          },
+        ],
+      );
+      assert.notEqual(
+        moved.memberships.find(
+          (member) => member.thread.threadId === memberThread && member.groupId === second,
+        )?.id,
+        members[2]!.id,
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "copies memberships on group starts, forks, local delegates and provider-created children",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createThread(parentThread);
+      const service = yield* Groups.GroupService;
+      const engine = yield* OrchestratorV2;
+      const sink = yield* EventSinkV2;
+      yield* service.dispatch({
+        commandId: CommandId.make("seed-memberships"),
+        commands: [
+          createGroup(first),
+          createGroup(second),
+          createGroup(third),
+          { type: "membership.add", groupId: first, threadId: parentThread },
+          { type: "membership.add", groupId: second, threadId: parentThread },
+          { type: "group.set-lead", groupId: first, threadId: parentThread },
+        ],
+      });
+      const explicit = ThreadId.make("group-start");
+      const fromParent = ThreadId.make("group-start-with-parent");
+      yield* createThread(explicit, projectId, { groupId: third });
+      yield* createThread(fromParent, projectId, { groupId: third, parentThreadId: parentThread });
+      yield* createThread(memberThread);
+      const groupIds = Effect.fn("groupTest.groupIds")(function* (threadId: ThreadId) {
+        return (yield* service.list(threadId)).groups.map(({ id }) => id).sort();
+      });
+      assert.deepEqual(yield* groupIds(explicit), [third]);
+      assert.deepEqual(yield* groupIds(fromParent), [first, second, third]);
+      assert.deepEqual(yield* groupIds(memberThread), []);
+      const invalid = ThreadId.make("invalid-group-start");
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(createThread(invalid, projectId, { groupId: fourth }))),
+      );
+      assert.isNull(yield* engine.getThreadShell(invalid));
+
+      const parent = (yield* engine.getThreadRecords(parentThread, [])).thread;
+      const now = yield* DateTime.now;
+      const native = ThreadId.make("provider-child");
+      const runId = RunId.make("finished-parent-run");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("provider-child-create"),
+            type: "thread.created",
+            threadId: native,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              id: native,
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parentThread,
+                rootThreadId: parentThread,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+          {
+            id: EventId.make("finished-parent-run"),
+            type: "run.created",
+            threadId: parentThread,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId: parentThread,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("parent-seed-message"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              queuePosition: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+      const fork = ThreadId.make("group-fork");
+      yield* engine.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("fork-group-parent"),
+        sourceThreadId: parentThread,
+        targetThreadId: fork,
+        sourcePoint: { type: "run", runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* (yield* OrchestrationEffectWorkerV2).drain();
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-parent"),
+        threadId: parentThread,
+        messageId: MessageId.make("start-parent"),
+        text: "Start parent",
+        attachments: [],
+        origin: { kind: "user" },
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* engine.getThreadProjection(parentThread)).runs.at(-1)!;
+      const result = yield* engine.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-parent"),
+        parentThreadId: parentThread,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Inspect the change",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const delegate = result.storedEvents.find(({ event }) => event.type === "thread.created")!
+        .event.threadId;
+      for (const child of [native, fork, delegate]) {
+        assert.deepEqual(yield* groupIds(child), [first, second]);
+        assert.isTrue(
+          (yield* service.list(child)).memberships.every(
+            ({ addedBy }) => addedBy.kind === "thread" && addedBy.threadId === parentThread,
+          ),
+        );
+      }
+      yield* engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-provider-child"),
+        threadId: native,
+      });
+      assert.deepEqual(yield* groupIds(native), []);
+      assert.deepEqual((yield* service.list()).groups.find(({ id }) => id === first)?.leadThread, {
+        environmentId,
+        threadId: parentThread,
+      });
+    }).pipe(Effect.provide(layer)),
+);

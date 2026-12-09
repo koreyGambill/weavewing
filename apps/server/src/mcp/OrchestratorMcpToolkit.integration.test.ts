@@ -1,3 +1,8 @@
+import { EventId, GroupId } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
+import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -251,7 +256,7 @@ describe("orchestrator MCP toolkit", () => {
     { label: "identical", result: delegatedResult, latestSummary: null },
     { label: "emoji", result: "😀", latestSummary: "😀" },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ result, latestSummary }) =>
+  ])("reports $label child results", ({ label, result, latestSummary }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
@@ -307,6 +312,16 @@ describe("orchestrator MCP toolkit", () => {
       ]);
       const layerTest = layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(
+          Groups.layer.pipe(
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(
+              Layer.succeed(ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:mcp-replay")),
+              }),
+            ),
+          ),
+        ),
         Layer.provideMerge(layerOrchestration),
         Layer.provide(
           CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(transcript).pipe(
@@ -400,6 +415,79 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
               Effect.provideService(McpSchema.McpServerClient, client),
             );
+
+        if (label === "distinct") {
+          const groups = yield* Groups.GroupService;
+          const sink = yield* EventSinkV2;
+          const acceptedAt = yield* DateTime.now;
+          const timestamp = DateTime.formatIso(acceptedAt);
+          const commandId = CommandId.make("create-group-test-project");
+          yield* sink.commitProjectCommand({
+            commandId,
+            projectId,
+            commandType: "project.create",
+            acceptedAt,
+            event: {
+              eventId: EventId.make("create-group-test-project"),
+              type: "project.created",
+              aggregateKind: "project",
+              aggregateId: projectId,
+              occurredAt: timestamp,
+              commandId,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              payload: {
+                projectId,
+                workspaceRoot: cwd,
+                title: "Group test",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: timestamp,
+                updatedAt: timestamp,
+              },
+            },
+          });
+          const groupId = GroupId.make("a2d8635c-43f1-44f4-9cbd-29d0748eae33");
+          yield* groups.dispatch({
+            commandId: CommandId.make("create-group-for-mcp"),
+            commands: [
+              { type: "group.create", groupId, homeProjectId: projectId, name: "Reliability" },
+            ],
+          });
+          const listed = yield* invoke("weave_group_list", {});
+          expect(listed.structuredContent).toMatchObject({
+            groups: [{ id: groupId, name: "Reliability" }],
+          });
+          const added = yield* invoke("weave_thread_group_update", { groupId, action: "add" });
+          expect(added.isError).not.toBe(true);
+          const lead = yield* invoke("weave_thread_group_update", { groupId, action: "set_lead" });
+          expect(lead.isError).not.toBe(true);
+          const read = yield* invoke("weave_thread_read", {
+            threadId: parentThreadId,
+            progressOnly: true,
+          });
+          expect(read.structuredContent).toMatchObject({ groups: [{ id: groupId }] });
+          expect((yield* groups.list()).groups[0]?.leadThread?.threadId).toBe(parentThreadId);
+          const denied = yield* invoke(
+            "weave_thread_group_update",
+            { groupId, action: "clear_lead", threadId: parentThreadId },
+            {
+              ...invocation,
+              thread: undefined,
+              client: {
+                sessionId: "linked-client",
+                label: "Another environment",
+                access: "approval-required",
+                linked: true,
+              },
+            },
+          );
+          expect(denied.isError).toBe(true);
+          const removed = yield* invoke("weave_thread_group_update", { groupId, action: "remove" });
+          expect(removed.isError).not.toBe(true);
+          expect((yield* groups.list()).groups[0]?.leadThread).toBeNull();
+        }
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {

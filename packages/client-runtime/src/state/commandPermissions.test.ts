@@ -1,3 +1,4 @@
+import { createGroupEnvironmentAtoms } from "./groups.ts";
 import { requestGuarded, runStreamGuarded } from "../rpc/client.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -203,11 +204,26 @@ describe("command permissions", () => {
     }),
   );
 
+  it.effect("guards group mutations with the destination's operate grant", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      registry.set(sessions(other), withScopes([AuthOrchestrationReadScope]));
+      const commands = createGroupEnvironmentAtoms(runtime);
+      for (const command of Object.values(commands)) {
+        expect(command.requiredScopes()).toEqual([AuthOrchestrationOperateScope]);
+        expect(registry.get(command.permissionAtom(env))).toBe(true);
+        expect(registry.get(command.permissionAtom(other))).toBe(false);
+      }
+    }),
+  );
+
   it.effect.each([
     { method: WS_METHODS.serverRunStorageCleanup, scope: AuthSettingsWriteScope },
     { method: WS_METHODS.threadRecordAdd, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRevise, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRetire, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.groupsSubscribe, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>
     Effect.gen(function* () {
