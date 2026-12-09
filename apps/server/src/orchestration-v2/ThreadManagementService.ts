@@ -1550,15 +1550,22 @@ const make = Effect.gen(function* () {
       if (scope === "project") {
         if (projectId === undefined) return;
         const threads = yield* orchestrator.listActiveThreads(projectId);
-        yield* Effect.forEach(
-          threads.filter(
-            (thread) =>
-              thread.lineage.relationshipToParent === "subagent" &&
-              thread.settledOverride !== "settled",
-          ),
-          (thread) => settle(thread.id),
-          { discard: true },
+        const delegates = threads.filter(
+          (thread) =>
+            thread.lineage.relationshipToParent === "subagent" &&
+            thread.settledOverride !== "settled",
         );
+        const delegateIds = new Set(delegates.map(({ id }) => id));
+        const childrenByParent = Map.groupBy(delegates, ({ lineage }) => lineage.parentThreadId);
+        // A delegate can become eligible when this sweep settles its parent.
+        const queue = delegates.filter(
+          ({ lineage: { parentThreadId } }) =>
+            parentThreadId === null || !delegateIds.has(parentThreadId),
+        );
+        for (const { id } of queue) {
+          yield* settle(id);
+          for (const child of childrenByParent.get(id) ?? []) queue.push(child);
+        }
         return;
       }
 

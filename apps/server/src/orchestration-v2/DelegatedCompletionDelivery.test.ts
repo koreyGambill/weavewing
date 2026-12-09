@@ -1768,7 +1768,7 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
   const seedResultDelivery = Effect.fn("test.seedDelegateResultDelivery")(function* (
     parentThreadId: ThreadId,
     taskId: NodeId,
-    state: "claimed" | "pending" | "delivered",
+    state: "claimed" | "pending" | "delivered" | "disposed",
   ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sink = yield* EventSink.EventSinkV2;
@@ -2173,6 +2173,58 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
       );
       assert.isFalse(
         childEffects.some((effect) => effect.request.type === "delegated-tasks.settle"),
+      );
+    }),
+  );
+
+  it.effect("settles a project descendant after its parent even if it is listed first", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const grandparent = yield* seedParent("project-settle-order");
+      const parent = yield* seedRestartCancelledChild({
+        ...grandparent,
+        name: "project-settle-order-parent",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+      });
+      const child = yield* seedRestartCancelledChild({
+        ...grandparent,
+        parentThreadId: parent.childThreadId,
+        parentRunId: parent.childRunId,
+        name: "project-settle-order-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+      });
+      yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+      yield* seedResultDelivery(parent.childThreadId, child.taskId, "disposed");
+      yield* orchestrator.recoverDelegatedTask(parent.childThreadId);
+      yield* seedResultDelivery(grandparent.parentThreadId, parent.taskId, "delivered");
+
+      const active = yield* orchestrator.listActiveThreads(grandparent.projectId);
+      const childEntry = active.find((thread) => thread.id === child.childThreadId)!;
+      using _unordered = vi
+        .spyOn(orchestrator, "listActiveThreads")
+        .mockReturnValue(
+          Effect.succeed([childEntry, ...active.filter((thread) => thread !== childEntry)]),
+        );
+      yield* threads.settleDelegates({
+        type: "thread.settle-delegates",
+        commandId: CommandId.make("command:project-settle-order"),
+        threadId: grandparent.parentThreadId,
+        scope: "project",
+      });
+      yield* worker.drain();
+      assert.equal(
+        (yield* orchestrator.getThreadShell(parent.childThreadId))?.settledOverride,
+        "settled",
+      );
+      assert.equal(
+        (yield* orchestrator.getThreadShell(child.childThreadId))?.settledOverride,
+        "settled",
       );
     }),
   );
