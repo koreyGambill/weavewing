@@ -32,16 +32,18 @@ it("uses the Files workspace even when the thread has a different checkout", () 
   ).toBe("/checkouts/other/src");
 });
 
-it.each(['"', "'", ..."‘’‚‛“”„‟", "$", "%", "`", "!"])(
+it.each(['"', "'", ..."‘’‚‛“”„‟$%`!&^()|<>,;=@#{}[]~:"])(
   "rejects Windows shell metacharacter %s in paths",
   (character) => {
     expect(fileVimCommand("C:/work", `C:/work/name${character}.txt`, true)).toBeNull();
     expect(fileVimCommand(`C:/work${character}`, null, true)).toBeNull();
+    expect(fileVimCommand("C:/work", `C:/work/folder${character}/file.txt`, true)).toBeNull();
   },
 );
 
 it("rejects a trailing Windows argument backslash and unexpanded home paths", () => {
   expect(fileVimCommand("C:/work", "C:/work/file\\", true)).toBeNull();
+  expect(fileVimCommand("C:/work", "C:/work/file/", true)).toBeNull();
   expect(fileVimCommand("~/work", null, false)).toBeNull();
   expect(fileVimCommand("/work", "~/work/file", false)).toBeNull();
 });
@@ -55,6 +57,10 @@ it.each(["nested/a.txt", "a.txt", "-a.txt", "+a.txt"])(
   },
 );
 
-it("keeps Unicode dashes and nonbreaking spaces inside the Windows argument", () => {
-  expect(fileVimCommand("C:/work", "C:/work/—name here", true)).toBe('vim -- ".\\—name here"\r');
+it("accepts Unicode letters, combining marks, digits, spaces and dots in Windows paths", () => {
+  expect(fileVimCommand("C:/作業. folder", "C:/作業. folder/資料/e\u0301 ٢.+-_.txt", true)).toBe(
+    'vim -- ".\\資料\\e\u0301 ٢.+-_.txt"\r',
+  );
+  expect(fileVimCommand("C:/作業. folder", null, true)).toBe("vim -- .\r");
+  expect(fileVimCommand("C:/work", "D:/資料/file.txt", true)).toBe('vim -- "D:/資料/file.txt"\r');
 });

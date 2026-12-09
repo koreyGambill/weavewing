@@ -15,6 +15,9 @@ import {
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
+  os: "linux" as "linux" | "windows" | null,
+  launchTerminal: vi.fn(),
+  writeToTerminal: vi.fn(),
   readError: null as { failure: string; operation?: string; message: string } | null,
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
@@ -44,12 +47,25 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
+  const configs = {
+    linux: Atom.make({ environment: { platform: { os: "linux" } }, settings: {} }),
+    windows: Atom.make({ environment: { platform: { os: "windows" } }, settings: {} }),
+  };
   const noConfig = Atom.make(null);
   return {
     ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => (state.os ? configs[state.os] : noConfig)) as never,
+    },
   };
 });
+vi.mock(import("../terminal/useThreadTerminalActions"), () => ({
+  useThreadTerminalActions: () => ({
+    launchTerminal: state.launchTerminal,
+    writeToTerminal: state.writeToTerminal,
+  }),
+}));
 vi.mock(import("~/remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenState: () => ({ mode: "local-exec" }) as never,
@@ -126,6 +142,9 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.canWrite = true;
+  state.os = "linux";
+  state.launchTerminal.mockReset();
+  state.writeToTerminal.mockReset();
   state.file = null;
   state.readError = null;
   state.optimistic = null;
@@ -215,6 +234,47 @@ it("shows the browsed root in the breadcrumbs of a re-rooted folder tab", async 
   await using screen = await render(filePreview(null, null, root));
   await expect.element(screen.getByRole("tree", { name: root })).toBeVisible();
   await expect.element(screen.getByTestId("folder-breadcrumb")).toHaveTextContent(root);
+});
+
+it("passes the Windows working directory only to terminal spawn", async () => {
+  using _settings = setup();
+  state.os = "windows";
+  state.launchTerminal.mockReturnValue({
+    terminalId: "vim-test",
+    result: Promise.resolve(AsyncResult.success(undefined)),
+  });
+  state.writeToTerminal.mockResolvedValue(AsyncResult.success(undefined));
+  const root = "C:/Work/資料. folder";
+  await using screen = await render(filePreview(null, null, root));
+  await userEvent.click(screen.getByRole("button", { name: "Open folder in Vim" }));
+  expect(state.launchTerminal).toHaveBeenCalledWith(
+    expect.objectContaining({ location: { cwd: root, worktreePath: null } }),
+  );
+  await vi.waitFor(() =>
+    expect(state.writeToTerminal).toHaveBeenCalledExactlyOnceWith("vim-test", "vim -- .\r"),
+  );
+});
+
+it("explains why Vim cannot open a Windows folder with shell metacharacters", async () => {
+  using _settings = setup();
+  state.os = "windows";
+  await using screen = await render(filePreview(null, null, "C:/work/one&two"));
+  await userEvent.click(screen.getByRole("button", { name: "Choose editor" }));
+  await vi.waitFor(() => {
+    const reason = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (item) => item.textContent === "This path cannot be passed safely to Vim on Windows",
+    );
+    expect(reason?.getAttribute("aria-disabled")).toBe("true");
+  });
+  expect(state.launchTerminal).not.toHaveBeenCalled();
+});
+
+it("waits for the environment platform before offering a Vim command", async () => {
+  using _settings = setup();
+  state.os = null;
+  await using screen = await render(filePreview(null));
+  await expect.element(screen.getByRole("tree")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Open .*Vim/ })).not.toBeInTheDocument();
 });
 
 describe("source file focus", () => {

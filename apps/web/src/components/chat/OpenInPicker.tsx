@@ -222,6 +222,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   displayMode = "toolbar",
   revealFileManager = false,
   onOpenInVim,
+  vimUnavailableReason,
 }: {
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
@@ -235,6 +236,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   displayMode?: "toolbar" | "panel";
   revealFileManager?: boolean;
   onOpenInVim?: () => Promise<boolean>;
+  vimUnavailableReason?: string;
 }) {
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
@@ -244,7 +246,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
-  const menuDisabled = isHostEditorDenied && !onOpenInVim;
+  const menuDisabled = isHostEditorDenied && !onOpenInVim && !vimUnavailableReason;
   const [menuOpen, setMenuOpen] = useComposerMenuState(menuDisabled);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
@@ -331,7 +333,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     ? "No path to open"
     : preferredEditor && canOpen(preferredEditor)
       ? null
-      : (unavailableReason ?? "No installed editors found");
+      : (vimUnavailableReason ?? unavailableReason ?? "No installed editors found");
 
   const editorItems = (
     <>
@@ -340,7 +342,12 @@ export const OpenInPicker = memo(function OpenInPicker({
           {unavailableReason}
         </MenuItem>
       ) : null}
-      {options.length === 0 && unavailableReason === null && (
+      {vimUnavailableReason && (
+        <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+          {vimUnavailableReason}
+        </MenuItem>
+      )}
+      {options.length === 0 && unavailableReason === null && !vimUnavailableReason && (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
           No installed editors found
         </MenuItem>

@@ -40,12 +40,18 @@ export function fileVimCommand(
         ? `.\\${relative.replaceAll("/", "\\")}`
         : `./${relative}`;
   if (windows) {
-    // PowerShell recognizes smart quotes and expansions, and cmd expands percent and bang variables.
-    // A trailing backslash can escape the closing quote when Windows parses native arguments.
-    if (paths.some((path) => /["'\u2018-\u201f$%`!]/u.test(path)) || file?.endsWith("\\")) {
+    // PowerShell re-quotes native arguments with whitespace, but batch shims re-parse them in cmd.
+    // Restrict both the input paths and the emitted argument to characters safe in either case.
+    const safePath = (path: string) =>
+      !/[^\p{L}\p{M}\p{Nd} ._+\/\\-]/u.test(path.replace(/^[a-z]:/iu, ""));
+    if (
+      paths.some((path) => !safePath(path)) ||
+      (file !== null && /[\\/]$/u.test(file)) ||
+      (fileArgument !== null && !safePath(fileArgument))
+    ) {
       return null;
     }
-    // The terminal starts in directory on Windows, including in shells without &&.
+    // The Windows working directory is passed separately to the terminal spawn.
     return fileArgument === null ? "vim -- .\r" : `vim -- "${fileArgument}"\r`;
   }
   // Escape backslashes outside quotes so this works in fish as well as POSIX shells.

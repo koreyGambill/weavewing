@@ -1606,14 +1606,26 @@ export default function FilePreviewPanel({
     !showsLargeText &&
     (isMedia || isPdf || (!isDocument && file.readError?.failure !== "binary_file"));
   const [vimStartFolder] = useVimStartFolder();
-  const windows = serverConfig?.environment.platform.os === "windows";
+  const terminalOs = serverConfig?.environment.platform.os;
+  const windows = terminalOs === "windows";
   const vimDirectory =
     absolutePath === null
       ? null
       : resolveVimDirectory(absolutePath, filesRoot ?? cwd, isFolder, vimStartFolder);
-  const vimCommand =
-    absolutePath && vimDirectory && !attachment && canOperateTerminal
-      ? fileVimCommand(vimDirectory, isFolder ? null : absolutePath, windows)
+  const vimTarget =
+    absolutePath &&
+    vimDirectory &&
+    !attachment &&
+    canOperateTerminal &&
+    (windows || terminalOs === "darwin" || terminalOs === "linux")
+      ? { directory: vimDirectory, file: isFolder ? null : absolutePath }
+      : null;
+  const vimCommand = vimTarget
+    ? fileVimCommand(vimTarget.directory, vimTarget.file, windows)
+    : null;
+  const vimUnavailableReason =
+    windows && vimTarget && vimCommand === null
+      ? "This path cannot be passed safely to Vim on Windows"
       : null;
   const fileLink = useFileLinkState({
     environmentId,
@@ -1628,6 +1640,7 @@ export default function FilePreviewPanel({
     isHostFile,
     openInSupported:
       vimCommand !== null ||
+      vimUnavailableReason !== null ||
       shouldShowOpenInPicker({
         activeProjectName: projectName,
         activeThreadEnvironmentId: environmentId,
@@ -1833,6 +1846,7 @@ export default function FilePreviewPanel({
               compact
               revealFileManager={revealsInFileManager}
               {...(vimCommand ? { onOpenInVim: openInVim } : {})}
+              {...(vimUnavailableReason ? { vimUnavailableReason } : {})}
             />
           ) : headerActions.openIn ? (
             <FileSurfaceAction
