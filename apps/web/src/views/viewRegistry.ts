@@ -25,6 +25,7 @@ import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
+import { ThreadRecordCount } from "../components/threadRecord/ThreadRecordCount";
 import { ArtifactsCount, ChecklistCount, LinksCount, QuestionsCount } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
 import { viewSupportsHost } from "./viewPage.logic";
@@ -148,6 +149,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "questions",
     "Every question the agent asked in this thread: read each one in full, choose an answer or add a note, and queue your answers. Agents ask them with question_ask; you answer here.",
     QuestionsCount,
+  ),
+  "thread-record": threadView(
+    "thread-record",
+    "Standing instructions and decisions for this thread. Review agent drafts and preview what the agent will receive.",
+    ThreadRecordCount,
   ),
   artifacts: threadView(
     "artifacts",

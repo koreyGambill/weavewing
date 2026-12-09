@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
+import { ThreadRecordView } from "../components/threadRecord/ThreadRecordView";
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import {
   ThreadArtifacts,
@@ -85,6 +86,13 @@ function ThreadViewContent({
               </EmptyDescription>
             </Empty>
           }
+        />
+      );
+    case "thread-record":
+      return (
+        <ThreadRecordView
+          key={`${threadRef.environmentId}:${threadRef.threadId}`}
+          threadRef={threadRef}
         />
       );
     case "artifacts":

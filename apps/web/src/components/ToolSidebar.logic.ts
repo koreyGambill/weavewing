@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 const THREAD_VIEW_IDS = [
   "checklist",
   "questions",
+  "thread-record",
   "artifacts",
   "links",
   "activity",
@@ -64,6 +65,7 @@ export function fitToolRail(count: number, height: number, buttonHeight: number,
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Questions",
+  "thread-record": "Thread record",
   artifacts: "Artifacts",
   links: "Links",
   activity: "Activity",
@@ -346,7 +348,8 @@ export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) 
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
   // is stored behind a thread view they recognize; this build reads the real id from selectedView.
-  if (view === "questions") return { view: storedViewId("checklist"), selectedView: view };
+  if (view === "questions" || view === "thread-record")
+    return { view: storedViewId("checklist"), selectedView: view };
   return { view: storedViewId(view, section) };
 }
 

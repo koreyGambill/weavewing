@@ -190,6 +190,7 @@ describe("side area", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
       "questions",
+      "thread-record",
       "artifacts",
       "links",
       "activity",

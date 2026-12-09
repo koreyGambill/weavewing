@@ -1,5 +1,6 @@
 import {
   BellIcon,
+  NotebookPenIcon,
   CalendarIcon,
   ChartGanttIcon,
   ChartNoAxesColumnIcon,
@@ -23,6 +24,7 @@ import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   checklist: ListChecksIcon,
   questions: MessageCircleQuestionIcon,
+  "thread-record": NotebookPenIcon,
   artifacts: FilesIcon,
   links: LinkIcon,
   activity: ChartGanttIcon,

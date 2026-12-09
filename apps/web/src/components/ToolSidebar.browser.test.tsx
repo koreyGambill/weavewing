@@ -7,6 +7,9 @@ import {
   ThreadId,
   WS_METHODS,
   type AuthEnvironmentScope,
+  type ThreadRecordEntry,
+  type ThreadRecordReadInput,
+  type ThreadRecordReviseInput,
   type ThreadWorkspace,
   type ThroughputSummary,
   type WaitingItemSummary,
@@ -1430,4 +1433,93 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   expect(requests).toBe(coveredCount);
   await userEvent.click(panel.getByRole("button", { name: "Restore side panel size" }));
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
+});
+
+it("counts a waiting record draft before opening the tool and previews the server's delivery after confirmation", async () => {
+  const thread = threadWithHistory("record-thread", 1);
+  const draft: ThreadRecordEntry = {
+    threadId: thread.id,
+    id: "a2b6f87b-f23d-4a59-a08e-ea84c688230d",
+    position: 1,
+    revision: 1,
+    kind: "instruction",
+    author: "agent",
+    state: "proposed",
+    writtenAt: "2026-01-01T00:00:00.000Z",
+    label: "Release reports",
+    text: 'Keep the wording. "Do not paraphrase."',
+    appliesTo: "This release",
+  };
+  let entry = draft;
+  const header = "Weavewing thread record\n\n";
+  const delivered =
+    "Standing instruction: Release reports\nApplies to: This release\n" + draft.text;
+  const stack = new AsyncDisposableStack();
+  await using _resources = stack;
+  stack.use(
+    answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
+      Effect.sync(() =>
+        view === "pending-count"
+          ? { entries: [], next: null, pendingCount: Number(entry.state === "proposed") }
+          : { entries: [entry], next: null, entryEstimates: { [entry.id]: 31 } },
+      ),
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.threadRecordPreview, () =>
+      Effect.sync(() => {
+        const budget = { maxTokens: 2_000, estimatedTokens: 39 };
+        return entry.state === "proposed"
+          ? { text: "", header: "", headerTokens: 0, estimatedTokens: 0, budget, entries: [] }
+          : {
+              text: header + delivered,
+              header,
+              headerTokens: 8,
+              estimatedTokens: 39,
+              budget,
+              entries: [{ entry, text: delivered, estimatedTokens: 31 }],
+            };
+      }),
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.threadRecordRevise, (input: ThreadRecordReviseInput) =>
+      Effect.sync(() => {
+        expect(input).toEqual({
+          threadId: thread.id,
+          id: draft.id,
+          expectedRevision: draft.revision,
+          entry: {
+            kind: draft.kind,
+            label: draft.label,
+            text: draft.text,
+            appliesTo: draft.appliesTo,
+          },
+        });
+        entry = { ...entry, revision: 2, author: "user", state: "active" };
+        return entry;
+      }),
+    ),
+  );
+  const app = await mountApp([thread], 1280);
+  stack.use(app.stack);
+  const rail = app.screen.getByRole("button", { name: "Thread record", exact: true });
+  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
+  await rail.click();
+  const panel = app.screen.getByRole("complementary", { name: "Side panel" });
+  const preview = panel.getByRole("tab", { name: /^Preview/ });
+  await preview.click();
+  await expect.element(panel.getByText("The agent receives no thread record.")).toBeVisible();
+  await panel.getByRole("tab", { name: /^Entries/ }).click();
+  await expect.element(panel.getByText("Awaiting you")).toBeVisible();
+  await panel.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
+  await expect.element(panel.getByText("Awaiting you")).not.toBeInTheDocument();
+  await preview.click();
+  const table = panel.getByRole("table", { name: "Delivered thread record" });
+  await expect.element(table.getByRole("cell", { name: "31", exact: true })).toBeVisible();
+  await expect.element(table.getByRole("cell", { name: "39", exact: true })).toBeVisible();
+  expect(
+    Array.from(table.element().querySelectorAll("pre"), (node) => node.textContent).join(""),
+  ).toBe(header + delivered);
 });
