@@ -4376,12 +4376,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each(["success", "empty record", "rejected"] as const)(
+  it.effect.each(["success", "empty record", "rejected", "rejected twice"] as const)(
     "restores Weave context after compaction when the first injection is %s",
     (outcome) =>
       Effect.gen(function* () {
         const nativeThreadId = "context-thread";
         const nativeTurnId = "context-turn";
+        const retry = outcome === "rejected" || outcome === "rejected twice";
         // An explicit Standard must reach Codex, or Codex falls back to Daybreak.
         const modelSelection = {
           ...CODEX_TEST_MODEL_SELECTION,
@@ -4462,7 +4463,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 params: restoreParams,
               },
             },
-            ...(outcome !== "rejected"
+            ...(!retry
               ? [{ type: "emit_inbound" as const, label: "restored", frame: { id: 4, result: {} } }]
               : [
                   {
@@ -4477,8 +4478,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                   {
                     type: "emit_inbound" as const,
-                    label: "retry restored",
-                    frame: { id: 5, result: {} },
+                    label: "retry response",
+                    frame:
+                      outcome === "rejected twice"
+                        ? { id: 5, error: { code: -32603, message: "Injection still unavailable" } }
+                        : { id: 5, result: {} },
                   },
                   {
                     type: "expect_outbound" as const,
@@ -4583,7 +4587,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.runtime.startTurn(turn);
         yield* harness.firstTerminal;
         yield* Deferred.await(restoreRequested);
-        if (outcome === "rejected") {
+        if (retry) {
           yield* harness.runtime.startTurn({
             ...turn,
             attemptId: RunAttemptId.make("context-retry-attempt"),
@@ -4591,7 +4595,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             runOrdinal: 2,
             providerTurnOrdinal: 2,
           });
-          assert.isNull(yield* Ref.get(pending));
+          assert.equal(
+            yield* Ref.get(pending),
+            outcome === "rejected twice" ? "compact-context" : null,
+          );
         }
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
         assert.deepEqual(
@@ -4600,7 +4607,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "item/completed",
             "turn/completed",
             "thread/inject_items",
-            ...(outcome === "rejected" ? ["thread/inject_items"] : []),
+            ...(retry ? ["thread/inject_items"] : []),
           ],
           "restored Weave context while the compacting native turn was still running",
         );

@@ -8087,7 +8087,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             const restored = contextRestores.get(threadId);
             if (restored !== undefined) yield* Deferred.await(restored);
-            yield* restoreAdditionalContext(threadId, turnInput);
+            yield* restoreAdditionalContext(threadId, turnInput).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Failed to restore Codex additional context before the next turn.",
+                  { cause },
+                ),
+              ),
+            );
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const configuredReasoningSummary = yield* client
