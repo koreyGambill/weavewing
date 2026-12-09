@@ -2882,3 +2882,65 @@ it("formats Feed date dividers like post times across a UTC midnight", async () 
     "9 Dec 00:01",
   ]);
 });
+
+it("keeps clipped Feed links and media buttons inert until expanded", async () => {
+  const channelId = "00000000-0000-4000-8000-000000000022" as Channel["id"];
+  const body = [
+    "A report with **formatted text**.",
+    "",
+    "The first paragraph explains the result.",
+    "",
+    "The second paragraph puts the controls below the preview.",
+    "",
+    "[Open report](https://example.com/report)",
+    "![Report chart](https://example.invalid/chart.png)",
+    "",
+    "x".repeat(600),
+  ].join("\n");
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [{ ...alertPost, channelId, body }], nextCursor: null }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const { stack, screen } = await mountApp([threadWithHistory("inert-feed-preview", 1)], 1280);
+  await using _app = stack;
+  await list.emit([{ ...alertChannel, id: channelId }]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${channelId}`));
+  const article = screen.getByRole("region", { name: "Feed" }).getByRole("article");
+  const show = article.getByRole("button", { name: "Show full" });
+  await expect.element(show).toBeVisible();
+  const link = article
+    .element()
+    .querySelector<HTMLAnchorElement>('a[href="https://example.com/report"]')!;
+  const load = article
+    .element()
+    .querySelector<HTMLButtonElement>('button[aria-label="Load image from example.invalid"]')!;
+  expect(link).not.toBeNull();
+  expect(load).not.toBeNull();
+  const preview = link.closest<HTMLElement>("[inert]");
+  expect(preview).not.toBeNull();
+  expect(preview?.contains(show.element())).toBe(false);
+  for (const control of [link, load]) {
+    const bounds = control.getBoundingClientRect();
+    expect(bounds.top).toBeGreaterThanOrEqual(preview!.getBoundingClientRect().bottom);
+    control.focus();
+    expect(document.activeElement).not.toBe(control);
+    expect(control.contains(document.elementFromPoint(bounds.x + 1, bounds.y + 1))).toBe(false);
+  }
+  expect(preview?.scrollTop).toBe(0);
+
+  await show.click();
+  const expandedLink = article.getByRole("link", { name: "Open report" });
+  const expandedLoad = article.getByRole("button", { name: "Load image from example.invalid" });
+  await expect.element(expandedLink).toBeInTheDocument();
+  for (const target of [expandedLink, expandedLoad]) {
+    (target.element() as HTMLElement).focus();
+    expect(document.activeElement).toBe(target.element());
+  }
+  const clicked = vi.fn((event: MouseEvent) => event.preventDefault());
+  expandedLink.element().addEventListener("click", clicked, { once: true });
+  await expandedLink.click();
+  expect(clicked).toHaveBeenCalledOnce();
+  await expandedLoad.click();
+  await expect.element(expandedLoad).not.toBeInTheDocument();
+});

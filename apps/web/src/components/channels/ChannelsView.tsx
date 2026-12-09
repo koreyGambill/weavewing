@@ -897,9 +897,10 @@ const PostMessage = memo(function PostMessage({
           <div
             className={
               collapsed
-                ? "relative max-h-21 overflow-hidden after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-background"
+                ? "relative max-h-21 overflow-clip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-background"
                 : undefined
             }
+            inert={collapsed || undefined}
           >
             <ChatMarkdown
               text={post.body}
