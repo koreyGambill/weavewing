@@ -232,7 +232,14 @@ const post = Command.make("post", {
         ...(Option.isSome(flags.dedupeKey) ? { dedupeKey: flags.dedupeKey.value } : {}),
         ...(Option.isSome(flags.link) ? { link: flags.link.value } : {}),
         ...(Option.isSome(flags.linkLabel) ? { linkLabel: flags.linkLabel.value } : {}),
-      });
+      }).pipe(
+        Effect.mapError(
+          () =>
+            new ThreadUsageError({
+              detail: "Invalid channel post. Check the title, link, and 16 KiB body limit.",
+            }),
+        ),
+      );
       yield* withThreadTools(
         { ...flags, json: true },
         Effect.fn("cli.channel.post")(function* (tools) {
