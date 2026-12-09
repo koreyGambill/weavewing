@@ -43,6 +43,7 @@ import { RemoteMediaGate } from "./chat/RemoteMediaGate";
 import { environmentSession } from "~/state/session";
 import { threadListRead } from "~/state/threadWorkspace";
 import { openInbox } from "./inbox/openInbox";
+import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
@@ -2265,4 +2266,59 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
   expect(position()).toBeCloseTo(top!, 0);
   expect(screen.getByText("New", { exact: true }).elements()).toHaveLength(1);
+});
+
+it("marks live posts read at the bottom and leaves arrivals unread while browsing history", async () => {
+  const feed: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000014" as Channel["id"],
+    name: "Live feed",
+    kind: "feed",
+    postsRevision: 1,
+  };
+  const post = (id: number) => ({ ...alertPost, channelId: feed.id, id, title: `Live post ${id}` });
+  let rows = Array.from({ length: 20 }, (_, index) => post(20 - index));
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.sync(() => ({ posts: rows, nextCursor: null })),
+  );
+  const reads = vi.fn((_input: ChannelDispatchInput) => Effect.void);
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, reads);
+  const { stack, screen } = await mountApp([threadWithHistory("live-read", 1)], 1280);
+  await using _app = stack;
+  await list.emit([feed]);
+  await act(() => openInbox());
+  const marked = (postId: number) => ({ type: "channel.mark-read", channelId: feed.id, postId });
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(20)));
+  rows = [post(21), ...rows];
+  await list.emit([{ ...feed, postsRevision: 2 }]);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(21)));
+  const viewport = screen.getByLabelText("Channel scrollback").element();
+  await act(() => {
+    viewport.scrollTop = 50;
+    viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  rows = [post(22), ...rows];
+  await list.emit([{ ...feed, postsRevision: 3 }]);
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Live post 22", exact: true }))
+    .toBeInTheDocument();
+  expect(reads).not.toHaveBeenCalledWith(marked(22));
+  await screen.getByRole("button", { name: "Channels actions" }).click();
+  await page.getByRole("menuitem", { name: "Mark all read" }).click();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(22)));
+  rows = [post(23), ...rows];
+  await list.emit([{ ...feed, postsRevision: 4 }]);
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Live post 23", exact: true }))
+    .toBeInTheDocument();
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight;
+    viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(23)));
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${feed.id}`, null, null, 24));
+  rows = [post(24), ...rows];
+  await list.emit([{ ...feed, postsRevision: 5 }]);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(24)));
 });

@@ -180,7 +180,7 @@ function ChannelFeed({
   const history = useAtomValue(historyAtom);
   const pages = history.map((page) => AsyncResult.getOrElse(page, () => null));
   const [readThrough] = useState(channel.readThroughPostId ?? null);
-  const opened = useRef(false);
+  const lastMarkedPostId = useRef(readThrough ?? 0);
   const latest = AsyncResult.getOrElse(result, () => null);
   const latestId = latest?.posts[0]?.id;
   const loaded = new Map<number, ChannelPost>();
@@ -204,6 +204,20 @@ function ChannelFeed({
     const answer = await dispatch({ environmentId, input });
     reportGroupMutation(answer, "Could not update channel");
     return answer._tag === "Success";
+  };
+
+  const markRead = (target: number | undefined) => {
+    if (
+      !canWrite ||
+      target === undefined ||
+      target <= Math.max(lastMarkedPostId.current, channel.readThroughPostId ?? 0)
+    )
+      return;
+    const previous = lastMarkedPostId.current;
+    lastMarkedPostId.current = target;
+    void mutate({ type: "channel.mark-read", channelId: channel.id, postId: target }).then((ok) => {
+      if (!ok && lastMarkedPostId.current === target) lastMarkedPostId.current = previous;
+    });
   };
 
   const loadOlder = (viewport: HTMLDivElement | null) => {
@@ -234,11 +248,7 @@ function ChannelFeed({
     } else if (pinned.current) {
       viewport.scrollTop = viewport.scrollHeight;
     }
-    if (opened.current) return;
-    opened.current = true;
-    if (canWrite) {
-      void mutate({ type: "channel.mark-read", channelId: channel.id, postId: latestId });
-    }
+    if (pinned.current && filter === "all" && !search.trim()) markRead(latestId);
   };
 
   const picker = (
@@ -331,8 +341,13 @@ function ChannelFeed({
               <SideToolUtcToggle utc={utc} onChange={setUtc} />
               {canWrite || canPost ? (
                 <Menu>
-                  <MenuTrigger render={<Button size="sm" variant="ghost" />}>Create</MenuTrigger>
+                  <MenuTrigger render={<Button size="sm" variant="ghost" />}>Actions</MenuTrigger>
                   <MenuPopup>
+                    {canWrite ? (
+                      <MenuItem disabled={!latestId} onClick={() => markRead(latestId)}>
+                        Mark all read
+                      </MenuItem>
+                    ) : null}
                     {canWrite ? (
                       <MenuItem onClick={() => setWriteDialog("create")}>New channel</MenuItem>
                     ) : null}
@@ -351,6 +366,11 @@ function ChannelFeed({
           }
           overflowActions={
             <>
+              {canWrite ? (
+                <MenuItem disabled={!latestId} onClick={() => markRead(latestId)}>
+                  Mark all read
+                </MenuItem>
+              ) : null}
               {canWrite ? (
                 <MenuItem onClick={() => setSettingsOpen(true)}>Settings</MenuItem>
               ) : null}
@@ -380,6 +400,7 @@ function ChannelFeed({
             notificationId={notificationId}
             postId={postId}
             canWrite={canWrite}
+            markRead={markRead}
             mutate={mutate}
             utc={utc}
           />
@@ -392,6 +413,7 @@ function ChannelFeed({
               const viewport = event.currentTarget;
               pinned.current =
                 viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32;
+              if (pinned.current && filter === "all" && !search.trim()) markRead(latestId);
               if (!pinned.current && viewport.scrollTop <= 16 && !pendingOlder) loadOlder(viewport);
             }}
           >
@@ -533,11 +555,13 @@ function ChannelPostTarget({
   notificationId,
   postId,
   canWrite,
+  markRead,
   mutate,
   utc,
 }: Pick<PostListProps, "entry" | "canWrite" | "mutate" | "utc"> & {
   notificationId: string | null;
   postId: number | null;
+  markRead: (id: number | undefined) => void;
 }) {
   const result = useAtomValue(
     channelPosts({
@@ -553,7 +577,12 @@ function ChannelPostTarget({
   const post = page?.posts[0];
   const now = useNowMinute();
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    <div
+      className="min-h-0 flex-1 overflow-auto"
+      ref={(node) => {
+        if (node && entry.channel.kind === "feed") markRead(post?.id);
+      }}
+    >
       <Button size="sm" variant="ghost" onClick={() => openChannels(entry.key)}>
         Back to feed
       </Button>
