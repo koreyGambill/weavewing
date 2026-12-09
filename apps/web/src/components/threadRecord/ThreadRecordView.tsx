@@ -269,7 +269,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                                       Confirm
                                     </Button>
                                   ) : null}
-                                  {canRevise && entry.state !== "retired" ? (
+                                  {canRevise ? (
                                     <Button
                                       size="xs"
                                       variant="ghost"
@@ -279,7 +279,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
                                       Edit
                                     </Button>
                                   ) : null}
-                                  {canRetire && entry.state !== "retired" ? (
+                                  {canRetire ? (
                                     <Button
                                       size="xs"
                                       variant="ghost"
