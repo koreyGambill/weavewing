@@ -118,7 +118,12 @@ export function workspaceRelativeFilePath(
   const pathForCompare = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
   const rootForCompare = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
   if (pathForCompare.replace(/\/+$/, "") === rootForCompare) return ".";
-  if (!pathForCompare.startsWith(`${rootForCompare}/`)) return null;
+  const prefix = normalizedPath.slice(0, normalizedRoot.length);
+  if (
+    normalizedPath[normalizedRoot.length] !== "/" ||
+    (caseInsensitive ? prefix.toLowerCase() : prefix) !== rootForCompare
+  )
+    return null;
   const relativePath = normalizedPath.slice(normalizedRoot.length + 1);
   // `/repo/../x` starts with the root but escapes it; the server rejects that as a workspace path.
   let depth = 0;

@@ -103,6 +103,9 @@ describe("workspaceRelativeFilePath", () => {
   it.each([
     ["/Repo/Project/src/main.ts", "/repo/project", null],
     ["C:/USERS/mike/weave/main.ts", "c:/users/MIKE/weave", "main.ts"],
+    ["C:/İ/src/main.ts", "c:/i\u0307", null],
+    ["C:/i\u0307/src/main.ts", "c:/İ", null],
+    ["C:/İ/src/Main.ts", "c:/İ", "src/Main.ts"],
     ["/repo/project-two/a.ts", "/repo/project", null],
     // regression: #16354 a `..` that leaves the root is a host path, not a workspace path
     ["/repo/project/../other/notes.md", "/repo/project", null],
