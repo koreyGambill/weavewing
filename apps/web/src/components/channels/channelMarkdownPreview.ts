@@ -4,8 +4,8 @@ const EXTENDED_CHARACTERS = 1200;
 const EXTENDED_LINES = 12;
 const TABLE_ROWS = 3;
 const MIN_CODE_LINES = 3;
-const FENCE = /^((?: {0,3}>[ \t]?)* {0,3})(`{3,}|~{3,})(.*)$/;
-const LIST_FENCE = /^((?: {0,3}>[ \t]?)*[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)(`{3,}|~{3,})(.*)$/;
+const FENCE_BODY = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+const LIST_FENCE_BODY = /^([ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)(`{3,}|~{3,})(.*)$/;
 const INDENTED_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const QUOTE = /^(?: {0,3}>[ \t]?)*/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
@@ -71,6 +71,14 @@ function tableBoundary(lines: readonly Line[], index: number): Boundary | null {
   return last > index + 1 ? { index: last, suffix: "" } : null;
 }
 
+// The quote prefix is matched on its own: a pattern that follows the repeated prefix
+// backtracks exponentially on nested quotes, because each "> >" splits two ways.
+function afterQuote(body: RegExp, line: string): readonly [string, string, string, string] | null {
+  const quote = QUOTE.exec(line)![0];
+  const match = body.exec(line.slice(quote.length));
+  return match ? [line, quote + match[1]!, match[2]!, match[3]!] : null;
+}
+
 function quoteDepth(line: string): number {
   return QUOTE.exec(line)?.[0].split(">").length ?? 1;
 }
@@ -86,7 +94,7 @@ function fenceBoundary(
   for (let next = index + 1; next < lines.length; next++) {
     const line = lines[next]!;
     if (quoteDepth(line.text) < depth) return { index: next - 1, suffix: "" };
-    const close = FENCE.exec(line.text);
+    const close = afterQuote(FENCE_BODY, line.text);
     if (
       close &&
       quoteDepth(close[1]!) === depth &&
@@ -230,9 +238,12 @@ export function channelMarkdownPreview(body: string): string {
       break;
     }
     if (!inline.isOpen() && !math) {
-      const listFence = LIST_FENCE.exec(line.text);
+      const listFence = afterQuote(LIST_FENCE_BODY, line.text);
       if (listFence && (listFence[2]![0] === "~" || !listFence[3]!.includes("`"))) {
-        const end = listFenceEnd(lines, index, listFence[1]!.length, listFence[2]!);
+        // A tab advances to a tab stop, so a prefix holding one has no reliable width.
+        const end = listFence[1]!.includes("\t")
+          ? null
+          : listFenceEnd(lines, index, listFence[1]!.length, listFence[2]!);
         if (end === null) break;
         index = end;
         safeEnd = lines[index]!.end;
@@ -241,7 +252,7 @@ export function channelMarkdownPreview(body: string): string {
         continuedParagraph = false;
         continue;
       }
-      const marker = FENCE.exec(line.text);
+      const marker = afterQuote(FENCE_BODY, line.text);
       const fence = marker && (marker[2]![0] === "~" || !marker[3]!.includes("`"));
       const table = tableStarts(lines, index);
       if (fence || table) {

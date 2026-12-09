@@ -177,3 +177,19 @@ it.each([
 ])("keeps %s whole", (_name, body, expected) => {
   expect(channelMarkdownPreview(body)).toBe(expected);
 });
+
+it.each([
+  ["a fence", "> ".repeat(40) + "```\n" + "a\n".repeat(10)],
+  ["plain text", "> ".repeat(40) + "x\n" + "a\n".repeat(10)],
+  ["a list-item fence", "> ".repeat(40) + "- ```\n" + "a\n".repeat(10)],
+])("reads deeply nested quotes before %s without backtracking", (_name, body) => {
+  // The old patterns took 2^40 steps here, which never finishes.
+  expect(channelMarkdownPreview(body).length).toBeLessThanOrEqual(1200);
+});
+
+it.each([
+  "-\t```js\n  ```\n~~~js\na\nb\nc\nd\ne\nf\n```\n",
+  "-\t```js\n  ```\n```\nNormal paragraph\n5\n6\n7\n8\n9\n",
+])("ends the excerpt before a list-item fence whose prefix holds a tab", (body) => {
+  expect(channelMarkdownPreview(body)).toBe("");
+});
