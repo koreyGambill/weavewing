@@ -206,7 +206,7 @@ it("offers Vim as the primary folder action without graphical editors", async ()
   using _settings = setup();
   await using screen = await render(filePreview(null));
   await expect.element(screen.getByRole("tree")).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Open in Vim" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Open folder in Vim" })).toBeEnabled();
 });
 
 it("shows the browsed root in the breadcrumbs of a re-rooted folder tab", async () => {

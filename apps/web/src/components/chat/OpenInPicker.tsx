@@ -400,9 +400,10 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
+  const vimLabel = openInCwdIsFolder ? "Open folder in Vim" : "Open in Vim";
   const primaryControlLabel = compact
     ? preferredEditor === "vim"
-      ? "Open in Vim"
+      ? vimLabel
       : openInCwdIsFolder
         ? "Open folder in preferred editor"
         : "Open file in preferred editor"
