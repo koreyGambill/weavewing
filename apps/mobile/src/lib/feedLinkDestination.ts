@@ -8,13 +8,14 @@ export function parseFeedDestination(value: string | undefined) {
     const host = parsed.host;
     const hostname = parsed.hostname;
     if (!hostname) return null;
+    const authority = value.slice(value.indexOf("//") + 2).split(/[/?#]/, 1)[0] ?? "";
     return {
       url: parsed.href,
       host,
       needsConfirmation:
         invisible.test(value) ||
         Boolean(parsed.username || parsed.password) ||
-        /@/.test(value.slice(value.indexOf("//") + 2).split(/[/?#]/, 1)[0] ?? "") ||
+        /[@\u0080-\uFFFF]/u.test(authority) ||
         hostname.startsWith("[") ||
         /^\d+(?:\.\d+){3}$/.test(hostname) ||
         /(?:^|\.)xn--/i.test(hostname),
@@ -33,16 +34,18 @@ export function confirmFeedDestination(destination: FeedDestination, labels: rea
     labels.some((label) => {
       if (invisible.test(label)) return true;
       const addresses = label.matchAll(
-        /(?:^|[\s(])((?:https?:\/\/|\/\/)[^\s<>()]+|(?:(?:[\p{L}\d-]+\.)+[\p{L}][\p{L}\d-]+|(?:\d{1,3}\.){3}\d{1,3})(?=[:/?#\s)]|\.?$)(?::\d+)?)/giu,
+        /\[[a-f\d:]+\](?::\d+)?|[\p{L}\d-]+(?:[.。．｡][\p{L}\d-]+)*(?::\d+)?/giu,
       );
-      for (const [, address] of addresses) {
-        if (!address) continue;
-        const url = /^https?:/i.test(address)
-          ? address
-          : address.startsWith("//")
-            ? `https:${address}`
-            : `https://${address}`;
-        const host = parseFeedDestination(url)?.host;
+      for (const [address] of addresses) {
+        const normalized = address.replace(/[。．｡]/gu, ".");
+        const name = normalized.replace(/:\d+$/, "");
+        if (
+          !name.startsWith("[") &&
+          !/\.[\p{L}][\p{L}\d-]*$/u.test(name) &&
+          !/^\d+(?:\.\d+){3}$/.test(name)
+        )
+          continue;
+        const host = parseFeedDestination(`https://${normalized}`)?.host;
         if (host?.replace(/\.$/, "") !== destination.host.replace(/\.$/, "")) return true;
       }
       return false;
