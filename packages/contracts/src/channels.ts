@@ -32,6 +32,7 @@ export const Channel = Schema.Struct({
   name: ChannelName,
   kind: Schema.Literals(["feed", "alerts"]),
   muted: Schema.Boolean,
+  notify: Schema.Boolean,
   unreadCount: NonNegativeInt,
   latestPostAt: Schema.NullOr(Timestamp),
 });
@@ -52,6 +53,15 @@ export const ChannelPost = Schema.Struct({
   channelId: ChannelId,
   author: ChannelAuthor,
   createdAt: Timestamp,
+  alert: Schema.optionalKey(
+    Schema.Struct({
+      threadId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+      acknowledgedAt: Schema.NullOr(Timestamp),
+      dismissedAt: Schema.NullOr(Timestamp),
+      snoozedUntil: Schema.NullOr(Timestamp),
+      repeatCount: NonNegativeInt,
+    }),
+  ),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -83,15 +93,44 @@ export const ChannelPostsPage = Schema.Struct({
 export type ChannelPostsPage = typeof ChannelPostsPage.Type;
 
 export const ChannelDispatchInput = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("channel.mark-read"), channelId: ChannelId, postId: ChannelPostId }),
-  Schema.Struct({ type: Schema.Literal("channel.set-muted"), channelId: ChannelId, muted: Schema.Boolean }),
-  Schema.Struct({ type: Schema.Literal("channel.rename"), channelId: ChannelId, name: ChannelName }),
+  Schema.Struct({
+    type: Schema.Literal("channel.mark-read"),
+    channelId: ChannelId,
+    postId: ChannelPostId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("channel.set-muted"),
+    channelId: ChannelId,
+    muted: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("channel.set-notify"),
+    channelId: ChannelId,
+    notify: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("channel.alert-action"),
+    channelId: ChannelId,
+    postId: ChannelPostId,
+    action: Schema.Literals(["read", "unread", "dismiss", "restore"]),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("channel.rename"),
+    channelId: ChannelId,
+    name: ChannelName,
+  }),
   Schema.Struct({ type: Schema.Literal("channel.delete"), channelId: ChannelId }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 
 export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelError", {
-  reason: Schema.Literals(["channel-not-found", "post-not-found", "built-in", "invalid-input", "storage"]),
+  reason: Schema.Literals([
+    "channel-not-found",
+    "post-not-found",
+    "built-in",
+    "invalid-input",
+    "storage",
+  ]),
 }) {
   override get message(): string {
     switch (this.reason) {

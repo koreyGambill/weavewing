@@ -1,4 +1,12 @@
-import { ChannelDispatchInput, ChannelError, ChannelList, ChannelPost, ChannelPostInput, ChannelPostsInput, ChannelPostsPage } from "./channels.ts";
+import {
+  ChannelDispatchInput,
+  ChannelError,
+  ChannelList,
+  ChannelPost,
+  ChannelPostInput,
+  ChannelPostsInput,
+  ChannelPostsPage,
+} from "./channels.ts";
 import {
   GroupCommandResult,
   GroupDispatchInput,
