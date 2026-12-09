@@ -254,8 +254,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     );
   };
   const textLinkRegex = useMemo(
-    () => enrichedTextLinkRegex(props.skills, props.models),
-    [props.skills, props.models],
+    () => (untrusted ? null : enrichedTextLinkRegex(props.skills, props.models)),
+    [props.skills, props.models, untrusted],
   );
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.
@@ -281,6 +281,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   } | null>(null);
   const { fileContextMenu, onFileContextMenuAction } = props;
   const onLinkPress = (url: string) => {
+    if (untrusted) {
+      if (/^https?:\/\//i.test(url)) props.onLinkPress?.(url);
+      return;
+    }
     const model = enrichedModelReference(url, props.models);
     if (model) {
       Dialog.alert(model.label, enrichedModelDetails(model));
@@ -307,7 +311,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     else onFileContextMenuAction?.(url, actionId);
   };
   const linkContextMenuItems =
-    Platform.OS === "ios" && (fileContextMenu || props.onLinkPress || props.onImagePress)
+    !untrusted &&
+    Platform.OS === "ios" &&
+    (fileContextMenu || props.onLinkPress || props.onImagePress)
       ? Object.fromEntries(
           linkUrls.map((url) => {
             const menu = modelContextMenu(url) ??
@@ -372,6 +378,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [baseMarkdownStyle, linkVariants, untrusted],
   );
   const renderers = {
+    video: untrusted ? () => <View /> : undefined,
     image: untrusted
       ? () => <View />
       : renderImage
@@ -400,7 +407,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   );
   const renderMarkdown = (openAndroidMenu?: () => void) => {
     const onLinkLongPress =
-      Platform.OS === "android" && props.fileContextMenu
+      !untrusted && Platform.OS === "android" && props.fileContextMenu
         ? ({ url }: { url: string }) => {
             const menu = modelContextMenu(url) ??
               props.fileContextMenu?.(url) ?? {
@@ -432,15 +439,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           renderers={renderers}
           resolveImageSource={untrusted ? blockImageSource : resolveNativeImageSource}
           onImagePress={
-            props.onImagePress || props.onLinkPress
+            !untrusted && (props.onImagePress || props.onLinkPress)
               ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
               : undefined
           }
           linkRecognition={linkRecognition}
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
-          selectable
-          selectionClipboard={selectionClipboard}
+          selectable={props.selectable ?? true}
+          selectionClipboard={untrusted ? undefined : selectionClipboard}
           selectionColor={props.textStyle.selectionColor}
           selectionHandleColor={props.textStyle.selectionHandleColor}
           md4cFlags={{
@@ -449,13 +456,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
             admonitions: true,
             preserveWindowsPaths: true,
           }}
-          enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
-          onTaskListItemPress={props.onTaskListItemPress}
+          enableTaskListItemToggle={!untrusted && props.onTaskListItemPress !== undefined}
+          onTaskListItemPress={untrusted ? undefined : props.onTaskListItemPress}
           enableCodeBlockWrapToggle
           spoilerOverlay="solid"
           onLinkPress={
             props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
           }
+          {...(untrusted ? { enableLinkPreview: false } : {})}
           onLinkLongPress={onLinkLongPress}
           linkContextMenuItems={linkContextMenuItems}
           linkPillContent={untrusted ? undefined : linkPillContent}
@@ -464,7 +472,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     );
   };
 
-  return Platform.OS === "android" && props.fileContextMenu ? (
+  return !untrusted && Platform.OS === "android" && props.fileContextMenu ? (
     <Menu
       shouldOpenOnLongPress
       title={activeMenu?.menu.title}

@@ -1,9 +1,12 @@
 import { act, useEffect, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { EnrichedMarkdownText } from "react-native-enriched-markdown";
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { MobileEnrichedMarkdownText } from "./EnrichedMarkdownText";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
+
+beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+afterEach(() => vi.unstubAllGlobals());
 
 const bridge = vi.hoisted(() => ({
   current: undefined as ComponentProps<typeof EnrichedMarkdownText> | undefined,
@@ -67,18 +70,28 @@ it("passes neither file chips nor an image URL through the untrusted native boun
   const image = { url: "https://example.test/tracker" } as Parameters<
     NonNullable<ComponentProps<typeof EnrichedMarkdownText>["resolveImageSource"]>
   >[0];
+  const openLink = vi.fn();
   await act(async () =>
     root.render(
       <MobileEnrichedMarkdownText
         untrusted
         textStyle={textStyle}
         markdown="[secret](/etc/passwd)"
+        onLinkPress={openLink}
+        onImagePress={openLink}
       />,
     ),
   );
   expect(bridge.current?.markdown).toBe("[secret](/etc/passwd)");
   expect(bridge.current?.markdownStyle?.linkVariants).toBeUndefined();
   expect(bridge.current?.linkPillContent).toBeUndefined();
+  expect(bridge.current?.onImagePress).toBeUndefined();
+  expect(bridge.current?.enableLinkPreview).toBe(false);
+  expect(bridge.current?.renderers?.image?.({} as never)?.props).toEqual({});
+  expect(bridge.current?.renderers?.video?.({} as never)?.props).toEqual({});
+  bridge.current?.onLinkPress?.({ url: "file:///example" });
+  bridge.current?.onLinkPress?.({ url: "https://example.test" });
+  expect(openLink.mock.calls).toEqual([["https://example.test"]]);
   const source = await bridge.current?.resolveImageSource?.(image);
   expect(source).toEqual({ uri: "" });
   await act(async () => root.unmount());

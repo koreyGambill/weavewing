@@ -1,3 +1,4 @@
+import { boundedMarkdownPreview } from "../../lib/markdownDocument";
 import { View } from "react-native";
 import {
   SelectableMarkdownText,
@@ -10,10 +11,22 @@ export function FeedPostBody({ body, collapsed }: { body: string; collapsed?: bo
   const markdown = (
     <SelectableMarkdownText
       untrusted
-      markdown={body}
-      onLinkPress={openFeedLink}
+      markdown={collapsed ? boundedMarkdownPreview(body) : body}
+      selectable={!collapsed}
+      {...(collapsed ? {} : { onLinkPress: openFeedLink })}
       textStyle={textStyle}
     />
   );
-  return collapsed ? <View className="max-h-52 overflow-hidden">{markdown}</View> : markdown;
+  return collapsed ? (
+    <View
+      className="max-h-52 overflow-hidden"
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      {markdown}
+    </View>
+  ) : (
+    markdown
+  );
 }

@@ -52,26 +52,60 @@ function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
 }
 
 export function neutralizeUntrustedMarkdown(markdown: string): string {
+  const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode) => {
-    if (node.type === "html" || node.type === "image" || node.type === "imageReference") {
-      const { start, end } = node.position ?? {};
-      if (start?.offset !== undefined && end?.offset !== undefined) {
-        edits.push({
-          start: start.offset,
-          end: end.offset,
-          content:
-            node.type === "html"
-              ? node.value.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`)
-              : "Image blocked",
-        });
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start !== undefined && end !== undefined) {
+      if (node.type === "html" || node.type === "image" || node.type === "imageReference") {
+        const content =
+          node.type === "html"
+            ? node.value.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`)
+            : "Image blocked";
+        edits.push({ start, end, content });
+        return;
       }
-      return;
+      if (node.type === "link" && (source[start] === "<" || isBareLink(node, source))) return;
+      if (node.type === "text") {
+        const raw = source.slice(start, end);
+        const content = raw
+          .replace(/<(?=\s*\/?\s*[a-z!?])/gi, "&#60;")
+          .replace(/!(?=\[)/g, "&#33;");
+        if (content !== raw) edits.push({ start, end, content });
+      }
     }
     if ("children" in node) node.children.forEach(visit);
   };
   visit(parse(markdown));
   return applyMarkdownEdits(markdown, edits);
+}
+
+export function boundedMarkdownPreview(markdown: string): string {
+  const prefix = markdown
+    .slice(0, 800)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .split("\n")
+    .slice(0, 12)
+    .join("\n");
+  if (prefix === markdown) return prefix;
+  const [bom, source] = splitLeadingBom(prefix);
+  const blocks = parse(prefix).children;
+  const last = blocks.at(-1);
+  const offset = last?.position?.start.offset;
+  if (last?.type === "code" && offset !== undefined) {
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(source.slice(offset))?.[1];
+    if (!fence) return prefix;
+    const nextLine = source.lastIndexOf("\n");
+    const closingFence = /^(`+|~+)$/.exec(source.slice(nextLine + 1).trim())?.[1];
+    if (closingFence?.[0] === fence[0] && closingFence.length >= fence.length) return prefix;
+    if (nextLine > offset) return `${bom}${source.slice(0, nextLine)}\n${fence}`;
+  }
+  const end = /\n[ \t]*\n[ \t]*$/.test(source)
+    ? last?.position?.end.offset
+    : blocks.at(-2)?.position?.end.offset;
+  if (end !== undefined) return bom + source.slice(0, end);
+  return prefix.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
 function decodeCodePoint(codePoint: number, entity: string): string {
