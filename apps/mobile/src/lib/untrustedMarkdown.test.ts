@@ -24,6 +24,8 @@ const hostileMarkdown = [
   '[a](\n<video src="https://example.test/clip.mp4">)',
   "https://x.test/![x](https://example.test/a.png)",
   "https://x.test/![x](file:///example.png)",
+  "[^1]: ```\n    ![x](file:///etc/passwd)\n    ```\n",
+  '[^1]: ~~~\n    <video src="https://example.test/clip.mp4">\n    ~~~',
 ];
 
 it("detects media in the original text with the bundled parser", async () => {

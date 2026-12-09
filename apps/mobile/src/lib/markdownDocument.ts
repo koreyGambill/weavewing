@@ -59,6 +59,7 @@ function untrustedTree(markdown: string): Root | null {
   if (
     markdown.length > 16_384 ||
     /(?:>[ \t]*){17}/.test(markdown) ||
+    /(?:(?:[-+*]|\d{1,9}[.)])[ \t]+){9}/.test(markdown) ||
     (markdown.match(/[><!*_~`|[\]\\]/g)?.length ?? 0) > 512
   )
     return null;
@@ -106,7 +107,7 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
     if ("children" in node) node.children.forEach(collectDefinitions);
   };
   collectDefinitions(root);
-  const visit = (node: MarkdownNode) => {
+  const visit = (node: MarkdownNode, inFootnote = false) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
@@ -118,7 +119,7 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
             ? (definitions.get(node.identifier) ?? "")
             : undefined;
       const content =
-        node.type === "code"
+        node.type === "code" && !inFootnote
           ? source.slice(start, end)
           : node.type === "html"
             ? plainMarkdown(node.value)
@@ -132,7 +133,10 @@ function cleanUntrustedMarkdown(markdown: string): string | null {
         return;
       }
     }
-    if ("children" in node) node.children.forEach(visit);
+    if ("children" in node) {
+      for (const child of node.children)
+        visit(child, inFootnote || node.type === "footnoteDefinition");
+    }
   };
   visit(root);
   const ranges = [...edits];
@@ -179,8 +183,12 @@ export function boundedMarkdownPreview(markdown: string): string {
     ? last?.position?.end.offset
     : blocks.at(-2)?.position?.end.offset;
   if (end !== undefined) return bom + source.slice(0, end);
-  const first = untrustedTree(markdown)?.children[0];
-  const text = first?.type === "paragraph" ? markdownText(first).slice(0, prefix.length) : prefix;
+  const first = blocks[0];
+  let text = first?.type === "paragraph" ? markdownText(first) : prefix;
+  const opener = /^(\*{1,3}|_{1,3}|~~)(?=\S)/.exec(source)?.[1];
+  if (opener && text.startsWith(opener) && markdown.endsWith(opener)) {
+    text = text.slice(opener.length);
+  }
   return plainMarkdown(text.replace(/[\uD800-\uDBFF]$/, ""));
 }
 
