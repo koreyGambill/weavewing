@@ -1165,3 +1165,36 @@ it.effect("invalidates pages when aging settings reveal an older retained post",
     assert.isAbove(current?.postsRevision ?? 0, previous.postsRevision ?? 0);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("does not publish empty legacy inbox upserts for feed writes", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const events = yield* subscribe;
+    yield* Queue.take(events);
+    const author = { kind: "system", id: "fixture" } as const;
+    const record = yield* service.postChannel({ name: "Feed", title: "Report" }, author);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.mark-read",
+        channelId: record.channelId,
+        postId: record.id,
+      },
+      author,
+    );
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: record.channelId,
+        postId: record.id,
+        action: { type: "flag" },
+      },
+      author,
+    );
+    const { notification } = yield* service.raise(raiseInput(agent("fixture"), "Legacy alert"));
+    const next = yield* Queue.take(events);
+    assert.deepStrictEqual(
+      next.items.map((item) => item.id),
+      [notification.id],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);

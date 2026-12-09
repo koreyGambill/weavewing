@@ -322,16 +322,20 @@ const make = Effect.gen(function* () {
     } satisfies NotificationStreamEvent;
   });
 
+  const publishChannelSnapshot = Effect.fn("NotificationService.publishChannelSnapshot")(
+    function* () {
+      const snapshot = yield* listChannels().pipe(Effect.option);
+      if (Option.isSome(snapshot)) yield* PubSub.publish(channelChanges, snapshot.value);
+    },
+  );
+
   const publish = Effect.fn("NotificationService.publish")(function* (
     items: ReadonlyArray<Notification>,
     countsChanged = false,
     replaceLegacy = false,
   ) {
     const eligible = items.filter((item) => isDelivered(item.verification));
-    if (eligible.length > 0 || countsChanged) {
-      const snapshot = yield* listChannels().pipe(Effect.option);
-      if (Option.isSome(snapshot)) yield* PubSub.publish(channelChanges, snapshot.value);
-    }
+    if (eligible.length > 0 || countsChanged) yield* publishChannelSnapshot();
     if (replaceLegacy) {
       yield* PubSub.publish(changes, yield* snapshot());
       return;
@@ -882,7 +886,7 @@ const make = Effect.gen(function* () {
           return yield* toPost(row);
         }),
       );
-      yield* publish([], true);
+      yield* publishChannelSnapshot();
       if ((post.alert?.repeatCount ?? 0) > 0) yield* scheduleWake;
       return post;
     },
@@ -917,7 +921,7 @@ const make = Effect.gen(function* () {
             OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
         ) RETURNING id`;
         if (created.length === 0) return yield* new ChannelError({ reason: "channel-name-taken" });
-        yield* publish([], true);
+        yield* publishChannelSnapshot();
         return;
       }
       const [channel] = yield* sql`SELECT id FROM channels WHERE id = ${input.channelId}`;
@@ -1002,6 +1006,10 @@ const make = Effect.gen(function* () {
               WHERE id = ${row.id}`;
               break;
           }
+          if (!alerts) {
+            yield* publishChannelSnapshot();
+            return;
+          }
           const rows =
             yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND ${notifies}`;
           yield* publish(yield* toNotifications(rows), true, action.type === "delete");
@@ -1009,11 +1017,11 @@ const make = Effect.gen(function* () {
           return;
         }
       }
-      yield* publish(
-        [],
-        true,
-        input.type === "channel.delete" || input.type === "channel.set-settings",
-      );
+      if (input.type === "channel.delete" || (alerts && input.type === "channel.set-settings")) {
+        yield* publish([], true, true);
+      } else {
+        yield* publishChannelSnapshot();
+      }
     },
     (effect) =>
       serialized(effect).pipe(Effect.catchTags({ SqlError: failChannelStorage("dispatch") })),
