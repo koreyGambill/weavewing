@@ -115,7 +115,6 @@ export const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
   pi: "compaction-item",
   opencode: "compaction-item",
   muse: "compaction-item",
-  // Idle ACP compactions and Copilot's session.compaction_complete produce no completed item for record delivery.
   acpRegistry: "compaction-item",
   antigravity: "compaction-item",
   fx: "compaction-item",

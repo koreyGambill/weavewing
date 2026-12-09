@@ -24,6 +24,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  RunId,
   ThreadId,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
@@ -893,6 +894,23 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
       assert.isDefined(sessionUpdate);
       yield* sessionUpdate({ sessionId, update });
     }),
+    /** The next completed compaction item the adapter emits. */
+    nextCompaction: runtime.events.pipe(
+      Stream.filter(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn_item.updated" }
+        > =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "compaction" &&
+          event.turnItem.status === "completed",
+      ),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    ),
+    runIdOf: (turn: number) => RunId.make(`run:${threadId}:${turn}`),
     reportNextPromptStopped: (stopReason: "cancelled" | "refusal" | "error") =>
       Effect.sync(() => {
         nextPromptStopReason = stopReason;
@@ -2594,6 +2612,58 @@ describe("AcpAdapterV2", () => {
           "Continue after the undelivered prompt.",
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("records an ACP compaction that finishes after its turn on that turn", () =>
+    Effect.gen(function* () {
+      const { runTurn, idleSessionUpdate, nextCompaction, runIdOf } =
+        yield* makeInstructionCompactionHarness({});
+      yield* runTurn("Start work.");
+      // A subagent's compaction leaves the root conversation intact.
+      yield* idleSessionUpdate({
+        sessionUpdate: "compaction_update",
+        compactionId: "compact-child",
+        status: "completed",
+        _meta: { "cognition.ai/subagent_context": { parentAgentId: "agent-b" } },
+      });
+      yield* idleSessionUpdate({
+        sessionUpdate: "compaction_update",
+        compactionId: "compact-idle",
+        status: "completed",
+      });
+      const recorded = yield* nextCompaction;
+      assert.isTrue(recorded.sessionScoped);
+      assert.deepInclude(recorded.turnItem, {
+        runId: runIdOf(1),
+        nativeItemRef: {
+          driver: ACP_TEST_DRIVER,
+          nativeId: "acp-compaction:compact-idle",
+          strength: "weak",
+        },
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("records Copilot's reported compaction on the turn it follows", () =>
+    Effect.gen(function* () {
+      const { runTurn, idleCopilotSessionEvent, nextCompaction, runIdOf } =
+        yield* makeInstructionCompactionHarness({});
+      yield* runTurn("Start work.");
+      const compacted = { success: true, outcome: "applied", trigger: "threshold" };
+      yield* idleCopilotSessionEvent({
+        type: "session.compaction_complete",
+        agentId: "agent-a",
+        data: compacted,
+      });
+      yield* idleCopilotSessionEvent({
+        type: "session.compaction_complete",
+        data: { success: false, trigger: "threshold" },
+      });
+      yield* idleCopilotSessionEvent({ type: "session.compaction_complete", data: compacted });
+      const recorded = yield* nextCompaction;
+      assert.isTrue(recorded.sessionScoped);
+      assert.deepInclude(recorded.turnItem, { runId: runIdOf(1), title: "Context compacted" });
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live(

@@ -4986,7 +4986,39 @@ it.effect(
           }),
           runId: idAllocator.derive.run({ threadId, ordinal: 1 }),
         };
+        // A compaction the agent finished after its turn settled, recorded on that turn.
+        const compaction = {
+          id: idAllocator.derive.turnItemFromProviderItem({
+            driver: CODEX_DRIVER,
+            nativeItemId: "compaction-after-settle",
+          }),
+          threadId,
+          runId: anchored.runId,
+          nodeId: null,
+          providerThreadId: providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: {
+            driver: CODEX_DRIVER,
+            nativeId: "compaction-after-settle",
+            strength: "weak" as const,
+          },
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed" as const,
+          title: "Context compacted",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "compaction" as const,
+          driver: CODEX_DRIVER,
+        };
         const commandEvents = [
+          {
+            type: "turn_item.updated" as const,
+            driver: CODEX_DRIVER,
+            turnItem: compaction,
+            sessionScoped: true,
+          },
           {
             type: "turn_item.updated" as const,
             driver: CODEX_DRIVER,
@@ -5087,6 +5119,10 @@ it.effect(
         assert.deepInclude(
           projection.turnItems.find((item) => item.id === anchored.id),
           { runId: anchored.runId, output: "retained" },
+        );
+        assert.deepInclude(
+          projection.turnItems.find((item) => item.id === compaction.id),
+          { type: "compaction", status: "completed", runId: anchored.runId },
         );
         assert.isEmpty(projection.runs);
         const unrelated = yield* projectionStore.getThreadProjection(otherThreadId);

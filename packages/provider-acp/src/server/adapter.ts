@@ -2123,6 +2123,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
+        // The root session's last turn, which owns a compaction reported after it settles.
+        const settledTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
+        // Numbers compactions an agent reports without an id, such as Copilot's.
+        const reportedCompactions = yield* Ref.make(0);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -2777,6 +2781,48 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.itemOrdinals.set(nativeItemId, ordinal);
             return ordinal;
           });
+
+        /**
+         * Records a compaction that no tool call projects, on the turn it happened in or follows,
+         * so the next prompt sees it. A settled turn's item is persisted without its run's
+         * subscription. A compaction tool a completed turn closed already counts as completed.
+         */
+        const projectCompletedCompaction = Effect.fnUntraced(function* (
+          sessionId: string,
+          nativeItemId: string,
+        ) {
+          const owner = (yield* Ref.get(activeTurn)) ?? (yield* Ref.get(settledTurn));
+          if (
+            owner === null ||
+            owner.nativeThreadId !== sessionId ||
+            (owner.finalizedStatus === "completed" && owner.tools.has(nativeItemId))
+          )
+            return;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            ...(owner.finalized ? { sessionScoped: true } : {}),
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
+              threadId: owner.input.threadId,
+              runId: owner.input.runId,
+              nodeId: owner.input.rootNodeId,
+              providerThreadId: owner.input.providerThread.id,
+              providerTurnId: owner.providerTurnId,
+              nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(owner, nativeItemId),
+              type: "compaction",
+              driver,
+              status: "completed",
+              title: "Context compacted",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
 
         const resolveSubagentChildOrdinal = (subagent: ActiveAcpSubagent, nativeItemId: string) => {
           const existing = subagent.childItemOrdinals.get(nativeItemId);
@@ -6794,6 +6840,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 normalized.update.status === "completed"
               ) {
                 yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
+                const active = yield* Ref.get(activeTurn);
+                if (active === null || active.finalized) {
+                  yield* projectCompletedCompaction(
+                    normalized.sessionId,
+                    `acp-compaction:${normalized.update.compactionId}`,
+                  );
+                }
               }
               yield* handleSessionUpdate(normalized);
             },
@@ -7275,7 +7328,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               markSessionCompacted: (sessionId) =>
                 runRuntimeCallbackAtGeneration(
                   handlerGeneration,
-                  markSessionCompacted(sessionId),
+                  markSessionCompacted(sessionId).pipe(
+                    Effect.andThen(Ref.getAndUpdate(reportedCompactions, (count) => count + 1)),
+                    Effect.flatMap((count) =>
+                      projectCompletedCompaction(sessionId, `reported-compaction:${count}`),
+                    ),
+                  ),
                 ).pipe(Effect.asVoid),
               reportForegroundWork: (notice) =>
                 runRuntimeCallbackAtGeneration(
@@ -7606,6 +7664,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(promptRuntimeInstructions, new Map());
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(completedCompactionIds, new Set());
+            yield* Ref.set(settledTurn, null);
             yield* Ref.set(providerTurns, new Map());
             yield* Ref.set(snapshot, emptySnapshotState());
             yield* continuationPermit.withPermit(
@@ -8316,6 +8375,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           yield* Ref.set(activeTurn, null);
+          yield* Ref.set(settledTurn, context);
           if (settledStatus === "completed" && !directStopQuarantine) {
             yield* detachBackgroundCommands(context);
           }
@@ -8629,6 +8689,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(promptRuntimeInstructions, new Map());
           yield* Ref.set(compactionMarkers, new Map());
           yield* Ref.set(completedCompactionIds, new Set());
+          yield* Ref.set(settledTurn, null);
           yield* Ref.set(snapshot, emptySnapshotState());
           return true;
         });
