@@ -1,3 +1,4 @@
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isWebUrl } from "../../browser/webUrl";
@@ -39,7 +40,15 @@ import {
 } from "../SideToolFrame";
 import { Button } from "../ui/button";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../ui/menu";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
 type Entry = Atom.Type<typeof channelsAtom>[number];
@@ -168,7 +177,18 @@ function ChannelFeed({
 }) {
   const { environmentId, channel } = entry;
   const guidance = channel.settings.guidance;
-  const query = channelPosts({ environmentId, input: { channelId: channel.id, limit: PAGE_SIZE } });
+  const [filter, setFilter] = useState<Filter>("all");
+  const postFilters =
+    filter === "unacknowledged"
+      ? { unacknowledged: true }
+      : filter === "flagged"
+        ? { flagged: true }
+        : {};
+  const query = channelPosts({
+    environmentId,
+    input: { channelId: channel.id, ...postFilters, limit: PAGE_SIZE },
+  });
+  const readPosts = useAtomQueryRunner(channelPosts);
   const result = useAtomValue(query);
   const commandAllowed = useAtomValue(channelDispatch.permissionAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -179,7 +199,6 @@ function ChannelFeed({
   const [writeDialog, setWriteDialog] = useState<"create" | "post" | null>(null);
   const utc = useSideToolPreferences((state) => state.utc);
   const setUtc = useSideToolPreferences((state) => state.setUtc);
-  const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [older, setOlder] = useState<readonly number[]>([]);
@@ -188,7 +207,7 @@ function ChannelFeed({
       get(
         channelPosts({
           environmentId,
-          input: { channelId: channel.id, before, limit: PAGE_SIZE },
+          input: { channelId: channel.id, before, ...postFilters, limit: PAGE_SIZE },
         }),
       ),
     ),
@@ -236,6 +255,15 @@ function ChannelFeed({
     });
   };
 
+  const markAllRead = async () => {
+    if (filter === "all") {
+      markRead(latestId);
+      return;
+    }
+    const page = await readPosts({ environmentId, input: { channelId: channel.id, limit: 1 } });
+    if (page._tag === "Success") markRead(page.value.posts[0]?.id);
+  };
+
   const loadOlder = (viewport: HTMLDivElement | null) => {
     if (!viewport || olderCursor == null || !latestId || older.includes(olderCursor)) return;
     const viewportTop = viewport.getBoundingClientRect().top;
@@ -266,6 +294,18 @@ function ChannelFeed({
     }
     if (pinned.current && filter === "all" && !search.trim()) markRead(latestId);
   };
+
+  const filters = [
+    { value: "all", label: "All posts" },
+    { value: "unacknowledged", label: "Unacknowledged" },
+    { value: "flagged", label: "Flagged" },
+    ...(channel.kind === "alerts"
+      ? ([
+          { value: "snoozed", label: "Snoozed" },
+          { value: "dismissed", label: "Dismissed" },
+        ] as const)
+      : []),
+  ] as const;
 
   const picker = (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] @min-[480px]/side-tool:hidden">
@@ -327,28 +367,39 @@ function ChannelFeed({
           search={{ value: search, onChange: setSearch, label: "Search posts" }}
           filter={
             <Menu>
-              <MenuTrigger render={<Button size="sm" variant="ghost" aria-label="Filter posts" />}>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Filter posts"
+                    aria-description={filters.find(({ value }) => value === filter)?.label}
+                  />
+                }
+              >
                 Filter
+                {filter !== "all" ? (
+                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                ) : null}
               </MenuTrigger>
               <MenuPopup>
-                {(
-                  [
-                    ["all", "All posts"],
-                    ["unacknowledged", "Unacknowledged"],
-                    ["flagged", "Flagged"],
-                    ...(channel.kind === "alerts"
-                      ? ([
-                          ["snoozed", "Snoozed"],
-                          ["dismissed", "Dismissed"],
-                        ] as const)
-                      : []),
-                  ] as const
-                ).map(([value, label]) => (
-                  <MenuItem key={value} onClick={() => setFilter(value)}>
-                    {label}
-                    {filter === value ? " ✓" : ""}
-                  </MenuItem>
-                ))}
+                <MenuRadioGroup
+                  value={filter}
+                  onValueChange={(value) => {
+                    const next = filters.find((item) => item.value === value);
+                    if (!next) return;
+                    prependAnchor.current = null;
+                    pinned.current = true;
+                    setOlder([]);
+                    setFilter(next.value);
+                  }}
+                >
+                  {filters.map(({ value, label }) => (
+                    <MenuRadioItem key={value} value={value} closeOnClick>
+                      {label}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
               </MenuPopup>
             </Menu>
           }
@@ -360,7 +411,10 @@ function ChannelFeed({
                   <MenuTrigger render={<Button size="sm" variant="ghost" />}>Actions</MenuTrigger>
                   <MenuPopup>
                     {canWrite ? (
-                      <MenuItem disabled={!latestId} onClick={() => markRead(latestId)}>
+                      <MenuItem
+                        disabled={filter === "all" && !latestId}
+                        onClick={() => void markAllRead()}
+                      >
                         Mark all read
                       </MenuItem>
                     ) : null}
@@ -383,7 +437,10 @@ function ChannelFeed({
           overflowActions={
             <>
               {canWrite ? (
-                <MenuItem disabled={!latestId} onClick={() => markRead(latestId)}>
+                <MenuItem
+                  disabled={filter === "all" && !latestId}
+                  onClick={() => void markAllRead()}
+                >
                   Mark all read
                 </MenuItem>
               ) : null}
@@ -541,6 +598,7 @@ function PostList({
       return true;
     })
     .toReversed();
+  if (visible.length === 0) return <SideToolEmpty>No posts match this view.</SideToolEmpty>;
   const days = visible.map((post) =>
     new Date(post.createdAt).toLocaleDateString(
       undefined,

@@ -10,7 +10,6 @@ import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@weave/client-runtime/state/runtime";
-import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -75,14 +74,11 @@ export const channelAlertSignalAtom = Atom.make((get) => {
   };
 });
 
-const postRevision = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
-
 const channelRevision = Atom.family((key: `${EnvironmentId}:${Channel["id"]}`) =>
   Atom.make((get) => {
     const entry = get(channelsAtom).find((item) => item.key === key);
     if (!entry) return null;
-    const revision = get(postRevision(entry.environmentId));
-    return `${revision}:${entry.channel.postsRevision ?? entry.channel.latestPostAt}`;
+    return entry.channel.postsRevision ?? entry.channel.latestPostAt;
   }),
 );
 
@@ -99,12 +95,7 @@ export const channelPosts = createEnvironmentGuardedRpcQueryAtomFamily(connectio
 export const channelDispatch = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "channels-dispatch",
   tag: WS_METHODS.channelsDispatch,
-  onSuccess: ({ environmentId, input }, registry) =>
-    Effect.sync(() => {
-      if (input.type === "channel.mark-read") return;
-      const revision = postRevision(environmentId);
-      registry.set(revision, registry.get(revision) + 1);
-    }),
+
 });
 
 /** Publishes a report in a channel on its owning environment. */

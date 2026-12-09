@@ -1724,7 +1724,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect.element(screen.getByText("Markdown", { exact: true })).toBeVisible();
   const filter = async (name: string) => {
     await feed.getByRole("button", { name: "Filter posts" }).click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
+    await page.getByRole("menuitemradio", { name, exact: true }).click();
   };
   await action(/^Snooze .*hour/);
   await expect
@@ -2323,4 +2323,35 @@ it("marks live posts read at the bottom and leaves arrivals unread while browsin
   rows = [post(24), ...rows];
   await list.emit([{ ...feed, postsRevision: 5 }]);
   await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(24)));
+});
+
+it("queries retained history for flagged and unacknowledged posts and shows an empty result", async () => {
+  using _list = answerRpc(WS_METHODS.channelsSubscribe, () => Stream.make([alertChannel]));
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const read = vi.fn((input: ChannelPostsInput) =>
+    Effect.succeed({
+      posts: input.flagged
+        ? [{ ...alertPost, id: 5, title: "Earlier flagged report", flagged: true }]
+        : input.unacknowledged
+          ? []
+          : [{ ...alertPost, title: "Recent report" }],
+      nextCursor: null,
+    }),
+  );
+  using _posts = answerRpc(WS_METHODS.channelsPosts, read);
+  const { stack, screen } = await mountApp([threadWithHistory("server-filter", 1)], 1280);
+  await using _app = stack;
+  await act(() => openInbox());
+  const filter = async (name: string) => {
+    await screen.getByRole("button", { name: "Filter posts" }).click();
+    await page.getByRole("menuitemradio", { name, exact: true }).click();
+  };
+  await filter("Flagged");
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Earlier flagged report" }))
+    .toBeVisible();
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ flagged: true }));
+  await filter("Unacknowledged");
+  await expect.element(screen.getByText("No posts match this view.")).toBeVisible();
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ unacknowledged: true }));
 });

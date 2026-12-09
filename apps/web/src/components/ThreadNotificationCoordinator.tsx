@@ -533,7 +533,7 @@ export function startThreadNotifications(
       if (watchedChannels.has(key)) continue;
       const observe = createChannelNotificationObserver();
       const stop = registry.subscribe(
-        channelPosts({ environmentId, input: { channelId: channel.id, limit: 50 } }),
+        channelPosts({ environmentId, input: { channelId: channel.id, limit: 10 } }),
         (result) => {
           const snapshot = AsyncResult.getOrElse(result, () => null);
           const current = registry.get(channelsAtom).find((entry) => entry.key === key)?.channel;

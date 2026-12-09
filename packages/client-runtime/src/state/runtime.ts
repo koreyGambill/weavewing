@@ -1004,7 +1004,7 @@ export function createEnvironmentRpcQueryAtomFamily<
 export function createEnvironmentGuardedRpcQueryAtomFamily<
   R,
   ER,
-  TTag extends EnvironmentUnaryRpcTag,
+  TTag extends EnvironmentUnaryRpcTag & ClientGuardedRpcTag,
 >(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: {
