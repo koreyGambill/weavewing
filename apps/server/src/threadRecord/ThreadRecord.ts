@@ -74,18 +74,6 @@ export class ThreadRecord extends Context.Service<
     readonly resetPromptDelivery: (
       key: PromptDeliveryKey,
     ) => Effect.Effect<void, ThreadRecordError>;
-    /** Track a completed native compaction across provider process restarts. */
-    readonly markNativeRestore: (
-      key: PromptDeliveryKey,
-      compactionRef: string,
-    ) => Effect.Effect<void, ThreadRecordError>;
-    readonly pendingNativeRestore: (
-      key: PromptDeliveryKey,
-    ) => Effect.Effect<string | null, ThreadRecordError>;
-    readonly acknowledgeNativeRestore: (
-      key: PromptDeliveryKey,
-      compactionRef: string,
-    ) => Effect.Effect<void, ThreadRecordError>;
   }
 >()("weave/threadRecord/ThreadRecord") {}
 
@@ -383,37 +371,6 @@ const make = Effect.gen(function* () {
       },
       (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage })),
     ),
-    markNativeRestore: Effect.fn("ThreadRecord.markNativeRestore")(function* (
-      { providerThreadId, nativeThreadId },
-      compactionRef,
-    ) {
-      yield* sql`
-          INSERT INTO thread_record_prompt_deliveries (provider_thread_id, native_thread_id, pending_compaction_ref)
-          VALUES (${providerThreadId}, ${nativeThreadId}, ${compactionRef})
-          ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
-            pending_compaction_ref = excluded.pending_compaction_ref
-        `;
-    }, Effect.mapError(storage)),
-    pendingNativeRestore: Effect.fn("ThreadRecord.pendingNativeRestore")(function* ({
-      providerThreadId,
-      nativeThreadId,
-    }) {
-      const [row] = yield* sql<{ pending_compaction_ref: string | null }>`
-          SELECT pending_compaction_ref FROM thread_record_prompt_deliveries
-          WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
-        `;
-      return row?.pending_compaction_ref ?? null;
-    }, Effect.mapError(storage)),
-    acknowledgeNativeRestore: Effect.fn("ThreadRecord.acknowledgeNativeRestore")(function* (
-      { providerThreadId, nativeThreadId },
-      compactionRef,
-    ) {
-      yield* sql`
-          UPDATE thread_record_prompt_deliveries SET pending_compaction_ref = NULL
-          WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
-            AND pending_compaction_ref = ${compactionRef}
-        `;
-    }, Effect.mapError(storage)),
     revise: Effect.fn("ThreadRecord.revise")((input, author) => change(input, author, input.entry)),
     retire: Effect.fn("ThreadRecord.retire")((input, author) => change(input, author)),
     preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {

@@ -34,7 +34,6 @@ export default Effect.gen(function* () {
       provider_thread_id TEXT NOT NULL,
       native_thread_id TEXT NOT NULL,
       compaction_ordinal INTEGER,
-      pending_compaction_ref TEXT,
       PRIMARY KEY (provider_thread_id, native_thread_id)
     )
   `;

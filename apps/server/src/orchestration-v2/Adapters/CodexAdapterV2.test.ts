@@ -31,6 +31,7 @@ import {
   type RuntimeRequestId,
   RunId,
   ThreadId,
+  ThreadRecordError,
   TurnItemId,
   type ServerProviderModel,
 } from "@weave/contracts";
@@ -51,6 +52,7 @@ import { toolOutputImages } from "@weave/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -4380,14 +4382,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "success",
     "empty record",
     "rejected",
-    "rejected twice",
-    "duplicate unowned completion",
-  ] as const)("restores Weave context after compaction when the first injection is %s", (outcome) =>
-    Effect.gen(function* () {
+    "duplicate completion",
+    "deleted thread",
+  ] as const)("attempts one post-compaction restore with %s", (outcome) => {
+    const warnings: Array<string> = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      const text = Array.isArray(message) ? message[0] : message;
+      if (logLevel === "Warn" && typeof text === "string") warnings.push(text);
+    });
+    return Effect.gen(function* () {
       const nativeThreadId = "context-thread";
       const nativeTurnId = "context-turn";
-      const retry = outcome === "rejected" || outcome === "rejected twice";
-      const duplicate = outcome === "duplicate unowned completion";
+      const rejected = outcome === "rejected";
+      const duplicate = outcome === "duplicate completion";
+      const deleted = outcome === "deleted thread";
       // An explicit Standard must reach Codex, or Codex falls back to Daybreak.
       const modelSelection = {
         ...CODEX_TEST_MODEL_SELECTION,
@@ -4420,7 +4428,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             role: "developer",
             content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
           })),
-          ...(recordText === "" || duplicate ? [] : [recordItem]),
+          ...(recordText === "" || deleted ? [] : [recordItem]),
         ],
       };
       const transcript = makeCodexReplayTranscript({
@@ -4452,10 +4460,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               method: "turn/completed",
               params: {
                 threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({
-                  id: duplicate ? "unowned-turn" : nativeTurnId,
-                  status: "completed",
-                }),
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
               },
             },
           },
@@ -4472,7 +4477,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [
                 {
                   type: "emit_inbound" as const,
-                  label: "owned completion",
+                  label: "duplicate completion",
                   frame: {
                     method: "turn/completed",
                     params: {
@@ -4486,73 +4491,41 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           {
             type: "emit_inbound",
             label: "restore response",
-            frame: retry
+            frame: rejected
               ? { id: 4, error: { code: -32603, message: "Injection failed" } }
               : { id: 4, result: {} },
           },
-          ...(!retry && !duplicate
-            ? []
-            : [
-                {
-                  type: "expect_outbound" as const,
-                  label: "retry restore",
-                  frame: {
-                    id: 5,
-                    method: "thread/inject_items",
-                    params: duplicate
-                      ? { threadId: nativeThreadId, items: [recordItem] }
-                      : restoreParams,
-                  },
-                },
-                {
-                  type: "emit_inbound" as const,
-                  label: "retry response",
-                  frame:
-                    outcome === "rejected twice"
-                      ? { id: 5, error: { code: -32603, message: "Injection still unavailable" } }
-                      : { id: 5, result: {} },
-                },
-                {
-                  type: "expect_outbound" as const,
-                  label: "next turn",
-                  frame: { id: 6, method: "turn/start", params },
-                },
-                {
-                  type: "emit_inbound" as const,
-                  label: "next turn started",
-                  frame: {
-                    id: 6,
-                    result: {
-                      turn: makeCodexReplayTurn({ id: "next-turn", status: "inProgress" }),
-                    },
-                  },
-                },
-              ]),
+          {
+            type: "expect_outbound",
+            label: "next turn",
+            frame: { id: 5, method: "turn/start", params },
+          },
+          {
+            type: "emit_inbound",
+            label: "next turn started",
+            frame: {
+              id: 5,
+              result: { turn: makeCodexReplayTurn({ id: "next-turn", status: "inProgress" }) },
+            },
+          },
         ],
       });
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
-      const restoreRequested = yield* Deferred.make<void>();
-      const firstTurnStarted = yield* Deferred.make<void>();
       const duplicateHandled = yield* Deferred.make<void>();
       let completionCount = 0;
-      const pending = yield* Ref.make<string | null>(null);
       const harness = yield* makeCodexReplayHarness(
         transcript,
         undefined,
         (method) =>
-          method === "thread/inject_items"
-            ? Effect.sync(() => wireOrder.push(method)).pipe(
-                Effect.andThen(Deferred.succeed(restoreRequested, undefined)),
-              )
-            : Effect.void,
+          Effect.sync(() => {
+            if (method === "thread/inject_items" || method === "turn/start") wireOrder.push(method);
+          }),
         undefined,
         ({ label }) =>
-          duplicate && label === "done"
-            ? Deferred.await(firstTurnStarted)
-            : duplicate && label === "restore response"
-              ? Deferred.await(duplicateHandled)
-              : Effect.void,
+          duplicate && label === "restore response"
+            ? Deferred.await(duplicateHandled)
+            : Effect.void,
         undefined,
         (method) => {
           if (method !== "turn/completed") return Effect.void;
@@ -4591,18 +4564,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         Effect.provide(
           Layer.mock(ThreadRecord)({
             preview: () =>
-              Effect.succeed({
-                text: recordText,
-                header: "",
-                estimatedTokens: 11,
-                headerTokens: 0,
-                entries: [],
-                budget: { maxTokens: 2_000, estimatedTokens: 11 },
-              }),
-            markNativeRestore: (_key, ref) => Ref.set(pending, ref),
-            pendingNativeRestore: () => Ref.get(pending),
-            acknowledgeNativeRestore: (_key, ref) =>
-              Ref.update(pending, (value) => (value === ref ? null : value)),
+              deleted
+                ? Effect.fail(new ThreadRecordError({ code: "not_found" }))
+                : Effect.succeed({
+                    text: recordText,
+                    header: "",
+                    estimatedTokens: 11,
+                    headerTokens: 0,
+                    entries: [],
+                    budget: { maxTokens: 2_000, estimatedTokens: 11 },
+                  }),
           }),
         ),
       );
@@ -4626,111 +4597,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection,
       };
       yield* harness.runtime.startTurn(turn);
-      yield* Deferred.succeed(firstTurnStarted, undefined);
       yield* harness.firstTerminal;
-      yield* Deferred.await(restoreRequested);
-      if (retry || duplicate) {
-        yield* harness.runtime.startTurn({
-          ...turn,
-          attemptId: RunAttemptId.make("context-retry-attempt"),
-          runId: RunId.make("context-retry-run"),
-          runOrdinal: 2,
-          providerTurnOrdinal: 2,
-        });
-        assert.equal(
-          yield* Ref.get(pending),
-          outcome === "rejected twice" ? "compact-context" : null,
-        );
-      }
-      assert.equal(harness.terminalEvents()[0]?.status, "completed");
-      assert.deepEqual(
-        wireOrder,
-        [
-          "item/completed",
-          "turn/completed",
-          "thread/inject_items",
-          ...(retry ? ["thread/inject_items"] : []),
-          ...(duplicate ? ["turn/completed", "thread/inject_items"] : []),
-        ],
-        "restored Weave context while the compacting native turn was still running",
-      );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect("restores a recorded compaction before the first turn of a reopened adapter", () =>
-    Effect.gen(function* () {
-      const nativeThreadId = "reopened-record";
-      const preamble = codexReplayPreamble({
-        nativeThreadId,
-        nativeTurnId: "reopened-turn",
-        prompt: "Continue",
+      yield* harness.runtime.startTurn({
+        ...turn,
+        attemptId: RunAttemptId.make("context-next-attempt"),
+        runId: RunId.make("context-next-run"),
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
       });
-      const restored = yield* Deferred.make<string>();
-      const harness = yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario: "reopened-thread-record",
-          entries: [
-            ...preamble.slice(0, 5),
-            {
-              type: "expect_outbound",
-              label: "restore pending record",
-              frame: {
-                id: 3,
-                method: "thread/inject_items",
-                params: {
-                  threadId: nativeThreadId,
-                  items: [
-                    {
-                      type: "message",
-                      role: "user",
-                      content: [{ type: "input_text", text: "A confirmed rule." }],
-                    },
-                  ],
-                },
-              },
-            },
-            { type: "emit_inbound", label: "record restored", frame: { id: 3, result: {} } },
-            ...preamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 4)),
-          ],
-        }),
-      ).pipe(
-        Effect.provide(
-          Layer.mock(ThreadRecord)({
-            pendingNativeRestore: () => Effect.succeed("previous-compaction"),
-            preview: () =>
-              Effect.succeed({
-                text: "A confirmed rule.",
-                header: "",
-                estimatedTokens: 6,
-                headerTokens: 0,
-                entries: [],
-                budget: { maxTokens: 2_000, estimatedTokens: 6 },
-              }),
-            acknowledgeNativeRestore: (_key, ref) =>
-              Deferred.succeed(restored, ref).pipe(Effect.asVoid),
-          }),
-        ),
-      );
-
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("reopened-record-attempt"),
-          text: "Continue",
-        }),
-      );
-      assert.equal(yield* Deferred.await(restored), "previous-compaction");
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      assert.deepEqual(wireOrder, [
+        "turn/start",
+        "item/completed",
+        "turn/completed",
+        "thread/inject_items",
+        ...(duplicate ? ["turn/completed"] : []),
+        "turn/start",
+      ]);
+      if (rejected)
+        assert.include(warnings, "Failed to restore Codex additional context after compaction.");
+      if (deleted) assert.include(warnings, "Could not read the Codex thread record");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -4738,10 +4624,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+          Logger.layer([logger], { mergeWithExisting: false }),
         ),
       ),
-    ),
-  );
+    );
+  });
 
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
     Effect.gen(function* () {
