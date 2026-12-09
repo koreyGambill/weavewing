@@ -555,7 +555,9 @@ it("keeps thread titles readable across grouping, display, and shelf combination
       await screen.getByRole("menuitemradio", { name: grouping, exact: true }).click();
     }
     if (grouping === "Named groups") {
-      await expect.element(screen.getByRole("button", { name: /^Matrix planning/ })).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: /^Matrix planning(?: \d+)?$/ }))
+        .toBeVisible();
     }
     if (grouping === "Project") {
       const folder = screen.getByRole("button", { name: /^Project with a long workspace name/ });
