@@ -33,11 +33,12 @@ export function cachedPendingRecordCount(environmentId: EnvironmentId, threadId:
 
 const recordActivity = Atom.family((key: string) => {
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  return Atom.make(
-    (get) =>
-      get(environmentThreadShells.threadShellAtom({ environmentId, threadId }))
-        ?.latestRunCompletedAt?.epochMilliseconds ?? null,
-  );
+  return Atom.make((get) => {
+    const run = get(
+      environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+    )?.latestRun;
+    return run?.completedAt ? run.runId : null;
+  });
 });
 
 const pendingRecordRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {

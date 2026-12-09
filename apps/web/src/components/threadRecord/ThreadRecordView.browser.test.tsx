@@ -22,6 +22,7 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import {
   ENVIRONMENT_ID,
   answerRpc,
+  emitThreadShell,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -93,11 +94,12 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
 it("loads the deferred rail count when the record opens and stops reading when it closes", async () => {
   const { thread, draft } = recordThread("record-badge");
   let countReads = 0;
+  let pendingCount = 1;
   using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
     Effect.sync(() => {
       if (view !== "pending-count") return { entries: [draft], next: null };
       countReads++;
-      return { entries: [], next: null, pendingCount: 1 };
+      return { entries: [], next: null, pendingCount };
     }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
@@ -109,12 +111,26 @@ it("loads the deferred rail count when the record opens and stops reading when i
   await rail.click();
   await expect.element(badge).toBeVisible();
   expect(countReads).toBe(1);
+
+  pendingCount = 2;
+  await emitThreadShell(threadWithHistory("record-badge", 2));
+  const refreshedBadge = rail.getByText("2", { exact: true });
+  await expect.element(refreshedBadge).toBeVisible();
+  expect(countReads).toBe(2);
+
   await rail.click();
   await expect.element(panel).not.toBeInTheDocument();
-  using _timers = fakeTimers();
-  await act(() => vi.advanceTimersByTime(15_000));
-  await expect.element(badge).toBeVisible();
-  expect(countReads).toBe(1);
+  {
+    using _timers = fakeTimers();
+    await act(() => vi.advanceTimersByTime(15_000));
+    await expect.element(refreshedBadge).toBeVisible();
+    expect(countReads).toBe(2);
+  }
+
+  pendingCount = 3;
+  await rail.click();
+  await expect.element(rail.getByText("3", { exact: true })).toBeVisible();
+  expect(countReads).toBe(3);
 });
 
 it("tracks the shared UTC preference across tool changes and reopening", async () => {
