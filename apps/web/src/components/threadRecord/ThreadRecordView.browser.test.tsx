@@ -9,6 +9,7 @@ import { AppRoot } from "../../AppRoot";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { useSideToolPreferences } from "../SideToolFrame";
 import {
   ENVIRONMENT_ID,
   answerRpc,
@@ -105,4 +106,32 @@ it("loads the deferred rail count when the record opens and stops reading when i
   await act(() => vi.advanceTimersByTime(15_000));
   await expect.element(badge).toBeVisible();
   expect(countReads).toBe(1);
+});
+
+it("tracks the shared UTC preference across tool changes and reopening", async () => {
+  const { thread } = recordThread("record-time");
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null, pendingCount: 0 }),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  const preferences = useSideToolPreferences.getState();
+  stack.defer(() => preferences.setUtc(preferences.utc));
+  await act(() => preferences.setUtc(false));
+  await rail.click();
+  const actions = panel.getByRole("button", { name: "Thread record actions", exact: true });
+  const utc = page.getByRole("menuitemcheckbox", { name: "Show times in UTC" });
+  await actions.click();
+  await expect.element(utc).toHaveAttribute("aria-checked", "false");
+  await act(() => preferences.setUtc(true));
+  await expect.element(utc).toHaveAttribute("aria-checked", "true");
+  await utc.click();
+  expect(useSideToolPreferences.getState().utc).toBe(false);
+  await rail.click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await act(() => preferences.setUtc(true));
+  await rail.click();
+  await actions.click();
+  await expect.element(utc).toHaveAttribute("aria-checked", "true");
 });

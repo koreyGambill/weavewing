@@ -21,6 +21,7 @@ import {
   SideToolTime,
   SideToolUtcToggle,
   useSideToolCopy,
+  useSideToolPreferences,
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -62,7 +63,8 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
   const [filter, setFilter] = useState<keyof typeof filters>("current");
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search.trim());
-  const [utc, setUtc] = useState(false);
+  const utc = useSideToolPreferences((state) => state.utc);
+  const setUtc = useSideToolPreferences((state) => state.setUtc);
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const [editor, setEditor] = useState<ThreadRecordEntry | "add" | null>(null);
   const [busy, setBusy] = useState(false);

@@ -41,6 +41,8 @@ export function ThreadRecordEditor({
   onCancel: () => void;
 }) {
   const id = useId();
+  // Other tools can change the shared preference while this form holds a wall-clock value.
+  const [editorUtc] = useState(utc);
   const [kind, setKind] = useState<ThreadRecordDraft["kind"]>(entry?.kind ?? "instruction");
   const [untilChanged, setUntilChanged] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export function ThreadRecordEditor({
   const originalUntil =
     entry?.until === undefined
       ? ""
-      : utc
+      : editorUtc
         ? new Date(entry.until).toISOString().slice(0, 23)
         : localDateTime(entry.until);
 
@@ -59,7 +61,9 @@ export function ThreadRecordEditor({
     const data = new FormData(event.currentTarget);
     const untilInput = String(data.get("until") ?? "");
     const until =
-      untilChanged && untilInput !== "" ? new Date(utc ? untilInput + "Z" : untilInput) : null;
+      untilChanged && untilInput !== ""
+        ? new Date(editorUtc ? untilInput + "Z" : untilInput)
+        : null;
     if (until !== null && Number.isNaN(until.getTime())) {
       setError("Enter a valid expiration date and time.");
       return;
@@ -136,7 +140,7 @@ export function ThreadRecordEditor({
         />
       </label>
       <label className="grid gap-1">
-        Until ({utc ? "UTC" : "local time"})
+        Until ({editorUtc ? "UTC" : "local time"})
         <Input
           name="until"
           type="datetime-local"
