@@ -387,6 +387,31 @@ const make = Effect.gen(function* () {
     return row !== undefined;
   });
 
+  // At the Alerts cap a post displaces the oldest unacknowledged post of the lowest priority, never
+  // one more urgent than itself, so older or less urgent posts cannot shut out a P0 or P1. Other
+  // feeds stay fail-closed. Undefined means room; null means refuse.
+  const backlogVictim = Effect.fn("NotificationService.backlogVictim")(function* (
+    id: string,
+    severity: NotificationSeverity,
+  ) {
+    if (!(yield* channelBacklogFull(id))) return undefined;
+    if (id !== ALERTS_ID) return null;
+    const [victim] = yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
+      WHERE channel_id = ${id} AND read_at IS NULL AND dismissed_at IS NULL
+        AND ${severityRank} <= ${SEVERITY_RANK[severity]}
+      ORDER BY ${severityRank}, created_at, rowid LIMIT 1`;
+    return victim?.id ?? null;
+  });
+
+  const displace = Effect.fn("NotificationService.displace")(function* (
+    victim: string | undefined,
+    now: string,
+  ) {
+    if (victim === undefined) return [];
+    yield* sql`UPDATE notifications SET dismissed_at = ${now} WHERE id = ${victim}`;
+    return yield* sql<Row>`SELECT * FROM notifications WHERE id = ${victim} AND ${notifies}`;
+  });
+
   const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
     source: NotificationSource,
     limit = RATE_LIMIT_PER_HOUR,
@@ -498,7 +523,8 @@ const make = Effect.gen(function* () {
   const raise = Effect.fn("NotificationService.raise")(
     function* (raw: RaiseInput) {
       const input = yield* validate(raw);
-      if (yield* channelBacklogFull(ALERTS_ID)) {
+      const victim = yield* backlogVictim(ALERTS_ID, input.severity);
+      if (victim === null) {
         return yield* new NotificationInvalidError({
           detail: "Acknowledge existing alerts before posting more.",
         });
@@ -509,6 +535,7 @@ const make = Effect.gen(function* () {
       yield* reserveRaise(input.source, alerts?.posts_per_hour ?? RATE_LIMIT_PER_HOUR);
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
+      const displaced = yield* displace(victim, nowIso);
       const windowStart = DateTime.formatIso(
         DateTime.subtract(now, { milliseconds: DEDUPE_WINDOW_MS }),
       );
@@ -536,7 +563,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
       const [notification] = yield* toNotifications(rows);
       if (notification === undefined) return yield* new NotificationError({ operation: "raise" });
-      yield* publish([notification]);
+      yield* publish([notification, ...(yield* toNotifications(displaced))], displaced.length > 0);
       if (existing[0] !== undefined) yield* scheduleWake;
       return {
         notification,
@@ -873,7 +900,7 @@ const make = Effect.gen(function* () {
       };
       const authorJson = yield* encodeSource(source);
       const identity = options?.sourceIdentity ?? sourceKey(source);
-      const post = yield* sql.withTransaction(
+      const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
           const existing = yield* findChannelByName(input.name);
           const isAlert = (existing?.slug ?? slug) === "alerts";
@@ -884,8 +911,10 @@ const make = Effect.gen(function* () {
           ) {
             return yield* new ChannelError({ reason: "invalid-input" });
           }
+          const victim =
+            existing === undefined ? undefined : yield* backlogVictim(existing.id, severity);
           if (existing === undefined) yield* requireChannelCapacity();
-          else if (yield* channelBacklogFull(existing.id)) {
+          else if (victim === null) {
             return yield* new ChannelError({ reason: "unacknowledged-limit" });
           }
           yield* reserveRaise(
@@ -894,6 +923,7 @@ const make = Effect.gen(function* () {
             existing?.id ?? channelId,
             identity,
           ).pipe(Effect.mapError(() => new ChannelError({ reason: "rate-limited" })));
+          const displaced = yield* displace(victim ?? undefined, now);
           if (existing === undefined) {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot)
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only')`;
@@ -929,20 +959,21 @@ const make = Effect.gen(function* () {
           const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${postId}`;
           if (row === undefined) return yield* channelStorageError();
           yield* pruneChannel(row.channel_id, now);
-          return yield* toPost(row);
+          return { post: yield* toPost(row), displaced };
         }),
       );
-      if (post.alert === undefined || post.notificationSuppressed === true) {
-        yield* publishChannelSnapshot();
-      } else {
-        const rows = yield* sql<Row>`SELECT * FROM notifications
+      const { post, displaced } = posted;
+      const rows =
+        post.alert === undefined || post.notificationSuppressed === true
+          ? []
+          : yield* sql<Row>`SELECT * FROM notifications
           WHERE channel_id = ${post.channelId} AND channel_sequence = ${post.id}
             AND channel_id IN (SELECT id FROM channels WHERE unread_dot <> 'muted')`;
-        if (rows.length === 0) {
-          yield* publishChannelSnapshot();
-        } else {
-          yield* publish(yield* toNotifications(rows), true);
-        }
+      const changed = [...rows, ...displaced];
+      if (changed.length === 0) {
+        yield* publishChannelSnapshot();
+      } else {
+        yield* publish(yield* toNotifications(changed), true);
       }
       if ((post.alert?.repeatCount ?? 0) > 0) yield* scheduleWake;
       return post;

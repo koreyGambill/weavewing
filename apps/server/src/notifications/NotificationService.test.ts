@@ -1112,7 +1112,7 @@ it.effect("keeps quiet automation reports visible without raising attention coun
 );
 
 it.effect(
-  "enforces the 1,000-post cap in protected feeds and in Alerts with acknowledgement off",
+  "refuses posts to a full protected feed, while a full Alerts with acknowledgement off takes P0 and P1",
   () =>
     Effect.gen(function* () {
       const service = yield* Service.NotificationService;
@@ -1148,19 +1148,19 @@ it.effect(
         SELECT ${id} || i, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z',
           'info', 'Pending', '{"kind":"agent","threadId":"fixture"}', ${id} || i, ${id} FROM fixture`;
       }
-      for (const input of [
-        { name: "Escalations", title: "Overflow" },
-        { name: "Alerts", title: "Overflow", importance: "urgent" as const },
-      ]) {
+      for (const outcome of ["none", "warn", "fail"] as const) {
         assert.strictEqual(
-          (yield* service.postChannel(input, author).pipe(Effect.flip)).reason,
+          (yield* service
+            .postChannel({ name: "Escalations", title: "Overflow", outcome }, author)
+            .pipe(Effect.flip)).reason,
           "unacknowledged-limit",
         );
       }
-      assert.strictEqual(
-        (yield* service.raise(raiseInput(agent("fixture"), "Legacy alert")).pipe(Effect.flip))._tag,
-        "NotificationInvalidError",
+      yield* service.postChannel(
+        { name: "Alerts", title: "Overflow", importance: "urgent" as const },
+        author,
       );
+      yield* service.raise(raiseInput(agent("fixture"), "Legacy alert"));
       yield* service.dispatchChannel(
         {
           type: "channel.post-action",
@@ -1171,6 +1171,82 @@ it.effect(
         author,
       );
       yield* service.postChannel({ name: "Escalations", title: "One slot reopened" }, author);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "lets P0 and P1 displace older or lower-priority posts from a full Alerts, but never a more urgent one",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const sql = yield* SqlClient.SqlClient;
+      const author = { kind: "system", id: "fixture" } as const;
+      const [alerts] = yield* service.listChannels();
+      if (!alerts) return yield* Effect.die("Expected Alerts");
+      yield* TestClock.adjust(Duration.hours(1));
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId: alerts.id,
+          settings: { ...alerts.settings, postsPerHour: 3 },
+        },
+        author,
+      );
+      const fixture = (id: string, severity: string, minute: number) =>
+        sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+        VALUES (${id}, ${`1970-01-01T00:0${minute}:00.000Z`}, '1970-01-01T00:00:00.000Z', ${severity},
+          'Pending', '{"kind":"agent","threadId":"fixture"}', ${id}, ${alerts.id})`;
+      yield* fixture("old-p1", "warning", 1);
+      yield* sql`WITH RECURSIVE fixture(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM fixture WHERE i < 998)
+        INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+        SELECT 'p0-' || i, '1970-01-01T00:02:00.000Z', '1970-01-01T00:00:00.000Z', 'critical', 'Pending',
+          '{"kind":"agent","threadId":"fixture"}', 'p0-' || i, ${alerts.id} FROM fixture`;
+      yield* fixture("new-p3", "info", 3);
+      const dismissed = () =>
+        sql<{ id: string }>`SELECT id FROM notifications
+          WHERE channel_id = ${alerts.id} AND dismissed_at IS NOT NULL`.pipe(
+          Effect.map((rows) => rows.map((row) => row.id)),
+        );
+      const unacknowledged = () =>
+        service
+          .listChannels()
+          .pipe(
+            Effect.map(
+              (channels) => channels.find((item) => item.id === alerts.id)?.unacknowledgedCount,
+            ),
+          );
+      const post = (title: string, importance: "urgent" | "important") =>
+        service.postChannel({ name: "Alerts", title, importance }, author);
+      const refused = (title: string) => post(title, "important").pipe(Effect.flip);
+
+      yield* post("P1 over a newer P3", "important");
+      assert.sameMembers(yield* dismissed(), ["new-p3"]);
+      const raised = yield* service.raise(raiseInput(agent("fixture"), "P1 from weave_notify"));
+      assert.strictEqual(raised.status, "delivered");
+      assert.sameMembers(yield* dismissed(), ["new-p3", "old-p1"]);
+      yield* post("P0 over P1", "urgent");
+      yield* service.raise({
+        ...raiseInput(agent("fixture"), "P0 from weave_notify"),
+        severity: "critical",
+      });
+      assert.lengthOf(yield* dismissed(), 4);
+      assert.strictEqual(yield* unacknowledged(), 1000);
+
+      assert.strictEqual((yield* refused("P1 over only P0s")).reason, "unacknowledged-limit");
+      assert.strictEqual(
+        (yield* service.raise(raiseInput(agent("fixture"), "P1 over only P0s")).pipe(Effect.flip))
+          ._tag,
+        "NotificationInvalidError",
+      );
+      yield* post("P0 over P0s", "urgent");
+      assert.include(yield* dismissed(), "p0-1");
+
+      assert.strictEqual(
+        (yield* post("P0 over the sender's hourly limit", "urgent").pipe(Effect.flip)).reason,
+        "rate-limited",
+      );
+      assert.lengthOf(yield* dismissed(), 5);
+      assert.strictEqual(yield* unacknowledged(), 1000);
     }).pipe(Effect.provide(testLayer)),
 );
 
