@@ -217,6 +217,14 @@ it("shows the browsed root in the breadcrumbs of a re-rooted folder tab", async 
   await expect.element(screen.getByTestId("folder-breadcrumb")).toHaveTextContent(root);
 });
 
+it("shows the browsed root in the breadcrumbs of a re-rooted folder tab", async () => {
+  using _settings = setup();
+  const root = "/workspace/packages";
+  await using screen = await render(filePreview(null, null, root));
+  await expect.element(screen.getByRole("tree", { name: root })).toBeVisible();
+  await expect.element(screen.getByTestId("folder-breadcrumb")).toHaveTextContent(root);
+});
+
 describe("source file focus", () => {
   it.each([false, true])("preserves a disk reload with mixed line endings=%s", async (mixed) => {
     using _settings = setup();
