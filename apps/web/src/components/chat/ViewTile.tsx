@@ -4,11 +4,17 @@ import { Maximize2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
 import { DeferEnvironmentQueries } from "../../state/query";
 import { getTileGroups } from "../../threadTileLayout";
 import { useUnavailableViews, viewDefinition } from "../../views/viewRegistry";
-import { viewTileThread, type ViewSurface } from "../../views/viewTiles.logic";
+import {
+  viewSurface,
+  viewTileThread,
+  workTileTab,
+  type ViewSurface,
+} from "../../views/viewTiles.logic";
 import { useTileDetailsSetter } from "../threadToolsHost";
 import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
 import { resolveViewLayout, SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
@@ -75,6 +81,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
     if (deleted) useRightPanelStore.getState().closeSurface(owner, surface.id);
   }, [deleted, owner, surface.id]);
 
+  const tab = workTileTab(surface);
   const narrow = width > 0 && width < definition.minWidthPx;
   const layout = narrow
     ? "compact"
@@ -101,6 +108,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
         <LockedThreadBar
           state={lockedState}
           onUnlock={() => useRightPanelStore.getState().closeSurface(owner, surface.id)}
+          {...(tab && tab !== "work-map:activity" ? { subject: "Activity" } : {})}
         />
       ) : null}
       {narrow ? (
@@ -129,9 +137,16 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             host: "tile",
             width,
             slots: { actions, setDetails },
-            ...(surface.workTab ? { workTab: surface.workTab } : {}),
-            onWorkTabChange: (tab) =>
-              useRightPanelStore.getState().selectWorkTab(owner, surface.id, tab),
+            ...(tab ? { workTab: tab } : {}),
+            onWorkTabChange: (next) => {
+              useRightPanelStore.getState().selectWorkTab(owner, surface.id, next);
+              // The tab's tile has its own id, so its content mounts anew; focus follows the tab.
+              const id = viewSurface("work-map", owner, surface.threadRef ?? null, next).id;
+              requestWorkspaceFocus({
+                area: "document",
+                selector: `[data-tile-content="${id}"] [data-work-tab="${next}"][aria-selected="true"]`,
+              });
+            },
           })}
         </DeferEnvironmentQueries>
       )}

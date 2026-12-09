@@ -1,10 +1,15 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { focusSideArea, useToolSidebarStore } from "../../toolSidebarStore";
 import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
-import { openedViewSurface, viewTileThread, type ViewSurface } from "../../views/viewTiles.logic";
-import type { ViewId, WorkTab } from "../ToolSidebar.logic";
+import {
+  viewSurface,
+  viewTileThread,
+  workTileTab,
+  type ViewSurface,
+} from "../../views/viewTiles.logic";
+import type { ViewId } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
@@ -62,7 +67,7 @@ export function promoteViewToTile(
   motion?: PromotionMotion,
 ) {
   const tab = viewId === "work-map" ? useToolSidebarStore.getState().workTab : undefined;
-  const surfaceId = ownedViewId(owner, viewId, thread, tab);
+  const surfaceId = viewSurface(viewId, owner, thread, tab).id;
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
   finishPromotion(surfaceId, motion);
 }
@@ -76,24 +81,11 @@ export function placeDroppedView(
   drag: ViewDrag,
   place: (surfaceId: string) => void,
 ) {
-  const surfaceId = ownedViewId(owner, drag.viewId, drag.thread, drag.workTab);
+  const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.workTab).id;
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.workTab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);
-}
-
-function ownedViewId(
-  owner: ScopedThreadRef,
-  viewId: ViewId,
-  thread: ScopedThreadRef | null,
-  tab?: WorkTab,
-) {
-  const { surfaces } = selectThreadRightPanelState(
-    useRightPanelStore.getState().byThreadKey,
-    owner,
-  );
-  return openedViewSurface(surfaces, viewId, owner, thread, tab).id;
 }
 
 /** Returns a view tab to the side panel, locked to its thread when that is not the tile's own. */
@@ -102,11 +94,8 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
   if (viewTileThread(surface, owner) !== null) {
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
-  side.dispatch({
-    type: "show",
-    view: surface.viewId,
-    ...(surface.workTab ? { section: surface.workTab } : {}),
-  });
+  const tab = workTileTab(surface);
+  side.dispatch({ type: "show", view: surface.viewId, ...(tab ? { section: tab } : {}) });
   useRightPanelStore.getState().closeSurface(owner, surface.id);
   focusSideArea();
 }

@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   normalizeStoredViewTabId,
-  openedViewSurface,
   restoreViewSurface,
   persistViewSurface,
   viewAreaTitle,
@@ -13,9 +12,8 @@ import {
   viewTabTitle,
   viewTileThread,
   viewTileTitle,
-  type ViewSurface,
+  workTileTab,
 } from "./viewTiles.logic";
-import type { WorkTab } from "../components/ToolSidebar.logic";
 
 const owner = scopeThreadRef("env" as EnvironmentId, ThreadId.make("owner"));
 const other = scopeThreadRef("env" as EnvironmentId, ThreadId.make("other"));
@@ -60,24 +58,51 @@ describe("view tiles", () => {
     expect(viewAreaTitle("view:retired")).toBeNull();
   });
 
-  it("opens a Work tile per tab under Work's tile ids, and focuses one already showing it", () => {
-    const work = (id: ViewSurface["id"], workTab: WorkTab): ViewSurface => ({
-      id,
+  it("names a Work tile's tab by its id, with a thread suffix when it shows another thread", () => {
+    for (const tab of ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const) {
+      expect(workTileTab(viewSurface("work-map", owner, owner, tab))).toBe(tab);
+      expect(workTileTab(viewSurface("work-map", owner, other, tab))).toBe(tab);
+    }
+    expect(viewSurface("work-map", owner, other, "work-map:activity").id).toBe(
+      "view:timeline:env:other",
+    );
+    expect(workTileTab(viewSurface("links", owner, owner))).toBeUndefined();
+  });
+
+  it("restores a Work tile whose stored tab disagrees with its id under its id", () => {
+    const stored = { id: "view:work-map", kind: "view", viewId: "work-map" };
+    const activity = { ...stored, workTab: "work-map:activity" };
+    expect(restoreViewSurface(activity)).toEqual(stored);
+  });
+
+  it("restores such a tile under its stored tab's id when its own id is taken", () => {
+    const activity = {
+      id: "view:work-map",
       kind: "view",
       viewId: "work-map",
-      workTab,
+      workTab: "work-map:activity",
+    };
+    expect(restoreViewSurface(activity, new Set(["view:work-map"]))).toEqual({
+      id: "view:timeline",
+      kind: "view",
+      viewId: "work-map",
     });
-    const open = (thread: typeof owner, tab: WorkTab) =>
-      openedViewSurface(surfaces, "work-map", owner, thread, tab);
-    // An Activity tile changed to Map holds the Activity id, so Activity opens under another.
-    const surfaces = [work("view:timeline", "work-map:map")];
-    expect(open(owner, "work-map:activity")).toEqual(work("view:work-map", "work-map:activity"));
-    expect(open(owner, "work-map:map")).toBe(surfaces[0]);
-    expect(open(owner, "work-map:pull-requests")).toEqual(
-      work("view:pull-requests", "work-map:pull-requests"),
-    );
-    // A tile locked to another thread is a different tile.
-    expect(open(other, "work-map:map").id).toBe("view:work-map:env:other");
+  });
+
+  it("drops such a tile when both its id and its stored tab's id are taken", () => {
+    const activity = {
+      id: "view:work-map",
+      kind: "view",
+      viewId: "work-map",
+      workTab: "work-map:activity",
+    };
+    expect(restoreViewSurface(activity, new Set(["view:work-map", "view:timeline"]))).toBeNull();
+    expect(
+      restoreViewSurface(
+        { id: "view:work-map", kind: "view", viewId: "work-map" },
+        new Set(["view:work-map"]),
+      ),
+    ).toBeNull();
   });
 
   it("reads saved view areas and recognises views that no longer exist", () => {
@@ -100,12 +125,12 @@ describe("view tiles", () => {
 it.each([
   ["activity", "view:timeline", "work-map:activity"],
   ["pull-requests", "view:pull-requests", "work-map:pull-requests"],
-])("round-trips a migrated %s tile and its tab selection", (viewId, id, workTab) => {
+])("round-trips a migrated %s tile, its id naming its tab", (viewId, id, tab) => {
   const restored = restoreViewSurface({ id: `view:${viewId}`, kind: "view", viewId });
-  expect(restored).toEqual({ id, kind: "view", viewId: "work-map", workTab });
+  expect(restored).toEqual({ id, kind: "view", viewId: "work-map" });
   if (!restored) throw new Error("Missing migrated tile");
-  const switched = { ...restored, workTab: "work-map:map" as const };
-  expect(restoreViewSurface(persistViewSurface(switched))).toEqual(switched);
+  expect(workTileTab(restored)).toBe(tab);
+  expect(restoreViewSurface(persistViewSurface(restored))).toEqual(restored);
 });
 
 it("keeps a migrated Activity tile locked to its original thread", () => {
@@ -120,7 +145,6 @@ it("keeps a migrated Activity tile locked to its original thread", () => {
     kind: "view",
     viewId: "work-map",
     threadRef: other,
-    workTab: "work-map:activity",
   });
   if (!restored) throw new Error("Missing migrated Activity tile");
   expect(viewTileThread(restored, owner)).toEqual(other);

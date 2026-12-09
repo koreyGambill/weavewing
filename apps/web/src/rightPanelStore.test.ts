@@ -6,7 +6,7 @@ import { CONVERSATION_TAB_ID, getTileGroups } from "./threadTileLayout";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { useToolSidebarStore } from "./toolSidebarStore";
-import { reopenClosedView } from "./reopenClosedView";
+import { planNextReopen, reopenClosedView } from "./reopenClosedView";
 import {
   hostRightPanel,
   migratePersistedRightPanelState,
@@ -170,13 +170,8 @@ describe("rightPanelStore", () => {
     });
     const expected = [
       { id: "view:work-map", kind: "view", viewId: "work-map" },
-      { id: "view:timeline", kind: "view", viewId: "work-map", workTab: "work-map:activity" },
-      {
-        id: "view:pull-requests",
-        kind: "view",
-        viewId: "work-map",
-        workTab: "work-map:pull-requests",
-      },
+      { id: "view:timeline", kind: "view", viewId: "work-map" },
+      { id: "view:pull-requests", kind: "view", viewId: "work-map" },
     ];
     expect(migrated.byThreadKey["env-1:thread-A"]!.surfaces).toEqual(expected);
     useRightPanelStore.setState({ byThreadKey: migrated.byThreadKey });
@@ -195,14 +190,94 @@ describe("rightPanelStore", () => {
     store.openView(refA, "work-map", null, undefined, "work-map:activity");
     store.selectWorkTab(refA, "view:work-map", "work-map:pull-requests");
     useToolSidebarStore.setState({ workTab: "work-map:activity" });
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([
-      { id: "view:work-map", kind: "view", viewId: "work-map", workTab: "work-map:pull-requests" },
-      { id: "view:timeline", kind: "view", viewId: "work-map", workTab: "work-map:activity" },
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    // Switching a tile's tab gives it that tab's id, in the same place in its tile.
+    expect(state().surfaces).toEqual([
+      { id: "view:pull-requests", kind: "view", viewId: "work-map" },
+      { id: "view:timeline", kind: "view", viewId: "work-map" },
     ]);
+    expect(getTileGroups(state().tileLayout!).flatMap((group) => group.tabs)).toEqual([
+      CONVERSATION_TAB_ID,
+      "view:pull-requests",
+      "view:timeline",
+    ]);
+    // The Activity tile is already open, so it takes focus and the other tile keeps its tab.
+    store.selectWorkTab(refA, "view:pull-requests", "work-map:activity");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "view:pull-requests",
+      "view:timeline",
+    ]);
+    expect(state().activeSurfaceId).toBe("view:timeline");
     store.selectWorkTab(refA, "view:timeline", "work-map:map");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "view:pull-requests",
+      "view:work-map",
+    ]);
     expect(useToolSidebarStore.getState().workTab).toBe("work-map:activity");
+  });
+
+  it("places a saved Activity area in a Map tile switched to Activity, leaving no placeholder", () => {
+    const store = useRightPanelStore.getState();
+    store.openView(refA, "work-map", null, "tile-2");
+    store.selectWorkTab(refA, "view:work-map", "work-map:activity");
+    store.applySavedTileLayout(refA, {
+      kind: "split",
+      axis: "horizontal",
+      ratio: 0.5,
+      first: { kind: "group", areas: ["chat"] },
+      second: { kind: "group", areas: ["view:timeline"] },
+    });
+    const layout = selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA);
+    expect(layout.pendingAreas).toBeUndefined();
+    expect(getTileGroups(layout).flatMap((group) => group.tabs)).toContain("view:timeline");
+  });
+
+  it("reopens a closed Activity tile beside a Map tile opened since", async () => {
+    const store = useRightPanelStore.getState();
+    store.openView(refA, "work-map", null, "tile-2");
+    store.selectWorkTab(refA, "view:work-map", "work-map:activity");
+    store.closeSurface(refA, "view:timeline");
+    store.openView(refA, "work-map", null, "tile-2");
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const open = { environmentKnown: true, catalogReady: true, ownerExists: true };
+    const plan = planNextReopen(useClosedViewStore.getState().entries, () => ({
+      ...open,
+      sideChatExists: true,
+      shellLive: true,
+      panel: panel(),
+    }));
+    // The Map tile is another tile, so the closed Activity tile is reopened, not dropped as open.
+    expect(plan.drop).toEqual([]);
+    expect(plan.restore).toBe(useClosedViewStore.getState().entries[0]);
+    await reopenClosedView(plan.restore!, {
+      workspaceAvailable: true,
+      openPreview: async () => {
+        throw new Error("Unexpected browser open");
+      },
+    });
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      "view:work-map",
+      "view:timeline",
+    ]);
+    expect(panel().activeSurfaceId).toBe("view:timeline");
+  });
+
+  it("opens a thread's Work tile by tab and focuses the one already showing it", () => {
+    const store = useRightPanelStore.getState();
+    for (const tab of ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const)
+      store.openView(refA, "work-map", null, "tile-2", tab);
+    for (const [tab, id] of [
+      ["work-map:activity", "view:timeline"],
+      ["work-map:map", "view:work-map"],
+      ["work-map:pull-requests", "view:pull-requests"],
+    ] as const) {
+      store.openView(refA, "work-map", null, "tile-2", tab);
+      const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(panel.activeSurfaceId).toBe(id);
+      expect(panel.surfaces).toHaveLength(3);
+    }
   });
 
   it("opens related threads beside the main chat and keeps them in the current browser session", async () => {

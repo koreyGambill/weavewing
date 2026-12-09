@@ -52,7 +52,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import type { TerminalMoveMenu } from "./terminal/useTerminalMoveMenus";
 import { VIEW_ICONS } from "~/views/viewIcons";
-import { viewTabTitle, viewTileTitle } from "~/views/viewTiles.logic";
+import { viewTabTitle, viewTileTitle, workTileTab } from "~/views/viewTiles.logic";
 
 export interface TileSurfaceActions {
   keybindings: ResolvedKeybindingsConfig;
@@ -149,7 +149,7 @@ export function surfaceTitle(
       return "Questions";
     case "view":
       return viewTabTitle(
-        viewTileTitle(surface.viewId, surface.workTab),
+        viewTileTitle(surface.viewId, workTileTab(surface)),
         surface.threadRef
           ? (threadTitles?.get(scopedThreadKey(surface.threadRef)) ?? "another thread")
           : null,

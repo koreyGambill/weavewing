@@ -38,7 +38,7 @@ import {
   normalizeStoredViewTabId,
   persistViewSurface,
   restoreViewSurface,
-  openedViewSurface,
+  viewSurface,
 } from "./views/viewTiles.logic";
 
 const RIGHT_PANEL_KINDS = [
@@ -138,7 +138,6 @@ export type RightPanelSurface =
       kind: "view";
       viewId: ViewId;
       threadRef?: ScopedThreadRef;
-      workTab?: WorkTab;
     };
 
 const RIGHT_PANEL_STORAGE_KEY = "weave:right-panel-state:v2";
@@ -743,8 +742,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     )
                       return [];
                     if (surface.kind === "view") {
-                      const view = restoreViewSurface(surface);
-                      if (!view || viewIds.has(view.id)) return [];
+                      const view = restoreViewSurface(surface, viewIds);
+                      if (!view) return [];
                       viewIds.add(view.id);
                       return [view];
                     }
@@ -1130,19 +1129,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       selectWorkTab: (ref, id, workTab) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => ({
-            ...current,
-            surfaces: current.surfaces.map((surface) =>
-              surface.kind === "view" && surface.viewId === "work-map" && surface.id === id
-                ? { ...surface, workTab }
-                : surface,
-            ),
-          })),
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface = current.surfaces.find((entry) => entry.id === id);
+            if (surface?.kind !== "view" || surface.viewId !== "work-map") return current;
+            const next = viewSurface("work-map", ref, surface.threadRef ?? null, workTab);
+            if (next.id === id) return current;
+            // The tab's own tile is already open, so it takes focus and this tile keeps its tab.
+            if (current.surfaces.some((entry) => entry.id === next.id))
+              return activated(current, next.id);
+            return {
+              ...current,
+              surfaces: current.surfaces.map((entry) => (entry.id === id ? next : entry)),
+              activeSurfaceId: current.activeSurfaceId === id ? next.id : current.activeSurfaceId,
+              ...(current.tileLayout
+                ? { tileLayout: renameTileTab(current.tileLayout, id, next.id) }
+                : {}),
+            };
+          }),
         ),
       openView: (ref, viewId, thread, destination, workTab) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = openedViewSurface(current.surfaces, viewId, ref, thread, workTab);
+            const surface = viewSurface(viewId, ref, thread, workTab);
             const next = upsertSurface(current, surface, true, !destination);
             return placeLinkedSurface(current, next, surface.id, destination);
           }),

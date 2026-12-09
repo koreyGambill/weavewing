@@ -27,14 +27,8 @@ export function viewSurface(
   thread: ScopedThreadRef | null,
   tab?: WorkTab,
 ): ViewSurface {
-  const key =
-    tab === "work-map:activity"
-      ? "timeline"
-      : tab === "work-map:pull-requests"
-        ? "pull-requests"
-        : storedViewId(viewId);
+  const key = viewId === "work-map" && tab ? WORK_TILE_KEYS[tab] : storedViewId(viewId);
   const id: ViewSurface["id"] = `view:${key}`;
-  const selection = tab ? { workTab: tab } : {};
   const other =
     (viewId === "work-map" || !isGlobalViewId(viewId)) &&
     thread !== null &&
@@ -47,49 +41,22 @@ export function viewSurface(
         kind: "view",
         viewId,
         threadRef: other,
-        ...selection,
       }
-    : { id, kind: "view", viewId, ...selection };
+    : { id, kind: "view", viewId };
 }
 
-/**
- * The Work tile to open or focus for `tab`: the tile already showing that tab, else a new tile
- * under the first of Work's three tile ids no tile holds, starting with the tab's own. A tile
- * keeps its id when its tab changes, so Map, Activity and Pull requests tiles can coexist.
- */
-function workTileFor(
-  surfaces: ReadonlyArray<RightPanelSurface>,
-  owner: ScopedThreadRef,
-  thread: ScopedThreadRef | null,
-  tab: WorkTab | undefined,
-): ViewSurface {
-  const wanted = tab ?? WORK_TABS[0];
-  const ids = [wanted, ...WORK_TABS.filter((other) => other !== wanted)].map(
-    (other) => viewSurface("work-map", owner, thread, other).id,
-  );
-  const showing = surfaces.find(
-    (surface): surface is ViewSurface =>
-      surface.kind === "view" &&
-      ids.includes(surface.id) &&
-      (surface.workTab ?? WORK_TABS[0]) === wanted,
-  );
-  if (showing) return showing;
-  const opened = viewSurface("work-map", owner, thread, tab);
-  const id = ids.find((candidate) => !surfaces.some((surface) => surface.id === candidate));
-  return id === undefined || id === opened.id ? opened : { ...opened, id, workTab: wanted };
-}
+/** A Work tile's id names its tab, so one tile shows each tab of a thread. */
+const WORK_TILE_KEYS: { readonly [Tab in WorkTab]: string } = {
+  "work-map:map": "work-map",
+  "work-map:activity": "timeline",
+  "work-map:pull-requests": "pull-requests",
+};
 
-/** The tab a view opens as in `owner`'s tiles, or the open Work tile it focuses instead. */
-export function openedViewSurface(
-  surfaces: ReadonlyArray<RightPanelSurface>,
-  viewId: ViewId,
-  owner: ScopedThreadRef,
-  thread: ScopedThreadRef | null,
-  tab?: WorkTab,
-): ViewSurface {
-  return viewId === "work-map"
-    ? workTileFor(surfaces, owner, thread, tab)
-    : viewSurface(viewId, owner, thread, tab);
+/** The tab a Work tile shows, read from its id; nothing for other views. */
+export function workTileTab(surface: ViewSurface): WorkTab | undefined {
+  if (surface.viewId !== "work-map") return undefined;
+  const [key] = surface.id.slice("view:".length).split(":");
+  return WORK_TABS.find((tab) => WORK_TILE_KEYS[tab] === key) ?? WORK_TABS[0];
 }
 
 /** The thread a view tab shows: the one it was locked to, else its tile's; none for global views. */
@@ -115,8 +82,15 @@ function normalizeStoredViewId(id: string): ViewId | null {
   return migrateViewId(id);
 }
 
-/** A stored view tab, or null when its view no longer exists or its shape is wrong. */
-export function restoreViewSurface(value: unknown): ViewSurface | null {
+/**
+ * A stored view tab, or null when its view no longer exists, its shape is wrong, or every id it
+ * could take is in `taken`. A Work tile's id names its tab; a tile stored with a tab its id
+ * disagrees with keeps its id, or takes the id for that tab when its own is taken.
+ */
+export function restoreViewSurface(
+  value: unknown,
+  taken: ReadonlySet<string> = new Set(),
+): ViewSurface | null {
   const decoded = decodeStoredViewSurface(value);
   if (decoded._tag === "None") return null;
   const { id, viewId: stored, threadRef } = decoded.value;
@@ -124,20 +98,22 @@ export function restoreViewSurface(value: unknown): ViewSurface | null {
   if (!view || (threadRef && isGlobalViewId(view.view) && view.view !== "work-map")) return null;
   const target = threadRef ? `:${scopedThreadKey(threadRef)}` : "";
   const canonical = `view:${storedViewId(view.view)}${target}`;
-  const legacyTab = view.view === "work-map" && workTab(view.section);
   const tabId = normalizeStoredViewTabId(id);
   if (!isViewArea(tabId)) return null;
   const isRetiredWorkTile =
     view.view === "work-map" &&
     (tabId === `view:timeline${target}` || tabId === `view:pull-requests${target}`);
   if (tabId !== canonical && !isRetiredWorkTile) return null;
-  const selectedTab = workTab(decoded.value.workTab) ?? (legacyTab || undefined);
+  const storedTab = view.view === "work-map" ? workTab(decoded.value.workTab) : undefined;
+  const free = [tabId, ...(storedTab ? [`view:${WORK_TILE_KEYS[storedTab]}${target}`] : [])].find(
+    (candidate) => !taken.has(candidate),
+  );
+  if (free === undefined) return null;
   return {
-    id: tabId,
+    id: free as ViewSurface["id"],
     kind: "view",
     viewId: view.view,
     ...(threadRef ? { threadRef } : {}),
-    ...(view.view === "work-map" && selectedTab ? { workTab: selectedTab } : {}),
   };
 }
 
