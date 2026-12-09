@@ -255,7 +255,7 @@ export function ChannelSettings({
               </label>
             ))}
             <div className="flex items-center justify-between gap-2">
-              <span>Unread dot</span>
+              <span className="shrink-0">Unread dot</span>
               <Select
                 items={unreadDots}
                 value={settings.unreadDot}
@@ -277,7 +277,7 @@ export function ChannelSettings({
               </Select>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span>Notify</span>
+              <span className="shrink-0">Notify</span>
               <Select
                 items={notifications}
                 value={settings.notify}
