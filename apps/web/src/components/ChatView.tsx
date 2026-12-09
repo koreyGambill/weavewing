@@ -75,7 +75,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
-import { ThreadLineageBanner } from "./chat/ThreadLineageBanner";
+import type { ThreadHeaderRelationship } from "./chat/ThreadHeaderRelationship";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -1075,21 +1075,6 @@ export default function ChatView(props: ChatViewProps) {
           }),
     };
   })();
-  // The header's breadcrumb opens a parent in this environment only.
-  const headerParentThreadLink =
-    sideChatParentRef && sideChatSource
-      ? {
-          threadId: sideChatParentRef.threadId,
-          title: sideChatParent?.title ?? "Parent thread",
-          actionLabel: sideChatSource.label,
-          open: sideChatSource.open,
-        }
-      : parentSubagentThreadRef === null
-        ? null
-        : {
-            threadId: parentSubagentThreadRef.threadId,
-            title: parentSubagentThread?.title ?? "Parent thread",
-          };
   const threadError = isServerThread
     ? (localServerError ?? serverRuntime?.lastError ?? null)
     : localDraftError;
@@ -3629,26 +3614,75 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
-  const forkParentId =
-    activeThreadShell?.source.lineage.relationshipToParent === "fork" &&
-    !activeThreadShell.source.lineage.sideChat
-      ? activeThreadShell.source.forkedFrom?.type === "run"
-        ? activeThreadShell.source.forkedFrom.threadId
-        : activeThreadShell.source.lineage.parentThreadId
-      : null;
   const canBringBackFork =
     canOperateThread &&
-    forkParentId !== null &&
+    forkParentRef !== null &&
     serverProjection?.runs.some((run) => run.userMessageId !== null) === true;
   const bringForkBack = async () => {
-    if (!canBringBackFork || forkParentId === null) return;
-    const parent = scopeThreadRef(environmentId, forkParentId);
-    bringThreadToDraft(parent, routeThreadRef, activeThread.title);
-    if (!revealWorkspaceThread(workspaceThreadRef, parent)) {
-      await navigate({ to: "/$environmentId/$threadId", params: parent });
+    if (!canBringBackFork || forkParentRef === null) return;
+    bringThreadToDraft(forkParentRef, routeThreadRef, activeThread.title);
+    if (!revealWorkspaceThread(workspaceThreadRef, forkParentRef)) {
+      await navigate({ to: "/$environmentId/$threadId", params: forkParentRef });
     }
-    focusThreadDraft(parent);
+    focusThreadDraft(forkParentRef);
   };
+  const headerRelationship = ((): ThreadHeaderRelationship | null => {
+    const openParent = (
+      parentRef: ScopedThreadRef,
+      parent: Parameters<typeof resolveThreadOpenRoute>[1] = null,
+    ) => {
+      if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(resolveThreadOpenRoute(parentRef, parent)),
+      });
+    };
+    const subagentParentRef = parentSubagentThreadRef ?? delegatedFromRef;
+    if (subagentParentRef !== null) {
+      const provider = selectedProviderEntry
+        ? {
+            driverKind: selectedProviderEntry.driverKind,
+            displayName: selectedProviderEntry.displayName,
+            accentColor: selectedProviderEntry.accentColor,
+            acpRegistryAgentId: selectedProviderEntry.acpRegistryAgentId,
+            acpRegistryIconUrl: selectedProviderEntry.acpRegistryIconUrl,
+          }
+        : null;
+      const local = parentSubagentThreadRef !== null;
+      return {
+        kind: "subagent",
+        title:
+          (local
+            ? parentSubagentThread?.title
+            : (delegatedFromThread?.title ?? delegatedFrom?.title)) ?? "Parent thread",
+        environmentLabel: local
+          ? undefined
+          : (delegatedFromEnvironment?.label ?? activeThread.linkOrigin?.label),
+        provider,
+        open:
+          local || delegatedFromEnvironment !== null
+            ? () => openParent(subagentParentRef, local ? parentSubagentThread : null)
+            : undefined,
+      };
+    }
+    if (forkParentRef !== null) {
+      return {
+        kind: "fork",
+        title: forkParentThread?.title ?? "Parent thread",
+        open: () => openParent(forkParentRef, forkParentThread),
+        onBringBack: canBringBackFork ? () => void bringForkBack() : undefined,
+      };
+    }
+    if (sideChatParentRef !== null && sideChatSource !== null) {
+      return {
+        kind: "child",
+        title: sideChatParent?.title ?? "Parent thread",
+        open: sideChatSource.open,
+        openLabel: sideChatSource.label,
+      };
+    }
+    return null;
+  })();
   const chatHeaderProps = {
     activeThreadEnvironmentId: activeThread.environmentId,
     activeThreadId: activeThread.id,
@@ -3657,8 +3691,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLinkOrigin: activeThreadShell?.linkOrigin?.label ?? null,
     activeThreadDelegateRole: activeThreadShell?.delegateRole,
     activeProject: activeProject ?? null,
-    parentThreadLink: headerParentThreadLink,
-    onOpenThread: onOpenRelatedThreadStable,
+    relationship: headerRelationship,
     rightPanelOpen: false,
     onOpenSideChat: sideChatsOffered && sideChat.available ? openSideChatStable : undefined,
     onOpenChanges: isServerThread && isGitRepo ? openChangesFromThreadPanelStable : undefined,
@@ -3685,94 +3718,10 @@ export default function ChatView(props: ChatViewProps) {
           WORKSPACE_TITLEBAR_INSET_CLASS,
         )}
       >
-        <ChatHeader {...chatHeaderProps} />
+        <ChatHeader {...chatHeaderProps} compact={!reserveTitleBarControlInset} />
       </header>
     </WorkspaceTitlebar>
   );
-  const lineageBanner = (() => {
-    const provider = selectedProviderEntry
-      ? {
-          driverKind: selectedProviderEntry.driverKind,
-          displayName: selectedProviderEntry.displayName,
-          accentColor: selectedProviderEntry.accentColor,
-          acpRegistryAgentId: selectedProviderEntry.acpRegistryAgentId,
-          acpRegistryIconUrl: selectedProviderEntry.acpRegistryIconUrl,
-        }
-      : null;
-    if (parentSubagentThreadRef !== null) {
-      const parentRef = parentSubagentThreadRef;
-      return (
-        <ThreadLineageBanner
-          kind="subagent"
-          threadId={activeThread.id}
-          glyphSeed={activeThreadShell?.glyphSeed}
-          working={isWorking}
-          delegateRole={activeThreadShell?.delegateRole}
-          provider={provider}
-          parentTitle={parentSubagentThread?.title ?? "Parent thread"}
-          onOpenParent={() => {
-            if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(
-                resolveThreadOpenRoute(parentRef, parentSubagentThread),
-              ),
-            });
-          }}
-        />
-      );
-    }
-    if (delegatedFrom !== null && delegatedFromRef !== null) {
-      const parentRef = delegatedFromRef;
-      return (
-        <ThreadLineageBanner
-          kind="subagent"
-          threadId={activeThread.id}
-          glyphSeed={activeThreadShell?.glyphSeed}
-          working={isWorking}
-          delegateRole={activeThreadShell?.delegateRole}
-          provider={provider}
-          parentTitle={delegatedFromThread?.title ?? delegatedFrom.title}
-          parentEnvironmentLabel={
-            delegatedFromEnvironment?.label ?? activeThread.linkOrigin?.label ?? undefined
-          }
-          onOpenParent={
-            delegatedFromEnvironment === null
-              ? undefined
-              : () => {
-                  if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(parentRef),
-                  });
-                }
-          }
-        />
-      );
-    }
-    if (forkParentRef !== null) {
-      const parentRef = forkParentRef;
-      return (
-        <ThreadLineageBanner
-          kind="fork"
-          threadId={activeThread.id}
-          glyphSeed={activeThreadShell?.glyphSeed}
-          working={isWorking}
-          provider={provider}
-          parentTitle={forkParentThread?.title ?? "Parent thread"}
-          onOpenParent={() => {
-            if (revealWorkspaceThread(workspaceThreadRef, parentRef)) return;
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(resolveThreadOpenRoute(parentRef, forkParentThread)),
-            });
-          }}
-          onBringBack={canBringBackFork ? () => void bringForkBack() : undefined}
-        />
-      );
-    }
-    return null;
-  })();
   const showComposerRowAlone =
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
   const conversationColumn = (
@@ -3782,7 +3731,6 @@ export default function ChatView(props: ChatViewProps) {
       onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
       {tiledWorkspace ? null : conversationHeader}
-      {lineageBanner}
 
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <ThreadFindCanvas
@@ -4638,7 +4586,12 @@ export default function ChatView(props: ChatViewProps) {
             }
             header={conversationHeader}
             sharedTitlebar={
-              isElectron && isMacPlatform(navigator.platform) && desktopSidebarExpanded && !embedded
+              // The merged tile titlebar only exposes thread details through its menu.
+              headerRelationship === null &&
+              isElectron &&
+              isMacPlatform(navigator.platform) &&
+              desktopSidebarExpanded &&
+              !embedded
                 ? {
                     title: activeThread.title,
                     glyphSeed: activeThreadShell?.glyphSeed,

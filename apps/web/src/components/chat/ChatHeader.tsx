@@ -20,7 +20,6 @@ import {
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
-  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -45,10 +44,13 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
-import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { useClientSettings } from "../../hooks/useSettings";
+import {
+  ThreadRelationshipAction,
+  ThreadRelationshipChip,
+  type ThreadHeaderRelationship,
+} from "./ThreadHeaderRelationship";
 
 interface ChatHeaderProps {
   compact?: boolean;
@@ -59,13 +61,7 @@ interface ChatHeaderProps {
   activeThreadDelegateRole?: OrchestrationV2DelegateRole | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  parentThreadLink: {
-    threadId: ThreadId;
-    title: string;
-    actionLabel?: string;
-    open?: () => void;
-  } | null;
-  onOpenThread: (threadId: ThreadId) => void;
+  relationship: ThreadHeaderRelationship | null;
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -93,8 +89,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadDelegateRole,
   isServerThread,
   activeProject,
-  parentThreadLink,
-  onOpenThread,
+  relationship,
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
@@ -112,9 +107,6 @@ export const ChatHeader = memo(function ChatHeader({
       ? scratchProjectLabel(activeProject, activeProjectServerConfig)
       : activeProject?.title);
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
-  const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
-  const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
-  const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const activeThread = useThreadShell(activeThreadRef);
   const glyphSeed = activeThread?.glyphSeed;
@@ -146,47 +138,6 @@ export const ChatHeader = memo(function ChatHeader({
     renaming.environmentId === activeThreadEnvironmentId
       ? renaming.title
       : null;
-  const isRenamingTitle = renamingTitle !== null;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
-  useEffect(() => {
-    const list = breadcrumbContainerRef.current?.querySelector("ol");
-    if (!list || !parentThreadLink) return;
-    const measure = () => {
-      const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
-      const width = Array.from(list.children).reduce(
-        (total, item) => {
-          const label = item.querySelector('[data-slot="workspace-breadcrumb-text"]');
-          const ellipsis = item.querySelector("[data-parent-breadcrumb-ellipsis]");
-          return (
-            total +
-            (item.firstElementChild?.getBoundingClientRect().width ?? 0) +
-            (label && getComputedStyle(label).maxWidth === "none"
-              ? label.scrollWidth - label.clientWidth
-              : 0) -
-            (ellipsis?.getBoundingClientRect().width ?? 0)
-          );
-        },
-        gap * (list.children.length - 1),
-      );
-      setCollapseParentTitle(width > list.clientWidth);
-    };
-    measure();
-    const frame = requestAnimationFrame(measure);
-    document.fonts.addEventListener("loadingdone", measure);
-    const stopObserving = observeResize(list, measure);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.fonts.removeEventListener("loadingdone", measure);
-      stopObserving();
-    };
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
-    activeProjectName,
-    activeThreadTitle,
-    parentThreadLink,
-    interfaceFont,
-    isRenamingTitle,
-  ]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
     if (
@@ -279,9 +230,8 @@ export const ChatHeader = memo(function ChatHeader({
   };
   return (
     <div
-      ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "@container/thread-header flex min-w-0 flex-1 items-center gap-2",
         !compact &&
           (rightPanelOpen
             ? "pr-10 min-[480px]:pr-18"
@@ -326,7 +276,10 @@ export const ChatHeader = memo(function ChatHeader({
       </Tooltip>
       <WorkspaceBreadcrumb
         ariaLabel="Thread breadcrumb"
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className={cn(
+          "overflow-clip [overflow-clip-margin:2px]",
+          (renamingTitle !== null || relationship === null) && "flex-1",
+        )}
       >
         {activeProject ? (
           <>
@@ -347,7 +300,7 @@ export const ChatHeader = memo(function ChatHeader({
                     className="size-3.5"
                   />
                   <MiddleTruncate
-                    data-slot="workspace-breadcrumb-text"
+                    className="@max-[36rem]/thread-header:hidden"
                     value={activeProjectName ?? ""}
                     showTitle={false}
                     variant="cap-aligned"
@@ -361,45 +314,6 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        {parentThreadLink ? (
-          <>
-            <WorkspaceBreadcrumbItem>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={`${parentThreadLink.actionLabel ?? "Open parent thread"}: ${parentThreadLink.title}`}
-                      onClick={
-                        parentThreadLink.open ?? (() => onOpenThread(parentThreadLink.threadId))
-                      }
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    />
-                  }
-                >
-                  <WorkspaceBreadcrumbText
-                    aria-hidden
-                    className={collapseParentTitle ? "w-0" : undefined}
-                  >
-                    {parentThreadLink.title}
-                  </WorkspaceBreadcrumbText>
-                  {collapseParentTitle ? (
-                    <span aria-hidden data-parent-breadcrumb-ellipsis>
-                      ...
-                    </span>
-                  ) : null}
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  {parentThreadLink.actionLabel ?? parentThreadLink.title}
-                </TooltipPopup>
-              </Tooltip>
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
-          </>
-        ) : null}
-        {/* On a narrow header the project item shrinks until the active title has two thirds of the row. */}
         <WorkspaceBreadcrumbItem current className="min-w-[min(66%,20rem)] flex-1">
           {renamingTitle !== null ? (
             <input
@@ -432,8 +346,7 @@ export const ChatHeader = memo(function ChatHeader({
                     aria-haspopup="menu"
                     onClick={openMenuFromTitle}
                     onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                    // On a phone the title keeps its width beside a role chip; from md up the chip keeps its own.
-                    className={`group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${activeThreadDelegateRole ? "max-md:shrink-0" : ""}`}
+                    className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
               >
@@ -464,37 +377,45 @@ export const ChatHeader = memo(function ChatHeader({
               <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
             </Tooltip>
           )}
-          {renamingTitle === null && activeThreadDelegateRole ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span className="inline-flex min-w-0 shrink-[1000] overflow-hidden md:max-w-20 md:shrink-0" />
-                }
-              >
-                <DelegateRoleChip role={activeThreadDelegateRole} />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                Delegated as the {activeThreadDelegateRole} sub-agent.
-              </TooltipPopup>
-            </Tooltip>
-          ) : null}
-          {activeThread?.continuedOn ? (
-            <ThreadHandoffLink thread={activeThread.continuedOn} direction="on" />
-          ) : activeThread?.continuedFrom ? (
-            <ThreadHandoffLink thread={activeThread.continuedFrom} direction="from" />
-          ) : null}
-          {renamingTitle === null && activeThreadLinkOrigin ? (
-            <Tooltip>
-              <TooltipTrigger render={<Badge variant="info" size="sm" />}>
-                From {activeThreadLinkOrigin}
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                Started by an agent on {activeThreadLinkOrigin} through a linked environment.
-              </TooltipPopup>
-            </Tooltip>
-          ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {relationship ? <ThreadRelationshipChip relationship={relationship} /> : null}
+      <div className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
+        {relationship ? <ThreadRelationshipAction relationship={relationship} /> : null}
+        {renamingTitle === null && activeThreadDelegateRole ? (
+          <Tooltip>
+            <TooltipTrigger render={<span className="inline-flex min-w-0" tabIndex={0} />}>
+              <DelegateRoleChip role={activeThreadDelegateRole} />
+            </TooltipTrigger>
+            <TooltipPopup side="top">
+              Delegated as the {activeThreadDelegateRole} sub-agent.
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {activeThread?.continuedOn ? (
+          <ThreadHandoffLink thread={activeThread.continuedOn} direction="on" />
+        ) : activeThread?.continuedFrom ? (
+          <ThreadHandoffLink thread={activeThread.continuedFrom} direction="from" />
+        ) : null}
+        {renamingTitle === null && activeThreadLinkOrigin ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant="info"
+                  size="sm"
+                  className="max-w-32 @max-[24rem]/thread-header:max-w-14"
+                />
+              }
+            >
+              <span className="truncate">From {activeThreadLinkOrigin}</span>
+            </TooltipTrigger>
+            <TooltipPopup side="top">
+              Started by an agent on {activeThreadLinkOrigin} through a linked environment.
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+      </div>
     </div>
   );
 });

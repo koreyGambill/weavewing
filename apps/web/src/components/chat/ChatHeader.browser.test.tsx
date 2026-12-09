@@ -1,5 +1,7 @@
-import { EnvironmentId, RunId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import * as DateTime from "effect/DateTime";
+import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -32,8 +34,9 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 import { makeThreadFixture } from "../../test-fixtures";
+import "~/index.css";
 
-function header(title: string) {
+function header(title: string, props?: Partial<ComponentProps<typeof ChatHeader>>) {
   return (
     <>
       <ChatHeader
@@ -42,15 +45,111 @@ function header(title: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
+        relationship={null}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
+        {...props}
       />
       <div tabIndex={0}>Outside rename</div>
     </>
   );
 }
+
+it("keeps the project action and full thread title reachable in a narrow plain header", async () => {
+  persisted.activeThread = null;
+  const title = "Investigate a long thread title in a narrow workspace tile";
+  const newThread = vi.fn();
+  const timestamp = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+  const container = document.createElement("div");
+  container.style.width = "320px";
+  await using screen = await render(
+    header(title, {
+      activeProject: {
+        environmentId: EnvironmentId.make("environment"),
+        id: ProjectId.make("project"),
+        title: "Test project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+      onNewThreadInProject: newThread,
+    }),
+    { container },
+  );
+  await expect.element(screen.getByText("Test project", { exact: true })).not.toBeVisible();
+  await screen.getByRole("button", { name: "New thread in Test project" }).click();
+  expect(newThread).toHaveBeenCalledOnce();
+
+  const titleButton = screen.getByRole("button", { name: `Thread actions for ${title}` });
+  const titleText = screen.getByText(title, { exact: true }).element();
+  expect(titleText.clientWidth).toBeGreaterThan(0);
+  expect(titleText.scrollWidth).toBeGreaterThan(titleText.clientWidth);
+  await titleButton.hover();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(title),
+  );
+});
+
+it.each([
+  { kind: "subagent", relation: "Subagent of", action: "Back to parent" },
+  { kind: "fork", relation: "Fork of", action: "Bring back" },
+] as const)(
+  "keeps the $kind relationship and its action on one line",
+  async ({ kind, relation, action }) => {
+    persisted.activeThread = null;
+    const open = vi.fn();
+    const bringBack = vi.fn();
+    const relationship = {
+      title: "Coordinate the implementation and review",
+      kind,
+      open,
+      onBringBack: kind === "fork" ? bringBack : undefined,
+    };
+    const container = document.createElement("div");
+    container.style.width = "840px";
+    const title = "Implement the header across a narrow workspace tile";
+    await using screen = await render(
+      header(title, {
+        compact: true,
+        relationship,
+        activeThreadDelegateRole: kind === "subagent" ? "implementation" : undefined,
+      }),
+      { container },
+    );
+    const chip = screen.getByRole("button", { name: `${relation} ${relationship.title}` });
+    const actionButton = screen.getByRole("button", { name: action, exact: true });
+    const parentTitle = screen.getByText(relationship.title, { exact: false });
+    await expect.element(parentTitle).toBeVisible();
+    expect(actionButton.elements()).toHaveLength(1);
+    const roles = screen.getByText("implementation", { exact: true }).elements();
+    expect(roles).toHaveLength(kind === "subagent" ? 1 : 0);
+    for (const role of roles) {
+      expect(role.scrollWidth).toBe(role.clientWidth);
+    }
+
+    container.style.width = "480px";
+    await expect.element(parentTitle).not.toBeVisible();
+    await expect.element(actionButton.getByText(action, { exact: true })).toBeVisible();
+
+    container.style.width = "320px";
+    await expect.element(actionButton.getByText(action, { exact: true })).not.toBeVisible();
+    const chipRect = chip.element().getBoundingClientRect();
+    const actionRect = actionButton.element().getBoundingClientRect();
+    const titleRect = screen.getByText(title, { exact: true }).element().getBoundingClientRect();
+    expect(titleRect.width).toBeGreaterThan(0);
+    expect(titleRect.top).toBeLessThan(chipRect.bottom);
+    expect(chipRect.top).toBeLessThan(titleRect.bottom);
+    expect(actionRect.top).toBeLessThan(chipRect.bottom);
+    expect(chipRect.top).toBeLessThan(actionRect.bottom);
+    expect(actionRect.right).toBeLessThanOrEqual(container.getBoundingClientRect().right);
+    await chip.click();
+    expect(open).toHaveBeenCalledOnce();
+    await actionButton.click();
+    expect(kind === "fork" ? bringBack : open).toHaveBeenCalledTimes(kind === "fork" ? 1 : 2);
+  },
+);
 
 it.each(["blur", "Enter"] as const)(
   "preserves a concurrent title update when an untouched rename ends with %s",
