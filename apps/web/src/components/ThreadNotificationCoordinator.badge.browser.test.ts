@@ -1,7 +1,11 @@
+import type { NotificationInbox } from "@weave/client-runtime/state/notifications";
 import { useChannelSelection } from "./channels/channelNavigation";
 import type { AnyRouter } from "@tanstack/react-router";
 import {
   EnvironmentId,
+  NotificationId,
+  ScheduledTaskId,
+  type Notification as InboxNotification,
   type Channel,
   type ChannelPost,
   type ChannelPostsPage,
@@ -106,6 +110,11 @@ const channelNotifications = await vi.hoisted(async () => {
     ),
     page: Atom.make<AsyncResult.AsyncResult<ChannelPostsPage>>(AsyncResult.initial()),
     requested: vi.fn(),
+    legacyConfig: Atom.make<{ environment: { capabilities: { notifications: boolean } } } | null>(
+      null,
+    ),
+    noLegacyConfig: Atom.make(null),
+    legacyInbox: Atom.make<AsyncResult.AsyncResult<NotificationInbox>>(AsyncResult.initial()),
   };
 });
 vi.mock(import("../state/channels"), async (original) => ({
@@ -116,6 +125,21 @@ vi.mock(import("../state/channels"), async (original) => ({
     return channelNotifications.page;
   }) as never,
 }));
+
+vi.mock(import("../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((id: string) =>
+        id === "one"
+          ? channelNotifications.legacyConfig
+          : channelNotifications.noLegacyConfig) as never,
+      notificationsLive: (() => channelNotifications.legacyInbox) as never,
+    },
+  };
+});
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -595,18 +619,103 @@ it("delivers eligible channel notifications and routes the click to the exact po
   expect(useChannelSelection.getState()).toMatchObject({ key, postId: failed.id });
   publish([failed]);
   expect(TestNotification.sent).toHaveLength(1);
-  const repeated = {
-    ...failed,
-    alert: {
-      importance: "urgent" as const,
-      threadId: null,
-      dismissedAt: null,
-      snoozedUntil: null,
-      repeatCount: 1,
+});
+
+it("presents one toast and one desktop notification for an outside alert", async () => {
+  await using app = setup();
+  focused = true;
+  state.inApp = true;
+  const environmentId = EnvironmentId.make("one");
+  const channel: Channel = {
+    id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
+    kind: "alerts",
+    slug: "alerts",
+    name: "Alerts",
+    latestPostAt: null,
+    unreadCount: 0,
+    unreadHasIssues: false,
+    unacknowledgedCount: 0,
+    settings: {
+      unreadDot: "bell-and-list",
+      notify: "every-post",
+      historyDays: 90,
+      raiseBell: true,
+      mustAcknowledge: true,
     },
   };
-  publish([repeated]);
-  expect(TestNotification.sent).toHaveLength(2);
-  publish([repeated]);
-  expect(TestNotification.sent).toHaveLength(2);
+  const notification: InboxNotification = {
+    id: NotificationId.make("notification:original-id"),
+    title: "Urgent outside alert",
+    severity: "critical",
+    body: "Backup failed",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    source: {
+      kind: "automation",
+      scheduledTaskId: ScheduledTaskId.make("channel:alerts"),
+      runId: "notification:original-id",
+    },
+    readAt: null,
+    snoozedUntil: null,
+    dismissedAt: null,
+    repeatCount: 0,
+    threadId: null,
+    projectId: null,
+  };
+  registry.set(channelNotifications.legacyConfig, {
+    environment: { capabilities: { notifications: true } },
+  });
+  registry.set(channelNotifications.channels, [
+    { environmentId, key: `${environmentId}:${channel.id}`, channel },
+  ]);
+  registry.set(channelNotifications.page, AsyncResult.success({ posts: [], nextCursor: null }));
+  registry.set(
+    channelNotifications.legacyInbox,
+    AsyncResult.success({ unreadCount: 0, maxUnreadSeverity: null, items: [], receivedAt: 0 }),
+  );
+  app.start();
+  registry.set(
+    channelNotifications.page,
+    AsyncResult.success({
+      posts: [
+        {
+          id: 1,
+          channelId: channel.id,
+          title: notification.title,
+          body: "Backup failed",
+          author: { kind: "system", id: "outside-client" },
+          outcome: "none",
+          flagged: false,
+          createdAt: notification.createdAt,
+          acknowledgedAt: null,
+          acknowledgedBy: null,
+          alert: {
+            importance: "urgent",
+            threadId: null,
+            dismissedAt: null,
+            snoozedUntil: null,
+            repeatCount: 0,
+          },
+        },
+      ],
+      nextCursor: null,
+    }),
+  );
+  registry.set(
+    channelNotifications.legacyInbox,
+    AsyncResult.success({
+      unreadCount: 1,
+      maxUnreadSeverity: "critical",
+      items: [notification],
+      receivedAt: 1,
+    }),
+  );
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(TestNotification.sent).toHaveLength(1);
+  TestNotification.sent[0]?.dispatchEvent(new Event("click"));
+  expect(useChannelSelection.getState()).toMatchObject({
+    alertEnvironment: environmentId,
+    notificationId: notification.id,
+    postId: null,
+  });
 });

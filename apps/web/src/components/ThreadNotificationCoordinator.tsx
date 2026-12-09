@@ -521,7 +521,9 @@ export function startThreadNotifications(
             .get(channelsAtom)
             .filter(
               ({ channel }) =>
-                channel.settings.unreadDot !== "muted" && channel.settings.notify !== "never",
+                channel.kind === "feed" &&
+                channel.settings.unreadDot !== "muted" &&
+                channel.settings.notify !== "never",
             )
         : [];
     for (const [key, stop] of watchedChannels) {
@@ -540,11 +542,7 @@ export function startThreadNotifications(
           if (!snapshot || !current) return;
           for (const post of observe(current, snapshot.posts)) {
             const severity =
-              post.alert?.importance === "urgent" || post.outcome === "fail"
-                ? "critical"
-                : post.alert || post.outcome === "warn"
-                  ? "warning"
-                  : "info";
+              post.outcome === "fail" ? "critical" : post.outcome === "warn" ? "warning" : "info";
             presentChannelNotification({
               title: post.title,
               body: post.body,

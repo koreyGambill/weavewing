@@ -5,9 +5,9 @@ import { createChannelNotificationObserver } from "./channelNotifications";
 
 const channel: Channel = {
   id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
-  kind: "alerts",
-  slug: "alerts",
-  name: "Alerts",
+  kind: "feed",
+  slug: "backups",
+  name: "Backups",
   latestPostAt: null,
   unreadCount: 0,
   unreadHasIssues: false,
@@ -34,26 +34,20 @@ const post = (id: number, fields?: Partial<ChannelPost>): ChannelPost => ({
   ...fields,
 });
 
-it("presents channel arrivals once while honoring suppression and legacy delivery", () => {
+it("presents feed arrivals once and honors notification suppression", () => {
   const observe = createChannelNotificationObserver();
   expect(observe(channel, [post(1)])).toEqual([]);
-  const posts = [
-    post(4),
-    post(3, { notificationSuppressed: true }),
-    post(2, {
-      author: { kind: "system", id: "task:existing-task" },
-      alert: {
-        repeatCount: 0,
-        importance: "important",
-        dismissedAt: null,
-        threadId: null,
-        snoozedUntil: null,
-      },
-    }),
-  ];
+  const posts = [post(3), post(2, { notificationSuppressed: true })];
   expect(observe(channel, posts)).toEqual([posts[0]]);
   expect(observe(channel, posts)).toEqual([]);
   expect(
-    observe({ ...channel, settings: { ...channel.settings, unreadDot: "muted" } }, [post(5)]),
+    observe({ ...channel, settings: { ...channel.settings, unreadDot: "muted" } }, [post(4)]),
   ).toEqual([]);
+});
+
+it("leaves every Alerts post to the legacy notification watcher", () => {
+  const observe = createChannelNotificationObserver();
+  const alerts = { ...channel, kind: "alerts" as const };
+  expect(observe(alerts, [post(1)])).toEqual([]);
+  expect(observe(alerts, [post(2), post(1)])).toEqual([]);
 });
