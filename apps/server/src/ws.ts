@@ -2438,6 +2438,12 @@ export const layerWsRpc = (
               Effect.as(commandOutputHub.subscribe(input)),
             ),
           ),
+        [WS_METHODS.channelsSubscribe]: () => notifications.subscribeChannels(),
+        [WS_METHODS.channelsPosts]: (input) => notifications.pageChannel(input),
+        [WS_METHODS.channelsPost]: (input) =>
+          notifications.postChannel(input, { kind: "user", id: currentSessionId }),
+        [WS_METHODS.channelsDispatch]: (input) =>
+          notifications.dispatchChannel(input, { kind: "user", id: currentSessionId }),
         [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),
         [WS_METHODS.notificationsUpdate]: (input) => notifications.update(input),
         [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),

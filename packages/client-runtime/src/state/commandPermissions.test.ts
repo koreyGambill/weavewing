@@ -223,8 +223,12 @@ describe("command permissions", () => {
     { method: WS_METHODS.threadRecordAdd, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRevise, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRetire, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.channelsPost, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.channelsDispatch, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.groupsDispatch, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.groupsImport, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.channelsSubscribe, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.channelsPosts, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.groupsSubscribe, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>

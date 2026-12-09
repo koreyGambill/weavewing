@@ -190,6 +190,31 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       );
       expect(rejected.message).toContain("importance");
     }
+    const channelCall = (name: string, args: Record<string, unknown>) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, scope(true)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const body = "Report ".repeat(200);
+    const posted = yield* channelCall("weave_channel_post", {
+      name: "reports",
+      title: "Build finished",
+      body,
+    });
+    expect(posted.structuredContent).toMatchObject({
+      id: 1,
+      body,
+      author: { kind: "agent", id: callerId },
+    });
+    const recent = yield* channelCall("weave_channel_read", { name: "reports" });
+    expect(recent.structuredContent).toMatchObject({
+      page: { posts: [{ id: 1, body: expect.stringContaining("[Body truncated.") }] },
+    });
+    const full = yield* channelCall("weave_channel_read", { name: "reports", postId: 1 });
+    expect(full.structuredContent).toMatchObject({ page: { posts: [{ id: 1, body }] } });
+
     const first = yield* notify({ title: "Lands ran from bash", importance: "important" });
     expect(first.isError).not.toBe(true);
     expect(first.structuredContent).toMatchObject({ status: "delivered" });

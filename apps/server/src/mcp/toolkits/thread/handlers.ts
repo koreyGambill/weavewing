@@ -217,6 +217,59 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .pipe(Effect.mapError(unavailable));
       }),
   ),
+  weave_channel_post: McpToolAccess.writes((post) =>
+    Effect.gen(function* () {
+      const notifications = yield* NotificationService.NotificationService;
+      const caller = yield* McpInvocationContext.McpInvocationContext;
+      if (caller.thread !== undefined && post.importance !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Use weave_notify for high-severity alerts from a thread.",
+        });
+      }
+      const author =
+        caller.thread === undefined
+          ? { kind: "user" as const, id: caller.client?.sessionId ?? "local-client" }
+          : { kind: "agent" as const, id: caller.thread.threadId };
+      return yield* notifications.postChannel(post, author).pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  weave_channel_read: McpToolAccess.reads(({ name, ...input }) =>
+    Effect.gen(function* () {
+      const notifications = yield* NotificationService.NotificationService;
+      const channels = yield* notifications.listChannels().pipe(Effect.mapError(unavailable));
+      if (name === undefined) return { channels };
+      const channel = channels.find((channel) => channel.name === name || channel.slug === name);
+      if (channel === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "No channel has that name.",
+        });
+      }
+      const page = yield* notifications
+        .pageChannel({
+          ...input,
+          channelId: channel.id,
+          limit: input.postId === undefined ? (input.limit ?? 10) : 1,
+        })
+        .pipe(Effect.mapError(unavailable));
+      return {
+        page: {
+          ...page,
+          posts: page.posts.map((post) =>
+            input.postId !== undefined || post.body.length <= 1000
+              ? post
+              : {
+                  ...post,
+                  body:
+                    post.body.slice(0, 1000) +
+                    "\n[Body truncated. Read this post by ID for the full report.]",
+                },
+          ),
+        },
+      };
+    }),
+  ),
   weave_notify: McpToolAccess.actsAsCaller(({ threadId, importance, ...input }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext.pipe(

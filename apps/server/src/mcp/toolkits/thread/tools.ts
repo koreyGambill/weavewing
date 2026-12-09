@@ -14,6 +14,11 @@ import {
   OrchestrationV2ThreadTransferCommand,
   MonitoringFindingId,
   MonitoringFinding,
+  ChannelList,
+  ChannelPost,
+  ChannelPostInput,
+  ChannelPostsInput,
+  ChannelPostsPage,
   NotificationBody,
   NotificationId,
   NotificationImportance,
@@ -343,6 +348,42 @@ const NotifyTool = Tool.make("weave_notify", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ChannelPostTool = Tool.make("weave_channel_post", {
+  description:
+    "Post a finished report to a named channel. Keep it short. For P0 or P1 alerts that need the human, use weave_notify.",
+  parameters: ChannelPostInput,
+  success: ChannelPost,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    NotificationService.NotificationService,
+  ],
+}).annotate(Tool.OpenWorld, false);
+
+const ChannelReadTool = Tool.make("weave_channel_read", {
+  description:
+    "List channels and counts, or read a named channel newest first. Use nextCursor as before. Use postId for one full body.",
+  parameters: Schema.Struct({
+    name: Schema.optionalKey(ChannelPostInput.fields.name),
+    before: ChannelPostsInput.fields.before,
+    postId: ChannelPostsInput.fields.postId,
+    unacknowledged: ChannelPostsInput.fields.unacknowledged,
+    flagged: ChannelPostsInput.fields.flagged,
+    limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
+  }),
+  success: Schema.Struct({
+    channels: Schema.optionalKey(ChannelList),
+    page: Schema.optionalKey(ChannelPostsPage),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [NotificationService.NotificationService],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.OpenWorld, false);
+
 /** Asked by a linked server before it stops a thread for `weave_thread_transfer` handoff. */
 const ThreadHandoffCheckTool = Tool.make("weave_thread_handoff_check", {
   ...commandTool,
@@ -380,6 +421,8 @@ export const ThreadToolkit = Toolkit.make(
   ContextReadTool,
   MonitoringRespondTool,
   NotifyTool,
+  ChannelPostTool,
+  ChannelReadTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,

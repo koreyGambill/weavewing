@@ -438,3 +438,117 @@ it.effect(
       );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.effect("retains the newest 500 feed posts and advances unread independently of mute", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "user", id: "test" } as const;
+    const input = { name: "reports", title: "Finished report" };
+    for (let index = 0; index < 501; index++) {
+      yield* service.postChannel(input, author);
+    }
+    const channels = yield* service.listChannels();
+    const feed = channels.find((channel) => channel.slug === input.name);
+    assert.isDefined(feed);
+    if (feed === undefined) return;
+    assert.strictEqual(feed.unreadCount, 500);
+    const first = yield* service.pageChannel({ channelId: feed.id, limit: 2 });
+    assert.deepStrictEqual(
+      first.posts.map((post) => post.id),
+      [501, 500],
+    );
+    const second = yield* service.pageChannel({ channelId: feed.id, before: 500, limit: 2 });
+    assert.deepStrictEqual(
+      second.posts.map((post) => post.id),
+      [499, 498],
+    );
+    assert.deepStrictEqual(
+      (yield* service.pageChannel({ channelId: feed.id, before: 3 })).posts.map((post) => post.id),
+      [2],
+    );
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: feed.id,
+        settings: { ...feed.settings, unreadDot: "muted", mustAcknowledge: true },
+      },
+      author,
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId: feed.id, postId: 499 },
+      author,
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId: feed.id, postId: 498 },
+      author,
+    );
+    const updated = (yield* service.listChannels()).find((channel) => channel.id === feed.id);
+    assert.strictEqual(updated?.settings.unreadDot, "muted");
+    assert.strictEqual(updated?.unreadCount, 2);
+    for (const type of ["flag", "acknowledge"] as const) {
+      yield* service.dispatchChannel(
+        { type: "channel.post-action", channelId: feed.id, postId: 501, action: { type } },
+        author,
+      );
+    }
+    const flagged = yield* service.pageChannel({ channelId: feed.id, flagged: true });
+    assert.strictEqual(flagged.posts[0]?.id, 501);
+    assert.deepStrictEqual(flagged.posts[0]?.acknowledgedBy, author);
+    assert.isNotNull(flagged.posts[0]?.acknowledgedAt);
+    assert.lengthOf(
+      (yield* service.pageChannel({ channelId: feed.id, flagged: true, unacknowledged: true }))
+        .posts,
+      0,
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.post-action", channelId: feed.id, postId: 501, action: { type: "delete" } },
+      author,
+    );
+    assert.lengthOf((yield* service.pageChannel({ channelId: feed.id, postId: 501 })).posts, 0);
+    assert.strictEqual(
+      (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.unreadCount,
+      1,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("validates links and UTF-8 byte bounds and preserves alert acknowledgement", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const report = { name: "reports", title: "Finished report" };
+    const author = { kind: "user", id: "test" } as const;
+    for (const invalid of [{ body: "é".repeat(8193) }, { link: "file:///report" }]) {
+      const error = yield* service.postChannel({ ...report, ...invalid }, author).pipe(Effect.flip);
+      assert.strictEqual(error.reason, "invalid-input");
+    }
+    const [alerts] = yield* service.listChannels();
+    assert.isDefined(alerts);
+    if (alerts === undefined) return;
+    assert.strictEqual(alerts.settings.notify, "every-post");
+    const protectedError = yield* service
+      .dispatchChannel({ type: "channel.delete", channelId: alerts.id }, author)
+      .pipe(Effect.flip);
+    assert.strictEqual(protectedError.reason, "built-in");
+    yield* service.raise(raiseInput(agent("thread"), "Check production"));
+    const { posts } = yield* service.pageChannel({ channelId: alerts.id });
+    const [alert] = posts;
+    assert.strictEqual(alert?.alert?.threadId, "thread");
+    if (alert === undefined) return;
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: alerts.id,
+        postId: alert.id,
+        action: { type: "acknowledge" },
+      },
+      author,
+    );
+    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedCount, 0);
+    yield* service.raise(raiseInput(agent("thread"), "Check production"));
+    const repeated = yield* service.pageChannel({ channelId: alerts.id });
+    assert.strictEqual(repeated.posts.length, 1);
+    assert.strictEqual(repeated.posts[0]?.id, alert.id);
+    assert.strictEqual(repeated.posts[0]?.alert?.repeatCount, 1);
+    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedCount, 1);
+  }).pipe(Effect.provide(testLayer)),
+);

@@ -135,6 +135,7 @@ import Migration0122 from "./Migrations/122_DropStatusSources.ts";
 import Migration0123 from "./Migrations/123_RetireT3Connect.ts";
 import Migration0124 from "./Migrations/124_ThreadRecord.ts";
 import Migration0125 from "./Migrations/125_Groups.ts";
+import Migration0126 from "./Migrations/126_Channels.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -263,6 +264,7 @@ const migrationEntries = [
   [123, "RetireT3Connect", Migration0123, true],
   [124, "ThreadRecord", Migration0124, false],
   [125, "Groups", Migration0125, false],
+  [126, "Channels", Migration0126, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

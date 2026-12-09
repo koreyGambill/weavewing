@@ -1,4 +1,13 @@
 import {
+  Channel,
+  MAX_CHANNEL_BODY_BYTES,
+  ChannelDispatchInput,
+  ChannelError,
+  ChannelPost,
+  ChannelPostInput,
+  ChannelPostsInput,
+  type ChannelList,
+  type ChannelPostsPage,
   Notification,
   NotificationError,
   NotificationRateLimitedError,
@@ -70,6 +79,19 @@ export interface RaiseResult {
 export class NotificationService extends Context.Service<
   NotificationService,
   {
+    readonly listChannels: () => Effect.Effect<ChannelList, ChannelError>;
+    readonly subscribeChannels: () => Stream.Stream<ChannelList, ChannelError>;
+    readonly pageChannel: (
+      input: ChannelPostsInput,
+    ) => Effect.Effect<ChannelPostsPage, ChannelError>;
+    readonly postChannel: (
+      input: ChannelPostInput,
+      author: ChannelPost["author"],
+    ) => Effect.Effect<ChannelPost, ChannelError>;
+    readonly dispatchChannel: (
+      input: ChannelDispatchInput,
+      author: ChannelPost["author"],
+    ) => Effect.Effect<void, ChannelError>;
     readonly raise: (
       input: RaiseInput,
     ) => Effect.Effect<
@@ -92,6 +114,13 @@ export class NotificationService extends Context.Service<
 >()("weave/notifications/NotificationService") {}
 
 interface Row {
+  readonly outcome: string;
+  readonly flagged: number;
+  readonly acknowledged_by: string | null;
+  readonly channel_id: string;
+  readonly channel_sequence: number;
+  readonly source_url: string | null;
+  readonly source_label: string | null;
   readonly id: string;
   readonly created_at: string;
   readonly updated_at: string;
@@ -108,6 +137,10 @@ interface Row {
   readonly repeat_count: number;
 }
 
+const decodeChannel = Schema.decodeUnknownEffect(Channel);
+const decodePost = Schema.decodeUnknownEffect(ChannelPost);
+const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
+const isChannelError = Schema.is(ChannelError);
 const decodeNotification = Schema.decodeUnknownEffect(Notification);
 const decodeSource = Schema.decodeUnknownEffect(Schema.fromJsonString(NotificationSource));
 const decodeVerification = Schema.decodeUnknownEffect(
@@ -118,8 +151,21 @@ const encodeVerification = Schema.encodeEffect(Schema.fromJsonString(Notificatio
 
 const SEVERITY_RANK: Record<NotificationSeverity, number> = { info: 0, warning: 1, critical: 2 };
 
+const ALERTS_ID = "00000000-0000-4000-8000-000000000001";
+const MAX_POSTS = 500;
+
+function channelBody(body: string | null) {
+  const bytes = new TextEncoder().encode(body ?? "");
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    bytes.subarray(0, MAX_CHANNEL_BODY_BYTES),
+    { stream: true },
+  );
+}
+
 const sourceKey = (source: NotificationSource) => {
   switch (source.kind) {
+    case "report":
+      return `report:${source.authorKind}:${source.authorId}`;
     case "agent":
       return `agent:${source.threadId}`;
     case "automation":
@@ -140,6 +186,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
+  const channelChanges = yield* PubSub.sliding<void>(1);
   const mutations = yield* Semaphore.make(1);
   // Raise times per thread or task. A restart forgets them, which only loosens the limit once.
   const raises = new Map<string, Array<number>>();
@@ -159,7 +206,11 @@ const make = Effect.gen(function* () {
       updatedAt: row.updated_at,
       severity: row.severity,
       title: row.title,
-      ...(row.body === null ? {} : { body: row.body }),
+      ...(row.body === null || row.body.trim() === ""
+        ? {}
+        : {
+            body: source.kind === "report" ? row.body.trim().slice(0, 4000) : row.body,
+          }),
       source,
       threadId: row.thread_id,
       projectId: row.project_id,
@@ -188,7 +239,15 @@ const make = Effect.gen(function* () {
   const severityRank = sql`(CASE severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END)`;
   const unread = (now: string) =>
     sql`${delivered} AND read_at IS NULL AND dismissed_at IS NULL AND (snoozed_until IS NULL OR julianday(snoozed_until) <= julianday(${now}))`;
-  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered}
+  const notifies = sql`channel_id IN (
+    SELECT id FROM channels WHERE unread_dot <> 'muted' AND
+      (notify = 'every-post' OR (notify = 'failures-and-warnings' AND
+        (notifications.outcome IN ('warn', 'fail') OR notifications.severity IN ('warning', 'critical'))))
+  )`;
+  const ringing = sql`channel_id IN (
+    SELECT id FROM channels WHERE raise_bell = 1 AND unread_dot <> 'muted'
+  )`;
+  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered} AND ${notifies}
       ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
 
   const counts = Effect.fn("NotificationService.counts")(function* () {
@@ -197,7 +256,10 @@ const make = Effect.gen(function* () {
       severity: NotificationSeverity;
       count: number;
     }>`SELECT severity, count(*) AS count FROM notifications
-      WHERE ${unread(now)} GROUP BY severity`;
+      WHERE ${unread(now)} AND ${ringing}
+      AND (channel_id = ${ALERTS_ID} OR channel_sequence > (
+        SELECT read_through FROM channels WHERE channels.id = notifications.channel_id
+      )) GROUP BY severity`;
     let maxUnreadSeverity: NotificationSeverity | null = null;
     for (const row of rows) {
       if (
@@ -216,7 +278,15 @@ const make = Effect.gen(function* () {
     items: ReadonlyArray<Notification>,
     countsChanged = false,
   ) {
-    const visible = items.filter((item) => isDelivered(item.verification));
+    yield* PubSub.publish(channelChanges, undefined);
+    const eligible = items.filter((item) => isDelivered(item.verification));
+    const visibleIds =
+      eligible.length === 0
+        ? []
+        : yield* sql<Pick<Row, "id">>`
+      SELECT id FROM notifications WHERE id IN ${sql.in(eligible.map((item) => item.id))}
+        AND ${notifies}`;
+    const visible = eligible.filter((item) => visibleIds.some((row) => row.id === item.id));
     if (visible.length > 0 || countsChanged)
       yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts()), items: visible });
   });
@@ -340,7 +410,7 @@ const make = Effect.gen(function* () {
           : yield* encodeVerification(input.verification).pipe(Effect.mapError(failed("encode")));
       const existing = yield* sql<{
         id: string;
-      }>`SELECT id FROM notifications WHERE dedupe_key = ${dedupeKey} AND created_at > ${windowStart} AND ${delivered} ORDER BY created_at DESC LIMIT 1`;
+      }>`SELECT id FROM notifications WHERE dedupe_key = ${dedupeKey} AND channel_id = ${ALERTS_ID} AND created_at > ${windowStart} AND ${delivered} ORDER BY created_at DESC LIMIT 1`;
       const id = existing[0]?.id ?? `notification:${yield* random.uuidV4()}`;
       if (existing[0] === undefined) {
         yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count)
@@ -351,7 +421,7 @@ const make = Effect.gen(function* () {
         severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[input.severity]} THEN severity ELSE ${input.severity} END,
         title = ${input.title}, body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
         thread_id = ${input.threadId}, project_id = ${input.projectId},
-        read_at = NULL, dismissed_at = NULL, repeat_count = repeat_count + 1 WHERE id = ${id}`;
+        read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL, repeat_count = repeat_count + 1 WHERE id = ${id}`;
       }
       const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
       const [notification] = yield* toNotifications(rows);
@@ -456,7 +526,7 @@ const make = Effect.gen(function* () {
       const touched = yield* sql<{
         id: string;
       }>`UPDATE notifications SET read_at = ${now}
-        WHERE ${unread(now)} RETURNING id`;
+        WHERE ${unread(now)} AND ${ringing} RETURNING id`;
       if (touched.length > 0) {
         const readItems =
           yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE read_at = ${now}`.pipe(
@@ -494,7 +564,272 @@ const make = Effect.gen(function* () {
     } satisfies NotificationStreamEvent;
   });
 
+  const channelStorageError = () => new ChannelError({ reason: "storage" });
+
+  // Decoding runs per row under the span for the page or the write.
+  const toPost = Effect.fnUntraced(function* (row: Row) {
+    const source = yield* decodeSource(row.source_json);
+    const author =
+      source.kind === "report"
+        ? { kind: source.authorKind, id: source.authorId }
+        : {
+            kind: source.kind === "agent" ? "agent" : "system",
+            id: sourceKey(source).slice(0, 256),
+          };
+    return yield* decodePost({
+      id: row.channel_sequence,
+      channelId: row.channel_id,
+      title: row.title,
+      body: channelBody(row.body),
+      outcome: row.outcome,
+      flagged: row.flagged === 1,
+      acknowledgedAt: row.read_at,
+      acknowledgedBy: row.acknowledged_by === null ? null : JSON.parse(row.acknowledged_by),
+      ...(row.source_url === null ? {} : { link: row.source_url }),
+      ...(row.source_label === null ? {} : { linkLabel: row.source_label }),
+      author,
+      createdAt: row.created_at,
+      ...(row.channel_id === ALERTS_ID
+        ? {
+            alert: {
+              importance: row.severity === "critical" ? "urgent" : "important",
+              threadId: row.thread_id,
+              dismissedAt: row.dismissed_at,
+              snoozedUntil: row.snoozed_until,
+              repeatCount: row.repeat_count,
+            },
+          }
+        : {}),
+    });
+  });
+
+  const listChannels = Effect.fn("NotificationService.listChannels")(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const rows = yield* sql`SELECT c.id, c.slug, c.name,
+      CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
+      c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge,
+      max(n.updated_at) AS latestPostAt,
+      count(CASE
+        WHEN n.channel_sequence > c.read_through AND n.dismissed_at IS NULL THEN n.id
+      END) AS unreadCount,
+      count(CASE WHEN c.slug <> 'alerts' AND n.channel_sequence > c.read_through
+        AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
+      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL THEN n.id END) AS unacknowledgedCount,
+      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
+        AND n.severity = 'critical' THEN n.id END) AS urgent,
+      count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL
+        AND n.severity <> 'critical' THEN n.id END) AS important
+      FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered}) n
+        ON n.channel_id = c.id AND (c.slug = 'alerts' OR
+          julianday(n.created_at) >= julianday(${now}) - c.history_days)
+      GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
+    return yield* Effect.forEach(rows, (row) =>
+      decodeChannel({
+        ...row,
+        settings: {
+          unreadDot: row.unread_dot,
+          notify: row.notify,
+          historyDays: row.history_days,
+          raiseBell: row.raise_bell === 1,
+          mustAcknowledge: row.must_acknowledge === 1,
+        },
+        unreadHasIssues: Number(row.unreadIssues) > 0,
+        ...(row.kind === "alerts"
+          ? { unacknowledgedAlerts: { urgent: row.urgent, important: row.important } }
+          : {}),
+      }),
+    );
+  }, Effect.mapError(channelStorageError));
+
+  const pageChannel = Effect.fn("NotificationService.pageChannel")(function* (
+    input: ChannelPostsInput,
+  ) {
+    const limit = input.limit ?? 50;
+    const before = input.before ?? null;
+    const postId = input.postId ?? null;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const rows = yield* sql<Row>`SELECT * FROM notifications
+      WHERE channel_id = ${input.channelId} AND ${delivered}
+        AND (${before} IS NULL OR channel_sequence < ${before})
+        AND (${postId} IS NULL OR channel_sequence = ${postId})
+        AND (${input.unacknowledged !== true} OR read_at IS NULL)
+        AND (${input.flagged !== true} OR flagged = 1)
+        AND (channel_id = ${ALERTS_ID} OR julianday(created_at) >= julianday(${now}) -
+          (SELECT history_days FROM channels WHERE channels.id = notifications.channel_id))
+      ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
+    const posts = yield* Effect.forEach(rows.slice(0, limit), toPost);
+    return { posts, nextCursor: rows.length > limit ? (posts.at(-1)?.id ?? null) : null };
+  }, Effect.mapError(channelStorageError));
+
+  const postChannel = Effect.fn("NotificationService.postChannel")(
+    function* (raw: ChannelPostInput, author: ChannelPost["author"]) {
+      const input = yield* decodePostInput(raw).pipe(
+        Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
+      );
+      const slug = input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 64)
+        .replace(/^-|-$/g, "");
+      if (
+        slug.length === 0 ||
+        (slug === "alerts") !== (input.importance !== undefined) ||
+        (input.importance !== undefined && input.outcome !== undefined)
+      ) {
+        return yield* new ChannelError({ reason: "invalid-input" });
+      }
+      const outcome = input.outcome ?? "none";
+      const severity =
+        input.importance === "urgent" || outcome === "fail"
+          ? "critical"
+          : input.importance === "important" || outcome === "warn"
+            ? "warning"
+            : "info";
+      const id = `notification:${yield* random.uuidV4()}`;
+      const channelId = yield* random.uuidV4();
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const authorJson = yield* encodeSource({
+        kind: "report",
+        authorKind: author.kind,
+        authorId: author.id,
+      });
+      const post = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO channels (id, slug, name)
+        VALUES (${channelId}, ${slug}, ${input.name}) ON CONFLICT(slug) DO NOTHING`;
+          yield* sql`INSERT INTO notifications (
+        id, created_at, updated_at, severity, title, body, source_json,
+        dedupe_key, channel_id, source_url, source_label, outcome
+      ) VALUES (
+        ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
+        ${authorJson}, ${id}, (SELECT id FROM channels WHERE slug = ${slug}),
+        ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}
+      )`;
+          const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
+          if (row === undefined) return yield* channelStorageError();
+          if (row.channel_id !== ALERTS_ID) {
+            yield* sql`DELETE FROM notifications WHERE channel_id = ${row.channel_id}
+          AND (channel_sequence <= ${row.channel_sequence - MAX_POSTS}
+            OR julianday(created_at) < julianday(${now}) -
+              (SELECT history_days FROM channels WHERE id = ${row.channel_id}))`;
+          }
+          return yield* toPost(row);
+        }),
+      );
+      const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id} AND ${notifies}`;
+      yield* publish(yield* toNotifications(rows), true);
+      return post;
+    },
+    (effect) =>
+      serialized(effect).pipe(
+        Effect.mapError((error) => (isChannelError(error) ? error : channelStorageError())),
+      ),
+  );
+
+  const dispatchChannel = Effect.fn("NotificationService.dispatchChannel")(
+    function* (input: ChannelDispatchInput, author: ChannelPost["author"]) {
+      const [channel] = yield* sql`SELECT id FROM channels WHERE id = ${input.channelId}`;
+      if (channel === undefined) return yield* new ChannelError({ reason: "channel-not-found" });
+      const alerts = input.channelId === ALERTS_ID;
+      switch (input.type) {
+        case "channel.delete":
+          if (alerts) return yield* new ChannelError({ reason: "built-in" });
+          yield* sql`DELETE FROM channels WHERE id = ${input.channelId}`;
+          break;
+        case "channel.rename":
+          yield* sql`UPDATE channels SET name = ${input.name} WHERE id = ${input.channelId}`;
+          break;
+        case "channel.set-settings": {
+          const settings = input.settings;
+          const now = DateTime.formatIso(yield* DateTime.now);
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`UPDATE channels SET unread_dot = ${settings.unreadDot},
+          notify = ${settings.notify}, history_days = ${settings.historyDays},
+          raise_bell = ${settings.raiseBell}, must_acknowledge = ${alerts || settings.mustAcknowledge}
+          WHERE id = ${input.channelId}`;
+              if (!alerts) {
+                yield* sql`DELETE FROM notifications WHERE channel_id = ${input.channelId}
+                AND julianday(created_at) < julianday(${now}) - ${settings.historyDays}`;
+              }
+            }),
+          );
+          break;
+        }
+        case "channel.mark-read":
+          const touched =
+            yield* sql`UPDATE channels SET read_through = max(read_through, ${input.postId})
+          WHERE id = ${input.channelId} AND EXISTS (
+            SELECT 1 FROM notifications WHERE channel_id = ${input.channelId}
+              AND channel_sequence = ${input.postId}
+          ) RETURNING id`;
+          if (touched.length === 0) return yield* new ChannelError({ reason: "post-not-found" });
+          break;
+        case "channel.post-action": {
+          const [row] = yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
+          WHERE channel_id = ${input.channelId} AND channel_sequence = ${input.postId} AND ${delivered}`;
+          if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const action = input.action;
+          switch (action.type) {
+            case "acknowledge":
+              yield* sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}),
+              acknowledged_by = coalesce(acknowledged_by, ${JSON.stringify(author)}) WHERE id = ${row.id}`;
+              break;
+            case "unacknowledge":
+              yield* sql`UPDATE notifications SET read_at = NULL, acknowledged_by = NULL WHERE id = ${row.id}`;
+              break;
+            case "flag":
+            case "unflag":
+              yield* sql`UPDATE notifications SET flagged = ${action.type === "flag"} WHERE id = ${row.id}`;
+              break;
+            case "delete":
+              yield* sql`DELETE FROM notifications WHERE id = ${row.id}`;
+              break;
+            case "dismiss":
+            case "restore":
+              if (!alerts) return yield* new ChannelError({ reason: "invalid-input" });
+              yield* sql`UPDATE notifications SET dismissed_at = ${action.type === "dismiss" ? now : null}
+              WHERE id = ${row.id}`;
+              break;
+            case "snooze":
+            case "unsnooze":
+              if (!alerts) return yield* new ChannelError({ reason: "invalid-input" });
+              yield* sql`UPDATE notifications SET snoozed_until = ${action.type === "snooze" ? action.until : null}
+              WHERE id = ${row.id}`;
+              break;
+          }
+          const rows =
+            yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND ${notifies}`;
+          yield* publish(yield* toNotifications(rows), true);
+          yield* scheduleWake;
+          return;
+        }
+      }
+      yield* publish([], true);
+    },
+    (effect) =>
+      serialized(effect).pipe(
+        Effect.catchTags({ SqlError: () => Effect.fail(channelStorageError()) }),
+      ),
+  );
+
   return NotificationService.of({
+    listChannels,
+    pageChannel,
+    postChannel,
+    dispatchChannel,
+    subscribeChannels: () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(channelChanges);
+          return Stream.succeed(undefined).pipe(
+            Stream.concat(Stream.fromSubscription(subscription)),
+            Stream.mapEffect(listChannels),
+          );
+        }),
+      ),
+
     // The raise above owns the span; observations already hold the mutation permit.
     raise: Effect.fnUntraced(function* (input: RaiseInput) {
       return yield* serialized(raise(input));

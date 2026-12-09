@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Exercises the CLI over a real local HTTP socket.
+import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -17,6 +19,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
+import { channelCommand } from "./channel.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
@@ -527,4 +530,131 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.include(ambiguous.message, "sample (project-sample)");
     assert.include(ambiguous.message, "feature (project-feature)");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("channel post, list and read use the authenticated local MCP connection", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-channel-cli-" });
+    const id = "00000000-0000-4000-8000-000000000002";
+    const channel = {
+      id,
+      slug: "reports",
+      name: "Reports",
+      kind: "feed",
+      unreadCount: 1,
+      unacknowledgedCount: 1,
+      unreadHasIssues: false,
+      latestPostAt: null,
+      settings: {
+        unreadDot: "bell-and-list",
+        notify: "never",
+        historyDays: 90,
+        raiseBell: false,
+        mustAcknowledge: false,
+      },
+    };
+    const post = {
+      id: 1,
+      channelId: id,
+      title: "Inventory",
+      body: "26 units",
+      outcome: "ok",
+      author: { kind: "user", id: "test" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      flagged: false,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+    };
+    const calls: Array<{ name: string; arguments: unknown }> = [];
+    const server = yield* Effect.acquireRelease(
+      Effect.callback<NodeHttp.Server>((resume) => {
+        const fixture = NodeHttp.createServer(async (request, response) => {
+          if (
+            request.url !== "/mcp" ||
+            request.headers.authorization !== "Bearer synthetic-token"
+          ) {
+            response.writeHead(401).end();
+            return;
+          }
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(chunk);
+          const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (rpc.method === "notifications/initialized") {
+            response.writeHead(202).end();
+            return;
+          }
+          let result: unknown;
+          if (rpc.method === "initialize") {
+            result = {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              serverInfo: { name: "test", version: "1" },
+            };
+          } else {
+            calls.push(rpc.params);
+            const structuredContent =
+              rpc.params.name === "weave_channel_post"
+                ? post
+                : rpc.params.arguments.name === undefined
+                  ? { channels: [channel] }
+                  : { page: { posts: [post], nextCursor: null } };
+            result = { structuredContent };
+          }
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+        });
+        fixture.listen(0, "127.0.0.1", () => resume(Effect.succeed(fixture)));
+      }),
+      (fixture) => Effect.sync(() => fixture.close()),
+    );
+    const address = server.address();
+    if (address === null || typeof address === "string") return yield* Effect.die("No test port");
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: address.port,
+      }),
+    });
+    const bodyFile = path.join(baseDir, "report.md");
+    yield* fs.writeFileString(bodyFile, post.body);
+    const run = Command.runWith(channelCommand, { version: "0.0.0" });
+    yield* run([
+      "post",
+      "Reports",
+      "--title",
+      "Inventory",
+      "--body-file",
+      bodyFile,
+      "--outcome",
+      "ok",
+      "--base-dir",
+      baseDir,
+    ]);
+    yield* run(["list", "--base-dir", baseDir]);
+    yield* run(["read", "Reports", "--limit", "1", "--flagged", "--base-dir", baseDir]);
+    assert.deepStrictEqual(calls, [
+      {
+        name: "weave_channel_post",
+        arguments: { name: "Reports", title: "Inventory", outcome: "ok", body: "26 units" },
+      },
+      { name: "weave_channel_read", arguments: {} },
+      {
+        name: "weave_channel_read",
+        arguments: { name: "Reports", limit: 1, unacknowledged: false, flagged: true },
+      },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+      ),
+    ),
+  ),
 );

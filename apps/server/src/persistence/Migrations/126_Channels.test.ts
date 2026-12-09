@@ -1,0 +1,48 @@
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { runMigrations } from "../Migrations.ts";
+
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) => {
+  it.effect("assigns existing alerts stable cursors while preserving their workflow state", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 125 });
+      const at = "2026-01-01T00:00:00.000Z";
+      const verification = '{"status":"pending"}';
+      yield* sql`INSERT INTO notifications (
+        id, created_at, updated_at, severity, title, source_json, thread_id,
+        read_at, dismissed_at, snoozed_until, verification_json, dedupe_key, repeat_count
+      ) VALUES (
+        'existing', ${at}, ${at}, 'critical', 'Test alert', '{"kind":"agent","threadId":"thread"}',
+        'thread', ${at}, ${at}, ${at}, ${verification}, 'dedupe', 3
+      )`;
+      yield* runMigrations({ toMigrationInclusive: 126 });
+      assert.deepStrictEqual(
+        yield* sql`SELECT channels.slug, channel_sequence, thread_id, read_at, dismissed_at,
+          snoozed_until, verification_json, dedupe_key, repeat_count
+          FROM notifications JOIN channels ON channels.id = notifications.channel_id`,
+        [
+          {
+            slug: "alerts",
+            channel_sequence: 1,
+            thread_id: "thread",
+            read_at: at,
+            dismissed_at: at,
+            snoozed_until: at,
+            verification_json: verification,
+            dedupe_key: "dedupe",
+            repeat_count: 3,
+          },
+        ],
+      );
+      yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key)
+        VALUES ('next', ${at}, ${at}, 'warning', 'Next alert', '{}', 'next')`;
+      assert.deepStrictEqual(
+        yield* sql`SELECT channel_sequence FROM notifications WHERE id = 'next'`,
+        [{ channel_sequence: 2 }],
+      );
+    }),
+  );
+});

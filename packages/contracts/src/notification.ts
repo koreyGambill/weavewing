@@ -24,6 +24,11 @@ export const NotificationBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4
 
 export const NotificationSource = Schema.Union([
   Schema.Struct({
+    kind: Schema.Literal("report"),
+    authorKind: Schema.Literals(["user", "agent", "system"]),
+    authorId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  }),
+  Schema.Struct({
     kind: Schema.Literal("automation"),
     scheduledTaskId: ScheduledTaskId,
     runId: TrimmedNonEmptyString,
