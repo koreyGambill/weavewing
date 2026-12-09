@@ -88,7 +88,7 @@ export function WorkTabs({
               value={id}
               data-work-tab={id}
               disabled={id !== tab && !allowed[index]}
-              className="inline-flex h-6 min-w-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none transition-colors hover:bg-background/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-background data-active:text-foreground data-active:shadow-xs/10 data-disabled:pointer-events-none data-disabled:opacity-64 dark:hover:bg-input/32 dark:data-active:bg-input/72 pointer-coarse:min-h-8"
+              className="inline-flex h-6 min-w-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none transition-colors hover:bg-background/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-background data-active:text-foreground data-active:shadow-xs/10 data-disabled:pointer-events-none data-disabled:opacity-64 dark:hover:bg-input/32 dark:data-active:bg-input pointer-coarse:min-h-8"
             >
               {WORK_TAB_LABELS[id]}
             </Tabs.Tab>
