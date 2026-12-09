@@ -1,5 +1,12 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS, type ThreadRecordEntry, type ThreadRecordReadInput } from "@weave/contracts";
+import {
+  WS_METHODS,
+  type ThreadRecordAddInput,
+  type ThreadRecordEntry,
+  type ThreadRecordReadInput,
+  type ThreadRecordRetireInput,
+  type ThreadRecordReviseInput,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
