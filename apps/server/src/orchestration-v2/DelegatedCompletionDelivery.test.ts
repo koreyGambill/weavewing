@@ -16,6 +16,7 @@ import {
   NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   ProjectId,
@@ -1625,6 +1626,7 @@ const seedRestartCancelledChild = (input: {
   readonly completionGroup?: string;
   readonly continuationPending: boolean;
   readonly runtimeMode?: RuntimeMode;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
   readonly runStatus?: "cancelled" | "completed" | "failed" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly title?: string;
@@ -1652,6 +1654,7 @@ const seedRestartCancelledChild = (input: {
             providerInstanceId: modelSelection.instanceId,
             modelSelection,
             runtimeMode: input.runtimeMode ?? "full-access",
+            ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             interactionMode: "default",
             branch: null,
             worktreePath: null,
@@ -2170,6 +2173,49 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
         (yield* orchestrator.getThreadShell(children[1]!.childThreadId))?.settledOverride,
         "settled",
       );
+    }),
+  );
+
+  it.effect("applies the caller's link fence to each delegate after the bulk request commits", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const parent = yield* seedParent("bulk-link-fence");
+      const children = yield* Effect.forEach(["caller-link", "other-link"], (sessionId) =>
+        seedRestartCancelledChild({
+          ...parent,
+          name: `bulk-link-fence-${sessionId}`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          linkOrigin: { sessionId, label: sessionId, access: "auto" },
+        }),
+      );
+      for (const child of children) {
+        yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+        yield* seedResultDelivery(parent.parentThreadId, child.taskId, "delivered");
+      }
+      yield* threads
+        .settleDelegates({
+          type: "thread.settle-delegates",
+          commandId: CommandId.make("command:bulk-link-fence"),
+          threadId: parent.parentThreadId,
+          scope: "thread",
+        })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            linkSessionId: "caller-link",
+          }),
+        );
+      yield* worker.drain();
+      assert.equal(
+        (yield* orchestrator.getThreadShell(children[0]!.childThreadId))?.settledOverride,
+        "settled",
+      );
+      assert.isNull((yield* orchestrator.getThreadShell(children[1]!.childThreadId))!.settledAt);
     }),
   );
 

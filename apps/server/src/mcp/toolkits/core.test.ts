@@ -53,6 +53,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
@@ -1145,18 +1146,26 @@ it.effect(
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: (id) =>
-                Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
+                Effect.succeed(
+                  McpToolAccessTestkit.liveThreadShell(id, {
+                    runtimeMode: "auto",
+                    linkOrigin: { sessionId: "caller-link", label: "Caller", access: "auto" },
+                  }),
+                ),
               getProjectThreadRecords: ({ threadId: id }) =>
                 Effect.succeed(
                   McpToolAccessTestkit.idleThreadProjection(
                     McpToolAccessTestkit.liveThreadShell(id),
                   ),
                 ),
-              settleDelegates: (command) =>
-                Effect.succeed({
-                  sequence: command.scope === "thread" && command.threadId === threadId ? 11 : 22,
-                  storedEvents: [],
-                }),
+              settleDelegates: Effect.fn("test.settleDelegates")(function* (command) {
+                const limit = yield* DispatchModeLimit;
+                if (command.scope === "thread") {
+                  expect(command.threadId).toBe(threadId);
+                  expect(limit?.linkSessionId).toBe("caller-link");
+                }
+                return { sequence: command.scope === "thread" ? 11 : 22, storedEvents: [] };
+              }),
             }),
           ),
         ),
