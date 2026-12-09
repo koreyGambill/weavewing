@@ -4,8 +4,8 @@ import {
   ArrowRightIcon,
   Clock3Icon,
   Ellipsis,
-  KeyboardIcon,
   SettingsIcon,
+  SlashIcon,
 } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { memo, useRef, useState } from "react";
@@ -372,7 +372,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             <div ref={workspaceControlsRef} className="flex" />
           </SidebarMenuItem>
           <SidebarUtilityItem
-            icon={<KeyboardIcon />}
+            icon={<SlashIcon aria-hidden />}
             label="Shortcut reference"
             onClick={() => {
               closeMobileSidebar();

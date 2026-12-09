@@ -583,14 +583,23 @@ it.each(["Pull requests", "Usage"])(
   },
 );
 
-it("opens Shortcut reference from beside Settings in the Threads footer", async () => {
+it("opens Shortcut reference with the keyboard from the named slash button", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("shortcuts-footer", 1)], 1280);
   await using _app = stack;
   const threads = screen.getByRole("navigation", { name: "Threads" });
   await expect
     .element(threads.getByRole("button", { name: "Settings", exact: true }))
     .toBeVisible();
-  await threads.getByRole("button", { name: "Shortcut reference", exact: true }).click();
+  const shortcutReference = threads.getByRole("button", {
+    name: "Shortcut reference",
+    exact: true,
+  });
+  await expect.element(shortcutReference).toBeVisible();
+  expect(shortcutReference.element().querySelector(".lucide-slash")).toBeInTheDocument();
+  await userEvent.hover(shortcutReference);
+  await expect.element(page.getByRole("tooltip", { name: "Shortcut reference" })).toBeVisible();
+  shortcutReference.element().focus();
+  await userEvent.keyboard("{Enter}");
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("heading", { name: "Shortcut reference" })).toBeVisible();
   await expect.element(panel.getByRole("link", { name: "Weavewing user guides" })).toBeVisible();
