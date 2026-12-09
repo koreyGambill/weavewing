@@ -102,14 +102,19 @@ vi.mock("react-native", () => ({
     <button onClick={onPress}>{children}</button>
   ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
+  TextInput: () => <input />,
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
     data,
     renderItem,
     onScroll,
+    ListHeaderComponent,
+    ListFooterComponent,
   }: {
     data: readonly ChannelPost[];
+    ListHeaderComponent?: ReactNode;
+    ListFooterComponent?: ReactNode;
     renderItem: (row: { item: ChannelPost; index: number }) => ReactNode;
     onScroll: (event: {
       nativeEvent: {
@@ -119,7 +124,8 @@ vi.mock("@legendapp/list/react-native", () => ({
       };
     }) => void;
   }) => (
-    <section>
+    <section data-scroll>
+      {ListHeaderComponent}
       <button
         onClick={() =>
           onScroll({
@@ -138,11 +144,24 @@ vi.mock("@legendapp/list/react-native", () => ({
           {renderItem({ item, index })}
         </div>
       ))}
+      {ListFooterComponent}
     </section>
   ),
 }));
 vi.mock("../../components/ui/Sheet", () => ({
-  Sheet: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
+  Sheet: ({ children, onBack }: { children?: ReactNode; onBack?: () => void }) => (
+    <>
+      {onBack ? <button onClick={onBack}>Header back</button> : null}
+      <section data-sheet>{children}</section>
+    </>
+  ),
+}));
+vi.mock("../../components/ui/FitSheet", () => ({
+  FitSheet: ({ children, avoidsKeyboard }: { children?: ReactNode; avoidsKeyboard?: boolean }) => (
+    <section data-scroll data-avoids-keyboard={avoidsKeyboard}>
+      {children}
+    </section>
+  ),
 }));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({ label, onPress }: { label: string; onPress?: () => void }) => (
@@ -295,6 +314,58 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   });
   await render(AsyncResult.success([]), false);
   expect(container.textContent).not.toContain("Back");
+  await act(async () => root.unmount());
+});
+
+it("keeps each Feed page in one scrollable beneath the sheet header and goes back from it", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <FeedSheet
+        environments={[
+          {
+            environmentId: EnvironmentId.make("test-environment"),
+            label: "Example",
+            channels: AsyncResult.success([channel]),
+            legacy: false,
+            canManage: true,
+            inbox: null,
+            failed: false,
+            canUpdate: false,
+          },
+        ]}
+        onClose={() => {}}
+        onLegacy={() => {}}
+      />,
+    ),
+  );
+  const page = () => {
+    const sheet = container.querySelector("[data-sheet]");
+    expect(sheet?.children).toHaveLength(1);
+    expect(sheet?.firstElementChild?.hasAttribute("data-scroll")).toBe(true);
+    return sheet?.firstElementChild;
+  };
+  const click = async (label: string) => {
+    const target = [...container.querySelectorAll("button")].find((item) =>
+      item.textContent?.startsWith(label),
+    );
+    expect(target).toBeDefined();
+    await act(async () => target?.click());
+  };
+  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).not.toContain("Header back");
+  await click(channel.name);
+  expect(page()?.textContent).toContain("Back");
+  expect(page()?.textContent).toContain("Settings");
+  expect(page()?.textContent).toContain("Review the latest report.");
+  await click("Settings");
+  expect(page()?.getAttribute("data-avoids-keyboard")).toBe("true");
+  expect(page()?.textContent).toContain("Back");
+  await click("Header back");
+  expect(page()?.textContent).toContain("Review the latest report.");
+  await click("Header back");
+  expect(page()?.textContent).toContain("New channel");
   await act(async () => root.unmount());
 });
 

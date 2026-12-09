@@ -1,9 +1,10 @@
 import type { Channel, EnvironmentId } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import type { InboxThreadTarget } from "../inbox/inbox.logic";
@@ -68,6 +69,16 @@ export function FeedSheet(props: {
     if (!settings || !channel) setSelection(null);
     setSettings(false);
   };
+  const nested = channel !== undefined || showSettings;
+  // The iOS sheet header is translucent, so this row scrolls inside the page beneath it.
+  const navigation = nested ? (
+    <View className="flex-row justify-between">
+      <Button label="Back" tone="text" onPress={back} />
+      {channel && environment?.canManage && !settings ? (
+        <Button label="Settings" tone="text" onPress={() => setSettings(true)} />
+      ) : null}
+    </View>
+  ) : null;
   return (
     <Sheet
       title={
@@ -75,17 +86,11 @@ export function FeedSheet(props: {
       }
       open={!leaving}
       onClose={() => dismissal.complete(afterClose ?? (() => props.onClose(null)))}
+      onBack={nested ? back : undefined}
     >
-      {channel || showSettings ? (
-        <View className="flex-row justify-between px-4">
-          <Button label="Back" tone="text" onPress={back} />
-          {channel && environment?.canManage && !settings ? (
-            <Button label="Settings" tone="text" onPress={() => setSettings(true)} />
-          ) : null}
-        </View>
-      ) : null}
       {showSettings && environment ? (
         <FeedSettings
+          navigation={navigation}
           environmentId={environment.environmentId}
           channel={channel}
           onDone={back}
@@ -97,13 +102,14 @@ export function FeedSheet(props: {
       ) : channel && environment ? (
         <FeedTimeline
           key={`${environment.environmentId}:${channel.id}`}
+          navigation={navigation}
           channel={channel}
           environmentId={environment.environmentId}
           canManage={environment.canManage}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
       ) : (
-        <ScrollView contentContainerClassName="gap-2 px-4 pb-8">
+        <FitSheet header={null} contentContainerClassName="gap-2 px-4 pt-2">
           {props.environments
             .filter((item) => AsyncResult.isSuccess(item.channels) && item.canManage)
             .map((item) => (
@@ -155,7 +161,7 @@ export function FeedSheet(props: {
           {props.environments.length === 0 ? (
             <Text>Connect to an environment to see its Feed.</Text>
           ) : null}
-        </ScrollView>
+        </FitSheet>
       )}
     </Sheet>
   );
