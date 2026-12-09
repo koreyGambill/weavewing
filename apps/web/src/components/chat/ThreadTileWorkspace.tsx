@@ -2368,7 +2368,7 @@ export function ThreadTileWorkspace(props: {
                             <div
                               className={cn(
                                 "flex min-w-0 items-center px-1",
-                                fit.scroll && "relative w-max",
+                                fit.scroll && "relative w-max overflow-x-clip",
                               )}
                               role="tablist"
                               aria-label="Tile tabs"

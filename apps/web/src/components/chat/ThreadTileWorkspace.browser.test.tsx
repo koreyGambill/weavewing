@@ -1475,6 +1475,56 @@ it("keeps focus claimed by tile content after selecting its tab from overflow", 
   await expect.element(editor).toHaveFocus();
 });
 
+it.each(["middle", "last"] as const)(
+  "keeps a very long %s tab title from widening the scrolling strip",
+  async (position) => {
+    await using fixture = await setup(true);
+    const { store, threadRef, layout } = fixture;
+    // Wide enough that a tab at its width cap fits the viewport.
+    const tile = overflowTile(fixture, 0.6);
+    const groupId = "conversation-group";
+    const tabs = () => getTileGroups(layout()).find((group) => group.id === groupId)!.tabs;
+    const notes = tabs().find((tabId) => tabId.startsWith("notes"))!;
+    if (position === "last") {
+      store.applyTileAction(threadRef, { type: "move", tabId: notes, targetGroupId: groupId });
+      store.applyTileAction(threadRef, { type: "activate", groupId, tabId: tabs()[0]! });
+    }
+    const longTitle = "a very long tab title ".repeat(30).trim();
+    tabTitles.set(notes, longTitle);
+    store.applyTileAction(threadRef, { type: "focus", groupId });
+    expect(tabs().indexOf(notes)).toBe(position === "last" ? tabs().length - 1 : 2);
+    await expect.element(page.getByRole("button", { name: "Scroll tabs right" })).toBeVisible();
+    const track = tile().querySelector<HTMLElement>('[role="tablist"]')!;
+    const viewport = track.parentElement!;
+    await vi.waitFor(() =>
+      expect(track.querySelector(`[data-fit-tab="${notes}"] [data-fit-title]`)?.textContent).toBe(
+        longTitle,
+      ),
+    );
+    expect(Math.abs(viewport.scrollWidth - track.getBoundingClientRect().width)).toBeLessThan(1);
+    expect(
+      tile().querySelector<HTMLElement>(`[data-fit-tab="${notes}"]`)!.offsetWidth,
+    ).toBeLessThan(viewport.clientWidth);
+
+    for (const tabId of [notes, tabs().at(-1)!]) {
+      await page
+        .getByRole("button", { name: /more tabs? to the (left|right), show all tabs/ })
+        .first()
+        .click();
+      await page
+        .getByRole("menuitemradio", { name: new RegExp(`^${tabs().indexOf(tabId) + 1}\\. `) })
+        .click();
+      const tab = tile().querySelector<HTMLElement>(`[data-fit-tab="${tabId}"]`)!;
+      await vi.waitFor(() => {
+        const bounds = viewport.getBoundingClientRect();
+        const rect = tab.getBoundingClientRect();
+        expect(rect.left).toBeGreaterThanOrEqual(bounds.left - 0.5);
+        expect(rect.right).toBeLessThanOrEqual(bounds.right + 0.5);
+      });
+    }
+  },
+);
+
 it("reveals a tab opened while the strip is already scrolling", async () => {
   await using fixture = await setup(true);
   const tile = overflowTile(fixture);
