@@ -106,22 +106,21 @@ it("opens link tab results from the keyboard and switches the displayed time zon
 });
 
 it("keeps link controls and rows within the host and groups references from messages", async () => {
-  const original = threadWithHistory("compact-links", 1);
+  const source = threadWithHistory("links-source", 1);
+  const url = "https://github.com/ExampleOrg/Long-Project-Name/pull/439";
+  const inheritedUrl = "https://github.com/ExampleOrg/Long-Project-Name/pull/440";
   const thread = {
-    ...original,
+    ...threadWithHistory("compact-links", 1),
     worktreePath: "/repo/worktree",
-    items: original.items.map((item) =>
+    inheritedItems: source.items.map((item) =>
       item.type === "user_message"
         ? {
             ...item,
-            text: "See BW-123 and [file](/repo/worktree/src/components/LongFileName.tsx:13).",
+            text: `See BW-123, [file](/repo/worktree/src/components/LongFileName.tsx:13), ${url} and ${inheritedUrl}.`,
           }
-        : item.type === "assistant_message"
-          ? { ...item, text: "Checked the file." }
-          : item,
+        : item,
     ),
   };
-  const url = "https://github.com/ExampleOrg/Long-Project-Name/pull/439";
   const marks = vi.fn(() =>
     Effect.succeed([
       { url, service: "GitHub", description: "", timestamp: "2026-12-08T18:27:00.000Z" },
@@ -173,11 +172,13 @@ it("keeps link controls and rows within the host and groups references from mess
   });
   const selector = strip.getByRole("button", { name: /^Link types: All / });
   await selector.click();
-  await page.getByRole("menuitemradio", { name: "Pull requests 1" }).click();
+  await page.getByRole("menuitemradio", { name: "Pull requests 2" }).click();
   await expect
     .element(table.getByRole("cell", { name: /ExampleOrg\/Long-Project-Name #439/ }))
     .toBeVisible();
-  const prs = strip.getByRole("button", { name: "Link types: Pull requests 1" });
+  await expect.element(table.getByRole("link", { name: inheritedUrl })).toBeVisible();
+  expect(table.getByRole("link", { name: url }).elements()).toHaveLength(1);
+  const prs = strip.getByRole("button", { name: "Link types: Pull requests 2" });
   prs.element().focus();
   await userEvent.keyboard("{Enter}");
   await page.getByRole("menuitemradio", { name: "Tickets 1" }).click();

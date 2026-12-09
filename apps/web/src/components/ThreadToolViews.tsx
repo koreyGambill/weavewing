@@ -1,7 +1,13 @@
+import { collectWorkspaceMarks } from "@weave/shared/workspaceMarks";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { DelegateRoleChip } from "./chat/DelegateRoleChip";
 import { Link } from "@tanstack/react-router";
-import { AuthOrchestrationReadScope, ThreadId, type ScopedThreadRef } from "@weave/contracts";
+import {
+  AuthOrchestrationReadScope,
+  ThreadId,
+  type ScopedThreadRef,
+  type ThreadMark,
+} from "@weave/contracts";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -437,6 +443,29 @@ export function ThreadLinks({
     }
     return items;
   })();
+  const markedLinks: ThreadMark[] = [...(marks.data ?? [])];
+  const seenPullRequests = new Set(directPrKeys);
+  const pullRequestKey = (url: string) => {
+    const link = githubPullRequest(url);
+    return link
+      ? `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`
+      : null;
+  };
+  for (const { url } of [...markedLinks, ...touchedEnvironmentPullRequests]) {
+    const key = pullRequestKey(url);
+    if (key !== null) seenPullRequests.add(key);
+  }
+  for (const mark of collectWorkspaceMarks(
+    linkableMessages.map((message) => ({
+      text: message.text,
+      createdAt: message.startedAt ? DateTime.formatIso(message.startedAt) : "",
+    })),
+  )) {
+    const key = pullRequestKey(mark.url);
+    if (key === null || seenPullRequests.has(key)) continue;
+    seenPullRequests.add(key);
+    markedLinks.push(mark);
+  }
   const linkRows: LinkRow[] = [
     ...tickets.map((ticket): LinkRow => {
       const state = ticketStates.find((link) => link.type === "ticket" && link.target === ticket);
@@ -548,12 +577,9 @@ export function ThreadLinks({
         </>
       ),
     })),
-    ...(marks.data ?? []).map((mark): LinkRow => {
+    ...markedLinks.map((mark): LinkRow => {
       const url = URL.parse(mark.url);
-      const pr =
-        url?.hostname === "github.com"
-          ? sourceControlClients.parseChangeRequestUrl(mark.url)?.link
-          : undefined;
+      const pr = githubPullRequest(mark.url);
       const fallbackTitle =
         pr && url
           ? `${url.pathname.split("/").slice(1, 3).join("/")} #${pr.number}`
@@ -611,7 +637,7 @@ export function ThreadLinks({
           <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
         ),
         title: mark.description || fallbackTitle,
-        added: mark.timestamp,
+        added: mark.timestamp || undefined,
         state: (
           <Badge size="sm" variant="outline">
             {mark.service}
@@ -985,6 +1011,12 @@ function ExternalToolLink({ href, children }: { href: string; children: string }
       <MiddleTruncate value={children} />
     </a>
   );
+}
+
+function githubPullRequest(url: string) {
+  return URL.parse(url)?.hostname === "github.com"
+    ? sourceControlClients.parseChangeRequestUrl(url)?.link
+    : undefined;
 }
 
 function PullRequestLinkState({ state }: { state?: string | undefined }) {
