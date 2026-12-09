@@ -2161,7 +2161,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
   const { stack, screen } = await mountApp([threadWithHistory("channel-guidance", 1)], 1280);
   await using _app = stack;
   await list.emit([channel]);
-  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${channel.id}`));
   await screen.getByRole("button", { name: "Channels actions" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
