@@ -391,8 +391,11 @@ const make = Effect.gen(function* () {
         // Publishing last keeps the step from it to the next sleep free of I/O.
         const delayMs = yield* serialized(
           Effect.gen(function* () {
-            const rows = yield* sql<Row>`SELECT * FROM notifications WHERE ${delivered}
-              AND julianday(snoozed_until) > julianday(${since}) AND julianday(snoozed_until) <= julianday(${woke})
+            const woken = sql`${delivered} AND dismissed_at IS NULL
+              AND julianday(snoozed_until) > julianday(${since}) AND julianday(snoozed_until) <= julianday(${woke})`;
+            const changed = yield* sql`UPDATE channels SET posts_revision = posts_revision + 1
+              WHERE id IN (SELECT channel_id FROM notifications WHERE ${woken}) RETURNING id`;
+            const rows = yield* sql<Row>`SELECT * FROM notifications WHERE ${woken}
               ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
             const items = yield* toNotifications(rows);
             const next = yield* sql<{
@@ -400,7 +403,7 @@ const make = Effect.gen(function* () {
             }>`SELECT min(snoozed_until) AS at FROM notifications
               WHERE ${delivered} AND dismissed_at IS NULL AND julianday(snoozed_until) > julianday(${woke})`;
             const at = Option.flatMap(Option.fromNullishOr(next[0]?.at), DateTime.make);
-            if (rows.length > 0) yield* publish(items, true);
+            if (changed.length > 0) yield* publish(items, true);
             return Option.isNone(at)
               ? null
               : DateTime.toEpochMillis(at.value) - DateTime.toEpochMillis(wokeAt);
@@ -880,6 +883,7 @@ const make = Effect.gen(function* () {
         }),
       );
       yield* publish([], true);
+      if ((post.alert?.repeatCount ?? 0) > 0) yield* scheduleWake;
       return post;
     },
     (effect) =>
@@ -942,6 +946,8 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               yield* sql`UPDATE channels SET unread_dot = ${settings.unreadDot},
           notify = ${settings.notify}, history_days = ${settings.historyDays},
+          posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
+            OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
           raise_bell = ${settings.raiseBell}, must_acknowledge = ${alerts || settings.mustAcknowledge}
           WHERE id = ${input.channelId}`;
               yield* pruneChannel(input.channelId, now);

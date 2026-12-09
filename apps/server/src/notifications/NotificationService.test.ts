@@ -1099,3 +1099,69 @@ it.effect("refuses more posts when a protected feed or Alerts has 1,000 outstand
     yield* service.postChannel({ name: "Escalations", title: "One slot reopened" }, author);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect(
+  "reschedules a repeated dismissed alert and advances its revision when the snooze ends",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const author = { kind: "system", id: "fixture" } as const;
+      const snapshots = yield* Queue.unbounded<ChannelList>();
+      yield* Stream.runForEach(service.subscribeChannels(), (channels) =>
+        Queue.offer(snapshots, channels),
+      ).pipe(Effect.forkScoped);
+      yield* Queue.take(snapshots);
+      const input = { name: "Alerts", title: "Alert", importance: "important" as const };
+      const post = yield* service.postChannel(input, author);
+      yield* Queue.take(snapshots);
+      const action = {
+        type: "channel.post-action",
+        channelId: post.channelId,
+        postId: post.id,
+      } as const;
+      yield* service.dispatchChannel(
+        {
+          ...action,
+          action: { type: "snooze", until: "1970-01-01T01:00:00.000Z" },
+        },
+        author,
+      );
+      yield* Queue.take(snapshots);
+      yield* service.dispatchChannel({ ...action, action: { type: "dismiss" } }, author);
+      yield* Queue.take(snapshots);
+      yield* service.postChannel(input, author);
+      const [snoozed] = yield* Queue.take(snapshots);
+      assert.strictEqual(snoozed?.unreadCount, 0);
+      yield* TestClock.adjust("1 hour");
+      const [awake] = yield* Queue.take(snapshots);
+      assert.strictEqual(awake?.unreadCount, 1);
+      assert.isAbove(awake?.postsRevision ?? 0, snoozed?.postsRevision ?? 0);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("invalidates pages when aging settings reveal an older retained post", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "system", id: "fixture" } as const;
+    const post = yield* service.postChannel({ name: "History", title: "Older report" }, author);
+    yield* TestClock.adjust(Duration.days(91));
+    const previous = (yield* service.listChannels()).find(
+      (channel) => channel.id === post.channelId,
+    );
+    if (!previous) return yield* Effect.die("Expected the feed");
+    assert.isEmpty((yield* service.pageChannel({ channelId: post.channelId })).posts);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: post.channelId,
+        settings: { ...previous.settings, historyDays: 180 },
+      },
+      author,
+    );
+    assert.lengthOf((yield* service.pageChannel({ channelId: post.channelId })).posts, 1);
+    const current = (yield* service.listChannels()).find(
+      (channel) => channel.id === post.channelId,
+    );
+    assert.isAbove(current?.postsRevision ?? 0, previous.postsRevision ?? 0);
+  }).pipe(Effect.provide(testLayer)),
+);
