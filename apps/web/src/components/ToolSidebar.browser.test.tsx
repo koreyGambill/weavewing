@@ -1448,7 +1448,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
 
-it("counts a waiting record draft before opening the tool and previews the server's delivery after confirmation", async () => {
+it("counts a waiting draft in the open record and previews delivery after confirmation", async () => {
   const thread = threadWithHistory("record-thread", 1);
   const draft: ThreadRecordEntry = {
     threadId: thread.id,
