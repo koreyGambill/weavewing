@@ -620,9 +620,14 @@ function SideArea({
     };
     const measure = () => {
       const edge = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
-      for (const target of targets) {
-        const bounds = target.getBoundingClientRect();
-        target.style.setProperty(DOCKED_TOOL_CLEARANCE, `${Math.max(0, bounds.right - edge)}px`);
+      const measurements = targets.map((target) => ({
+        target,
+        clearance: `${Math.max(0, target.getBoundingClientRect().right - edge)}px`,
+      }));
+      for (const { target, clearance } of measurements) {
+        if (target.style.getPropertyValue(DOCKED_TOOL_CLEARANCE) !== clearance) {
+          target.style.setProperty(DOCKED_TOOL_CLEARANCE, clearance);
+        }
       }
     };
     const watch = () => {
