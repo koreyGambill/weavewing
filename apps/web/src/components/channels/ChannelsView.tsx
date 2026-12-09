@@ -442,52 +442,56 @@ function ChannelFeed({
             utc={utc}
           />
         ) : (
-          <div
-            ref={viewport}
-            aria-label="Channel scrollback"
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
-            onScroll={(event) => onScroll(event.currentTarget)}
-          >
-            {isLoading ? (
-              <SideToolEmpty>Loading older posts…</SideToolEmpty>
-            ) : hasOlder ? (
-              <Button size="sm" variant="ghost" onClick={loadOlder}>
-                {loadFailed ? "Retry loading older posts" : "Load older posts"}
-              </Button>
-            ) : null}
-            {latest ? (
-              posts.length === 0 ? (
-                <SideToolEmpty>
-                  {filter !== "all" || search.trim()
-                    ? "No posts match this view."
-                    : entries.length === 1 && channel.kind === "alerts"
-                      ? "No custom channels yet. Alerts is empty."
-                      : "No posts in this channel yet."}
-                </SideToolEmpty>
+          <>
+            <div
+              ref={viewport}
+              aria-label="Channel scrollback"
+              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
+              onScroll={(event) => onScroll(event.currentTarget)}
+            >
+              {isLoading ? (
+                <SideToolEmpty>Loading older posts…</SideToolEmpty>
+              ) : hasOlder ? (
+                <Button size="sm" variant="ghost" onClick={loadOlder}>
+                  {loadFailed ? "Retry loading older posts" : "Load older posts"}
+                </Button>
+              ) : null}
+              {latest ? (
+                posts.length === 0 ? (
+                  <SideToolEmpty>
+                    {filter !== "all" || search.trim()
+                      ? "No posts match this view."
+                      : entries.length === 1 && channel.kind === "alerts"
+                        ? "No custom channels yet. Alerts is empty."
+                        : "No posts in this channel yet."}
+                  </SideToolEmpty>
+                ) : (
+                  <PostList
+                    entry={entry}
+                    posts={posts}
+                    filter={filter}
+                    utc={utc}
+                    search={search}
+                    readThrough={readThrough}
+                    hasOlder={hasOlder || isLoading}
+                    canWrite={canWrite}
+                    mutate={mutate}
+                  />
+                )
               ) : (
-                <PostList
-                  entry={entry}
-                  posts={posts}
-                  filter={filter}
-                  utc={utc}
-                  search={search}
-                  readThrough={readThrough}
-                  hasOlder={hasOlder || isLoading}
-                  canWrite={canWrite}
-                  mutate={mutate}
-                />
-              )
-            ) : (
-              <SideToolEmpty>
-                {AsyncResult.isFailure(result) ? "Could not load posts." : "Loading posts…"}
-              </SideToolEmpty>
-            )}
+                <SideToolEmpty>
+                  {AsyncResult.isFailure(result) ? "Could not load posts." : "Loading posts…"}
+                </SideToolEmpty>
+              )}
+            </div>
             {gap ? (
-              <Button size="sm" variant="ghost" onClick={returnToLatest}>
-                New posts, back to latest
-              </Button>
+              <div className="shrink-0 border-t px-2 py-1">
+                <Button size="sm" variant="ghost" onClick={returnToLatest}>
+                  New posts, back to latest
+                </Button>
+              </div>
             ) : null}
-          </div>
+          </>
         )}
       </div>
       {writeDialog ? (

@@ -2302,7 +2302,8 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   ];
   await list.emit([{ ...feed, postsRevision: 3 }]);
   const back = screen.getByRole("button", { name: "New posts, back to latest" });
-  await expect.element(back).toBeInTheDocument();
+  await expect.element(back).toBeVisible();
+  expect(viewport.contains(back.element())).toBe(false);
   expect(viewport.querySelectorAll("[data-channel-post]")).toHaveLength(61);
   expect(Math.abs(position() - top)).toBeLessThanOrEqual(1);
   await back.click();
