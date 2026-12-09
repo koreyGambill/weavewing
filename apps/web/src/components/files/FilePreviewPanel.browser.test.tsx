@@ -48,8 +48,14 @@ vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const configs = {
-    linux: Atom.make({ environment: { platform: { os: "linux" } }, settings: {} }),
-    windows: Atom.make({ environment: { platform: { os: "windows" } }, settings: {} }),
+    linux: Atom.make({
+      environment: { platform: { os: "linux" }, capabilities: {} },
+      settings: {},
+    }),
+    windows: Atom.make({
+      environment: { platform: { os: "windows" }, capabilities: {} },
+      settings: {},
+    }),
   };
   const noConfig = Atom.make(null);
   return {
