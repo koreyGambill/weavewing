@@ -973,3 +973,33 @@ it.effect("lets only host-command connections edit agent context", () =>
     expect(handled).toBe(1);
   }),
 );
+
+it.effect("channel creation requires operate scope on the existing dispatch RPC", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.channelsDispatch;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const seen: string[] = [];
+    const handler = group.toLayerHandler(method, (input) =>
+      Effect.sync(() => {
+        seen.push(input.type);
+      }),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const input = { type: "channel.create", name: "Reports" } as const;
+    const reader = yield* clientWith([AuthOrchestrationReadScope]);
+    expect(yield* reader[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(seen).toEqual([]);
+    const operator = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    yield* operator[method](input);
+    expect(seen).toEqual(["channel.create"]);
+  }),
+);

@@ -155,6 +155,12 @@ const encodeVerification = Schema.encodeEffect(Schema.fromJsonString(Notificatio
 const SEVERITY_RANK: Record<NotificationSeverity, number> = { info: 0, warning: 1, critical: 2 };
 
 const ALERTS_ID = "00000000-0000-4000-8000-000000000001";
+const slugForChannelName = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 64)
+    .replace(/^-|-$/g, "");
 const MAX_POSTS = 500;
 
 function channelBody(body: string | null) {
@@ -612,6 +618,7 @@ const make = Effect.gen(function* () {
     const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge,
+      nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE
         WHEN n.channel_sequence > c.read_through AND n.dismissed_at IS NULL THEN n.id
@@ -651,9 +658,12 @@ const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const before = input.before ?? null;
     const postId = input.postId ?? null;
+    const notificationMatch =
+      input.notificationId === undefined ? sql`1 = 1` : sql`id = ${input.notificationId}`;
     const now = DateTime.formatIso(yield* DateTime.now);
     const rows = yield* sql<Row>`SELECT * FROM notifications
       WHERE channel_id = ${input.channelId} AND ${delivered}
+        AND ${notificationMatch}
         AND (${before} IS NULL OR channel_sequence < ${before})
         AND (${postId} IS NULL OR channel_sequence = ${postId})
         AND (${input.unacknowledged !== true} OR read_at IS NULL)
@@ -670,11 +680,7 @@ const make = Effect.gen(function* () {
       const input = yield* decodePostInput(raw).pipe(
         Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
       );
-      const slug = input.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .slice(0, 64)
-        .replace(/^-|-$/g, "");
+      const slug = slugForChannelName(input.name);
       const outcome = input.outcome ?? "none";
       const severity =
         input.importance === "urgent" || outcome === "fail"
@@ -738,6 +744,25 @@ const make = Effect.gen(function* () {
 
   const dispatchChannel = Effect.fn("NotificationService.dispatchChannel")(
     function* (input: ChannelDispatchInput, author: ChannelPost["author"]) {
+      if (input.type === "channel.create") {
+        const slug = slugForChannelName(input.name);
+        if (slug === "alerts") return yield* new ChannelError({ reason: "channel-name-reserved" });
+        const id = yield* random.uuidV4();
+        const settings = input.settings;
+        const created = yield* sql`INSERT INTO channels (
+          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge
+        ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
+          ${settings?.unreadDot ?? "bell-and-list"}, ${settings?.notify ?? "never"},
+          ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
+          ${settings?.mustAcknowledge ?? false}
+        WHERE NOT EXISTS (
+          SELECT 1 FROM channels WHERE name = ${input.name} COLLATE NOCASE
+            OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
+        ) RETURNING id`;
+        if (created.length === 0) return yield* new ChannelError({ reason: "channel-name-taken" });
+        yield* publish([], true);
+        return;
+      }
       const [channel] = yield* sql`SELECT id FROM channels WHERE id = ${input.channelId}`;
       if (channel === undefined) return yield* new ChannelError({ reason: "channel-not-found" });
       const alerts = input.channelId === ALERTS_ID;

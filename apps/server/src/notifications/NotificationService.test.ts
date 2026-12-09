@@ -5,6 +5,7 @@ import {
   NotificationId,
   ScheduledTaskId,
   ThreadId,
+  type ChannelList,
   type NotificationSource,
   type NotificationStreamEvent,
 } from "@weave/contracts";
@@ -452,6 +453,7 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     assert.isDefined(feed);
     if (feed === undefined) return;
     assert.strictEqual(feed.unreadCount, 500);
+    assert.strictEqual(feed.postsRevision, 502);
     const first = yield* service.pageChannel({ channelId: feed.id, limit: 2 });
     assert.deepStrictEqual(
       first.posts.map((post) => post.id),
@@ -485,12 +487,18 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     const updated = (yield* service.listChannels()).find((channel) => channel.id === feed.id);
     assert.strictEqual(updated?.settings.unreadDot, "muted");
     assert.strictEqual(updated?.unreadCount, 2);
+    assert.strictEqual(updated?.readThroughPostId, 499);
+    assert.strictEqual(updated?.postsRevision, feed.postsRevision);
     for (const type of ["flag", "acknowledge"] as const) {
       yield* service.dispatchChannel(
         { type: "channel.post-action", channelId: feed.id, postId: 501, action: { type } },
         author,
       );
     }
+    assert.strictEqual(
+      (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.postsRevision,
+      504,
+    );
     const flagged = yield* service.pageChannel({ channelId: feed.id, flagged: true });
     assert.strictEqual(flagged.posts[0]?.id, 501);
     assert.deepStrictEqual(flagged.posts[0]?.acknowledgedBy, author);
@@ -505,6 +513,10 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
       author,
     );
     assert.lengthOf((yield* service.pageChannel({ channelId: feed.id, postId: 501 })).posts, 0);
+    assert.strictEqual(
+      (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.postsRevision,
+      505,
+    );
     assert.strictEqual(
       (yield* service.listChannels()).find((channel) => channel.id === feed.id)?.unreadCount,
       1,
@@ -536,11 +548,30 @@ it.effect("validates links and UTF-8 byte bounds and preserves alert acknowledge
       .dispatchChannel({ type: "channel.delete", channelId: alerts.id }, author)
       .pipe(Effect.flip);
     assert.strictEqual(protectedError.reason, "built-in");
-    yield* service.raise(raiseInput(agent("thread"), "Check production"));
+    const original = yield* service.raise(raiseInput(agent("thread"), "Check production"));
+    yield* service.raise({
+      ...raiseInput(agent("thread"), "Pending review"),
+      verification: { status: "pending" },
+    });
     const { posts } = yield* service.pageChannel({ channelId: alerts.id });
     const [alert] = posts;
     assert.strictEqual(alert?.alert?.threadId, "thread");
     if (alert === undefined) return;
+    assert.deepStrictEqual(
+      yield* service.pageChannel({
+        channelId: alerts.id,
+        notificationId: original.notification.id,
+      }),
+      { posts: [alert], nextCursor: null },
+    );
+    const pending = yield* service.raise({
+      ...raiseInput(agent("thread"), "Another pending review"),
+      verification: { status: "pending" },
+    });
+    assert.deepStrictEqual(
+      yield* service.pageChannel({ channelId: alerts.id, notificationId: pending.notification.id }),
+      { posts: [], nextCursor: null },
+    );
     yield* service.dispatchChannel(
       {
         type: "channel.post-action",
@@ -558,4 +589,51 @@ it.effect("validates links and UTF-8 byte bounds and preserves alert acknowledge
     assert.strictEqual(repeated.posts[0]?.alert?.repeatCount, 1);
     assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedCount, 1);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "publishes an empty channel with its initial settings and rejects duplicate or reserved names",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const author = { kind: "user", id: "test" } as const;
+      const events = yield* Queue.unbounded<ChannelList>();
+      yield* Stream.runForEach(service.subscribeChannels(), (channels) =>
+        Queue.offer(events, channels),
+      ).pipe(Effect.forkScoped);
+      assert.lengthOf(yield* Queue.take(events), 1);
+      const settings = {
+        unreadDot: "list-only",
+        notify: "never",
+        historyDays: 30,
+        raiseBell: false,
+        mustAcknowledge: true,
+      } as const;
+      yield* service.dispatchChannel(
+        { type: "channel.create", name: "Build Reports", settings },
+        author,
+      );
+      const created = (yield* Queue.take(events)).find(
+        (channel) => channel.slug === "build-reports",
+      );
+      if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
+      assert.deepStrictEqual(created.settings, settings);
+      assert.strictEqual(created.latestPostAt, null);
+      assert.strictEqual(created.readThroughPostId, null);
+      assert.strictEqual(created.postsRevision, 0);
+      assert.deepStrictEqual(yield* service.pageChannel({ channelId: created.id }), {
+        posts: [],
+        nextCursor: null,
+      });
+      for (const [name, reason] of [
+        ["BUILD REPORTS", "channel-name-taken"],
+        ["Build-Reports", "channel-name-taken"],
+        ["ALERTS!", "channel-name-reserved"],
+      ] as const) {
+        const error = yield* service
+          .dispatchChannel({ type: "channel.create", name }, author)
+          .pipe(Effect.flip);
+        assert.strictEqual(error.reason, reason);
+      }
+    }).pipe(Effect.provide(testLayer)),
 );

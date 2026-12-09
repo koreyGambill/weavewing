@@ -46,6 +46,8 @@ export const Channel = Schema.Struct({
   ),
   unreadCount: NonNegativeInt,
   unacknowledgedCount: NonNegativeInt,
+  readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
+  postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
 });
 export type Channel = typeof Channel.Type;
@@ -98,6 +100,7 @@ export const ChannelPostsInput = Schema.Struct({
   channelId: ChannelId,
   before: Schema.optionalKey(ChannelPostId),
   postId: Schema.optionalKey(ChannelPostId),
+  notificationId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   unacknowledged: Schema.optionalKey(Schema.Boolean),
   flagged: Schema.optionalKey(Schema.Boolean),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
@@ -112,6 +115,11 @@ export const ChannelPostsPage = Schema.Struct({
 export type ChannelPostsPage = typeof ChannelPostsPage.Type;
 
 export const ChannelDispatchInput = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("channel.create"),
+    name: ChannelName,
+    settings: Schema.optionalKey(ChannelSettings),
+  }),
   Schema.Struct({
     type: Schema.Literal("channel.mark-read"),
     channelId: ChannelId,
@@ -154,6 +162,8 @@ export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelError", {
   reason: Schema.Literals([
     "channel-not-found",
+    "channel-name-taken",
+    "channel-name-reserved",
     "post-not-found",
     "built-in",
     "invalid-input",
@@ -162,6 +172,10 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
 }) {
   override get message(): string {
     switch (this.reason) {
+      case "channel-name-taken":
+        return "A channel already uses that name.";
+      case "channel-name-reserved":
+        return "That name is reserved for the built-in Alerts channel.";
       case "channel-not-found":
         return "The channel no longer exists.";
       case "post-not-found":
