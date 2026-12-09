@@ -187,7 +187,7 @@ import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
 import { useViewDragStore } from "../../views/viewDragStore";
 import { migrateViewTarget, workTab } from "../ToolSidebar.logic";
-import { isViewArea, viewSurface } from "../../views/viewTiles.logic";
+import { isViewArea, openedViewSurface } from "../../views/viewTiles.logic";
 import { useSavedTileLayouts } from "./useSavedTileLayouts";
 
 const TAB_DRAG_TYPE = "application/x-weavewing-tab";
@@ -543,7 +543,13 @@ export function ThreadTileWorkspace(props: {
     (viewDrag
       ? {
           kind: "tab",
-          id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.workTab).id,
+          id: openedViewSurface(
+            props.panels.surfaces,
+            viewDrag.viewId,
+            props.threadRef,
+            viewDrag.thread,
+            viewDrag.workTab,
+          ).id,
         }
       : null);
   const [dropTarget, setDropTarget] = useState<TileDrop | null>(null);

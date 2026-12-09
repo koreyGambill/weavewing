@@ -52,6 +52,46 @@ export function viewSurface(
     : { id, kind: "view", viewId, ...selection };
 }
 
+/**
+ * The Work tile to open or focus for `tab`: the tile already showing that tab, else a new tile
+ * under the first of Work's three tile ids no tile holds, starting with the tab's own. A tile
+ * keeps its id when its tab changes, so Map, Activity and Pull requests tiles can coexist.
+ */
+function workTileFor(
+  surfaces: ReadonlyArray<RightPanelSurface>,
+  owner: ScopedThreadRef,
+  thread: ScopedThreadRef | null,
+  tab: WorkTab | undefined,
+): ViewSurface {
+  const wanted = tab ?? WORK_TABS[0];
+  const ids = [wanted, ...WORK_TABS.filter((other) => other !== wanted)].map(
+    (other) => viewSurface("work-map", owner, thread, other).id,
+  );
+  const showing = surfaces.find(
+    (surface): surface is ViewSurface =>
+      surface.kind === "view" &&
+      ids.includes(surface.id) &&
+      (surface.workTab ?? WORK_TABS[0]) === wanted,
+  );
+  if (showing) return showing;
+  const opened = viewSurface("work-map", owner, thread, tab);
+  const id = ids.find((candidate) => !surfaces.some((surface) => surface.id === candidate));
+  return id === undefined || id === opened.id ? opened : { ...opened, id, workTab: wanted };
+}
+
+/** The tab a view opens as in `owner`'s tiles, or the open Work tile it focuses instead. */
+export function openedViewSurface(
+  surfaces: ReadonlyArray<RightPanelSurface>,
+  viewId: ViewId,
+  owner: ScopedThreadRef,
+  thread: ScopedThreadRef | null,
+  tab?: WorkTab,
+): ViewSurface {
+  return viewId === "work-map"
+    ? workTileFor(surfaces, owner, thread, tab)
+    : viewSurface(viewId, owner, thread, tab);
+}
+
 /** The thread a view tab shows: the one it was locked to, else its tile's; none for global views. */
 export function viewTileThread(
   surface: ViewSurface,

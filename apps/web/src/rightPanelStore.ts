@@ -38,7 +38,7 @@ import {
   normalizeStoredViewTabId,
   persistViewSurface,
   restoreViewSurface,
-  viewSurface,
+  openedViewSurface,
 } from "./views/viewTiles.logic";
 
 const RIGHT_PANEL_KINDS = [
@@ -1142,7 +1142,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openView: (ref, viewId, thread, destination, workTab) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = viewSurface(viewId, ref, thread, workTab);
+            const surface = openedViewSurface(current.surfaces, viewId, ref, thread, workTab);
             const next = upsertSurface(current, surface, true, !destination);
             return placeLinkedSurface(current, next, surface.id, destination);
           }),

@@ -373,6 +373,58 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   expect(useToolSidebarStore.getState().workTab).toBe("work-map:activity");
 });
 
+it("opens a second Work tile for another tab beside an open one, and focuses a tile showing that tab", async () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
+    useRightPanelStore
+      .getState()
+      .openView(refOf(here), "work-map", null, "tile-2", "work-map:pull-requests");
+  });
+  await using _app = stack;
+  await expect
+    .element(screen.getByRole("tab", { name: "Pull requests", exact: true }))
+    .toBeVisible();
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
+    side.dispatch({ type: "pin" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(screen.getByRole("tab", { name: "Activity", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("tab", { name: "Pull requests", exact: true }))
+    .toBeVisible();
+  const surfaces = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(here)).surfaces;
+  expect(surfaces().map((surface) => surface.id)).toEqual(["view:pull-requests", "view:timeline"]);
+
+  // A Map tile switched to Activity holds Map's id; opening Map again still gets its own tile.
+  await act(() => {
+    const store = useRightPanelStore.getState();
+    store.closeSurface(refOf(here), "view:timeline");
+    store.openView(refOf(here), "work-map", null, "tile-2", "work-map:map");
+    store.selectWorkTab(refOf(here), "view:work-map", "work-map:activity");
+    useToolSidebarStore.getState().dispatch({ type: "selectWorkTab", tab: "work-map:activity" });
+  });
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  expect(surfaces().map((surface) => surface.id)).toEqual(["view:pull-requests", "view:work-map"]);
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({ type: "selectWorkTab", tab: "work-map:map" }),
+  );
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  expect(surfaces()).toEqual([
+    {
+      id: "view:pull-requests",
+      kind: "view",
+      viewId: "work-map",
+      workTab: "work-map:pull-requests",
+    },
+    { id: "view:work-map", kind: "view", viewId: "work-map", workTab: "work-map:activity" },
+    { id: "view:timeline", kind: "view", viewId: "work-map", workTab: "work-map:map" },
+  ]);
+  await expect.element(screen.getByRole("tab", { name: "Work map", exact: true })).toBeVisible();
+});
+
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {
   const thread = here;
   const { stack, screen } = await mountApp(THREADS, () => {
