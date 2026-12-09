@@ -22,6 +22,7 @@ const scopes = vi.hoisted(() => ({
   sourceControl: undefined as unknown,
   composerFocus: undefined as (() => void) | undefined,
   projects: [] as ReadonlyArray<Project>,
+  faviconUrl: {},
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.denied = deniedScope;
@@ -56,7 +57,13 @@ vi.mock("@effect/atom-react", async (original) => ({
       ? DEFAULT_RESOLVED_KEYBINDINGS
       : atom === waitingThreadsAtom
         ? NO_WAITING_THREADS
-        : [],
+        : atom === scopes.faviconUrl
+          ? null
+          : [],
+}));
+vi.mock("../state/assets", async (original) => ({
+  ...(await original<typeof import("../state/assets")>()),
+  projectFaviconUrlAtom: () => scopes.faviconUrl,
 }));
 vi.mock("../composerHandleContext", async (original) => {
   const actual = await original<typeof import("../composerHandleContext")>();
