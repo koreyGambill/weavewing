@@ -19,13 +19,13 @@ import { Menu } from "../../components/ui/Menu";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { useNowMinuteMs } from "../../lib/clock";
+import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { openFeedDestination } from "./openFeedLink";
 import { parseFeedDestination, revealFeedLinkControls } from "../../lib/feedLinkDestination";
-import { postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
+import { nextSnoozeWake, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
@@ -130,7 +130,6 @@ function TimelineList({
   const lastRevision = useRef(revision);
   const [atBottom, setAtBottom] = useState(true);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
-  const now = useNowMinuteMs();
   const input: ChannelPostsInput = {
     channelId: channel.id,
     ...(filter === "unacknowledged" || filter === "flagged" ? { [filter]: true } : {}),
@@ -190,6 +189,7 @@ function TimelineList({
     ...(!gap && received ? [received] : []),
     ...older.flatMap((page) => (page ? [page] : [])),
   ]);
+  const now = useFeedNow(settledPosts);
   const posts = settledPosts.filter((post) => postMatchesFeedFilter(post, filter, now));
   const newest = posts[0]?.id;
   const unread =
@@ -391,6 +391,20 @@ function TimelineList({
       }}
     />
   );
+}
+
+/**
+ * The minute clock, advanced the moment each snooze in `posts` ends, because the server
+ * wakes a snooze at its exact time and keeps its `snoozedUntil`.
+ */
+function useFeedNow(posts: readonly ChannelPost[]) {
+  const minute = useNowMinuteMs();
+  const [floor, setFloor] = useState(minute);
+  const base = Math.max(minute, floor);
+  const now = Math.max(base, useNowAfter(nextSnoozeWake(posts, base)));
+  // Each pass moves the deadline to the next later snooze, so this settles.
+  if (now !== floor) setFloor(now);
+  return now;
 }
 
 function PostActions({

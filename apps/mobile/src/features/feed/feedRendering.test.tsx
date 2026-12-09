@@ -14,11 +14,13 @@ import { updateFeed } from "./updateFeed";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number>());
+const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   server.clear();
   failedQueries.clear();
+  clock.minute = 0;
   vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -190,7 +192,10 @@ vi.mock("../../components/ui/Menu", () => ({
   ),
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
-vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+vi.mock("../../lib/clock", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/clock")>()),
+  useNowMinuteMs: () => clock.minute,
+}));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
 vi.mock("../../state/feed", async () => {
@@ -402,6 +407,44 @@ it("offers the existing snooze durations before dispatching the selected one", a
     action: { type: "snooze", until: expect.any(String) },
   });
   await act(async () => root.unmount());
+});
+
+it("shows a snoozed alert in All the moment its snooze ends, not at the next minute", async () => {
+  vi.useFakeTimers();
+  const minute = Date.parse("2026-12-01T12:00:00Z");
+  vi.setSystemTime(minute + 10_000);
+  clock.minute = minute;
+  const snoozed = (id: number, offsetMs: number): ChannelPost => ({
+    ...alertPost,
+    id,
+    alert: { ...alertPost.alert!, snoozedUntil: new Date(minute + offsetMs).toISOString() },
+  });
+  server.set(undefined, { posts: [snoozed(2, 45_000), snoozed(1, 30_000)], nextCursor: null });
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          channel={alertChannel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const shown = () =>
+    [...container.querySelectorAll("[data-post]")].map((row) => row.getAttribute("data-post"));
+  expect(shown()).toEqual([]);
+  await act(async () => vi.advanceTimersByTime(20_000));
+  expect(shown()).toEqual(["1"]);
+  await act(async () => vi.advanceTimersByTime(15_000));
+  expect(shown()).toEqual(["1", "2"]);
+  await act(async () => root.unmount());
+  registry.dispose();
+  vi.useRealTimers();
 });
 
 it("refreshes bridged posts after flagging and deletion during a gap and drops them when history shrinks", async () => {

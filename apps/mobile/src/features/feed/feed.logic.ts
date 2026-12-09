@@ -33,3 +33,13 @@ export function postMatchesFeedFilter(post: ChannelPost, filter: FeedFilter, now
   }
   return filter !== "dismissed" && filter !== "snoozed";
 }
+
+/** The earliest snooze among `posts` that ends after `now`, in epoch ms. */
+export function nextSnoozeWake(posts: readonly ChannelPost[], now: number) {
+  let next: number | null = null;
+  for (const post of posts) {
+    const until = post.alert?.snoozedUntil ? Date.parse(post.alert.snoozedUntil) : Number.NaN;
+    if (until > now && (next === null || until < next)) next = until;
+  }
+  return next;
+}
