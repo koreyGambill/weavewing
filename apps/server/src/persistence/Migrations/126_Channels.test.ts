@@ -20,6 +20,11 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("126_Channels", (it) 
       )`;
       yield* runMigrations();
       assert.deepStrictEqual(
+        yield* sql`SELECT posts_per_hour, guidance FROM channels WHERE slug = 'alerts'`,
+        [{ posts_per_hour: 10, guidance: null }],
+      );
+      assert.isEmpty(yield* runMigrations());
+      assert.deepStrictEqual(
         yield* sql`SELECT channels.slug, channel_sequence, thread_id, read_at, dismissed_at,
           snoozed_until, verification_json, dedupe_key, repeat_count
           FROM notifications JOIN channels ON channels.id = notifications.channel_id`,

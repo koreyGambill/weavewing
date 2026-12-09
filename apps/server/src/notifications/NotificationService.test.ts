@@ -1094,57 +1094,67 @@ it.effect("keeps quiet automation reports visible without raising attention coun
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("refuses more posts when a protected feed or Alerts has 1,000 outstanding posts", () =>
-  Effect.gen(function* () {
-    const service = yield* Service.NotificationService;
-    const sql = yield* SqlClient.SqlClient;
-    const author = { kind: "system", id: "fixture" } as const;
-    const [alerts] = yield* service.listChannels();
-    if (!alerts) return yield* Effect.die("Expected Alerts");
-    const feed = yield* service.postChannel({ name: "Escalations", title: "First" }, author);
-    const channel = (yield* service.listChannels()).find((item) => item.id === feed.channelId);
-    if (!channel) return yield* Effect.die("Expected the feed");
-    yield* service.dispatchChannel(
-      {
-        type: "channel.set-settings",
-        channelId: channel.id,
-        settings: { ...channel.settings, mustAcknowledge: true },
-      },
-      author,
-    );
-    for (const [id, count] of [
-      [alerts.id, 1000],
-      [channel.id, 999],
-    ] as const) {
-      yield* sql`WITH RECURSIVE fixture(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM fixture WHERE i < ${count})
+it.effect(
+  "enforces the 1,000-post cap in protected feeds and in Alerts with acknowledgement off",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const sql = yield* SqlClient.SqlClient;
+      const author = { kind: "system", id: "fixture" } as const;
+      const [alerts] = yield* service.listChannels();
+      if (!alerts) return yield* Effect.die("Expected Alerts");
+      const feed = yield* service.postChannel({ name: "Escalations", title: "First" }, author);
+      const channel = (yield* service.listChannels()).find((item) => item.id === feed.channelId);
+      if (!channel) return yield* Effect.die("Expected the feed");
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId: channel.id,
+          settings: { ...channel.settings, mustAcknowledge: true },
+        },
+        author,
+      );
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId: alerts.id,
+          settings: { ...alerts.settings, mustAcknowledge: false },
+        },
+        author,
+      );
+      for (const [id, count] of [
+        [alerts.id, 1000],
+        [channel.id, 999],
+      ] as const) {
+        yield* sql`WITH RECURSIVE fixture(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM fixture WHERE i < ${count})
         INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
         SELECT ${id} || i, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z',
           'info', 'Pending', '{"kind":"agent","threadId":"fixture"}', ${id} || i, ${id} FROM fixture`;
-    }
-    for (const input of [
-      { name: "Escalations", title: "Overflow" },
-      { name: "Alerts", title: "Overflow", importance: "urgent" as const },
-    ]) {
+      }
+      for (const input of [
+        { name: "Escalations", title: "Overflow" },
+        { name: "Alerts", title: "Overflow", importance: "urgent" as const },
+      ]) {
+        assert.strictEqual(
+          (yield* service.postChannel(input, author).pipe(Effect.flip)).reason,
+          "unacknowledged-limit",
+        );
+      }
       assert.strictEqual(
-        (yield* service.postChannel(input, author).pipe(Effect.flip)).reason,
-        "unacknowledged-limit",
+        (yield* service.raise(raiseInput(agent("fixture"), "Legacy alert")).pipe(Effect.flip))._tag,
+        "NotificationInvalidError",
       );
-    }
-    assert.strictEqual(
-      (yield* service.raise(raiseInput(agent("fixture"), "Legacy alert")).pipe(Effect.flip))._tag,
-      "NotificationInvalidError",
-    );
-    yield* service.dispatchChannel(
-      {
-        type: "channel.post-action",
-        channelId: channel.id,
-        postId: feed.id,
-        action: { type: "acknowledge" },
-      },
-      author,
-    );
-    yield* service.postChannel({ name: "Escalations", title: "One slot reopened" }, author);
-  }).pipe(Effect.provide(testLayer)),
+      yield* service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId: channel.id,
+          postId: feed.id,
+          action: { type: "acknowledge" },
+        },
+        author,
+      );
+      yield* service.postChannel({ name: "Escalations", title: "One slot reopened" }, author);
+    }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect(
