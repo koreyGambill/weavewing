@@ -1291,8 +1291,7 @@ export const layer: Layer.Layer<
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
-          deliveredRecordOrdinal:
-            record === "" ? undefined : sameConversation ? (recordState?.latest ?? 0) : 0,
+          deliveredRecordOrdinal: record === "" ? undefined : (recordState?.latest ?? 0),
         };
       };
       // A one-character history stands in so the separators history brings are measured too.

@@ -2533,6 +2533,43 @@ effectIt.effect("includes the record preview text in the first prompt of a new c
   }),
 );
 
+effectIt.effect(
+  "covers earlier compactions when the first prompt starts a replacement conversation",
+  () =>
+    Effect.gen(function* () {
+      const threadRecord = "A confirmed release record.";
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        threadRecord,
+        recordDriver: "opencode",
+        recordBefore: { covered: 12, latest: 12 },
+      });
+      const projection = harness.projection();
+      harness.setProjection({
+        ...projection,
+        providerThreads: projection.providerThreads.map((thread) => ({
+          ...thread,
+          nativeThreadRef: {
+            driver: thread.driver,
+            nativeId: "replaced-conversation",
+            strength: "strong",
+          },
+        })),
+      });
+      yield* harness.start;
+      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+        withInlineContext(threadRecord, "Continue the release."),
+      );
+      expect(harness.notePromptDelivery).toHaveBeenCalledWith(
+        {
+          providerThreadId: "new-provider-thread",
+          nativeThreadId: "side-chat-native",
+        },
+        12,
+      );
+    }),
+);
+
 effectIt.effect.each(
   (
     [
