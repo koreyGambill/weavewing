@@ -150,6 +150,7 @@ import { sidebarRowDetailsLineEnabled } from "./sidebar/sidebarRowItems";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { initiativeGoals } from "./initiative/goals";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import { useServerThreadGroups } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -4974,27 +4975,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           group.homeProject.environmentId,
                         );
                         if (!projection) return [];
-                        return projection.groups
-                          .filter((child) => child.parentId === group.id && child.kind === "goal")
-                          .toSorted((left, right) => left.order - right.order)
-                          .map((goal) => {
-                            const helpers = projection.memberships.filter(
-                              (member) =>
-                                member.groupId === goal.id && member.relation === "member",
-                            );
-                            const shells = helpers.flatMap((member) => {
-                              const shell = shellsByKey.get(scopedThreadKey(member.thread));
-                              return shell ? [shell] : [];
-                            });
-                            return (
-                              <SidebarGoalRow
-                                key={`${key}:${goal.id}`}
-                                name={goal.name}
-                                shells={shells}
-                                count={helpers.length}
-                              />
-                            );
-                          });
+                        return initiativeGoals(projection, group, threads).flatMap(
+                          ({ goal, links, status }) =>
+                            status.kind === "done" || status.kind === "dropped"
+                              ? []
+                              : [
+                                  <SidebarGoalRow
+                                    key={`${key}:${goal.id}`}
+                                    name={goal.name}
+                                    status={status.kind}
+                                    count={
+                                      links.filter((link) => link.relation === "member").length
+                                    }
+                                  />,
+                                ],
+                        );
                       }
                       const renderThreadRow = (
                         thread: EnvironmentThreadShell,

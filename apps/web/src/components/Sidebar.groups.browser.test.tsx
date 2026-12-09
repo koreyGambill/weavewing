@@ -103,6 +103,18 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
           statusChangedAt: now,
         },
         { ...group(goalId, "Finish rollout"), kind: "goal", parentId: secondGroupId },
+        {
+          ...group(GroupId.make(randomUUID()), "Closed rollout"),
+          kind: "goal",
+          parentId: secondGroupId,
+          status: "done",
+        },
+        {
+          ...group(GroupId.make(randomUUID()), "Dropped rollout"),
+          kind: "goal",
+          parentId: secondGroupId,
+          status: "dropped",
+        },
       ],
       memberships: [membership(id, grouped, 0), membership(secondGroupId, grouped, 0)],
     };
@@ -320,6 +332,8 @@ it("drops a thread into a group at the indicator, and a grouped thread still dra
   await groupBy("Named groups");
 
   await expect.element(page.getByText("Finish rollout")).toBeVisible();
+  await expect.element(page.getByText("Closed rollout")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Dropped rollout")).not.toBeInTheDocument();
   await expect.element(otherHeader.getByLabelText("Initiative active")).toBeInTheDocument();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();

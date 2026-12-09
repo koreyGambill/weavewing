@@ -10,11 +10,8 @@ import {
 
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
-import {
-  resolveSidebarFolderDot,
-  resolveSidebarThreadStatus,
-  resolveThreadLastVisitedAt,
-} from "../Sidebar.logic";
+import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import type { goalStatus } from "../initiative/goals";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { SidebarDropVerb } from "../Sidebar.logic";
@@ -311,29 +308,26 @@ export function SidebarGroupDropIndicator(props: { store: SidebarGroupDropStore 
   );
 }
 
+const GOAL_DOT = {
+  "on you": "bg-warning",
+  blocked: "bg-warning",
+  failed: "bg-error",
+  working: "bg-info",
+  "all finished": "bg-muted-foreground",
+  done: "bg-muted-foreground",
+  dropped: "bg-muted-foreground",
+} satisfies Record<ReturnType<typeof goalStatus>["kind"], string>;
+
 export function SidebarGoalRow(props: {
   name: string;
-  shells: readonly EnvironmentThreadShell[];
+  status: ReturnType<typeof goalStatus>["kind"];
   count: number;
 }) {
-  const states = new Set(props.shells.map(resolveSidebarThreadStatus));
-  const status =
-    states.has("input") || states.has("approval") || states.has("limited")
-      ? "attention"
-      : states.has("failed")
-        ? "failed"
-        : states.has("working") || states.has("preparing")
-          ? "working"
-          : states.size === 1 && states.has("ready")
-            ? "unread"
-            : null;
   return (
     <li className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-      {status ? (
-        <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[status])}>
-          <span className="sr-only">{GROUP_DOT_LABEL[status]}</span>
-        </span>
-      ) : null}
+      <span className={cn("size-1.5 shrink-0 rounded-full", GOAL_DOT[props.status])}>
+        <span className="sr-only">{props.status}</span>
+      </span>
       <span className="min-w-0 flex-1 break-words">{props.name}</span>
       <span aria-label={`${props.count} helping threads`}>{props.count}</span>
     </li>
