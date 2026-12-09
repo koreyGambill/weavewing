@@ -78,8 +78,22 @@ export function fileVimCommand(
   if (windows) {
     // PowerShell re-quotes native arguments with whitespace, but batch shims re-parse them in cmd.
     // Restrict both the input paths and the emitted argument to characters safe in either case.
-    const safePath = (path: string) =>
-      !/[^\p{L}\p{M}\p{Nd} ._+\/\\-]/u.test(path.replace(/^[a-z]:/iu, ""));
+    // Win32 strips a trailing dot or space and maps device names, so Vim would open another file.
+    const safePath = (path: string) => {
+      const rest = path.replace(/^[a-z]:/iu, "");
+      return (
+        !/[^\p{L}\p{M}\p{Nd} ._+\/\\-]/u.test(rest) &&
+        rest
+          .split(/[\\/]/u)
+          .every(
+            (segment) =>
+              segment === "." ||
+              segment === ".." ||
+              (!/[. ]$/u.test(segment) &&
+                !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/iu.test(segment)),
+          )
+      );
+    };
     if (
       paths.some((path) => !safePath(path)) ||
       (file !== null && /[\\/]$/u.test(file)) ||
@@ -95,6 +109,6 @@ export function fileVimCommand(
       `'${path.replace(/['\\]/g, (character) => `'\\${character}'`)}'`;
     command = `cd -- ${quote(directory)} && vim -- ${fileArgument === null ? "." : quote(fileArgument)}\r`;
   }
-  // Keep the complete line within the terminal's input buffer, including its submit character.
-  return new TextEncoder().encode(command).byteLength <= 1_000 ? command : null;
+  // Stay well inside the 1,024-byte macOS line buffer, which shell-start query replies share.
+  return new TextEncoder().encode(command).byteLength <= 768 ? command : null;
 }

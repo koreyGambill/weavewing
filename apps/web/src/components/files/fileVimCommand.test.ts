@@ -66,17 +66,34 @@ it("accepts Unicode letters, combining marks, digits, spaces and dots in Windows
 });
 
 it.each([
+  "C:/work/nul",
+  "C:/work/CON.txt",
+  "C:/work/com1/file.txt",
+  "C:/work/lpt9",
+  "C:/work/name.",
+  "C:/work/name ",
+  "C:/work/folder./file.txt",
+])("rejects Windows path %s that Win32 would open as another file", (path) => {
+  expect(fileVimCommand("C:/work", path, true)).toBeNull();
+});
+
+it("accepts Windows names that only start like device names", () => {
+  expect(fileVimCommand("C:/work", "C:/work/console.txt", true)).toBe('vim -- ".\\console.txt"\r');
+  expect(fileVimCommand("C:/work", "C:/work/com10", true)).toBe('vim -- ".\\com10"\r');
+});
+
+it.each([
   { directory: "/work", windows: false, overhead: "cd -- '/work' && vim -- './'\r" },
   { directory: "C:/work", windows: true, overhead: 'vim -- ".\\"\r' },
 ])(
-  "limits the typed command to 1,000 UTF-8 bytes from $directory",
+  "limits the typed command to 768 UTF-8 bytes from $directory",
   ({ directory, windows, overhead }) => {
-    const bytes = 1_000 - overhead.length;
+    const bytes = 768 - overhead.length;
     const name = "界".repeat(Math.floor(bytes / 3)) + "a".repeat(bytes % 3);
     const path = `${directory}/${name}`;
     const command = fileVimCommand(directory, path, windows);
     expect(command).not.toBeNull();
-    expect(new TextEncoder().encode(command ?? "").byteLength).toBe(1_000);
+    expect(new TextEncoder().encode(command ?? "").byteLength).toBe(768);
     expect(fileVimCommand(directory, `${path}a`, windows)).toBeNull();
   },
 );
