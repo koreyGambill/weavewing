@@ -98,9 +98,11 @@ export function PullRequestSearchInput({
   busy,
   onChange,
   onSubmit,
+  placeholder = "Search pull requests, or label:bug",
 }: {
   value: string;
   busy?: boolean;
+  placeholder?: string;
   onChange: (value: string) => void;
   onSubmit: (value: string) => void;
 }) {
@@ -127,7 +129,7 @@ export function PullRequestSearchInput({
             onSubmit(event.currentTarget.value);
           }
         }}
-        placeholder="Search pull requests, or label:bug"
+        placeholder={placeholder}
         aria-label="Search pull requests"
       />
     </InputGroup>
@@ -490,6 +492,7 @@ export function PullRequestFiltersMenu({
   projectEnvironmentId,
   unavailable,
   onProject,
+  iconOnly = false,
 }: {
   onOpenChange?: (open: boolean) => void;
   state: PullRequestListState;
@@ -514,6 +517,8 @@ export function PullRequestFiltersMenu({
   projectEnvironmentId: EnvironmentId | undefined;
   unavailable: ReadonlyMap<string, string>;
   onProject: (projectId: ProjectId | undefined, environmentId: EnvironmentId | undefined) => void;
+  /** Narrow hosts show the icon and the active count, and name the button in its tooltip. */
+  iconOnly?: boolean;
 }) {
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
   const filterCount = [
@@ -562,9 +567,17 @@ export function PullRequestFiltersMenu({
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
-      <MenuTrigger render={<Button variant="outline" />}>
+      <MenuTrigger
+        aria-label={
+          iconOnly ? `Filters${filterCount > 0 ? `: ${filterCount} active` : ""}` : undefined
+        }
+        title={iconOnly ? "Filters" : undefined}
+        render={
+          <Button variant="outline" size={iconOnly && filterCount === 0 ? "icon" : "default"} />
+        }
+      >
         <ListFilterIcon className="size-4" />
-        <span>Filters</span>
+        {iconOnly ? null : <span>Filters</span>}
         {filterCount > 0 ? (
           <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
             {filterCount}

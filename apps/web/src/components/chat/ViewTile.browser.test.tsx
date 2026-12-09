@@ -231,7 +231,9 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
     store.openView(refOf(thread), "work-map", null, "tile-2", "work-map:activity");
   });
   await using _app = stack;
-  const relatedTab = screen.getByRole("tab", { name: "Activity", exact: true });
+  const relatedTab = screen
+    .getByRole("tablist", { name: "Tile tabs" })
+    .getByRole("tab", { name: "Activity", exact: true });
   await expect.element(relatedTab).toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByRole("region", { name: "Activity" })).toBeVisible();
   expect(todos.started).toEqual([]);
@@ -327,8 +329,8 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   await expect.element(panel.getByRole("heading", { name: "Work", level: 2 })).toBeVisible();
   expect(lockToggle.elements()).toHaveLength(0);
 
-  const tabs = panel.getByRole("group", { name: "Work tabs" });
-  await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
+  const tabs = panel.getByRole("tablist", { name: "Work tabs" });
+  await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
   await expect.element(panel.getByRole("button", { name: "Lock to thread" })).toBeVisible();
   await act(() =>
     useToolSidebarStore.getState().dispatch({ type: "lock", thread: refOf(elsewhere) }),
@@ -337,8 +339,11 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
     .element(panel.getByText(`Locked to ${elsewhere.title}`, { exact: false }))
     .toBeVisible();
   // A lock outlives the tab that set it, so its controls stay reachable on Map.
-  await userEvent.click(tabs.getByRole("button", { name: "Map" }));
+  await userEvent.click(tabs.getByRole("tab", { name: "Map" }));
   await expect.element(panel.getByRole("button", { name: "Unlock from thread" })).toBeVisible();
+  await expect
+    .element(panel.getByText(`Activity is locked to ${elsewhere.title}`, { exact: false }))
+    .toBeVisible();
   // Dragging Work from the rail carries the lock, as Open as tile does.
   const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
   grip.dispatchEvent(
@@ -351,7 +356,7 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   });
   grip.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
 
-  await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
+  await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   const tabName = `Activity · ${elsewhere.title}`;
   await expect.element(screen.getByRole("tab", { name: tabName, exact: true })).toBeVisible();
@@ -381,7 +386,11 @@ it("opens a second Work tile for another tab beside an open one, and focuses a t
   });
   await using _app = stack;
   await expect
-    .element(screen.getByRole("tab", { name: "Pull requests", exact: true }))
+    .element(
+      screen
+        .getByRole("tablist", { name: "Tile tabs" })
+        .getByRole("tab", { name: "Pull requests", exact: true }),
+    )
     .toBeVisible();
   await act(() => {
     const side = useToolSidebarStore.getState();
@@ -390,9 +399,19 @@ it("opens a second Work tile for another tab beside an open one, and focuses a t
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  await expect.element(screen.getByRole("tab", { name: "Activity", exact: true })).toBeVisible();
   await expect
-    .element(screen.getByRole("tab", { name: "Pull requests", exact: true }))
+    .element(
+      screen
+        .getByRole("tablist", { name: "Tile tabs" })
+        .getByRole("tab", { name: "Activity", exact: true }),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("tablist", { name: "Tile tabs" })
+        .getByRole("tab", { name: "Pull requests", exact: true }),
+    )
     .toBeVisible();
   const surfaces = () =>
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(here)).surfaces;

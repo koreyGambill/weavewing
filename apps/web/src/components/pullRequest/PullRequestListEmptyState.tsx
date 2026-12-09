@@ -56,6 +56,7 @@ export function PullRequestListEmptyState({
   onClearQuery,
   onLoadMore,
   onRefresh,
+  compact = false,
 }: {
   query: string;
   filtered: boolean;
@@ -67,10 +68,12 @@ export function PullRequestListEmptyState({
   onClearQuery: () => void;
   onLoadMore: () => void;
   onRefresh: () => void;
+  /** A side panel or tile: smaller type, so a title stays on one line. */
+  compact?: boolean;
 }) {
   if (!hasProjects) {
     return (
-      <Empty>
+      <Empty size={compact ? "compact" : "default"}>
         <BranchMark joined={false} />
         <EmptyHeader>
           <EmptyTitle>No projects in this workspace</EmptyTitle>
@@ -99,7 +102,7 @@ export function PullRequestListEmptyState({
 
   if (query.length > 0) {
     return (
-      <Empty>
+      <Empty size={compact ? "compact" : "default"}>
         <BranchMark joined={false} />
         <EmptyHeader>
           <EmptyTitle>
@@ -124,7 +127,7 @@ export function PullRequestListEmptyState({
   }
 
   return (
-    <Empty>
+    <Empty size={compact ? "compact" : "default"}>
       <BranchMark joined={false} />
       <EmptyHeader>
         <EmptyTitle>{filtered ? "Nothing under these filters" : "No pull requests"}</EmptyTitle>

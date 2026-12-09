@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
-import { lazy, Suspense } from "react";
+import { Tabs } from "@base-ui/react/tabs";
+import { lazy, Suspense, type ReactNode } from "react";
 
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import { WORK_TABS, workTab, type WorkTab } from "../components/ToolSidebar.logic";
-import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
+import { requestWorkspaceFocusAfterNavigation } from "../lib/workspaceFocus";
+import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
 import {
   useEnvironmentScope,
@@ -43,38 +45,78 @@ function useWorkTabAccess(thread: ScopedThreadRef | null) {
   return [mapEnvironments.size > 0, canReadActivity, pullRequestEnvironments.size > 0];
 }
 
-/** The Work tool's tab strip, shared by its hosts and the Pull requests page. */
-export function WorkTabStrip({
+/**
+ * The Work tool's tabs around the selected tab's panel, shared by its hosts and the Pull requests
+ * page. `fill` stretches the tabs across a side panel or tile; a page gives them their own width.
+ */
+export function WorkTabs({
   tab,
   thread,
   onSelect,
+  fill,
+  listClassName = "px-2.5 py-2",
+  children,
 }: {
   /** The selected tab; the page that shows it keeps it enabled while access is still loading. */
   tab: WorkTab | undefined;
   thread: ScopedThreadRef | null;
   onSelect: (tab: WorkTab) => void;
+  fill: boolean;
+  listClassName?: string;
+  children: ReactNode;
 }) {
   const allowed = useWorkTabAccess(thread);
   return (
-    <div className="shrink-0 px-2.5 py-2">
-      <ToggleGroup
-        aria-label="Work tabs"
-        size="segmented-compact"
-        className="w-full *:flex-1"
-        value={tab ? [tab] : []}
-        onValueChange={(values) => {
-          const next = workTab(values[0]);
-          if (next) onSelect(next);
-        }}
-      >
-        {WORK_TABS.map((id, index) => (
-          <Toggle key={id} value={id} disabled={id !== tab && !allowed[index]}>
-            {WORK_TAB_LABELS[id]}
-          </Toggle>
-        ))}
-      </ToggleGroup>
-    </div>
+    <Tabs.Root
+      value={tab ?? null}
+      onValueChange={(value) => {
+        const next = workTab(value);
+        if (next && next !== tab) onSelect(next);
+      }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <div className={cn("shrink-0", listClassName)}>
+        <Tabs.List
+          aria-label="Work tabs"
+          data-work-tabs={fill ? "fill" : "page"}
+          className={cn(
+            "flex gap-0.5 rounded-lg bg-input/40 p-0.5",
+            fill ? "w-full *:flex-1" : "w-fit",
+          )}
+        >
+          {WORK_TABS.map((id, index) => (
+            <Tabs.Tab
+              key={id}
+              value={id}
+              data-work-tab={id}
+              disabled={id !== tab && !allowed[index]}
+              className="inline-flex h-6 min-w-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none transition-colors hover:bg-background/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-background data-active:text-foreground data-active:shadow-xs/10 data-disabled:pointer-events-none data-disabled:opacity-64 dark:hover:bg-input/32 dark:data-active:bg-input/72 pointer-coarse:min-h-8"
+            >
+              {WORK_TAB_LABELS[id]}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </div>
+      {tab ? (
+        <Tabs.Panel value={tab} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
+          {children}
+        </Tabs.Panel>
+      ) : (
+        children
+      )}
+    </Tabs.Root>
   );
+}
+
+/**
+ * Focuses `tab` on the full page once the navigation the caller starts next lands there, in place
+ * of that page's own entry focus. A side panel or tile may show the same tab, so it names the page.
+ */
+export function focusWorkTabAfterNavigation(tab: WorkTab) {
+  requestWorkspaceFocusAfterNavigation({
+    area: "document",
+    selector: `[data-work-tabs="page"] [data-work-tab="${tab}"][aria-selected="true"]`,
+  });
 }
 
 export function WorkView({
@@ -106,22 +148,25 @@ export function WorkView({
 
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkTabStrip tab={tab} thread={thread} onSelect={selectTab} />
-      {tab === "work-map:map" ? <WorkMapView width={width} /> : null}
-      {tab === "work-map:activity" ? (
-        <WorkActivity
-          key={thread ? `${thread.environmentId}:${thread.threadId}` : null}
-          thread={thread}
-        />
-      ) : null}
-      {tab === "work-map:pull-requests" ? (
-        <Suspense fallback={null}>
-          <PullRequestsTool />
-        </Suspense>
-      ) : null}
-      {tab === undefined ? (
-        <p className="p-3 text-sm text-muted-foreground">Work is unavailable on this connection.</p>
-      ) : null}
+      <WorkTabs tab={tab} thread={thread} onSelect={selectTab} fill={host !== "page"}>
+        {tab === "work-map:map" ? <WorkMapView width={width} /> : null}
+        {tab === "work-map:activity" ? (
+          <WorkActivity
+            key={thread ? `${thread.environmentId}:${thread.threadId}` : null}
+            thread={thread}
+          />
+        ) : null}
+        {tab === "work-map:pull-requests" ? (
+          <Suspense fallback={null}>
+            <PullRequestsTool />
+          </Suspense>
+        ) : null}
+        {tab === undefined ? (
+          <p className="p-3 text-sm text-muted-foreground">
+            Work is unavailable on this connection.
+          </p>
+        ) : null}
+      </WorkTabs>
     </section>
   );
 }

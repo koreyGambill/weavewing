@@ -21,6 +21,7 @@ import "~/index.css";
 import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -183,6 +184,8 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await router.load();
   // AppRoot brings its own router.
   await using _screen = await render(<AppRoot router={router} />, { router: false });
+  // The app's focus requests, such as the Pull requests page's entry focus.
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
 
   await expect.element(page.getByText(`Answer 0 for ${unrelated.id}.`)).toBeVisible();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
@@ -198,29 +201,25 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await userEvent.click(page.getByRole("button", { name: "Refresh work map" }));
   await vi.waitFor(() => expect(calls.mock.calls.length).toBeGreaterThan(before));
 
-  const tabs = page.getByRole("group", { name: "Work tabs" });
+  const tabs = page.getByRole("tablist", { name: "Work tabs" });
   const side = page.getByRole("complementary", { name: "Side panel" });
   // Map alone asks the host for no pull requests.
-  await expect
-    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
-    .toBeEnabled();
+  await expect.element(tabs.getByRole("tab", { name: "Pull requests", exact: true })).toBeEnabled();
   expect(pullRequestReads.lists).not.toHaveBeenCalled();
   expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
   expect(side.element().getBoundingClientRect().width).toBe(300);
   expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
   await expect
-    .element(tabs.getByRole("button", { name: "Map" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
-    .toBeEnabled();
-  await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
+    .element(tabs.getByRole("tab", { name: "Map" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(tabs.getByRole("tab", { name: "Pull requests", exact: true })).toBeEnabled();
+  await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
   await expect.element(side.getByLabelText("Work summary")).not.toBeInTheDocument();
-  await userEvent.click(tabs.getByRole("button", { name: "Map" }));
+  await userEvent.click(tabs.getByRole("tab", { name: "Map" }));
   await userEvent.click(page.getByRole("link", { name: "Runs", exact: true }));
   await expect
-    .element(tabs.getByRole("button", { name: "Activity" }))
-    .toHaveAttribute("aria-pressed", "true");
+    .element(tabs.getByRole("tab", { name: "Activity" }))
+    .toHaveAttribute("aria-selected", "true");
   const summary = side.getByLabelText("Work summary");
   await expect.element(summary.getByText("Ready to land", { exact: true })).toBeVisible();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
@@ -228,10 +227,31 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect
     .element(side.getByLabelText("Work summary").getByRole("link", { name: "#42" }))
     .toBeVisible();
-  await userEvent.click(tabs.getByRole("button", { name: "Pull requests", exact: true }));
+  await userEvent.click(tabs.getByRole("tab", { name: "Pull requests", exact: true }));
   await expect
-    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
+    .element(tabs.getByRole("tab", { name: "Pull requests", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  // At 300 px the list keeps its toolbar on one row, with a placeholder that fits.
+  const search = side.getByRole("searchbox", { name: "Search pull requests" });
+  const toolbar = [
+    search,
+    side.getByRole("button", { name: /^Sort pull requests/ }),
+    side.getByRole("button", { name: /^Filters/ }),
+    side.getByRole("button", { name: "Refresh pull requests" }),
+  ];
+  for (const control of toolbar) await expect.element(control).toBeVisible();
+  const middles = toolbar.map((control) => {
+    const box = control.element().getBoundingClientRect();
+    return box.top + box.height / 2;
+  });
+  for (const middle of middles) expect(Math.abs(middle - middles[0]!)).toBeLessThan(2);
+  const input = search.element() as HTMLInputElement;
+  const font = getComputedStyle(input);
+  const context = document.createElement("canvas").getContext("2d")!;
+  context.font = font.font;
+  expect(context.measureText(input.placeholder).width).toBeLessThanOrEqual(
+    input.clientWidth - parseFloat(font.paddingLeft) - parseFloat(font.paddingRight),
+  );
   for (const [query, title] of [
     ["work map", "Work"],
     ["Activity", "Activity"],
@@ -244,37 +264,49 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
       await expect.element(side.getByRole("heading", { name: "Work", exact: true })).toBeVisible();
     } else if (title === "Activity") {
       await expect
-        .element(tabs.getByRole("button", { name: "Activity" }))
-        .toHaveAttribute("aria-pressed", "true");
+        .element(tabs.getByRole("tab", { name: "Activity" }))
+        .toHaveAttribute("aria-selected", "true");
     }
   }
   expect(router.state.location.pathname).toBe("/pull-requests");
   const pageHeading = page.getByRole("heading", { name: "Pull requests", level: 1 });
   await expect.element(pageHeading).toBeVisible();
-  const pageTabs = page.getByRole("group", { name: "Work tabs" });
+  const pageTabs = page.getByRole("tablist", { name: "Work tabs" });
   // The page's tabs sit below its header, and carry no count.
   await expect
-    .element(pageTabs.getByRole("button", { name: "Pull requests", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
+    .element(pageTabs.getByRole("tab", { name: "Pull requests", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
   expect(pageTabs.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
     pageHeading.element().getBoundingClientRect().bottom,
   );
-  await userEvent.click(pageTabs.getByRole("button", { name: "Activity" }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/work-map"));
-  const workTabs = page.getByRole("group", { name: "Work tabs" });
   await expect
-    .element(workTabs.getByRole("button", { name: "Activity" }))
-    .toHaveAttribute("aria-pressed", "true");
+    .element(page.getByRole("tabpanel", { name: "Pull requests" }))
+    .toContainElement(page.getByRole("searchbox", { name: "Search pull requests" }).element());
+  await userEvent.click(pageTabs.getByRole("tab", { name: "Activity" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/work-map"));
+  const workTabs = page.getByRole("tablist", { name: "Work tabs" });
+  await expect
+    .element(workTabs.getByRole("tab", { name: "Activity" }))
+    .toHaveAttribute("aria-selected", "true");
+  // Crossing from the Pull requests page leaves focus on the tab, not the new page's heading.
+  await expect.element(workTabs.getByRole("tab", { name: "Activity" })).toHaveFocus();
   const workHeading = page.getByRole("heading", { name: "Work", level: 1 }).element();
   // Switching tabs keeps the page mounted, so focus stays on the tab.
-  await userEvent.click(workTabs.getByRole("button", { name: "Map" }));
+  await userEvent.click(workTabs.getByRole("tab", { name: "Map" }));
   await expect
-    .element(workTabs.getByRole("button", { name: "Map" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect.element(workTabs.getByRole("button", { name: "Map" })).toHaveFocus();
+    .element(workTabs.getByRole("tab", { name: "Map" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(workTabs.getByRole("tab", { name: "Map" })).toHaveFocus();
   expect(page.getByRole("heading", { name: "Work", level: 1 }).element()).toBe(workHeading);
-  await userEvent.click(workTabs.getByRole("button", { name: "Pull requests", exact: true }));
+  await userEvent.click(workTabs.getByRole("tab", { name: "Pull requests", exact: true }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
+  await expect
+    .element(
+      page
+        .getByRole("tablist", { name: "Work tabs" })
+        .getByRole("tab", { name: "Pull requests", exact: true }),
+    )
+    .toHaveFocus();
   await act(() =>
     router.navigate({
       to: "/view/$viewId",
@@ -287,9 +319,9 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   expect(router.state.location.pathname).toBe("/view/work-map");
   await expect
     .element(
-      page.getByRole("group", { name: "Work tabs" }).getByRole("button", { name: "Activity" }),
+      page.getByRole("tablist", { name: "Work tabs" }).getByRole("tab", { name: "Activity" }),
     )
-    .toHaveAttribute("aria-pressed", "true");
+    .toHaveAttribute("aria-selected", "true");
 });
 
 it("disables every Work tab and reads no pull requests without orchestration reads", async () => {
@@ -319,15 +351,15 @@ it("disables every Work tab and reads no pull requests without orchestration rea
   // AppRoot brings its own router.
   await using _screen = await render(<AppRoot router={router} />, { router: false });
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
-  const tabs = page.getByRole("group", { name: "Work tabs" });
+  const tabs = page.getByRole("tablist", { name: "Work tabs" });
   await expect
-    .element(tabs.getByRole("button", { name: "Map" }))
+    .element(tabs.getByRole("tab", { name: "Map" }))
     .toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(tabs.getByRole("button", { name: "Activity" }))
+    .element(tabs.getByRole("tab", { name: "Activity" }))
     .toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
+    .element(tabs.getByRole("tab", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-disabled", "true");
   await expect.element(page.getByText("Work is unavailable on this connection.")).toBeVisible();
   expect(deniedRead).not.toHaveBeenCalled();
@@ -367,13 +399,13 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
   const side = page.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(side.getByRole("button", { name: "Refresh work map" }));
   await expect.element(side.getByText("Deterministic piece card")).toBeVisible();
-  const tabs = side.getByRole("group", { name: "Work tabs" });
+  const tabs = side.getByRole("tablist", { name: "Work tabs" });
   const strip = tabs.element();
-  const tab = (name: string) => tabs.getByRole("button", { name, exact: true });
+  const tab = (name: string) => tabs.getByRole("tab", { name, exact: true });
 
   for (const name of ["Activity", "Pull requests", "Map"]) {
     await userEvent.click(tab(name));
-    await expect.element(tab(name)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(tab(name)).toHaveAttribute("aria-selected", "true");
     await expect.element(tab(name)).toHaveFocus();
     expect(tabs.element()).toBe(strip);
   }
@@ -384,7 +416,7 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
     await userEvent.keyboard("{ArrowRight}");
     await expect.element(tab(name)).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(tab(name)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(tab(name)).toHaveAttribute("aria-selected", "true");
     await expect.element(tab(name)).toHaveFocus();
     expect(tabs.element()).toBe(strip);
   }

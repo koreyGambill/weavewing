@@ -1,4 +1,5 @@
-import { WorkTabStrip } from "../../views/WorkView";
+import { focusWorkTabAfterNavigation } from "../../views/WorkView";
+import type { WorkTab } from "../ToolSidebar.logic";
 import { heldPullRequestListEntriesAtom } from "@weave/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -27,15 +28,7 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon, X } from "lucide-react";
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps } from "react";
 
 import {
   collectPullRequestListFacets,
@@ -196,21 +189,15 @@ export function PullRequestsPage() {
         search={search}
         replaceSearch={(update) => void navigate({ search: update, replace: true })}
         panelRef={PULL_REQUESTS_PANEL_REF}
-        workTabs={
-          <WorkTabStrip
-            tab="work-map:pull-requests"
-            thread={null}
-            onSelect={(tab) => {
-              if (tab === "work-map:pull-requests") return;
-              void openWork({
-                to: "/view/$viewId",
-                params: { viewId: "work-map" },
-                search: { tab },
-                replace: true,
-              });
-            }}
-          />
-        }
+        onWorkTab={(tab) => {
+          focusWorkTabAfterNavigation(tab);
+          void openWork({
+            to: "/view/$viewId",
+            params: { viewId: "work-map" },
+            search: { tab },
+            replace: true,
+          });
+        }}
       />
     </SidebarInset>
   );
@@ -235,14 +222,14 @@ function PullRequestsWorkspace({
   replaceSearch,
   panelRef,
   embedded = false,
-  workTabs = null,
+  onWorkTab,
 }: {
   search: PullRequestsSearch;
   replaceSearch: (update: (previous: PullRequestsSearch) => PullRequestsSearch) => void;
   panelRef: ScopedThreadRef;
   embedded?: boolean;
-  /** The Work tabs, under the page header. */
-  workTabs?: ReactNode;
+  /** Shows the Work tabs under the page header, with the list as Pull requests' panel. */
+  onWorkTab?: (tab: WorkTab) => void;
 }) {
   const sort = search.sort ?? "ready";
   const statsPolicy: PullRequestStatsPolicy =
@@ -1219,6 +1206,7 @@ function PullRequestsWorkspace({
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
       onSubmit={submitQuery}
+      {...(embedded ? { placeholder: "Search" } : {})}
     />
   );
   const listError = listQuery.error
@@ -1249,6 +1237,7 @@ function PullRequestsWorkspace({
         <PullRequestListGhost rows={7} />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
+          compact={embedded}
           hasProjects={!projectsKnown || projects.length > 0}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
@@ -1344,6 +1333,7 @@ function PullRequestsWorkspace({
       triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
       triggerLabel="Sort"
       outlined
+      iconOnly={embedded}
       value={sort}
       options={SORT_OPTIONS}
       onChange={(next) => updateListScope({ sort: next })}
@@ -1351,6 +1341,7 @@ function PullRequestsWorkspace({
   );
   const filtersMenu = (
     <PullRequestFiltersMenuInSidebarOrder
+      iconOnly={embedded}
       onOpenChange={setFiltersOpen}
       state={search.state}
       stateOptions={STATE_TABS}
@@ -1415,7 +1406,7 @@ function PullRequestsWorkspace({
     rightPanelOpen: rightPanelState.isOpen,
     maximizedAway: embedded && rightPanelPresent,
     embedded,
-    workTabs,
+    onWorkTab,
     listBody,
     scrollRef,
   };

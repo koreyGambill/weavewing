@@ -26,6 +26,7 @@ import {
   useToolSidebarStore,
 } from "../toolSidebarStore";
 import { resolveHostedViewLayout, resolveViewPage } from "./viewPage.logic";
+import { focusWorkTabAfterNavigation } from "./WorkView";
 import {
   VIEW_DEFINITIONS,
   type RegisteredViewId,
@@ -279,6 +280,8 @@ function ViewPageBody({
                 ? {
                     workTab: shownTab,
                     onWorkTabChange: (tab: WorkTab) => {
+                      // Pull requests is its own page, which would otherwise focus its list.
+                      if (tab === "work-map:pull-requests") focusWorkTabAfterNavigation(tab);
                       void navigateToViewPage(navigate, definition, true, tab);
                     },
                   }

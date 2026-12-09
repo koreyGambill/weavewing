@@ -274,8 +274,9 @@ restored tile says the view is not available.
 ### Work
 
 **Work** has three tabs: **Map**, **Activity** and **Pull requests**. The side panel and
-each Work tile remember their own tab, and a Work tile is named for its tab. A tab this
-connection may not read is disabled.
+each Work tile remember their own tab, and a Work tile is named for its tab. **Open as
+tile** opens the side panel's tab as its own tile beside any other Work tiles, or selects
+the tile already showing it. A tab this connection may not read is disabled.
 
 The **Map** tab tracks every piece of work in flight across connected environments by its
 Xwing environment, repository, and branch (with a fallback to native Git worktrees and
@@ -287,8 +288,10 @@ Pull requests and tickets attached to touched Xwing environments also appear on 
 piece and in a thread's **Links** view.
 
 The **Activity** tab follows the thread beside the panel. While it is selected, **Lock to
-thread** keeps it on one thread, as in the thread views. When the thread has a piece on the
-map, the tab also shows its stage, gate status and pull requests. Select **Runs** on a map
+thread** keeps it on one thread, as in the thread views; on the other tabs the panel says
+**Activity is locked to** that thread, and **Unlock from thread** still works. When the
+thread has a piece on the map, the tab also shows its stage, gate status and pull
+requests. Select **Runs** on a map
 card to open Activity on its lead thread. Activity shows when the thread, its delegates and
 side chats ran on a shared clock. Search by thread name, role or model to see where a long
 task spent its time and what ran in parallel. Hover a bar for its duration and how long it

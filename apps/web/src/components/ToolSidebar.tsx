@@ -533,6 +533,8 @@ function SideArea({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
   const followsThread = viewFollowsThread(view, workTab, locked);
+  // Work keeps its lock for Activity while Map or Pull requests shows, which ignore it.
+  const lockedTab = view === "work-map" && workTab !== "work-map:activity";
   const viewThread = followsThread ? threadRef : null;
   const canPromote =
     canPromoteToTile(definition) &&
@@ -936,9 +938,13 @@ function SideArea({
         </div>
       </header>
       {lockedState && followsThread ? (
-        <LockedThreadBar state={lockedState} onUnlock={unlock} />
+        <LockedThreadBar
+          state={lockedState}
+          onUnlock={unlock}
+          {...(lockedTab ? { subject: "Activity" } : {})}
+        />
       ) : null}
-      {lockedState?.kind === "deleted" && followsThread ? (
+      {lockedState?.kind === "deleted" && followsThread && !lockedTab ? (
         <Empty size="compact">
           <EmptyDescription>This thread was deleted.</EmptyDescription>
           <Button size="sm" variant="outline" onClick={unlock}>
@@ -1018,16 +1024,20 @@ export function useLockedThreadState(threadRef: ScopedThreadRef | null): LockedT
 export function LockedThreadBar({
   state,
   onUnlock,
+  subject,
 }: {
   state: LockedThreadState;
   onUnlock: () => void;
+  /** The part of the shown view the lock applies to, when it is not the whole view. */
+  subject?: string;
 }) {
+  const locked = subject ? `${subject} is locked to` : "Locked to";
   const label =
     state.kind === "deleted"
       ? "The locked thread was deleted"
       : state.kind === "loading"
-        ? "Locked to a thread that is loading"
-        : `Locked to ${state.title}${state.archived ? " (archived)" : ""}`;
+        ? `${locked} a thread that is loading`
+        : `${locked} ${state.title}${state.archived ? " (archived)" : ""}`;
   return (
     <div className="flex h-8 shrink-0 items-center gap-1.5 border-b bg-muted/40 ps-3 pe-2 text-xs text-muted-foreground">
       <LockIcon aria-hidden className="size-3.5 shrink-0" />
@@ -1035,7 +1045,7 @@ export function LockedThreadBar({
         <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
           {state.kind === "named" ? (
             <>
-              Locked to <span className="text-foreground">{state.title}</span>
+              {locked} <span className="text-foreground">{state.title}</span>
               {state.archived ? " (archived)" : null}
             </>
           ) : (

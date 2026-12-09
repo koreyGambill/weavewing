@@ -419,6 +419,7 @@ export function createWorkspaceFocusController(doc: Document) {
 }
 
 let controller: ReturnType<typeof createWorkspaceFocusController> | undefined;
+let focusAfterNavigation: WorkspaceFocusTarget | undefined;
 let focusRequestVersion = 0;
 export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 
@@ -440,7 +441,13 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
     }
   });
   const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    if (toLocation.pathname === "/pull-requests" && fromLocation?.pathname !== "/pull-requests")
+    const target = focusAfterNavigation;
+    focusAfterNavigation = undefined;
+    if (target) requestWorkspaceFocus(target);
+    else if (
+      toLocation.pathname === "/pull-requests" &&
+      fromLocation?.pathname !== "/pull-requests"
+    )
       requestWorkspaceFocus({ area: "pull-requests" });
   });
   return () => {
@@ -460,6 +467,15 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string): boolea
 export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
   focusRequestVersion++;
   controller?.request(target);
+}
+
+/**
+ * Requests `target` when the navigation the caller starts next resolves, in place of the focus
+ * the destination route would take on entry. A page heading that focuses itself on mount has
+ * already done so by then, so the request wins.
+ */
+export function requestWorkspaceFocusAfterNavigation(target: WorkspaceFocusTarget) {
+  focusAfterNavigation = target;
 }
 
 export function requestWorkspaceContentFocus() {
