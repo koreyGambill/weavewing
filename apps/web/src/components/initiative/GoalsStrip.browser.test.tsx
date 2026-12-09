@@ -347,6 +347,9 @@ it.effect(
 
         const status = page.getByRole("combobox", { name: "Initiative status" });
         await expect.element(status, { timeout: 3500 }).toHaveTextContent("Active");
+        expect(status.element().getBoundingClientRect().width).toBeLessThan(
+          status.element().closest("header")!.getBoundingClientRect().width / 2,
+        );
         await status.click();
         const done = page.getByRole("option", { name: "Done", exact: true });
         await expect.element(done, { timeout: 3500 }).toBeVisible();
@@ -357,7 +360,13 @@ it.effect(
         await expect.element(status, { timeout: 3500 }).toHaveTextContent("Active");
         await page.getByRole("button", { name: "Edit initiative" }).click();
         const dialog = page.getByRole("dialog", { name: "Edit initiative" });
-        await dialog.getByLabelText("Name").fill("Navigation follow-up");
+        const name = dialog.getByLabelText("Name");
+        await expect.element(name).toBeVisible();
+        expect(
+          name.element().getBoundingClientRect().left -
+            dialog.element().getBoundingClientRect().left,
+        ).toBeGreaterThanOrEqual(16);
+        await name.fill("Navigation follow-up");
         await dialog.getByLabelText("Objective").fill("Verify the full route.");
         const lead = dialog.getByRole("combobox", { name: "Lead thread" });
         await expect.element(lead, { timeout: 3500 }).toBeVisible();
@@ -454,7 +463,14 @@ it.effect(
         await using _app = await openApp(fixture.pageUrl);
         await page.getByRole("button", { name: "Add tracker link" }).click();
         const dialog = page.getByRole("dialog", { name: "Add tracker link" });
-        await dialog.getByLabelText("Tracker", { exact: true }).fill("Example Tracker");
+        const tracker = dialog.getByLabelText("Tracker", { exact: true });
+        await expect.element(tracker).toBeVisible();
+        expect(
+          tracker.element().getBoundingClientRect().left -
+            dialog.element().getBoundingClientRect().left,
+        ).toBeGreaterThanOrEqual(16);
+        await expect.element(dialog.getByRole("combobox", { name: "Link type" })).toBeVisible();
+        await tracker.fill("Example Tracker");
         await dialog.getByLabelText("Key", { exact: true }).fill("TASK-7");
         await dialog.getByLabelText("URL", { exact: true }).fill("ftp://tracker.example/task-7");
         await dialog.getByRole("button", { name: "Add link" }).click();

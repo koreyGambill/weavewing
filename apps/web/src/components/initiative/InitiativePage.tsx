@@ -4,12 +4,19 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { isElectron } from "../../env";
 import { connectedGroupReadStatesAtom, groupReadStateAtom } from "../../state/groups";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -177,30 +184,32 @@ function InitiativeContent({
                   Reopen initiative
                 </Button>
               ) : (
-                <Select<string>
-                  items={initiativeStatuses}
-                  value={status}
-                  disabled={mutation.pending}
-                  onValueChange={(value) => {
-                    if (value === "active" || value === "paused" || value === "done")
-                      void mutation.change({
-                        type: "group.set-status",
-                        groupId: initiative.id,
-                        status: value,
-                      });
-                  }}
-                >
-                  <SelectTrigger size="xs" aria-label="Initiative status">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {initiativeStatuses.map(({ value, label }) => (
-                      <SelectItem value={value} key={value}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                <div className="w-fit">
+                  <Select<string>
+                    items={initiativeStatuses}
+                    value={status}
+                    disabled={mutation.pending}
+                    onValueChange={(value) => {
+                      if (value === "active" || value === "paused" || value === "done")
+                        void mutation.change({
+                          type: "group.set-status",
+                          groupId: initiative.id,
+                          status: value,
+                        });
+                    }}
+                  >
+                    <SelectTrigger size="xs" aria-label="Initiative status">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {initiativeStatuses.map(({ value, label }) => (
+                        <SelectItem value={value} key={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
               )}
             </>
           )}
@@ -323,6 +332,7 @@ function InitiativeEditor({
   const [name, setName] = useState(initial.name);
   const [notes, setNotes] = useState(initial.notes);
   const [lead, setLead] = useState<ThreadId | null>(initial.leadThread?.threadId ?? null);
+  const leadId = useId();
   const leadItems = [
     { value: "", label: "No lead" },
     ...candidates.map((thread) => ({ value: thread.id, label: thread.title })),
@@ -334,10 +344,9 @@ function InitiativeEditor({
         if (!open) onClose();
       }}
     >
-      <DialogContent>
-        <DialogTitle>Edit initiative</DialogTitle>
+      <DialogPopup>
         <form
-          className="space-y-3"
+          className="flex min-h-0 flex-col"
           onSubmit={async (event) => {
             event.preventDefault();
             const groupId = initiative.id;
@@ -350,49 +359,57 @@ function InitiativeEditor({
             if (commands.length === 0 || (await mutation.change(...commands))) onClose();
           }}
         >
-          <label className="block text-sm">
-            Name
-            <Input
-              required
-              maxLength={512}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <label className="block text-sm">
-            Objective
-            <Textarea
-              maxLength={2000}
-              value={notes}
-              onChange={(event) => setNotes(event.target.value)}
-            />
-          </label>
-          <Select<string>
-            items={leadItems}
-            value={lead ?? ""}
-            onValueChange={(value) =>
-              setLead(candidates.find((thread) => thread.id === value)?.id ?? null)
-            }
-          >
-            <SelectTrigger aria-label="Lead thread">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {leadItems.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogHeader>
+            <DialogTitle>Edit initiative</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <label className="grid gap-1.5 text-sm">
+              Name
+              <Input
+                required
+                maxLength={512}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm">
+              Objective
+              <Textarea
+                maxLength={2000}
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+              />
+            </label>
+            <div className="grid gap-1.5 text-sm">
+              <label htmlFor={leadId}>Lead thread</label>
+              <Select<string>
+                items={leadItems}
+                value={lead ?? ""}
+                onValueChange={(value) =>
+                  setLead(candidates.find((thread) => thread.id === value)?.id ?? null)
+                }
+              >
+                <SelectTrigger id={leadId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {leadItems.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            {mutation.error && <p role="alert">{mutation.error}</p>}
+          </DialogPanel>
           <DialogFooter>
             <Button type="submit" disabled={!name.trim() || !mutation.allowed || mutation.pending}>
               Save initiative
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
+      </DialogPopup>
     </Dialog>
   );
 }
