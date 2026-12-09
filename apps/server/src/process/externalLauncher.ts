@@ -16,6 +16,7 @@ import {
 import { resolveEditorCommand } from "@weave/shared/editor";
 import * as HostProcess from "@weave/shared/HostProcess";
 import {
+  CommandAvailability,
   isCommandAvailable,
   resolveSpawnCommand,
   withPathDirectoryListings,
@@ -222,6 +223,18 @@ function resolveWslPowerShellPath(): string {
 // WSL automount roots vary; resolve PowerShell via PATH to match launchEditor's availability check.
 const WSL_POWERSHELL_COMMAND = "powershell.exe";
 
+const WSL_EXPLORER_PATH = "/mnt/c/Windows/explorer.exe";
+
+const resolveWslWindowsCommand = Effect.fn("externalLauncher.resolveWslWindowsCommand")(function* (
+  command: string,
+  fallback: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const available = yield* CommandAvailability;
+  if (yield* available(command, { env })) return command;
+  return (yield* available(fallback, { env })) ? fallback : undefined;
+});
+
 function shouldUseWindowsHostFromWsl(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv = {},
@@ -345,7 +358,10 @@ const resolveUsableFileManagerCommand = Effect.fn(
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   const command = fileManagerCommandForPlatform(platform, env);
-  if (command !== undefined && (yield* isUsableFileManagerCommand(command, env))) {
+  if (command === "explorer.exe") {
+    const explorer = yield* resolveWslWindowsCommand(command, WSL_EXPLORER_PATH, env);
+    if (explorer !== undefined) return explorer;
+  } else if (command !== undefined && (yield* isUsableFileManagerCommand(command, env))) {
     return command;
   }
   if (
@@ -379,8 +395,9 @@ const fileManagerRevealKindForPlatform = Effect.fn(
   if (shouldUseWindowsHostFromWsl(platform, env)) {
     if (
       env.WSL_DISTRO_NAME?.trim() &&
-      (yield* isCommandAvailable("explorer.exe", { env })) &&
-      (yield* isCommandAvailable(WSL_POWERSHELL_COMMAND, { env }))
+      (yield* resolveWslWindowsCommand("explorer.exe", WSL_EXPLORER_PATH, env)) !== undefined &&
+      (yield* resolveWslWindowsCommand(WSL_POWERSHELL_COMMAND, resolveWslPowerShellPath(), env)) !==
+        undefined
     ) {
       return "file-explorer";
     }
@@ -614,7 +631,8 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     target,
     command,
     args:
-      command === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
+      (command === "explorer.exe" || command === WSL_EXPLORER_PATH) &&
+      env.WSL_DISTRO_NAME !== undefined
         ? [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)]
         : [target],
   };
@@ -675,11 +693,16 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
   }
 
   if (
-    command === "explorer.exe" &&
+    (command === "explorer.exe" || command === WSL_EXPLORER_PATH) &&
     shouldUseWindowsHostFromWsl(platform, env) &&
     env.WSL_DISTRO_NAME !== undefined
   ) {
-    if (yield* isCommandAvailable(WSL_POWERSHELL_COMMAND, { env })) {
+    const powershell = yield* resolveWslWindowsCommand(
+      WSL_POWERSHELL_COMMAND,
+      resolveWslPowerShellPath(),
+      env,
+    );
+    if (powershell !== undefined) {
       // WSL names may contain quotes that Explorer's /select cannot encode.
       // Open the parent through the shell so replacement managers still apply.
       const path = yield* Path.Path;
@@ -694,7 +717,7 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
       const source = explorerTarget.includes('"')
         ? `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)}`
         : buildFileManagerRevealPowerShellSource(explorerTarget, parent);
-      return powerShellFileManagerLaunch(target, source, WSL_POWERSHELL_COMMAND);
+      return powerShellFileManagerLaunch(target, source, powershell);
     }
     if (hasGraphicalLinuxSession(env) && (yield* isUsableFileManagerCommand("xdg-open", env))) {
       const path = yield* Path.Path;
@@ -704,7 +727,7 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
     return {
       editor: "file-manager",
       target,
-      command: "explorer.exe",
+      command,
       args: [yield* resolveWslFileManagerPath(path.dirname(target), env.WSL_DISTRO_NAME)],
     };
   }

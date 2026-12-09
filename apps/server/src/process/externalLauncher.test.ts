@@ -19,7 +19,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { EDITORS } from "@weave/contracts";
 import { resolveEditorCommand } from "@weave/shared/editor";
 import * as HostProcess from "@weave/shared/HostProcess";
-import { SpawnExecutableResolution } from "@weave/shared/shell";
+import { CommandAvailability, SpawnExecutableResolution } from "@weave/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 
@@ -652,6 +652,29 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "detects the Windows file manager on the standard WSL mount without Windows PATH entries",
+  () =>
+    Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "file-manager");
+      assert.equal(yield* launcher.resolveFileManagerRevealKind(), "file-explorer");
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { PATH: "/usr/bin", WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: "/run/WSL/1_interop" },
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(CommandAvailability, (command) =>
+              Effect.succeed(command.startsWith("/mnt/c/Windows/")),
+            ),
+          ),
+        ),
+      ),
+    ),
+);
+
 const STOCK_FOLDER_VERB =
   "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n";
 
@@ -753,7 +776,13 @@ for (const wsl of [false, true]) {
                 command.command === "xdg-mime"
                   ? { stdout: "com.thisisgm.flea.desktop\n" }
                   : undefined,
-            }),
+            }).pipe(
+              Layer.provide(
+                Layer.succeed(CommandAvailability, (command) =>
+                  Effect.succeed(wsl && command === "explorer.exe"),
+                ),
+              ),
+            ),
           ),
         );
 
