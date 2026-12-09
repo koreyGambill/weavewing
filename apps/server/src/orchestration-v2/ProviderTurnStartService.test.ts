@@ -522,6 +522,8 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
+  readonly recordDriver?: string;
+  readonly recordBefore?: { readonly covered: number; readonly latest: number };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
@@ -619,13 +621,21 @@ function makeLocalCommandHarness(input: {
   const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
     id: providerThreadId,
     driver: ProviderDriverKind.make(
-      input.nativeGoals === undefined ? "codex" : (input.goalDriver ?? "opencode"),
+      input.recordDriver ??
+        (input.nativeGoals === undefined ? "codex" : (input.goalDriver ?? "opencode")),
     ),
     providerInstanceId: newInstanceId,
     providerSessionId: input.missingProviderSession === true ? null : providerSessionId,
     appThreadId: threadId,
     ownerNodeId: null,
-    nativeThreadRef: null,
+    nativeThreadRef:
+      input.recordBefore === undefined
+        ? null
+        : {
+            driver: ProviderDriverKind.make(input.recordDriver ?? "codex"),
+            nativeId: "side-chat-native",
+            strength: "strong",
+          },
     nativeConversationHeadRef: null,
     status: "not_loaded",
     firstRunOrdinal: 2,
@@ -1215,6 +1225,9 @@ function makeLocalCommandHarness(input: {
     lastError: null,
   };
   const startTurn = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
+  const notePromptDelivery = vi.fn<ThreadRecord["Service"]["notePromptDelivery"]>(
+    () => Effect.void,
+  );
   const sideChatThread = {
     ...providerThread,
     nativeThreadRef: {
@@ -1419,6 +1432,12 @@ function makeLocalCommandHarness(input: {
               headerTokens: 0,
               estimatedTokens: 0,
             }),
+          promptDeliveryState: ({ replayCompactions }) =>
+            Effect.succeed({
+              covered: input.recordBefore?.covered ?? null,
+              latest: replayCompactions ? (input.recordBefore?.latest ?? 0) : 0,
+            }),
+          notePromptDelivery,
         }),
         input.discovery === undefined
           ? Layer.empty
@@ -1537,6 +1556,7 @@ function makeLocalCommandHarness(input: {
     writeIfRunCurrent,
     startRootRun,
     startTurn,
+    notePromptDelivery,
     forkThread,
     interruptTurn,
     tryHandlePromptCommand,
@@ -2509,6 +2529,73 @@ effectIt.effect("includes the record preview text in the first prompt of a new c
       withInlineContext(record, "Continue the release."),
     );
   }),
+);
+
+effectIt.effect.each([
+  ["claudeAgent", false],
+  ["codex", false],
+  ["cursor", false],
+  ["acpRegistry", true],
+  ["antigravity", true],
+  ["fx", true],
+  ["grok", true],
+  ["kiro", true],
+  ["muse", true],
+  ["opencode", true],
+  ["pi", true],
+] as const)(
+  "uses %s's record delivery policy after the first prompt",
+  (driver, observesCompaction) =>
+    Effect.gen(function* () {
+      const threadRecord = "A confirmed release record.";
+      for (const latest of [0, 12]) {
+        const harness = makeLocalCommandHarness({
+          text: "Continue the release.",
+          threadRecord,
+          recordDriver: driver,
+          recordBefore: { covered: 0, latest },
+        });
+        yield* harness.start;
+        const shouldSend = observesCompaction && latest > 0;
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+          shouldSend
+            ? withInlineContext(threadRecord, "Continue the release.")
+            : "Continue the release.",
+        );
+        if (shouldSend)
+          expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), latest);
+        else expect(harness.notePromptDelivery).not.toHaveBeenCalled();
+      }
+    }),
+);
+
+effectIt.effect.each(["goal", "resume"] as const)(
+  "keeps post-compaction record delivery pending across a %s turn",
+  (mode) =>
+    Effect.gen(function* () {
+      const common = {
+        threadRecord: "A confirmed release record.",
+        recordDriver: "opencode",
+        recordBefore: { covered: 0, latest: 12 },
+      };
+      const deferred = makeLocalCommandHarness({
+        ...common,
+        text: mode === "goal" ? "/goal finish the release" : "",
+        nativeGoals: true,
+        manualContinuation: mode === "resume",
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* deferred.start;
+      expect(deferred.startTurn).toHaveBeenCalledOnce();
+      expect(deferred.startTurn.mock.calls[0]?.[0].message.text).not.toContain(common.threadRecord);
+      expect(deferred.notePromptDelivery).not.toHaveBeenCalled();
+      const followUp = makeLocalCommandHarness({ ...common, text: "Continue the release." });
+      yield* followUp.start;
+      expect(followUp.startTurn.mock.calls[0]?.[0].message.text).toBe(
+        withInlineContext(common.threadRecord, "Continue the release."),
+      );
+      expect(followUp.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
+    }),
 );
 
 effectIt.effect("lists tasks in a session without the question tools", () =>

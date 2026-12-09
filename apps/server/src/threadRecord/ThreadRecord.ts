@@ -15,6 +15,7 @@ import {
   type ThreadRecordReadInput,
   type ThreadRecordRetireInput,
   type ThreadRecordReviseInput,
+  type ProviderThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +27,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { renderThreadRecord } from "./renderThreadRecord.ts";
 
 type Author = ThreadRecordEntry["author"];
+
+type PromptDeliveryKey = {
+  readonly providerThreadId: ProviderThreadId;
+  readonly nativeThreadId: string;
+};
 
 export class ThreadRecord extends Context.Service<
   ThreadRecord,
@@ -53,6 +59,18 @@ export class ThreadRecord extends Context.Service<
         OrchestrationV2ContextTransfer,
         "sourceThreadId" | "targetThreadId" | "createdAt"
       >,
+    ) => Effect.Effect<void, ThreadRecordError>;
+    /** Read the latest covered and observed compaction ordinals for a provider conversation. */
+    readonly promptDeliveryState: (
+      key: PromptDeliveryKey & { readonly threadId: ThreadId; readonly replayCompactions: boolean },
+    ) => Effect.Effect<
+      { readonly covered: number | null; readonly latest: number },
+      ThreadRecordError
+    >;
+    /** Acknowledge only the compactions known before the accepted prompt. */
+    readonly notePromptDelivery: (
+      key: PromptDeliveryKey,
+      throughCompaction: number,
     ) => Effect.Effect<void, ThreadRecordError>;
   }
 >()("weave/threadRecord/ThreadRecord") {}
@@ -184,6 +202,35 @@ const make = Effect.gen(function* () {
   );
 
   return ThreadRecord.of({
+    promptDeliveryState: Effect.fn("ThreadRecord.promptDeliveryState")(function* ({
+      providerThreadId,
+      nativeThreadId,
+      threadId,
+      replayCompactions,
+    }) {
+      const [row] = yield* sql<{ covered: number | null; latest: number }>`
+          SELECT
+            (SELECT compaction_ordinal FROM thread_record_prompt_deliveries
+             WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}) AS covered,
+            CASE WHEN ${replayCompactions ? 1 : 0} = 1 THEN COALESCE((
+              SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThreadId}
+                AND type = 'compaction' AND status = 'completed'
+            ), 0) ELSE 0 END AS latest
+        `;
+      return row!;
+    }, Effect.mapError(storage)),
+    notePromptDelivery: Effect.fn("ThreadRecord.notePromptDelivery")(function* (
+      { providerThreadId, nativeThreadId },
+      throughCompaction,
+    ) {
+      yield* sql`
+          INSERT INTO thread_record_prompt_deliveries (provider_thread_id, native_thread_id, compaction_ordinal)
+          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction})
+          ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
+            compaction_ordinal = MAX(compaction_ordinal, excluded.compaction_ordinal)
+        `;
+    }, Effect.mapError(storage)),
     snapshotFork: Effect.fn("ThreadRecord.snapshotFork")(function* ({
       sourceThreadId,
       targetThreadId,

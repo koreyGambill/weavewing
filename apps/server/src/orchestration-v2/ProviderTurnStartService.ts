@@ -23,6 +23,7 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
+  type ProviderDriverKind,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -105,6 +106,28 @@ export const SCRATCH_FOLDER_CONTEXT = {
   key: "scratch-folder",
   text: "This folder holds shared repositories; don't edit them here. Use /tmp for throwaway files and an Xwing environment you created for changes.",
 };
+
+function threadRecordDeliveryPolicy(driver: ProviderDriverKind) {
+  switch (driver) {
+    case "claudeAgent":
+    case "codex":
+      return "native";
+    case "pi":
+    case "opencode":
+    case "muse":
+    case "acpRegistry":
+    case "antigravity":
+    case "fx":
+    case "grok":
+    case "kiro":
+      return "compaction-item";
+    case "cursor":
+      // Cursor tracks compaction internally and does not publish a completed compaction item.
+      return "first-prompt";
+    default:
+      return "first-prompt";
+  }
+}
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -1179,26 +1202,21 @@ export const layer: Layer.Layer<
               Effect.map(({ text }) => text),
               Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })),
             );
-      const lastNativeTurn = projection.providerTurns.findLast(
-        (turn) => turn.providerThreadId === providerThread.id && turn.startedAt !== null,
-      );
-      const reportsCompaction =
-        providerThread.driver === "pi" || providerThread.driver === "opencode";
-      const lastNativeRun =
-        lastNativeTurn?.runAttemptId == null
+      const recordDeliveryKey = (target: OrchestrationV2ProviderThread) => ({
+        providerThreadId: target.id,
+        nativeThreadId: target.nativeThreadRef?.nativeId ?? "",
+      });
+      const recordState =
+        threadRecord === undefined || recordContext === ""
           ? undefined
-          : projection.attempts.find((past) => past.id === lastNativeTurn.runAttemptId)?.runId;
-      const compacted =
-        recordContext !== "" &&
-        reportsCompaction &&
-        lastNativeRun !== undefined &&
-        (yield* projectionStore.getThreadRecords(projection.thread.id, ["turnItems"], {
-          turnItemRunIds: [lastNativeRun],
-          turnItemTypes: ["compaction"],
-          turnItemStatuses: ["completed"],
-        })).turnItems.some(
-          (item) => item.type === "compaction" && item.providerThreadId === providerThread.id,
-        );
+          : yield* threadRecord
+              .promptDeliveryState({
+                ...recordDeliveryKey(providerThread),
+                threadId: projection.thread.id,
+                replayCompactions:
+                  threadRecordDeliveryPolicy(providerThread.driver) === "compaction-item",
+              })
+              .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       // Preflight, the occupancy estimate and delivery name overlapping items; each row is read once.
       const sourceItems = new Map<string, OrchestrationV2HistoricalMessage | null>();
       const readSources = Effect.fn("ProviderTurnStartService.readSources")(function* (
@@ -1247,18 +1265,15 @@ export const layer: Layer.Layer<
         // the provider as its exact text, and a resume continues the provider's own turn with
         // no new input; an answer still owed reaches the next ordinary turn.
         const questions = deferred || input.resume ? "" : waitingContext;
-        const startsConversation =
-          lastNativeTurn === undefined ||
-          input.target.id !== providerThread.id ||
-          input.target.nativeThreadRef?.nativeId !== providerThread.nativeThreadRef?.nativeId;
-        const nativeRestore =
-          input.target.driver === "claudeAgent" || input.target.driver === "codex";
-        const record =
-          deferred ||
-          input.resume ||
-          (!startsConversation && (nativeRestore || (reportsCompaction && !compacted)))
-            ? ""
-            : recordContext;
+        const sameConversation =
+          input.target.id === providerThread.id &&
+          input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
+        const recordDue =
+          recordState !== undefined &&
+          (!sameConversation ||
+            recordState.covered === null ||
+            recordState.latest > recordState.covered);
+        const record = deferred || input.resume || !recordDue ? "" : recordContext;
         const context = [
           input.history,
           rewindSummaryContext,
@@ -1276,6 +1291,8 @@ export const layer: Layer.Layer<
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
+          deliveredRecordOrdinal:
+            record === "" ? undefined : sameConversation ? (recordState?.latest ?? 0) : 0,
         };
       };
       // A one-character history stands in so the separators history brings are measured too.
@@ -2711,6 +2728,7 @@ export const layer: Layer.Layer<
               sideChatContext,
               rewindSummary,
               rewindSummaryContext,
+              deliveredRecordOrdinal,
             } = promptFor({ ...promptShape, history: delivery.context });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
@@ -2746,6 +2764,23 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
+                ...(threadRecord === undefined || deliveredRecordOrdinal === undefined
+                  ? []
+                  : [
+                      threadRecord
+                        .notePromptDelivery(
+                          recordDeliveryKey(runningProviderThread),
+                          deliveredRecordOrdinal,
+                        )
+                        .pipe(
+                          Effect.catch((cause) =>
+                            Effect.logWarning("Failed to record accepted thread record delivery", {
+                              runId,
+                              cause,
+                            }),
+                          ),
+                        ),
+                    ]),
                 ...(!delivery.deferred && projection.thread.pendingContextCarry !== undefined
                   ? [clearPendingContextCarry(projection.thread.id, run.providerInstanceId)]
                   : []),

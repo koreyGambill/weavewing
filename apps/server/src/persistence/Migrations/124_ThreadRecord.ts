@@ -29,4 +29,12 @@ export default Effect.gen(function* () {
       thread_id TEXT PRIMARY KEY
     )
   `;
+  yield* sql`
+    CREATE TABLE thread_record_prompt_deliveries (
+      provider_thread_id TEXT NOT NULL,
+      native_thread_id TEXT NOT NULL,
+      compaction_ordinal INTEGER NOT NULL,
+      PRIMARY KEY (provider_thread_id, native_thread_id)
+    )
+  `;
 });

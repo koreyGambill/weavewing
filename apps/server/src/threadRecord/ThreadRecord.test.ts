@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProviderInstanceId,
+  ProviderThreadId,
   ThreadId,
   ThreadRecordEntry,
   type ThreadRecordDraft,
@@ -289,6 +290,36 @@ it.effect("keeps space for confirmed instructions while the proposal budget is f
       confirmed.id,
     ]);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "tracks completed compactions through an accepted prompt without losing a later one",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("record-compaction-cursor");
+      const providerThreadId = ProviderThreadId.make("native-record-conversation");
+      const key = { providerThreadId, nativeThreadId: "native-record" };
+      const read = { ...key, threadId, replayCompactions: true };
+      const sql = yield* SqlClient.SqlClient;
+      const record = yield* ThreadRecord.ThreadRecord;
+      const compaction = (ordinal: number, status: string) => sql`
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at, payload_json)
+      VALUES (${String(ordinal)}, ${threadId}, ${providerThreadId}, ${ordinal}, 'compaction', ${status}, '1970-01-01T00:00:00Z', '{}')
+    `;
+      yield* createThread(threadId);
+      expect(yield* record.promptDeliveryState(read)).toEqual({ covered: null, latest: 0 });
+      yield* compaction(10, "completed");
+      yield* compaction(11, "failed");
+      const selected = yield* record.promptDeliveryState(read);
+      expect(selected).toEqual({ covered: null, latest: 10 });
+      yield* compaction(12, "completed");
+      yield* record.notePromptDelivery(key, selected.latest);
+      expect(yield* record.promptDeliveryState(read)).toEqual({ covered: 10, latest: 12 });
+      yield* record.notePromptDelivery(key, 12);
+      yield* record.notePromptDelivery(key, 10);
+      expect(yield* record.promptDeliveryState(read)).toEqual({ covered: 12, latest: 12 });
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect(
