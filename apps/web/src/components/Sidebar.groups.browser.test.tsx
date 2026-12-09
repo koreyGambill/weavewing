@@ -277,6 +277,14 @@ async function mountGroupsFixture(
   };
 }
 
+async function openGroupActions(name: string) {
+  const actions = page.getByRole("button", { name: `${name} group actions`, exact: true });
+  await expect.element(actions).toBeInTheDocument();
+  // Keyboard activation bypasses the guard for rows that just entered or moved.
+  await act(() => (actions.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+}
+
 it("moves grouped threads between groups and onto Pinned", async () => {
   await using stack = new AsyncDisposableStack();
   const {
@@ -418,7 +426,7 @@ it("manages initiatives from the sidebar and palette", async () => {
   await expect
     .element(airfield.getByRole("link", { name: "Open initiative Airfield" }))
     .toHaveAttribute("href", expect.stringContaining(`?initiativeEnvironment=${ENVIRONMENT_ID}`));
-  await airfield.getByRole("button", { name: "Airfield group actions" }).click();
+  await openGroupActions("Airfield");
   await expect
     .element(page.getByRole("menuitem", { name: "Open initiative", exact: true }))
     .toBeVisible();
@@ -442,7 +450,7 @@ it("keeps the Project group dialog open when creation fails", async () => {
     await page.getByRole("menuitemradio", { name, exact: true }).click();
   }
   await groupBy("Project");
-  await page.getByRole("button", { name: "Demo group actions" }).click();
+  await openGroupActions("Demo");
   await page.getByRole("menuitem", { name: "New group", exact: true }).click();
   await expect.element(page.getByRole("textbox", { name: "Group name" })).toBeVisible();
   await page.getByRole("textbox", { name: "Group name" }).fill("Rejected group");
@@ -584,7 +592,7 @@ it("converts an initiative without goals back to a plain group", async () => {
   const row = page.getByTestId("sidebar-thread-group").filter({ hasText: "Empty initiative" });
   const open = row.getByRole("link", { name: "Open initiative Empty initiative" });
   await expect.element(open).toBeInTheDocument();
-  await row.getByRole("button", { name: "Empty initiative group actions" }).click();
+  await openGroupActions("Empty initiative");
   await page.getByRole("menuitem", { name: "Convert to group", exact: true }).click();
   await expect.element(open).not.toBeInTheDocument();
   await expect.element(row).toBeVisible();
