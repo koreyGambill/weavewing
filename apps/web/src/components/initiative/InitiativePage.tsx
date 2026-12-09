@@ -24,8 +24,14 @@ import { GoalHistory } from "./GoalHistory";
 import { GoalEditor, ThreadLink } from "./GoalRows";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { GoalList } from "./GoalsStrip";
-import { initiativeGoals, sameThread } from "./goals";
-import { useCanEditGoals, useGoalMutation, useInitiativesEnabled } from "./state";
+import { goalLinkedThreads, initiativeGoals, sameThread } from "./goals";
+import {
+  useCanEditGoals,
+  useGoalMutation,
+  useInitiativesEnabled,
+  useLinkedThreadFamilies,
+  useLiveShellEnvironments,
+} from "./state";
 
 const initiativeStatuses = [
   { value: "active", label: "Active" },
@@ -129,7 +135,9 @@ function InitiativeContent({
   const status = initiative.status ?? "active";
   const [adding, setAdding] = useState(false);
   const [history, setHistory] = useState(false);
-  const rows = initiativeGoals(projection, initiative, threads);
+  const live = useLiveShellEnvironments();
+  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, live);
+  const rows = initiativeGoals(projection, initiative, threads, live);
   const members = projection.memberships
     .filter((member) => member.groupId === initiative.id)
     .toSorted((a, b) => a.order - b.order)

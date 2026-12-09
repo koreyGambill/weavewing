@@ -1,11 +1,21 @@
 import { randomUUID } from "../../lib/utils";
 import { useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
-import { CommandId, WS_METHODS, type EnvironmentId, type GroupCommand } from "@weave/contracts";
-import { useState } from "react";
+import {
+  CommandId,
+  WS_METHODS,
+  type EnvironmentId,
+  type GroupCommand,
+  type ScopedThreadRef,
+} from "@weave/contracts";
+import { useEffect, useState } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useClientSettings } from "../../hooks/useSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
+import { liveShellEnvironmentIdsAtom } from "../../state/shell";
+import { threadFamilies } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -25,6 +35,53 @@ export function useGroupProjection(environmentId: EnvironmentId | null) {
   return useEnvironmentQuery(
     enabled && environmentId ? groupProjectionQueryAtom(environmentId) : null,
   );
+}
+
+/** Environments whose thread shells reflect the server now; goal status trusts only these. */
+export function useLiveShellEnvironments() {
+  return useAtomValue(liveShellEnvironmentIdsAtom);
+}
+
+/**
+ * Keeps the families of linked threads a live shell leaves out (idle subagents, older settled
+ * threads) in the shell rows, so goal status reads their real state instead of a missing one.
+ */
+export function useLinkedThreadFamilies(
+  linked: readonly ScopedThreadRef[],
+  threads: ReadonlyArray<{ environmentId: EnvironmentId; id: ScopedThreadRef["threadId"] }>,
+  live: ReadonlySet<EnvironmentId>,
+) {
+  const listed = new Set(
+    threads.map((thread) =>
+      scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    ),
+  );
+  // Sticks to a held thread while it stays linked, so the row its family brings in does not release it.
+  const [held, setHeld] = useState("[]");
+  const wasHeld = new Set(JSON.parse(held) as string[]);
+  const next = JSON.stringify(
+    [
+      ...new Set(
+        linked
+          .filter((ref) => {
+            const key = scopedThreadKey(ref);
+            return wasHeld.has(key) || (live.has(ref.environmentId) && !listed.has(key));
+          })
+          .map(scopedThreadKey),
+      ),
+    ].toSorted(),
+  );
+  if (next !== held) setHeld(next);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- holds linked threads' families in the thread family registry while a goal view shows them
+  useEffect(() => {
+    const releases = (JSON.parse(held) as string[]).map((key) => {
+      const ref = parseScopedThreadKey(key);
+      return ref ? threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId) : null;
+    });
+    return () => {
+      for (const release of releases) release?.();
+    };
+  }, [held]);
 }
 
 export function useCanEditGoals(environmentId: EnvironmentId | null) {

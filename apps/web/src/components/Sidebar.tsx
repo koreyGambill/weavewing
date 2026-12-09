@@ -150,7 +150,8 @@ import { sidebarRowDetailsLineEnabled } from "./sidebar/sidebarRowItems";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
-import { goalStatus, initiativeGoals } from "./initiative/goals";
+import { goalLinkedThreads, goalStatus, initiativeGoals } from "./initiative/goals";
+import { useLinkedThreadFamilies, useLiveShellEnvironments } from "./initiative/state";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import { isSidebarGroupVisible, useServerThreadGroups } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1700,6 +1701,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverGroups.visibleRecords.map((group) => [group.id, group]),
   );
   const shellsByKey = new Map(threads.map((thread) => [threadShellKey(thread), thread]));
+  const liveEnvironments = useLiveShellEnvironments();
+  const initiatives = initiativesEnabled
+    ? serverGroups.visibleRecords.filter((group) => group.kind === "initiative")
+    : [];
+  useLinkedThreadFamilies(
+    initiatives.flatMap((group) => {
+      const projection = serverGroups.projections.get(group.homeProject.environmentId);
+      return projection ? goalLinkedThreads(projection, group) : [];
+    }),
+    threads,
+    liveEnvironments,
+  );
   const initiativeViews = new Map(
     serverGroups.visibleRecords.flatMap((group) => {
       if (!initiativesEnabled || group.kind !== "initiative") return [];
@@ -1714,7 +1727,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           relation: member.relation,
           shell: shellsByKey.get(scopedThreadKey(member.thread)),
         }));
-      const goals = initiativeGoals(projection, group, threads);
+      const goals = initiativeGoals(projection, group, threads, liveEnvironments);
       const needsUser =
         goalStatus(group, lead, links).kind === "on you" ||
         goals.some(({ status }) => status.kind === "on you");

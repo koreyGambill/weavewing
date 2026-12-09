@@ -1,4 +1,10 @@
-import type { Group, GroupMembership, GroupProjection, ScopedThreadRef } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  Group,
+  GroupMembership,
+  GroupProjection,
+  ScopedThreadRef,
+} from "@weave/contracts";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -29,6 +35,11 @@ function needsUser(thread: GoalThread | undefined) {
   );
 }
 
+/**
+ * Derives a goal's status from its linked threads. A link whose `shell` is `undefined` has no
+ * current data (not loaded yet, or its environment is not live), so it never counts as finished:
+ * the goal reads "unknown" unless known threads already show it needs the user, is working, or failed.
+ */
 export function goalStatus(
   goal: Pick<Group, "status">,
   lead: GoalThread | undefined,
@@ -44,6 +55,7 @@ export function goalStatus(
   if (count) return { kind: "working" as const, count };
   if (helpers.some((thread) => thread?.runtime?.status === "failed"))
     return { kind: "failed" as const, count: 0 };
+  if (links.some((link) => link.shell === undefined)) return { kind: "unknown" as const, count: 0 };
   if (!helpers.length) return { kind: "not started" as const, count: 0 };
   return { kind: "all finished" as const, count: 0 };
 }
@@ -60,10 +72,25 @@ export function mostPressing<
     )[0];
 }
 
-export function initiativeGoals(
+/** Every thread linked to one of the initiative's goals, for loading their data. */
+export function goalLinkedThreads(projection: GroupProjection, initiative: Group) {
+  const goals = new Set(
+    projection.groups
+      .filter((goal) => goal.kind === "goal" && goal.parentId === initiative.id)
+      .map((goal) => goal.id),
+  );
+  return projection.memberships
+    .filter((link) => goals.has(link.groupId))
+    .map((link) => link.thread);
+}
+
+export function initiativeGoals<
+  T extends GoalThread & Pick<EnvironmentThreadShell, "environmentId" | "id">,
+>(
   projection: GroupProjection,
   initiative: Group,
-  threads: readonly EnvironmentThreadShell[],
+  threads: readonly T[],
+  liveEnvironments: ReadonlySet<EnvironmentId>,
 ) {
   const lookup = (ref: ScopedThreadRef | null) =>
     ref
@@ -71,7 +98,10 @@ export function initiativeGoals(
           sameThread(ref, { environmentId: thread.environmentId, threadId: thread.id }),
         )
       : undefined;
-  const lead = lookup(initiative.leadThread);
+  // A shell from an environment that is not live may be a stale cache, so status ignores it.
+  const current = (ref: ScopedThreadRef | null) =>
+    ref && liveEnvironments.has(ref.environmentId) ? lookup(ref) : undefined;
+  const lead = current(initiative.leadThread);
   return projection.groups
     .filter((goal) => goal.kind === "goal" && goal.parentId === initiative.id)
     .toSorted((a, b) => a.order - b.order)
@@ -88,6 +118,13 @@ export function initiativeGoals(
             shell !== undefined &&
             Date.parse(shell.updatedAt) > Date.parse(goal.notesEditedAt ?? ""),
         );
-      return { goal, links, stale, status: goalStatus(goal, lead, links) };
+      const status = goalStatus(
+        goal,
+        lead,
+        links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
+      );
+      return { goal, links, stale, status };
     });
 }
+
+export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];

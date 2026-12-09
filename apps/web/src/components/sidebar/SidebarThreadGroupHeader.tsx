@@ -348,6 +348,7 @@ const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> =
   failed: "bg-error",
   working: "bg-info",
   "all finished": "bg-muted-foreground",
+  unknown: "bg-muted-foreground/40",
   done: "bg-muted-foreground",
   dropped: "bg-muted-foreground",
 };

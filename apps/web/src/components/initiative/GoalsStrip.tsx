@@ -3,6 +3,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  CircleHelpIcon,
   CircleSlashIcon,
   FlagIcon,
   HistoryIcon,
@@ -23,8 +24,19 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { GoalEditor, GoalRow } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
-import { initiativeGoals, mostPressing, sameThread } from "./goals";
-import { useCanEditGoals, useGroupProjection } from "./state";
+import {
+  goalLinkedThreads,
+  initiativeGoals,
+  mostPressing,
+  sameThread,
+  type InitiativeGoalRow,
+} from "./goals";
+import {
+  useCanEditGoals,
+  useGroupProjection,
+  useLinkedThreadFamilies,
+  useLiveShellEnvironments,
+} from "./state";
 
 export function GoalsStrip({
   environmentId,
@@ -97,6 +109,7 @@ const counts = [
   ["working", "Working", MoreHorizontalIcon],
   ["all finished", "All finished", CheckIcon],
   ["failed", "Failed", XIcon],
+  ["unknown", "Unknown", CircleHelpIcon],
 ] as const;
 
 function LeadGoalsStrip({
@@ -111,7 +124,9 @@ function LeadGoalsStrip({
   focusedGoal: string | undefined;
 }) {
   const threads = useThreadShells();
-  const rows = initiativeGoals(projection, initiative, threads);
+  const live = useLiveShellEnvironments();
+  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, live);
+  const rows = initiativeGoals(projection, initiative, threads, live);
   const [view, setView] = useState<"goals" | "history" | null>(focusedGoal ? "goals" : null);
   const [filter, setFilter] = useState<string | null>(null);
   const [selectedGoal, setSelectedGoal] = useState(focusedGoal);
@@ -278,8 +293,8 @@ export function GoalList({
   environmentId: EnvironmentId;
   initiative: Group;
   threads: readonly EnvironmentThreadShell[];
-  rows: ReturnType<typeof initiativeGoals>;
-  allRows: ReturnType<typeof initiativeGoals>;
+  rows: readonly InitiativeGoalRow[];
+  allRows: readonly InitiativeGoalRow[];
   onAdd: (() => void) | undefined;
 }) {
   return (

@@ -18,10 +18,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
-import { type initiativeGoals } from "./goals";
+import type { InitiativeGoalRow } from "./goals";
 import { useGoalMutation } from "./state";
-
-type GoalRowData = ReturnType<typeof initiativeGoals>[number];
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
@@ -138,7 +136,7 @@ export function GoalRow({
   previousOrder,
   nextOrder,
 }: {
-  row: GoalRowData;
+  row: InitiativeGoalRow;
   initiative: Group;
   environmentId: EnvironmentId;
   threads: readonly EnvironmentThreadShell[];
