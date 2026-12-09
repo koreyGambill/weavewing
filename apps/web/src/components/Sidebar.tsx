@@ -150,7 +150,7 @@ import { sidebarRowDetailsLineEnabled } from "./sidebar/sidebarRowItems";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
-import { initiativeGoals } from "./initiative/goals";
+import { goalStatus, initiativeGoals } from "./initiative/goals";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
 import { isSidebarGroupVisible, useServerThreadGroups } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1700,6 +1700,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverGroups.visibleRecords.map((group) => [group.id, group]),
   );
   const shellsByKey = new Map(threads.map((thread) => [threadShellKey(thread), thread]));
+  const initiativeViews = new Map(
+    serverGroups.visibleRecords.flatMap((group) => {
+      if (!initiativesEnabled || group.kind !== "initiative") return [];
+      const projection = serverGroups.projections.get(group.homeProject.environmentId);
+      if (!projection) return [];
+      const lead = group.leadThread
+        ? shellsByKey.get(scopedThreadKey(group.leadThread))
+        : undefined;
+      const links = projection.memberships
+        .filter((member) => member.groupId === group.id)
+        .map((member) => ({
+          relation: member.relation,
+          shell: shellsByKey.get(scopedThreadKey(member.thread)),
+        }));
+      const goals = initiativeGoals(projection, group, threads);
+      const needsUser =
+        goalStatus(group, lead, links).kind === "on you" ||
+        goals.some(({ status }) => status.kind === "on you");
+      return [[group.id, { goals, needsUser }] as const];
+    }),
+  );
   const projectsByGroup = new Map(
     groupRecords
       .filter((group) => !initiativesEnabled || group.status !== "done")
@@ -5012,11 +5033,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const renderedThreads = new Set<string>();
                       function renderGoals(group: Group | undefined, key: string) {
                         if (!initiativesEnabled || group?.kind !== "initiative") return [];
-                        const projection = serverGroups.projections.get(
-                          group.homeProject.environmentId,
-                        );
-                        if (!projection) return [];
-                        return initiativeGoals(projection, group, threads).flatMap(
+                        return (initiativeViews.get(group.id)?.goals ?? []).flatMap(
                           ({ goal, links, status }) =>
                             status.kind === "done" || status.kind === "dropped"
                               ? []
@@ -5241,7 +5258,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     ? { navigationParent: sidebarThreadGroupRowId(record.parentId) }
                                     : {})}
                                   {...(initiativesEnabled && record?.kind === "initiative"
-                                    ? { initiative: record }
+                                    ? {
+                                        initiative: record,
+                                        initiativeNeedsUser:
+                                          initiativeViews.get(record.id)?.needsUser ?? false,
+                                      }
                                     : {})}
                                   initiativeStatus={
                                     initiativesEnabled && record?.kind === "initiative"
@@ -5396,7 +5417,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       : 0
                                   }
                                   {...(initiativesEnabled && group.kind === "initiative"
-                                    ? { initiative: group }
+                                    ? {
+                                        initiative: group,
+                                        initiativeNeedsUser:
+                                          initiativeViews.get(group.id)?.needsUser ?? false,
+                                      }
                                     : {})}
                                   initiativeStatus={
                                     initiativesEnabled && group.kind === "initiative"

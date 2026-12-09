@@ -106,6 +106,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   navigationParent?: string;
   initiativeStatus?: string | null;
   initiative?: Group;
+  initiativeNeedsUser?: boolean;
   spanningProjects?: number;
   collapsed: boolean;
   renaming: boolean;
@@ -119,19 +120,21 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   const InitiativeIcon = props.initiativeStatus === "paused" ? PauseIcon : TargetIcon;
   const rowId = props.navigationRowId ?? sidebarThreadGroupRowId(groupId);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
+  const dot = props.initiativeNeedsUser
+    ? "attention"
+    : collapsed && !props.initiative
+      ? resolveSidebarFolderDot(
+          hiddenThreads.map((thread) => ({
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+          })),
+        )
+      : null;
   const { onContextMenu } = props;
   const openMenu =
     onContextMenu === undefined
@@ -330,7 +333,7 @@ export function SidebarGroupDropIndicator(props: { store: SidebarGroupDropStore 
   );
 }
 
-const GOAL_DOT = {
+const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> = {
   "on you": "bg-warning",
   blocked: "bg-warning",
   failed: "bg-error",
@@ -338,7 +341,7 @@ const GOAL_DOT = {
   "all finished": "bg-muted-foreground",
   done: "bg-muted-foreground",
   dropped: "bg-muted-foreground",
-} satisfies Record<ReturnType<typeof goalStatus>["kind"], string>;
+};
 
 export function SidebarGoalRow(props: {
   name: string;
@@ -347,7 +350,12 @@ export function SidebarGoalRow(props: {
 }) {
   return (
     <li className="ms-6 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-      <span className={cn("size-1.5 shrink-0 rounded-full", GOAL_DOT[props.status])}>
+      <span
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          GOAL_DOT[props.status] ?? "bg-muted-foreground",
+        )}
+      >
         <span className="sr-only">{props.status}</span>
       </span>
       <span className="min-w-0 flex-1 break-words">{props.name}</span>

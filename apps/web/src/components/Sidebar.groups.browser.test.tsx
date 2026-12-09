@@ -1,9 +1,12 @@
+import * as DateTime from "effect/DateTime";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
   GroupId,
+  ProjectId,
+  RuntimeRequestId,
   GroupMembershipId,
   IsoDateTime,
   type GroupProjection,
@@ -52,7 +55,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-async function mountGroupsFixture(stack: AsyncDisposableStack) {
+async function mountGroupsFixture(stack: AsyncDisposableStack, spanProjects = false) {
   function resetTools() {
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useToolSidebarStore.persist.clearStorage();
@@ -62,7 +65,20 @@ async function mountGroupsFixture(stack: AsyncDisposableStack) {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1400, 900);
-  const [grouped, loose] = [threadWithHistory("grouped", 1), threadWithHistory("loose", 1)];
+  const grouped = threadWithHistory("grouped", 1);
+  const otherProject = ProjectId.make("another-project");
+  const pendingShell = {
+    branch: "main",
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("question"),
+      kind: "user_input" as const,
+      createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+    },
+  };
+  const loose = {
+    ...threadWithHistory("loose", 1),
+    ...(spanProjects ? { projectId: otherProject, shell: pendingShell } : {}),
+  };
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const goalId = GroupId.make("86b733ac-ece5-4565-9c7c-bf1ca5b6fdce");
   const secondGroupId = GroupId.make("02c97ad2-d496-4c28-9929-a4129344dd46");
@@ -119,7 +135,13 @@ async function mountGroupsFixture(stack: AsyncDisposableStack) {
           status: "dropped",
         },
       ],
-      memberships: [membership(id, grouped, 0), membership(secondGroupId, grouped, 0)],
+      memberships: [
+        membership(id, grouped, 0),
+        membership(secondGroupId, grouped, 0),
+        ...(spanProjects
+          ? [membership(secondGroupId, loose, 1), membership(goalId, loose, 0)]
+          : []),
+      ],
     };
     return snapshot;
   });
@@ -128,6 +150,7 @@ async function mountGroupsFixture(stack: AsyncDisposableStack) {
   stack.use(
     installFakeEnvironment([grouped, loose], {
       acceptCommands: true,
+      ...(spanProjects ? { extraProjects: [{ id: otherProject, title: "Another project" }] } : {}),
       scopes,
       groups: {
         snapshot,
@@ -478,4 +501,17 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(page.getByText("Finish rollout")).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
   expect(mutations).not.toHaveBeenCalled();
+});
+
+it("shows the same initiative attention and goal status in each project", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountGroupsFixture(stack, true);
+  await page.getByRole("button", { name: /^View:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
+  const initiativeRows = page.getByTestId("sidebar-thread-group").filter({ hasText: "Also here" });
+  await vi.waitFor(() => expect(initiativeRows.elements()).toHaveLength(2));
+  for (const row of initiativeRows.elements()) expect(row.textContent).toContain("needs you");
+  const goals = page.getByText("Finish rollout", { exact: true });
+  expect(goals.elements()).toHaveLength(2);
+  for (const goal of goals.elements()) expect(goal.closest("li")?.textContent).toContain("on you");
 });
