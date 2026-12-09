@@ -368,6 +368,7 @@ describe("source file focus", () => {
     { canWrite: false, maximized: true },
     { canWrite: true, maximized: false, closeButton: true },
     { canWrite: false, maximized: false, closeButton: true },
+    { canWrite: true, maximized: true, closeButton: true },
   ])(
     "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton)",
     async ({ canWrite, maximized, closeButton }) => {
@@ -505,7 +506,7 @@ describe("source file focus", () => {
         await userEvent.keyboard("{Escape}");
         expect(layout().maximizedGroupId).toBeNull();
       }
-      if (!closeButton || !canWrite) expect(focusAfterClose).toBe(fileView);
+      expect(focusAfterClose).toBe(fileView);
     },
   );
 

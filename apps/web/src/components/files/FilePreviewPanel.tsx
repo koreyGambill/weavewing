@@ -1775,6 +1775,15 @@ export default function FilePreviewPanel({
       data-file-find-scope=""
       tabIndex={canFindFile ? -1 : undefined}
       data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
+      onClick={(event) => {
+        // The find widget's Close button focuses the editor; rest where Escape leaves it instead.
+        if (
+          event.nativeEvent
+            .composedPath()
+            .some((node) => node instanceof Element && node.matches("[data-search-close]"))
+        )
+          event.currentTarget.focus({ preventScroll: true });
+      }}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
