@@ -419,7 +419,8 @@ export function createWorkspaceFocusController(doc: Document) {
 }
 
 let controller: ReturnType<typeof createWorkspaceFocusController> | undefined;
-let focusAfterNavigation: WorkspaceFocusTarget | undefined;
+let focusAfterNavigation: { target: WorkspaceFocusTarget; pathname: string } | undefined;
+let focusRouter: AnyRouter | undefined;
 let focusRequestVersion = 0;
 export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 
@@ -430,6 +431,7 @@ export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 export function startWorkspaceFocus(router: AnyRouter): () => void {
   const active = createWorkspaceFocusController(document);
   controller = active;
+  focusRouter = router;
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
     for (const [threadKey, revision] of Object.entries(state.userActionRevisionByThreadKey)) {
@@ -441,9 +443,9 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
     }
   });
   const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    const target = focusAfterNavigation;
+    const pending = focusAfterNavigation;
     focusAfterNavigation = undefined;
-    if (target) requestWorkspaceFocus(target);
+    if (pending?.pathname === toLocation.pathname) requestWorkspaceFocus(pending.target);
     else if (
       toLocation.pathname === "/pull-requests" &&
       fromLocation?.pathname !== "/pull-requests"
@@ -451,6 +453,8 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
       requestWorkspaceFocus({ area: "pull-requests" });
   });
   return () => {
+    focusAfterNavigation = undefined;
+    if (focusRouter === router) focusRouter = undefined;
     stopPanels();
     stopRoute();
     active.dispose();
@@ -470,12 +474,24 @@ export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
 }
 
 /**
- * Requests `target` when the navigation the caller starts next resolves, in place of the focus
- * the destination route would take on entry. A page heading that focuses itself on mount has
- * already done so by then, so the request wins.
+ * Runs `navigate` and requests `target` when it lands on `pathname`, in place of the focus that
+ * route would take on entry. A page heading that focuses itself on mount has already done so by
+ * then, so the request wins. Landing anywhere else, or not landing, drops the request.
  */
-export function requestWorkspaceFocusAfterNavigation(target: WorkspaceFocusTarget) {
-  focusAfterNavigation = target;
+export function navigateAndFocus(
+  target: WorkspaceFocusTarget,
+  pathname: string,
+  navigate: () => Promise<unknown>,
+) {
+  const pending = { target, pathname };
+  focusAfterNavigation = pending;
+  // The navigation settles before its route reports it resolved, so only one that ended
+  // somewhere else drops the request here.
+  const settle = () => {
+    if (focusAfterNavigation === pending && focusRouter?.state.location.pathname !== pathname)
+      focusAfterNavigation = undefined;
+  };
+  void navigate().then(settle, settle);
 }
 
 export function requestWorkspaceContentFocus() {

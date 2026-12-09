@@ -5,7 +5,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import { WORK_TABS, workTab, type WorkTab } from "../components/ToolSidebar.logic";
-import { requestWorkspaceFocusAfterNavigation } from "../lib/workspaceFocus";
+import { navigateAndFocus } from "../lib/workspaceFocus";
 import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
 import {
@@ -54,7 +54,6 @@ export function WorkTabs({
   thread,
   onSelect,
   fill,
-  listClassName = "px-2.5 py-2",
   children,
 }: {
   /** The selected tab; the page that shows it keeps it enabled while access is still loading. */
@@ -62,7 +61,6 @@ export function WorkTabs({
   thread: ScopedThreadRef | null;
   onSelect: (tab: WorkTab) => void;
   fill: boolean;
-  listClassName?: string;
   children: ReactNode;
 }) {
   const allowed = useWorkTabAccess(thread);
@@ -75,7 +73,7 @@ export function WorkTabs({
       }}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className={cn("shrink-0", listClassName)}>
+      <div className="shrink-0 px-2.5 py-2">
         <Tabs.List
           aria-label="Work tabs"
           data-work-tabs={fill ? "fill" : "page"}
@@ -112,14 +110,22 @@ export function WorkTabs({
 }
 
 /**
- * Focuses `tab` on the full page once the navigation the caller starts next lands there, in place
- * of that page's own entry focus. A side panel or tile may show the same tab, so it names the page.
+ * Navigates to the full page at `pathname` showing `tab`, and focuses that tab there in place of
+ * the page's own entry focus. A side panel or tile may show the same tab, so it names the page.
  */
-export function focusWorkTabAfterNavigation(tab: WorkTab) {
-  requestWorkspaceFocusAfterNavigation({
-    area: "document",
-    selector: `[data-work-tabs="page"] [data-work-tab="${tab}"][aria-selected="true"]`,
-  });
+export function navigateToWorkTab(
+  tab: WorkTab,
+  pathname: "/view/work-map" | "/pull-requests",
+  navigate: () => Promise<unknown>,
+) {
+  navigateAndFocus(
+    {
+      area: "document",
+      selector: `[data-work-tabs="page"] [data-work-tab="${tab}"][aria-selected="true"]`,
+    },
+    pathname,
+    navigate,
+  );
 }
 
 export function WorkView({

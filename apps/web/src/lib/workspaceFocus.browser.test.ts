@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import appCss from "~/index.css?inline";
-import { createWorkspaceFocusController } from "./workspaceFocus";
+import type { AnyRouter } from "@tanstack/react-router";
+import {
+  createWorkspaceFocusController,
+  getWorkspaceFocusRequestVersion,
+  navigateAndFocus,
+  startWorkspaceFocus,
+} from "./workspaceFocus";
 
 function setup() {
   const root = document.createElement("div");
@@ -492,5 +498,62 @@ describe("workspace area focus", () => {
     fixture.controller.move(1);
     expect(document.activeElement).toBe(home);
     expect(outline(), "F6 onto the only, already focused area shows no ring").toBe("solid");
+  });
+});
+
+/** The app's route focus, driven by resolved navigations the test names. */
+function routeFocus() {
+  const listeners: Array<(event: unknown) => void> = [];
+  const router = {
+    state: { location: { pathname: "/elsewhere" } },
+    subscribe: (_event: string, listener: (event: unknown) => void) => {
+      listeners.push(listener);
+      return () => {};
+    },
+  } as unknown as AnyRouter;
+  const stop = startWorkspaceFocus(router);
+  const root = document.createElement("div");
+  root.innerHTML = `
+    <div data-work-tabs="page"><button data-work-tab="map" aria-selected="true">Map</button></div>
+    <section data-workspace-area="pull-requests" data-workspace-order="1" tabindex="-1">
+      <button>Pull request list</button>
+    </section>`;
+  document.body.append(root);
+  return {
+    tab: root.querySelector<HTMLElement>("[data-work-tab]")!,
+    list: root.querySelector<HTMLElement>("section button")!,
+    resolve: (from: string, to: string) => {
+      for (const listener of listeners)
+        listener({ fromLocation: { pathname: from }, toLocation: { pathname: to } });
+    },
+    [Symbol.dispose]() {
+      stop();
+      root.remove();
+    },
+  };
+}
+
+describe("focus after a navigation", () => {
+  const tabTarget = { area: "document", selector: '[data-work-tab="map"]' } as const;
+
+  it("drops a request whose navigation lands elsewhere, and keeps the page's entry focus", async () => {
+    using route = routeFocus();
+    navigateAndFocus(tabTarget, "/view/work-map", () => new Promise(() => {}));
+    route.resolve("/view/work-map", "/pull-requests");
+    await vi.waitFor(() => expect(document.activeElement).toBe(route.list));
+    const requests = getWorkspaceFocusRequestVersion();
+    route.resolve("/pull-requests", "/view/work-map");
+    // The dropped request is gone, so reaching its page later requests nothing.
+    expect(getWorkspaceFocusRequestVersion()).toBe(requests);
+  });
+
+  it("gives the Pull requests page its entry focus after a navigation that never landed", async () => {
+    using route = routeFocus();
+    const cancelled = Promise.reject(new Error("cancelled"));
+    navigateAndFocus(tabTarget, "/pull-requests", () => cancelled);
+    await cancelled.catch(() => {});
+    route.resolve("/settings", "/pull-requests");
+    await vi.waitFor(() => expect(document.activeElement).toBe(route.list));
+    expect(document.activeElement).not.toBe(route.tab);
   });
 });

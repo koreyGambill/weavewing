@@ -1,4 +1,4 @@
-import { focusWorkTabAfterNavigation } from "../../views/WorkView";
+import { navigateToWorkTab } from "../../views/WorkView";
 import type { WorkTab } from "../ToolSidebar.logic";
 import { heldPullRequestListEntriesAtom } from "@weave/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -190,13 +190,14 @@ export function PullRequestsPage() {
         replaceSearch={(update) => void navigate({ search: update, replace: true })}
         panelRef={PULL_REQUESTS_PANEL_REF}
         onWorkTab={(tab) => {
-          focusWorkTabAfterNavigation(tab);
-          void openWork({
-            to: "/view/$viewId",
-            params: { viewId: "work-map" },
-            search: { tab },
-            replace: true,
-          });
+          navigateToWorkTab(tab, "/view/work-map", () =>
+            openWork({
+              to: "/view/$viewId",
+              params: { viewId: "work-map" },
+              search: { tab },
+              replace: true,
+            }),
+          );
         }}
       />
     </SidebarInset>
