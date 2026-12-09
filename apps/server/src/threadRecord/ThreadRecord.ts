@@ -21,6 +21,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -85,8 +86,11 @@ const expiry = (entry: ThreadRecordDraft) =>
 
 const validUntil = (until: string) => {
   const date = until.slice(0, 10);
+  const calendarDay = DateTime.make(`${date}T00:00:00Z`);
   return (
-    new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) === date && until.slice(11, 13) !== "24"
+    Option.isSome(calendarDay) &&
+    DateTime.formatIsoDateUtc(calendarDay.value) === date &&
+    until.slice(11, 13) !== "24"
   );
 };
 
