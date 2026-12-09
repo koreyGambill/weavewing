@@ -251,7 +251,7 @@ it("shares one scope-guarded stream across the app", async () => {
   expect(fixture.subscribe).toHaveBeenCalledTimes(1);
 });
 
-it("shows loading, missing and disabled states under the workspace titlebar", async () => {
+it("shows page loading and missing states and edits initiative status and metadata in the app shell", async () => {
   using fixture = setup({ defer: true });
   await using app = await openApp(fixture.pageUrl);
   await expect
@@ -261,6 +261,31 @@ it("shows loading, missing and disabled states under the workspace titlebar", as
   const heading = page.getByRole("heading", { name: "Improve navigation", level: 1 });
   await expect.element(heading, { timeout: 3500 }).toBeVisible();
   expect(heading.element().closest("[data-sidebar-resize-width]")).not.toBeNull();
+  const status = page.getByRole("combobox", { name: "Initiative status" });
+  await expect.element(status, { timeout: 3500 }).toHaveTextContent("Active");
+  await status.click();
+  const done = page.getByRole("option", { name: "Done", exact: true });
+  await expect.element(done, { timeout: 3500 }).toBeVisible();
+  await done.click();
+  const reopen = page.getByRole("button", { name: "Reopen initiative" });
+  await expect.element(reopen, { timeout: 3500 }).toBeVisible();
+  await reopen.click();
+  await expect.element(status, { timeout: 3500 }).toHaveTextContent("Active");
+  await page.getByRole("button", { name: "Edit initiative" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit initiative" });
+  await dialog.getByLabelText("Name").fill("Navigation follow-up");
+  await dialog.getByLabelText("Objective").fill("Verify the full route.");
+  const lead = dialog.getByRole("combobox", { name: "Lead thread" });
+  await expect.element(lead, { timeout: 3500 }).toBeVisible();
+  await lead.click();
+  await page.getByRole("option", { name: "Helper thread", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save initiative" }).click();
+  await expect.element(page.getByRole("heading", { name: "Navigation follow-up" })).toBeVisible();
+  expect(fixture.commands).toContainEqual({
+    type: "group.set-lead",
+    groupId: fixture.initiativeId,
+    threadId: fixture.helper.id,
+  });
   await act(() =>
     app.appRouter.navigate({ to: "/initiatives/$groupId", params: { groupId: "invalid" } }),
   );

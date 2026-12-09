@@ -1,9 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, GroupId } from "@weave/contracts";
+import type { EnvironmentId, Group, GroupId, ThreadId, GroupCommand } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { isElectron } from "../../env";
 import { connectedGroupReadStatesAtom, groupReadStateAtom } from "../../state/groups";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { useState } from "react";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -11,7 +17,13 @@ import { GoalHistory } from "./GoalHistory";
 import { GoalEditor, ThreadLink, TrackerLinks } from "./GoalRows";
 import { GoalList } from "./GoalsStrip";
 import { initiativeGoals, sameThread } from "./goals";
-import { useCanEditGoals, useInitiativesEnabled } from "./state";
+import { useCanEditGoals, useGoalMutation, useInitiativesEnabled } from "./state";
+
+const initiativeStatuses = [
+  { value: "active", label: "Active" },
+  { value: "paused", label: "Paused" },
+  { value: "done", label: "Done" },
+];
 
 const noConnections = Atom.make<never[]>([]);
 
@@ -104,6 +116,9 @@ function InitiativeContent({
   const threads = useThreadShells();
   const projects = useProjects();
   const canEdit = useCanEditGoals(environmentId);
+  const mutation = useGoalMutation(environmentId);
+  const [editing, setEditing] = useState(false);
+  const status = initiative.status ?? "active";
   const [adding, setAdding] = useState(false);
   const [history, setHistory] = useState(false);
   const rows = initiativeGoals(projection, initiative, threads);
@@ -137,9 +152,57 @@ function InitiativeContent({
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-6">
       <header className="space-y-2">
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <span className="text-sm capitalize text-muted-foreground">
-            {initiative.status ?? "active"}
-          </span>
+          {(!canEdit || status === "done") && (
+            <span className="text-sm capitalize text-muted-foreground">{status}</span>
+          )}
+          {canEdit && (
+            <>
+              <Button size="xs" variant="outline" onClick={() => setEditing(true)}>
+                Edit initiative
+              </Button>
+              {status === "done" ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({
+                      type: "group.set-status",
+                      groupId: initiative.id,
+                      status: "active",
+                    })
+                  }
+                >
+                  Reopen initiative
+                </Button>
+              ) : (
+                <Select<string>
+                  items={initiativeStatuses}
+                  value={status}
+                  disabled={mutation.pending}
+                  onValueChange={(value) => {
+                    if (value === "active" || value === "paused" || value === "done")
+                      void mutation.change({
+                        type: "group.set-status",
+                        groupId: initiative.id,
+                        status: value,
+                      });
+                  }}
+                >
+                  <SelectTrigger size="xs" aria-label="Initiative status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {initiativeStatuses.map(({ value, label }) => (
+                      <SelectItem value={value} key={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              )}
+            </>
+          )}
         </div>
         {initiative.notes && <p className="whitespace-pre-wrap break-words">{initiative.notes}</p>}
         {lead && (
@@ -148,6 +211,23 @@ function InitiativeContent({
           </p>
         )}
         <TrackerLinks links={initiative.trackerLinks} />
+        {mutation.error && <p role="alert">{mutation.error}</p>}
+        {editing && canEdit && (
+          <InitiativeEditor
+            {...{ environmentId, initiative }}
+            candidates={members.flatMap(({ member, shell }) =>
+              member.relation === "member" &&
+              shell &&
+              shell.environmentId === environmentId &&
+              shell.lineage.parentThreadId === null &&
+              !shell.lineage.sideChat &&
+              !shell.delegatedFrom
+                ? [shell]
+                : [],
+            )}
+            onClose={() => setEditing(false)}
+          />
+        )}
       </header>
       <section aria-labelledby="initiative-goals-title">
         <h2 id="initiative-goals-title" className="font-medium">
@@ -215,5 +295,95 @@ function InitiativeContent({
         />
       )}
     </div>
+  );
+}
+
+function InitiativeEditor({
+  environmentId,
+  initiative,
+  candidates,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  initiative: Group;
+  candidates: readonly EnvironmentThreadShell[];
+  onClose: () => void;
+}) {
+  const mutation = useGoalMutation(environmentId);
+  const [initial] = useState(initiative);
+  const [name, setName] = useState(initial.name);
+  const [notes, setNotes] = useState(initial.notes);
+  const [lead, setLead] = useState<ThreadId | null>(initial.leadThread?.threadId ?? null);
+  const leadItems = [
+    { value: "", label: "No lead" },
+    ...candidates.map((thread) => ({ value: thread.id, label: thread.title })),
+  ];
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogTitle>Edit initiative</DialogTitle>
+        <form
+          className="space-y-3"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const groupId = initiative.id;
+            const commands: GroupCommand[] = [];
+            if (name.trim() !== initial.name)
+              commands.push({ type: "group.rename", groupId, name: name.trim() });
+            if (notes !== initial.notes) commands.push({ type: "group.set-notes", groupId, notes });
+            if (lead !== (initial.leadThread?.threadId ?? null))
+              commands.push({ type: "group.set-lead", groupId, threadId: lead });
+            if (commands.length === 0 || (await mutation.change(...commands))) onClose();
+          }}
+        >
+          <label className="block text-sm">
+            Name
+            <Input
+              required
+              maxLength={512}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            Objective
+            <Textarea
+              maxLength={2000}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </label>
+          <Select<string>
+            items={leadItems}
+            value={lead ?? ""}
+            onValueChange={(value) =>
+              setLead(candidates.find((thread) => thread.id === value)?.id ?? null)
+            }
+          >
+            <SelectTrigger aria-label="Lead thread">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {leadItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogFooter>
+            <Button type="submit" disabled={!name.trim() || !mutation.allowed || mutation.pending}>
+              Save initiative
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
