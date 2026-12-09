@@ -4376,7 +4376,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each(["success", "rejected"] as const)(
+  it.effect.each(["success", "empty record", "rejected"] as const)(
     "restores Weave context after compaction when the first injection is %s",
     (outcome) =>
       Effect.gen(function* () {
@@ -4400,7 +4400,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           "delegate_task",
         );
         const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
-        const recordText = "The current standing instruction.";
+        const recordText = outcome === "empty record" ? "" : "The current standing instruction.";
         const restoreParams = {
           threadId: nativeThreadId,
           items: [
@@ -4409,7 +4409,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               role: "developer",
               content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
             })),
-            { type: "message", role: "user", content: [{ type: "input_text", text: recordText }] },
+            ...(recordText === ""
+              ? []
+              : [
+                  {
+                    type: "message",
+                    role: "user",
+                    content: [{ type: "input_text", text: recordText }],
+                  },
+                ]),
           ],
         };
         const transcript = makeCodexReplayTranscript({
@@ -4454,7 +4462,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 params: restoreParams,
               },
             },
-            ...(outcome === "success"
+            ...(outcome !== "rejected"
               ? [{ type: "emit_inbound" as const, label: "restored", frame: { id: 4, result: {} } }]
               : [
                   {

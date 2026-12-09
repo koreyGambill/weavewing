@@ -79,6 +79,7 @@ it.effect("delimits record data without changing the stored wording", () =>
 const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
   threadId: ThreadId,
   source?: ThreadId,
+  lineage?: { readonly sideChat?: boolean; readonly contextArchive?: object },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const createdAt = yield* DateTime.now;
@@ -87,7 +88,7 @@ const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
     INSERT INTO orchestration_v2_projection_threads
       (thread_id, project_id, title, default_provider, provider_instance_id,
         runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-    VALUES (${threadId}, 'project', 'Thread', 'codex', 'codex', 'auto', 'default', ${now}, ${now}, '{}')
+    VALUES (${threadId}, 'project', 'Thread', 'codex', 'codex', 'auto', 'default', ${now}, ${now}, ${JSON.stringify({ lineage })})
   `;
   if (source !== undefined) {
     yield* (yield* ThreadRecord.ThreadRecord).snapshotFork({
@@ -170,13 +171,23 @@ it.effect(
       yield* createThread(threadId);
       const proposal = yield* record.add({ threadId, entry: draft }, "agent");
       expect(proposal.state).toBe("proposed");
+      const revised = yield* record.revise(
+        {
+          threadId,
+          id: proposal.id,
+          expectedRevision: proposal.revision,
+          entry: { ...draft, label: "Release wording" },
+        },
+        "agent",
+      );
+      expect(revised).toMatchObject({ state: "proposed", revision: 2, label: "Release wording" });
       expect((yield* record.preview(threadId)).text).toBe("");
       const now = yield* DateTime.now;
       const confirmed = { ...draft, until: DateTime.formatIso(DateTime.add(now, { seconds: 1 })) };
       const input = {
         threadId,
         id: proposal.id,
-        expectedRevision: proposal.revision,
+        expectedRevision: revised.revision,
         entry: confirmed,
       };
       const active = yield* record.revise(input, "user");
@@ -215,7 +226,7 @@ it.effect(
       yield* record.retire({ threadId, id: active.id, expectedRevision: active.revision }, "user");
       expect(
         (yield* record.read({ threadId, history: true })).entries.map(({ revision }) => revision),
-      ).toEqual([1, 2, 1, 3]);
+      ).toEqual([1, 2, 3, 1, 4]);
     }).pipe(Effect.provide(layer)),
 );
 
@@ -230,6 +241,48 @@ it.effect("rejects an over-budget write without changing the record", () =>
     );
     expect(error.code).toBe("limit");
     expect((yield* record.read({ threadId, history: true })).entries).toEqual([first]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("caps confirmed entries and pages current entries and history across retirements", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-page");
+    const record = yield* ThreadRecord.ThreadRecord;
+    expect((yield* Effect.flip(record.read({ threadId }))).code).toBe("not_found");
+    yield* createThread(threadId);
+    const entries = yield* Effect.forEach(
+      Array.from({ length: 24 }, (_, offset) => offset),
+      (offset) =>
+        record.add({ threadId, entry: { ...draft, text: `Release rule ${offset + 1}` } }, "user"),
+    );
+    expect((yield* Effect.flip(record.add({ threadId, entry: draft }, "user"))).code).toBe("limit");
+    const first = entries[0]!;
+    expect(
+      (yield* Effect.flip(
+        record.retire(
+          { threadId, id: "00000000-0000-4000-8000-000000000222", expectedRevision: 1 },
+          "user",
+        ),
+      )).code,
+    ).toBe("not_found");
+    yield* record.retire({ threadId, id: first.id, expectedRevision: first.revision }, "user");
+    const replacement = yield* record.add({ threadId, entry: draft }, "user");
+    const current = yield* record.read({ threadId });
+    expect(current.entries.map(({ id }) => id)).toEqual(entries.map(({ id }) => id));
+    expect(current.entries[0]?.state).toBe("retired");
+    expect(current.next).toBe(24);
+    expect(yield* record.read({ threadId, after: current.next! })).toEqual({
+      entries: [replacement],
+      next: null,
+    });
+    const history = yield* record.read({ threadId, history: true });
+    expect(history.entries).toEqual(entries);
+    expect(
+      (yield* record.read({ threadId, history: true, after: history.next! })).entries.map(
+        ({ state }) => state,
+      ),
+    ).toEqual(["retired", "active"]);
+    expect((yield* record.preview(threadId)).entries).toHaveLength(24);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -369,13 +422,21 @@ it.effect(
       const threadId = ThreadId.make("source");
       const childId = ThreadId.make("child");
       const freshId = ThreadId.make("fresh");
+      const sideChatId = ThreadId.make("side-chat");
+      const archiveId = ThreadId.make("context-archive");
       const record = yield* ThreadRecord.ThreadRecord;
       yield* createThread(threadId);
       const entry = yield* record.add({ threadId, entry: draft }, "user");
       yield* record.add({ threadId, entry: { ...draft, text: "Unconfirmed proposal" } }, "agent");
+      const decision = yield* record.add(
+        { threadId, entry: { ...draft, kind: "decision", text: "Ship the build." } },
+        "user",
+      );
       yield* TestClock.adjust(1);
       yield* createThread(childId, threadId);
       yield* createThread(freshId);
+      yield* createThread(sideChatId, threadId, { sideChat: true });
+      yield* createThread(archiveId, threadId, { contextArchive: {} });
       yield* TestClock.adjust(1);
       yield* record.revise(
         {
@@ -387,17 +448,25 @@ it.effect(
         "user",
       );
 
-      const [inherited] = (yield* record.read({ threadId: childId })).entries;
-      expect(inherited).toMatchObject({
-        text: draft.text,
-        inheritedFrom: { threadId, id: entry.id },
-      });
+      const inherited = (yield* record.read({ threadId: childId })).entries;
+      expect(inherited.map(({ inheritedFrom }) => inheritedFrom)).toEqual([
+        { threadId, id: entry.id },
+        { threadId, id: decision.id },
+      ]);
       expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
         draft.text,
+        decision.text,
       ]);
-      expect((yield* record.preview(freshId)).text).toBe("");
-      yield* record.retire({ threadId: childId, id: inherited!.id, expectedRevision: 1 }, "user");
-      expect((yield* record.preview(childId)).text).toBe("");
+      for (const excluded of [freshId, sideChatId, archiveId]) {
+        expect((yield* record.preview(excluded)).text).toBe("");
+      }
+      yield* record.retire(
+        { threadId: childId, id: inherited[0]!.id, expectedRevision: 1 },
+        "user",
+      );
+      expect((yield* record.preview(childId)).entries.map(({ entry }) => entry.text)).toEqual([
+        decision.text,
+      ]);
       expect((yield* record.preview(threadId)).text).toContain("Revised after forking");
     }).pipe(Effect.provide(layer)),
 );

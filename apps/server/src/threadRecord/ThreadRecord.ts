@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - UUIDs identify record entries across revisions.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- UUIDs identify record entries across revisions.
 import * as NodeCrypto from "node:crypto";
 import {
   THREAD_RECORD_MAX_ENTRIES,

@@ -12097,7 +12097,22 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const recordText = yield* Ref.make("A standing instruction.");
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provide(
+            Layer.mock(ThreadRecord)({
+              preview: () =>
+                Ref.get(recordText).pipe(
+                  Effect.map((text) => ({
+                    text,
+                    estimatedTokens: 8,
+                    headerTokens: 0,
+                    entries: [],
+                  })),
+                ),
+            }),
+          ),
+        );
         const now = yield* DateTime.now;
         const compact = harness.runtime.compactThread;
         assert.isDefined(compact);
@@ -12121,25 +12136,29 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ?.hooks?.SessionStart?.find((hook) => hook.matcher === "compact")?.hooks[0];
         assert.isDefined(recordHook);
         if (recordHook !== undefined) {
-          const output = yield* Effect.promise(() =>
-            recordHook(
-              {
-                hook_event_name: "SessionStart",
-                source: "compact",
-                session_id: WAKE_NATIVE_SESSION,
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          );
-          assert.deepEqual(output, {
+          const invoke = (source: "compact" | "resume") =>
+            Effect.promise(() =>
+              recordHook(
+                {
+                  hook_event_name: "SessionStart",
+                  source,
+                  session_id: WAKE_NATIVE_SESSION,
+                  transcript_path: "/transcript.jsonl",
+                  cwd: "/workspace",
+                },
+                undefined,
+                { signal: new AbortController().signal },
+              ),
+            );
+          assert.deepEqual(yield* invoke("resume"), {});
+          assert.deepEqual(yield* invoke("compact"), {
             hookSpecificOutput: {
               hookEventName: "SessionStart",
               additionalContext: "A standing instruction.",
             },
           });
+          yield* Ref.set(recordText, "");
+          assert.deepEqual(yield* invoke("compact"), {});
         }
         yield* Queue.offer(
           harness.sdkMessages,
@@ -12218,15 +12237,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             NodeCrypto.layer,
             IdAllocator.layer,
             McpProviderSessions.layer,
-            Layer.mock(ThreadRecord)({
-              preview: () =>
-                Effect.succeed({
-                  text: "A standing instruction.",
-                  estimatedTokens: 8,
-                  headerTokens: 0,
-                  entries: [],
-                }),
-            }),
           ),
         ),
       ),
