@@ -20,7 +20,6 @@ import {
   type ChannelPostInput,
   type ChannelDispatchInput,
   type ThreadRecordEntry,
-  type ThreadRecordReadInput,
   type ThreadRecordReviseInput,
   type ThreadWorkspace,
   type ThroughputSummary,
@@ -59,6 +58,7 @@ import {
   answerRpc,
   answerStream,
   dispatchedCommands,
+  emitThreadShell,
   installFakeEnvironment,
   setFakeAutoLoadRemoteMedia,
   threadWithHistory,
@@ -1490,6 +1490,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
 
 it("counts a waiting draft in the open record and previews delivery after confirmation", async () => {
   const thread = threadWithHistory("record-thread", 1);
+  const proposing: FakeThread = { ...thread, shell: { recordDraftCount: 1 } };
   const draft: ThreadRecordEntry = {
     threadId: thread.id,
     id: "a2b6f87b-f23d-4a59-a08e-ea84c688230d",
@@ -1510,12 +1511,8 @@ it("counts a waiting draft in the open record and previews delivery after confir
   const stack = new AsyncDisposableStack();
   await using _resources = stack;
   stack.use(
-    answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
-      Effect.sync(() =>
-        view === "pending-count"
-          ? { entries: [], next: null, pendingCount: Number(entry.state === "proposed") }
-          : { entries: [entry], next: null, entryEstimates: { [entry.id]: 31 } },
-      ),
+    answerRpc(WS_METHODS.threadRecordRead, () =>
+      Effect.sync(() => ({ entries: [entry], next: null, entryEstimates: { [entry.id]: 31 } })),
     ),
   );
   stack.use(
@@ -1554,11 +1551,11 @@ it("counts a waiting draft in the open record and previews delivery after confir
       }),
     ),
   );
-  const app = await mountApp([thread], 1280);
+  const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
   const rail = app.screen.getByRole("button", { name: "Thread record", exact: true });
-  await rail.click();
   await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
+  await rail.click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
   const recordViews = panel.getByRole("button", { name: /^Thread record views:/ });
   await recordViews.click();
@@ -1568,8 +1565,9 @@ it("counts a waiting draft in the open record and previews delivery after confir
   await page.getByRole("menuitemradio", { name: /^Entries/ }).click();
   await expect.element(panel.getByText("Awaiting you")).toBeVisible();
   await panel.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
   await expect.element(panel.getByText("Awaiting you")).not.toBeInTheDocument();
+  await emitThreadShell(thread);
+  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
   await recordViews.click();
   await page.getByRole("menuitemradio", { name: /^Preview/ }).click();
   const table = panel.getByRole("table", { name: "Delivered thread record" });

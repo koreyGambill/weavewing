@@ -4,7 +4,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "@weave/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import type { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
 
 const refreshOptions = { staleTimeMs: 0, idleTtlMs: 0, refreshIntervalMs: 5_000 };
@@ -21,30 +21,6 @@ export const threadRecordPreview = createEnvironmentRpcQueryAtomFamily(connectio
   ...refreshOptions,
 });
 
-const pendingCounts = Atom.family((_key: string) =>
-  Atom.make(0).pipe(Atom.setIdleTTL("5 minutes")),
-);
-
-/** The last count loaded by the record view, readable without starting a request. */
-export function cachedPendingRecordCount(environmentId: EnvironmentId, threadId: ThreadId) {
-  return pendingCounts(JSON.stringify([environmentId, threadId]));
-}
-
-const pendingRecordRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "thread-record:pending",
-  tag: WS_METHODS.threadRecordRead,
-  idleTtlMs: 0,
-  onAnswer: ({ environmentId, input }, page, registry) =>
-    Effect.sync(() =>
-      registry.set(cachedPendingRecordCount(environmentId, input.threadId), page.pendingCount ?? 0),
-    ),
-});
-
-/** The pending count query belongs to the mounted record view. */
-export function pendingRecordAtom(environmentId: EnvironmentId, threadId: ThreadId) {
-  return pendingRecordRead({ environmentId, input: { threadId, view: "pending-count" } });
-}
-
 function refreshRecord(
   {
     environmentId,
@@ -55,10 +31,9 @@ function refreshRecord(
   },
   registry: AtomRegistry.AtomRegistry,
 ) {
-  return Effect.sync(() => {
-    registry.refresh(threadRecordPreview({ environmentId, input: { threadId } }));
-    registry.refresh(pendingRecordAtom(environmentId, threadId));
-  });
+  return Effect.sync(() =>
+    registry.refresh(threadRecordPreview({ environmentId, input: { threadId } })),
+  );
 }
 
 export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {

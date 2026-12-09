@@ -4133,6 +4133,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           step,
         );
       }
+      assert.isUndefined(shellOf(yield* orchestrator.getShellSnapshot()).recordDraftCount);
+      for (const [step, count, expected] of [
+        ["propose", 2, 2],
+        ["confirm", 1, 1],
+        ["clear", 0, undefined],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.record-drafts.sync",
+          commandId: CommandId.make(`runtime-layer-lifecycle-record-drafts-${step}`),
+          threadId,
+          count,
+        });
+        assert.strictEqual(
+          shellOf(yield* orchestrator.getShellSnapshot()).recordDraftCount,
+          expected,
+          step,
+        );
+        assert.strictEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.recordDraftCount,
+          expected,
+          step,
+        );
+        assert.strictEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.recordDraftCount ?? 0,
+          count,
+          step,
+        );
+      }
       const taggedShell = shellOf(yield* orchestrator.getShellSnapshot());
       // Tags, sidebar groups and question counts are not activity, so the thread keeps its place.
       assert.equal(

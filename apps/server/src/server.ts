@@ -172,6 +172,7 @@ import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
+import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
@@ -1144,7 +1145,7 @@ const layerMakeServer = Layer.unwrap(
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
     }).pipe(
-      Layer.provideMerge(WaitingItems.layer),
+      Layer.provideMerge(Layer.merge(WaitingItems.layer, ThreadRecordDrafts.layer)),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );

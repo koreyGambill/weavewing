@@ -740,6 +740,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unarchive":
     case "thread.delete":
     case "thread.waiting.sync":
+    case "thread.record-drafts.sync":
     case "thread.settle":
     case "thread.auto-settle":
     case "thread.delegate.settle":
@@ -5003,6 +5004,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     });
   });
+
+  const dispatchRecordDraftsSync = Effect.fn("orchestrationV2.dispatch.recordDraftsSync")(
+    function* (
+      command: Extract<
+        OrchestrationV2ServerCommand,
+        { readonly type: "thread.record-drafts.sync" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const thread = yield* projectionStore
+        .getThread(command.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      if (thread.deletedAt !== null || (thread.recordDraftCount ?? 0) === command.count) return;
+      yield* emit(
+        events,
+        command,
+      )({
+        // Like the waiting mirror, this replaces the thread without counting as activity.
+        type: "thread.tags-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...thread, recordDraftCount: command.count },
+      });
+    },
+  );
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
@@ -18396,6 +18427,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.waiting.sync":
         yield* dispatchWaitingSync(command, events);
         break;
+      case "thread.record-drafts.sync":
+        yield* dispatchRecordDraftsSync(command, events);
+        break;
       case "provider-session.detach":
         yield* dispatchProviderSessionDetach(command, events, effects);
         break;
@@ -18853,6 +18887,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.runtime-mode.apply" ||
           // A repaired mirror may already match.
           command.type === "thread.waiting.sync" ||
+          command.type === "thread.record-drafts.sync" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

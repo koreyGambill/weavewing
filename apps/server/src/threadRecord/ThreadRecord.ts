@@ -22,7 +22,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { estimateRecordEntryTokens, renderThreadRecord } from "./renderThreadRecord.ts";
@@ -65,6 +67,10 @@ export class ThreadRecord extends Context.Service<
       { readonly covered: number | null; readonly latest: number },
       ThreadRecordError
     >;
+    /** Threads whose entries an add, revision or retirement changed, after it commits. */
+    readonly changes: Stream.Stream<ThreadId>;
+    /** Threads holding live proposals, or whose thread row still counts some. */
+    readonly draftThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadRecordError>;
     /** Acknowledge only the compactions known before the accepted prompt. */
     readonly notePromptDelivery: (
       key: PromptDeliveryKey,
@@ -104,6 +110,10 @@ const stateAt = (entry: ThreadRecordEntry, nowMs: number): ThreadRecordEntry => 
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const written = yield* PubSub.unbounded<ThreadId>();
+  const announce = <A extends { readonly threadId: ThreadId }, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) => effect.pipe(Effect.tap((entry) => PubSub.publish(written, entry.threadId)));
 
   const insertRevision = Effect.fn("ThreadRecord.insertRevision")(function* (
     entry: ThreadRecordEntry,
@@ -203,10 +213,22 @@ const make = Effect.gen(function* () {
         DateTime.toEpochMillis(now),
       );
     },
-    (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage })),
+    (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
   );
 
   return ThreadRecord.of({
+    changes: Stream.fromPubSub(written),
+    draftThreads: sql<{ thread_id: ThreadId }>`
+      SELECT DISTINCT thread_id FROM thread_record_revisions
+      WHERE is_current = 1 AND retired = 0 AND json_extract(payload_json, '$.state') = 'proposed'
+      UNION
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.recordDraftCount') > 0
+    `.pipe(
+      Effect.map((rows) => rows.map((row) => row.thread_id)),
+      Effect.mapError(storage),
+      Effect.withSpan("ThreadRecord.draftThreads"),
+    ),
     promptDeliveryState: Effect.fn("ThreadRecord.promptDeliveryState")(function* ({
       providerThreadId,
       nativeThreadId,
@@ -369,7 +391,8 @@ const make = Effect.gen(function* () {
           DateTime.toEpochMillis(now),
         );
       },
-      (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage })),
+      (effect) =>
+        sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
     ),
     revise: Effect.fn("ThreadRecord.revise")((input, author) => change(input, author, input.entry)),
     retire: Effect.fn("ThreadRecord.retire")((input, author) => change(input, author)),

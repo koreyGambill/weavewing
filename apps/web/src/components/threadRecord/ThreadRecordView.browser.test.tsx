@@ -22,11 +22,12 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import {
   ENVIRONMENT_ID,
   answerRpc,
+  emitThreadShell,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -90,48 +91,31 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
   return { stack: stack.move(), rail, panel };
 }
 
-it("loads the deferred rail count when the record opens and stops reading when it closes", async () => {
-  const { thread, draft } = recordThread("record-badge");
-  let countReads = 0;
-  let pendingCount = 1;
-  using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
+it("shows the thread's pushed proposal count on the rail without reading the record", async () => {
+  const { thread } = recordThread("record-badge");
+  let reads = 0;
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
     Effect.sync(() => {
-      if (view !== "pending-count") return { entries: [draft], next: null };
-      countReads++;
-      return { entries: [], next: null, pendingCount };
+      reads++;
+      return { entries: [], next: null };
     }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
-  const { stack, rail } = await mountRecordThread(thread);
+  const { stack, rail } = await mountRecordThread({ ...thread, shell: { recordDraftCount: 1 } });
   await using _app = stack;
-  const badge = rail.getByText("1", { exact: true });
-  await expect.element(badge).not.toBeInTheDocument();
-  expect(countReads).toBe(0);
-  await rail.click();
-  await expect.element(badge).toBeVisible();
+  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
 
-  await rail.click();
-  await vi.waitFor(() => expect(document.getElementById("side-area")).toBeNull());
-  const readsAfterFirstOpen = countReads;
-  pendingCount = 2;
-  await rail.click();
-  const refreshedBadge = rail.getByText("2", { exact: true });
-  await expect.element(refreshedBadge).toBeVisible();
-  expect(countReads).toBeGreaterThan(readsAfterFirstOpen);
-
-  await rail.click();
-  await vi.waitFor(() => expect(document.getElementById("side-area")).toBeNull());
-  const readsWhenClosed = countReads;
-  using _timers = fakeTimers();
-  await act(() => vi.advanceTimersByTime(15_000));
-  await expect.element(refreshedBadge).toBeVisible();
-  expect(countReads).toBe(readsWhenClosed);
+  await emitThreadShell({ ...thread, shell: { recordDraftCount: 2 } });
+  await expect.element(rail.getByText("2", { exact: true })).toBeVisible();
+  await emitThreadShell(thread);
+  await expect.element(rail.getByText("2", { exact: true })).not.toBeInTheDocument();
+  expect(reads).toBe(0);
 });
 
 it("tracks the shared UTC preference across tool changes and reopening", async () => {
   const { thread } = recordThread("record-time");
   using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
-    Effect.succeed({ entries: [], next: null, pendingCount: 0 }),
+    Effect.succeed({ entries: [], next: null }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
   const { stack, rail, panel } = await mountRecordThread(thread);
@@ -159,11 +143,7 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
 it("counts the rows in Entries, including drafts, and updates the count when filtered", async () => {
   const { thread, draft } = recordThread("record-count");
   using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
-    Effect.succeed(
-      view === "pending-count"
-        ? { entries: [], next: null, pendingCount: 1 }
-        : { entries: view === "current" ? [draft] : [], next: null },
-    ),
+    Effect.succeed({ entries: view === "current" ? [draft] : [], next: null }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
   const { stack, rail, panel } = await mountRecordThread(thread);
@@ -187,7 +167,6 @@ it("creates an entry with local time, edits its UTC expiration, and clears it", 
     Effect.sync(() => ({
       entries: view === "current" && entry ? [entry] : [],
       next: null,
-      pendingCount: 0,
     })),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
@@ -273,14 +252,10 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
   const writes: ThreadRecordRetireInput[] = [];
   using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
     Effect.sync(() => ({
-      entries:
-        view === "pending-count"
-          ? []
-          : entries.filter((entry) =>
-              view === "retired" ? entry.state === "retired" : entry.state !== "retired",
-            ),
+      entries: entries.filter((entry) =>
+        view === "retired" ? entry.state === "retired" : entry.state !== "retired",
+      ),
       next: null,
-      pendingCount: entries.filter((entry) => entry.state === "proposed").length,
     })),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
@@ -305,7 +280,6 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
   await expect.element(activeRow).not.toBeInTheDocument();
   await draftRow.getByRole("button", { name: "Reject", exact: true }).click();
   await expect.element(draftRow).not.toBeInTheDocument();
-  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
   expect(writes).toEqual(
     [active, draft].map(({ id, revision }) => ({
       threadId: thread.id,
@@ -322,7 +296,7 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
 it("keeps the copy action at the right edge of a wide preview strip", async () => {
   const { thread } = recordThread("record-preview-alignment");
   using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
-    Effect.succeed({ entries: [], next: null, pendingCount: 0 }),
+    Effect.succeed({ entries: [], next: null }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
   const { stack, rail, panel } = await mountRecordThread(thread);
@@ -349,12 +323,8 @@ it("fits the entry controls, confirmed token meter, and table in a 300 px panel"
     until: "2030-06-13T15:09:00.000Z",
     state: "active" as const,
   };
-  using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
-    Effect.succeed(
-      view === "pending-count"
-        ? { entries: [], next: null, pendingCount: 0 }
-        : { entries: [entry], next: null, entryEstimates: { [entry.id]: 354 } },
-    ),
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [entry], next: null, entryEstimates: { [entry.id]: 354 } }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () =>
     Effect.succeed({ ...emptyPreview, budget: { maxTokens: 2_000, estimatedTokens: 354 } }),
