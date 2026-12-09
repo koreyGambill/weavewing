@@ -39,6 +39,7 @@ export function fileVimCommand(
       : windows
         ? `.\\${relative.replaceAll("/", "\\")}`
         : `./${relative}`;
+  let command: string;
   if (windows) {
     // PowerShell re-quotes native arguments with whitespace, but batch shims re-parse them in cmd.
     // Restrict both the input paths and the emitted argument to characters safe in either case.
@@ -52,9 +53,13 @@ export function fileVimCommand(
       return null;
     }
     // The Windows working directory is passed separately to the terminal spawn.
-    return fileArgument === null ? "vim -- .\r" : `vim -- "${fileArgument}"\r`;
+    command = fileArgument === null ? "vim -- .\r" : `vim -- "${fileArgument}"\r`;
+  } else {
+    // Escape backslashes outside quotes so this works in fish as well as POSIX shells.
+    const quote = (path: string) =>
+      `'${path.replace(/['\\]/g, (character) => `'\\${character}'`)}'`;
+    command = `cd -- ${quote(directory)} && vim -- ${fileArgument === null ? "." : quote(fileArgument)}\r`;
   }
-  // Escape backslashes outside quotes so this works in fish as well as POSIX shells.
-  const quote = (path: string) => `'${path.replace(/['\\]/g, (character) => `'\\${character}'`)}'`;
-  return `cd -- ${quote(directory)} && vim -- ${fileArgument === null ? "." : quote(fileArgument)}\r`;
+  // Keep the complete line within the terminal's input buffer, including its submit character.
+  return new TextEncoder().encode(command).byteLength <= 1_000 ? command : null;
 }

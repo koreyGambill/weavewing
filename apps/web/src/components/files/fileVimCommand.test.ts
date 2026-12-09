@@ -64,3 +64,19 @@ it("accepts Unicode letters, combining marks, digits, spaces and dots in Windows
   expect(fileVimCommand("C:/作業. folder", null, true)).toBe("vim -- .\r");
   expect(fileVimCommand("C:/work", "D:/資料/file.txt", true)).toBe('vim -- "D:/資料/file.txt"\r');
 });
+
+it.each([
+  { directory: "/work", windows: false, overhead: "cd -- '/work' && vim -- './'\r" },
+  { directory: "C:/work", windows: true, overhead: 'vim -- ".\\"\r' },
+])(
+  "limits the typed command to 1,000 UTF-8 bytes from $directory",
+  ({ directory, windows, overhead }) => {
+    const bytes = 1_000 - overhead.length;
+    const name = "界".repeat(Math.floor(bytes / 3)) + "a".repeat(bytes % 3);
+    const path = `${directory}/${name}`;
+    const command = fileVimCommand(directory, path, windows);
+    expect(command).not.toBeNull();
+    expect(new TextEncoder().encode(command ?? "").byteLength).toBe(1_000);
+    expect(fileVimCommand(directory, `${path}a`, windows)).toBeNull();
+  },
+);
