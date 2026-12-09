@@ -19,8 +19,12 @@ import {
   type TileArea,
   type TileNode,
 } from "./threadTileLayout";
-import { VIEW_TITLES } from "./components/ToolSidebar.logic";
-import { isViewArea, normalizeStoredViewTabId, viewIdFromArea } from "./views/viewTiles.logic";
+import {
+  isViewArea,
+  normalizeStoredViewTabId,
+  viewAreaTitle,
+  viewIdFromArea,
+} from "./views/viewTiles.logic";
 
 export const TILE_LAYOUT_AREA_LABELS = {
   device: "Device",
@@ -37,9 +41,7 @@ export const TILE_LAYOUT_AREA_LABELS = {
 
 /** An area's name in layout menus and settings, or null for a view that no longer exists. */
 export function tileLayoutAreaLabel(area: TileArea): string | null {
-  if (!isViewArea(area)) return TILE_LAYOUT_AREA_LABELS[area];
-  const viewId = viewIdFromArea(area);
-  return viewId ? VIEW_TITLES[viewId] : null;
+  return isViewArea(area) ? viewAreaTitle(area) : TILE_LAYOUT_AREA_LABELS[area];
 }
 
 const tabArea = (tabId: string): TileArea | null =>

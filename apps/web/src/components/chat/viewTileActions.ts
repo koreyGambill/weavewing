@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { focusSideArea, useToolSidebarStore } from "../../toolSidebarStore";
-import { useViewDragStore } from "../../views/viewDragStore";
+import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
 import { viewSurface, viewTileThread, type ViewSurface } from "../../views/viewTiles.logic";
 import type { ViewId } from "../ToolSidebar.logic";
 
@@ -54,20 +54,16 @@ function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
   focusTileContent(surfaceId, motion);
 }
 
-/** Opens the side panel's view as a tab beside the chat of `owner`'s tiles. */
+/** Opens the side panel's view as a tab beside the chat of `owner`'s tiles; Work keeps its tab. */
 export function promoteViewToTile(
   owner: ScopedThreadRef,
   viewId: ViewId,
   thread: ScopedThreadRef | null,
   motion?: PromotionMotion,
 ) {
-  useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2");
-  const surfaceId = viewSurface(viewId, owner, thread).id;
-  if (viewId === "work-map")
-    useRightPanelStore
-      .getState()
-      .selectWorkTab(owner, surfaceId, useToolSidebarStore.getState().workTab);
-  finishPromotion(surfaceId, motion);
+  const tab = viewId === "work-map" ? useToolSidebarStore.getState().workTab : undefined;
+  useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
+  finishPromotion(viewSurface(viewId, owner, thread, tab).id, motion);
 }
 
 /**
@@ -76,15 +72,11 @@ export function promoteViewToTile(
  */
 export function placeDroppedView(
   owner: ScopedThreadRef,
-  drag: { readonly viewId: ViewId; readonly thread: ScopedThreadRef | null },
+  drag: ViewDrag,
   place: (surfaceId: string) => void,
 ) {
-  const surfaceId = viewSurface(drag.viewId, owner, drag.thread).id;
-  useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread);
-  if (drag.viewId === "work-map")
-    useRightPanelStore
-      .getState()
-      .selectWorkTab(owner, surfaceId, useToolSidebarStore.getState().workTab);
+  const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.workTab).id;
+  useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.workTab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);

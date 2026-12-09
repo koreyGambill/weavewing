@@ -16,6 +16,7 @@ import {
   storedSideAreaView,
   transitionSideArea,
   VIEW_IDS,
+  viewFollowsThread,
   type SideAreaAction,
   type SideAreaState,
 } from "./ToolSidebar.logic";
@@ -564,4 +565,39 @@ it.each([
       hidden: ["work-map", "pull-requests", "activity"],
     }).hidden,
   ).toEqual(["work-map"]);
+});
+
+it("offers lock controls for thread views, and for Work on Activity or under a lock", () => {
+  expect(viewFollowsThread("links", "work-map:map", null)).toBe(true);
+  expect(viewFollowsThread("work-map", "work-map:map", null)).toBe(false);
+  expect(viewFollowsThread("work-map", "work-map:pull-requests", null)).toBe(false);
+  expect(viewFollowsThread("work-map", "work-map:activity", null)).toBe(true);
+  expect(viewFollowsThread("work-map", "work-map:map", threadA)).toBe(true);
+  expect(viewFollowsThread("calendar", "work-map:activity", threadA)).toBe(false);
+});
+
+it("keeps a hidden Work hidden on reload, and restores Work without a stored tab on Map", () => {
+  const migrated = restoreSideArea({
+    open: true,
+    view: "work-map",
+    width: 300,
+    pinned: true,
+    locked: null,
+    hidden: ["work-map", "pull-requests", "timeline"],
+  });
+  expect(migrated).toMatchObject({
+    view: "work-map",
+    workTab: "work-map:map",
+    hidden: ["work-map"],
+  });
+  const reloaded = restoreSideArea({
+    open: migrated.open,
+    view: migrated.view,
+    width: migrated.width,
+    pinned: migrated.pinned,
+    locked: migrated.locked,
+    hidden: migrated.hidden,
+    workTab: migrated.workTab,
+  });
+  expect(reloaded).toMatchObject({ hidden: ["work-map"], workTab: "work-map:map" });
 });

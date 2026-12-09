@@ -51,9 +51,8 @@ import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import type { TerminalMoveMenu } from "./terminal/useTerminalMoveMenus";
-import { VIEW_TITLES } from "~/components/ToolSidebar.logic";
 import { VIEW_ICONS } from "~/views/viewIcons";
-import { viewTabTitle } from "~/views/viewTiles.logic";
+import { viewTabTitle, viewTileTitle } from "~/views/viewTiles.logic";
 
 export interface TileSurfaceActions {
   keybindings: ResolvedKeybindingsConfig;
@@ -150,7 +149,7 @@ export function surfaceTitle(
       return "Questions";
     case "view":
       return viewTabTitle(
-        VIEW_TITLES[surface.viewId],
+        viewTileTitle(surface.viewId, surface.workTab),
         surface.threadRef
           ? (threadTitles?.get(scopedThreadKey(surface.threadRef)) ?? "another thread")
           : null,

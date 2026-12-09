@@ -21,6 +21,7 @@ import { getRouter } from "~/router";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { useViewDragStore } from "~/views/viewDragStore";
 import { canPromoteToTile, viewDefinition } from "~/views/viewRegistry";
 import {
   ENVIRONMENT_ID,
@@ -227,11 +228,10 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
     const store = useRightPanelStore.getState();
     store.openView(refOf(thread), "checklist", null, "tile-2");
     store.openView(refOf(thread), "artifacts", null, "tile-2");
-    store.openView(refOf(thread), "work-map", null, "tile-2");
-    store.selectWorkTab(refOf(thread), "view:work-map", "work-map:activity");
+    store.openView(refOf(thread), "work-map", null, "tile-2", "work-map:activity");
   });
   await using _app = stack;
-  const relatedTab = screen.getByRole("tab", { name: "Work", exact: true });
+  const relatedTab = screen.getByRole("tab", { name: "Activity", exact: true });
   await expect.element(relatedTab).toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByRole("region", { name: "Activity" })).toBeVisible();
   expect(todos.started).toEqual([]);
@@ -248,9 +248,9 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
 it("shows a view in a narrow tile compact, with Open full size maximizing the tile", async () => {
   const thread = here;
   const { stack, screen } = await mountApp(THREADS, () => {
-    const store = useRightPanelStore.getState();
-    store.openView(refOf(thread), "work-map", null, "tile-2");
-    store.selectWorkTab(refOf(thread), "view:work-map", "work-map:activity");
+    useRightPanelStore
+      .getState()
+      .openView(refOf(thread), "work-map", null, "tile-2", "work-map:activity");
   });
   await using _app = stack;
   const split = selectThreadTileLayout(
@@ -304,12 +304,73 @@ it("drops the side panel's view on a tile edge to split it, and cancels a drop e
   });
   await vi.waitFor(() =>
     expect(groupsOf(thread).map((group) => group.tabs)).toEqual([
-      ["view:work-map"],
+      ["view:timeline"],
       [CONVERSATION_TAB_ID],
     ]),
   );
   await expect.element(panel).not.toBeInTheDocument();
-  await vi.waitFor(() => expect(focusedTile()).toBe("view:work-map"));
+  await vi.waitFor(() => expect(focusedTile()).toBe("view:timeline"));
+});
+
+it("shows Work's lock controls on Activity or under a lock, and promotes it beside a Work tile", async () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
+    useRightPanelStore.getState().openView(refOf(here), "work-map", null, "tile-2");
+  });
+  await using _app = stack;
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({ type: "show", view: "work-map", section: "work-map:map" });
+    side.dispatch({ type: "pin" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const lockToggle = panel.getByRole("button", { name: /^(Lock to|Unlock from) thread$/ });
+  await expect.element(panel.getByRole("heading", { name: "Work", level: 2 })).toBeVisible();
+  expect(lockToggle.elements()).toHaveLength(0);
+
+  const tabs = panel.getByRole("group", { name: "Work tabs" });
+  await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
+  await expect.element(panel.getByRole("button", { name: "Lock to thread" })).toBeVisible();
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({ type: "lock", thread: refOf(elsewhere) }),
+  );
+  await expect
+    .element(panel.getByText(`Locked to ${elsewhere.title}`, { exact: false }))
+    .toBeVisible();
+  // A lock outlives the tab that set it, so its controls stay reachable on Map.
+  await userEvent.click(tabs.getByRole("button", { name: "Map" }));
+  await expect.element(panel.getByRole("button", { name: "Unlock from thread" })).toBeVisible();
+  // Dragging Work from the rail carries the lock, as Open as tile does.
+  const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
+  grip.dispatchEvent(
+    new DragEvent("dragstart", { bubbles: true, dataTransfer: new DataTransfer() }),
+  );
+  expect(useViewDragStore.getState().drag).toEqual({
+    viewId: "work-map",
+    thread: refOf(elsewhere),
+    workTab: "work-map:map",
+  });
+  grip.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+  await userEvent.click(tabs.getByRole("button", { name: "Activity" }));
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  const tabName = `Activity · ${elsewhere.title}`;
+  await expect.element(screen.getByRole("tab", { name: tabName, exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Work map", exact: true })).toBeVisible();
+  const surfaces = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    refOf(here),
+  ).surfaces;
+  expect(surfaces).toEqual([
+    { id: "view:work-map", kind: "view", viewId: "work-map" },
+    {
+      id: `view:timeline:${ENVIRONMENT_ID}:${elsewhere.id}`,
+      kind: "view",
+      viewId: "work-map",
+      threadRef: refOf(elsewhere),
+      workTab: "work-map:activity",
+    },
+  ]);
+  expect(useToolSidebarStore.getState().workTab).toBe("work-map:activity");
 });
 
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {

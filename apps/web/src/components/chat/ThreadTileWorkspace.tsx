@@ -541,7 +541,10 @@ export function ThreadTileWorkspace(props: {
   const dragging: TileDrag | null =
     localDrag ??
     (viewDrag
-      ? { kind: "tab", id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread).id }
+      ? {
+          kind: "tab",
+          id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.workTab).id,
+        }
       : null);
   const [dropTarget, setDropTarget] = useState<TileDrop | null>(null);
   const headerDragBlocked = useRef(false);

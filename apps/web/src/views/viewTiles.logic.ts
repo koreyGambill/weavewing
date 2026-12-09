@@ -7,6 +7,8 @@ import {
   migrateViewId,
   migrateViewTarget,
   storedViewId,
+  VIEW_TITLES,
+  WORK_TABS,
   workTab,
   type ViewId,
   type WorkTab,
@@ -130,7 +132,25 @@ export function normalizeStoredViewTabId(tabId: string): string {
   return ["view", tileId, ...target].join(":");
 }
 
-/** "Activity" for the tile's own thread, "Activity · Other thread" for a view locked elsewhere. */
+const WORK_TILE_TITLES: { readonly [Tab in WorkTab]: string } = {
+  "work-map:map": "Work map",
+  "work-map:activity": "Activity",
+  "work-map:pull-requests": "Pull requests",
+};
+
+/** A view tile's name; a Work tile is named for its tab, so several can be told apart. */
+export function viewTileTitle(viewId: ViewId, tab: WorkTab | undefined): string {
+  return viewId === "work-map" ? WORK_TILE_TITLES[tab ?? WORK_TABS[0]] : VIEW_TITLES[viewId];
+}
+
+/** The name of the view tile a saved-layout area opens, or null for a view that no longer exists. */
+export function viewAreaTitle(area: `view:${string}`): string | null {
+  const [id] = normalizeStoredViewTabId(area).slice("view:".length).split(":");
+  const target = migrateViewTarget(id);
+  return target ? viewTileTitle(target.view, workTab(target.section)) : null;
+}
+
+/** "Links" for the tile's own thread, "Links · Other thread" for a view locked elsewhere. */
 export function viewTabTitle(viewTitle: string, lockedThreadTitle: string | null): string {
   return lockedThreadTitle === null ? viewTitle : `${viewTitle} · ${lockedThreadTitle}`;
 }

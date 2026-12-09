@@ -346,7 +346,6 @@ export function migrateViewTarget(
  * The id to store for a view. Where a view uses a legacy id, `migrateViewTarget` maps it back.
  */
 export function storedViewId(view: ViewId, section: ViewSectionId | null = null): string {
-  if (view === "work-map") return workTab(section) ?? view;
   if (section) {
     const legacy = Object.entries(RETIRED_VIEWS).find(
       ([, target]) => target?.view === view && target.section === section,
@@ -598,6 +597,19 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
     case "resize":
       return { ...state, width: clampSideAreaWidth(action.width) };
   }
+}
+
+/**
+ * Whether a side area view shows one thread, so its lock controls apply: every thread view, and
+ * Work while its Activity tab is selected or a lock already holds it.
+ */
+export function viewFollowsThread(
+  view: string,
+  workTab: WorkTab,
+  locked: ScopedThreadRef | null,
+): boolean {
+  if (isThreadViewId(view)) return true;
+  return view === "work-map" && (workTab === "work-map:activity" || locked !== null);
 }
 
 /** The thread the side area's thread views show: the locked one, else the selected one. */

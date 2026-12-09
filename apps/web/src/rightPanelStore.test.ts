@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { CONVERSATION_TAB_ID, getTileGroups } from "./threadTileLayout";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { useToolSidebarStore } from "./toolSidebarStore";
 import { reopenClosedView } from "./reopenClosedView";
 import {
   hostRightPanel,
@@ -151,6 +152,57 @@ describe("rightPanelStore", () => {
     ]) {
       expect(viewTab(invalid)).toEqual(["notes"]);
     }
+  });
+
+  it("keeps a thread's three retired Work views as separate Work tabs across reloads", async () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "view:timeline",
+          surfaces: [
+            { id: "view:work-map", kind: "view", viewId: "work-map" },
+            { id: "view:timeline", kind: "view", viewId: "timeline" },
+            { id: "view:pull-requests", kind: "view", viewId: "pull-requests" },
+          ],
+        },
+      },
+    });
+    const expected = [
+      { id: "view:work-map", kind: "view", viewId: "work-map" },
+      { id: "view:timeline", kind: "view", viewId: "work-map", workTab: "work-map:activity" },
+      {
+        id: "view:pull-requests",
+        kind: "view",
+        viewId: "work-map",
+        workTab: "work-map:pull-requests",
+      },
+    ];
+    expect(migrated.byThreadKey["env-1:thread-A"]!.surfaces).toEqual(expected);
+    useRightPanelStore.setState({ byThreadKey: migrated.byThreadKey });
+    for (let reload = 0; reload < 2; reload += 1) {
+      await reloadRightPanelStore();
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+      ).toEqual(expected);
+    }
+  });
+
+  it("keeps each Work tile's tab apart from the side panel's and from other Work tiles", () => {
+    useToolSidebarStore.setState({ workTab: "work-map:map" });
+    const store = useRightPanelStore.getState();
+    store.openView(refA, "work-map", null);
+    store.openView(refA, "work-map", null, undefined, "work-map:activity");
+    store.selectWorkTab(refA, "view:work-map", "work-map:pull-requests");
+    useToolSidebarStore.setState({ workTab: "work-map:activity" });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toEqual([
+      { id: "view:work-map", kind: "view", viewId: "work-map", workTab: "work-map:pull-requests" },
+      { id: "view:timeline", kind: "view", viewId: "work-map", workTab: "work-map:activity" },
+    ]);
+    store.selectWorkTab(refA, "view:timeline", "work-map:map");
+    expect(useToolSidebarStore.getState().workTab).toBe("work-map:activity");
   });
 
   it("opens related threads beside the main chat and keeps them in the current browser session", async () => {

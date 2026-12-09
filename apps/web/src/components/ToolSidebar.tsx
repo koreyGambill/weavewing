@@ -115,6 +115,7 @@ import {
   fitToolRail,
   resolveSideAreaWidth,
   resolveViewLayout,
+  viewFollowsThread,
   type LockedThreadState,
   type ViewId,
   SIDE_AREA_MAX_WIDTH,
@@ -517,6 +518,7 @@ function SideArea({
 }) {
   const storedView = useToolSidebarStore((state) => state.view);
   const locked = useToolSidebarStore((state) => state.locked);
+  const workTab = useToolSidebarStore((state) => state.workTab);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const threadRef = useSideAreaThreadRef();
   // A stored view this connection may not use opens as the default view, as an unknown id does.
@@ -530,7 +532,8 @@ function SideArea({
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
-  const viewThread = definition.scope === "thread" || view === "work-map" ? threadRef : null;
+  const followsThread = viewFollowsThread(view, workTab, locked);
+  const viewThread = followsThread ? threadRef : null;
   const canPromote =
     canPromoteToTile(definition) &&
     tileOwner !== null &&
@@ -834,7 +837,7 @@ function SideArea({
           >
             <PinIcon />
           </HeaderToggle>
-          {definition.scope === "thread" ? (
+          {followsThread ? (
             <HeaderToggle
               label={locked ? "Unlock from thread" : "Lock to thread"}
               hint={
@@ -932,10 +935,10 @@ function SideArea({
           </Tooltip>
         </div>
       </header>
-      {lockedState && definition.scope === "thread" ? (
+      {lockedState && followsThread ? (
         <LockedThreadBar state={lockedState} onUnlock={unlock} />
       ) : null}
-      {lockedState?.kind === "deleted" && definition.scope === "thread" ? (
+      {lockedState?.kind === "deleted" && followsThread ? (
         <Empty size="compact">
           <EmptyDescription>This thread was deleted.</EmptyDescription>
           <Button size="sm" variant="outline" onClick={unlock}>
@@ -945,6 +948,7 @@ function SideArea({
       ) : (
         <SideAreaBody
           definition={definition}
+          followsThread={followsThread}
           target={target}
           layout={layout}
           width={maximized ? maximizedWidth : width}
@@ -1056,19 +1060,21 @@ export function LockedThreadBar({
  */
 function SideAreaBody({
   definition,
+  followsThread,
   target,
   layout,
   width,
   slots,
 }: {
   definition: ViewDefinition;
+  followsThread: boolean;
   target: ViewTarget;
   layout: "compact" | "full";
   width: number;
   slots: ViewSlots;
 }) {
   // A view that spans threads keeps its content and requests when the thread changes.
-  const key = definition.scope === "thread" ? threadKey(target.threadRef) : null;
+  const key = followsThread ? threadKey(target.threadRef) : null;
   const [settledKey, setSettledKey] = useState(key);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
   useEffect(() => {
@@ -1101,14 +1107,17 @@ function toolTileDragProps(
   owner: ScopedThreadRef | null,
   thread: ScopedThreadRef | null,
 ) {
-  const target = entry.scope === "thread" ? thread : null;
-  if (!owner || !canPromoteToTile(entry) || (entry.scope === "thread" && !target)) return {};
+  if (!owner || !canPromoteToTile(entry) || (entry.scope === "thread" && !thread)) return {};
   return {
     draggable: true,
     onDragStart: (event: DragEvent<HTMLElement>) => {
       event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
       event.dataTransfer.effectAllowed = "move";
-      useViewDragStore.setState({ drag: { viewId: entry.id, thread: target } });
+      const { workTab, locked } = useToolSidebarStore.getState();
+      const target = viewFollowsThread(entry.id, workTab, locked) ? thread : null;
+      useViewDragStore.setState({
+        drag: { viewId: entry.id, thread: target, ...(entry.id === "work-map" ? { workTab } : {}) },
+      });
     },
     onDragEnd: () => useViewDragStore.setState({ drag: null }),
   };

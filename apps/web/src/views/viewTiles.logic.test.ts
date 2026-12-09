@@ -6,10 +6,12 @@ import {
   normalizeStoredViewTabId,
   restoreViewSurface,
   persistViewSurface,
+  viewAreaTitle,
   viewIdFromArea,
   viewSurface,
   viewTabTitle,
   viewTileThread,
+  viewTileTitle,
 } from "./viewTiles.logic";
 
 const owner = scopeThreadRef("env" as EnvironmentId, ThreadId.make("owner"));
@@ -40,6 +42,19 @@ describe("view tiles", () => {
   it("titles a view tab with the locked thread only when it shows another thread", () => {
     expect(viewTabTitle("Activity", null)).toBe("Activity");
     expect(viewTabTitle("Activity", "Fix the build")).toBe("Activity · Fix the build");
+  });
+
+  it("names Work tiles and their saved areas for their tab, so several can be told apart", () => {
+    expect(viewTileTitle("work-map", undefined)).toBe("Work map");
+    expect(viewTileTitle("work-map", "work-map:activity")).toBe("Activity");
+    expect(viewTileTitle("work-map", "work-map:pull-requests")).toBe("Pull requests");
+    expect(viewTileTitle("links", undefined)).toBe("Links");
+    expect(viewAreaTitle("view:work-map")).toBe("Work map");
+    expect(viewAreaTitle("view:timeline")).toBe("Activity");
+    expect(viewAreaTitle("view:activity:runs")).toBe("Activity");
+    expect(viewAreaTitle("view:pull-requests")).toBe("Pull requests");
+    expect(viewAreaTitle("view:todos")).toBe("Checklist");
+    expect(viewAreaTitle("view:retired")).toBeNull();
   });
 
   it("reads saved view areas and recognises views that no longer exist", () => {
