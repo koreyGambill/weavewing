@@ -674,3 +674,16 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     ),
   ),
 );
+
+it.effect("channel commands report a stopped server on stderr", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-channel-stopped-" });
+    const run = Command.runWith(channelCommand, { version: "0.0.0" });
+    for (const args of [["list"], ["read", "Reports"], ["post", "Reports", "--title", "Report"]]) {
+      const failure = yield* run([...args, "--base-dir", baseDir]).pipe(Effect.flip);
+      assert.strictEqual(failure._tag, "ThreadServerNotRunningError");
+      assert.include(String((yield* TestConsole.errorLines).at(-1)), "No running Weavewing server");
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer))),
+);

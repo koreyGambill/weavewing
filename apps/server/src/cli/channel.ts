@@ -1,5 +1,4 @@
 import {
-  ChannelError,
   ChannelList,
   ChannelPost,
   ChannelPostInput,
@@ -16,7 +15,7 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { projectLocationFlags } from "./config.ts";
-import { withThreadTools } from "./thread.ts";
+import { reportThreadErrors, ThreadUsageError, withThreadTools } from "./thread.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const outputFlag = Flag.Literals("output", ["pretty", "json", "plain"]).pipe(
@@ -56,7 +55,7 @@ const list = Command.make("list", { ...projectLocationFlags, output: outputFlag 
           );
         }
       }),
-    ),
+    ).pipe(reportThreadErrors),
   ),
 );
 
@@ -105,7 +104,7 @@ const read = Command.make("read", {
           }
         }
       }),
-    ),
+    ).pipe(reportThreadErrors),
   ),
 );
 
@@ -150,12 +149,16 @@ const post = Command.make("post", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       if (Option.isSome(flags.body) && Option.isSome(flags.bodyFile)) {
-        return yield* new ChannelError({ reason: "invalid-input" });
+        return yield* new ThreadUsageError({ detail: "Use either --body or --body-file." });
       }
       const body = Option.isSome(flags.body)
         ? flags.body.value
         : Option.isSome(flags.bodyFile)
-          ? yield* readBody(flags.bodyFile.value)
+          ? yield* readBody(flags.bodyFile.value).pipe(
+              Effect.mapError(
+                () => new ThreadUsageError({ detail: "Could not read the report body." }),
+              ),
+            )
           : "";
       const input = yield* decodePostInput({
         name: flags.name,
@@ -180,7 +183,7 @@ const post = Command.make("post", {
           );
         }),
       );
-    }),
+    }).pipe(reportThreadErrors),
   ),
 );
 
