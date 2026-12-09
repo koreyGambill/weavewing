@@ -1,14 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense } from "react";
 
+import { OPEN_PULL_REQUESTS_FIRST_PAGE } from "../components/pullRequest/pullRequestListOptions";
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
 import { WORK_TABS, workTab, type WorkTab } from "../components/ToolSidebar.logic";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useEnvironments } from "../state/environments";
-import { environmentSummaries } from "../state/presentation";
-import { usePullRequestList } from "../state/pullRequests";
-import { useEnvironmentScope, useEnvironmentsPermittedBy } from "../state/session";
+import { restoredPullRequestList } from "../state/pullRequests";
+import {
+  useEnvironmentScope,
+  useEnvironmentsPermittedBy,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { workMapSnapshot } from "../state/workMap";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
@@ -19,28 +23,89 @@ const PullRequestsTool = lazy(async () => ({
   default: (await import("../components/pullRequest/PullRequestsPage")).PullRequestsTool,
 }));
 
-const LABELS: Record<WorkTab, string> = {
+const WORK_TAB_LABELS: Record<WorkTab, string> = {
   "work-map:map": "Map",
   "work-map:activity": "Activity",
   "work-map:pull-requests": "Pull requests",
 };
 
-function PullRequestCount() {
+/**
+ * Which Work tabs this connection may read, in `WORK_TABS` order. Pull requests needs a server
+ * that has sent its config and grants orchestration reads, which the server requires to list them.
+ */
+function useWorkTabAccess(thread: ScopedThreadRef | null) {
+  const environmentId = useGlobalViewEnvironmentId(thread);
   const { environments } = useEnvironments();
-  const list = usePullRequestList(
-    environments
-      .filter((environment) => environment.serverConfig !== null)
-      .map(({ environmentId }) => ({
-        environmentId,
-        input: { state: "open", limit: 100 },
-      })),
+  const mapEnvironments = useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom);
+  const canReadActivity = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const pullRequestEnvironments = useEnvironmentsWithScope(
+    environments.filter((environment) => environment.serverConfig !== null),
+    AuthOrchestrationReadScope,
   );
-  if (!list.data) return null;
+  return {
+    allowed: [mapEnvironments.size > 0, canReadActivity, pullRequestEnvironments.size > 0],
+    pullRequestEnvironments,
+  };
+}
+
+/**
+ * The open pull requests the Pull requests page last read, from its kept answer. It starts no
+ * request, so the count is absent until the page has read the list once.
+ */
+function PullRequestCount({
+  environmentIds,
+}: {
+  environmentIds: ReadonlySet<ScopedThreadRef["environmentId"]>;
+}) {
+  const kept = restoredPullRequestList(
+    [...environmentIds].map((environmentId) => ({
+      environmentId,
+      input: OPEN_PULL_REQUESTS_FIRST_PAGE,
+    })),
+  );
+  if (!kept) return null;
   return (
     <span className="tabular-nums">
-      {list.data.entries.length}
-      {list.data.truncated ? "+" : ""}
+      {kept.entries.length}
+      {kept.truncated ? "+" : ""}
     </span>
+  );
+}
+
+/** The Work tool's tab strip, shared by its hosts and the Pull requests page. */
+export function WorkTabStrip({
+  tab,
+  thread,
+  onSelect,
+}: {
+  /** The selected tab; the page that shows it keeps it enabled while access is still loading. */
+  tab: WorkTab | undefined;
+  thread: ScopedThreadRef | null;
+  onSelect: (tab: WorkTab) => void;
+}) {
+  const { allowed, pullRequestEnvironments } = useWorkTabAccess(thread);
+  return (
+    <div className="shrink-0 px-2.5 py-2">
+      <ToggleGroup
+        aria-label="Work tabs"
+        size="segmented-compact"
+        className="w-full *:flex-1"
+        value={tab ? [tab] : []}
+        onValueChange={(values) => {
+          const next = workTab(values[0]);
+          if (next) onSelect(next);
+        }}
+      >
+        {WORK_TABS.map((id, index) => (
+          <Toggle key={id} value={id} disabled={id !== tab && !allowed[index]}>
+            {WORK_TAB_LABELS[id]}
+            {id === "work-map:pull-requests" && allowed[index] ? (
+              <PullRequestCount environmentIds={pullRequestEnvironments} />
+            ) : null}
+          </Toggle>
+        ))}
+      </ToggleGroup>
+    </div>
   );
 }
 
@@ -50,28 +115,20 @@ export function WorkView({
   host,
   workTab: selectedTab,
   onWorkTabChange,
-  pullRequests,
 }: {
   target: ViewTarget;
   width: number;
   host: ViewHost;
   workTab?: WorkTab;
   onWorkTabChange?: (tab: WorkTab) => void;
-  pullRequests?: ReactNode;
 }) {
   const panelTab = useToolSidebarStore((state) => state.workTab);
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? WORK_TABS[0]);
-  const environmentId = useGlobalViewEnvironmentId(target.threadRef);
-  const { environments } = useEnvironments();
-  const mapEnvironments = useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom);
-  const canReadMap = mapEnvironments.size > 0;
-  const canReadActivity = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const canReadPullRequests = useAtomValue(environmentSummaries.pullRequestsSupportedAtom);
-  const allowed = [canReadMap, canReadActivity, canReadPullRequests];
+  const thread = target.threadRef;
+  const { allowed } = useWorkTabAccess(thread);
   const tab = allowed[WORK_TABS.indexOf(preferredTab)]
     ? preferredTab
     : WORK_TABS.find((_, index) => allowed[index]);
-  const thread = target.threadRef;
 
   function selectTab(value: WorkTab) {
     if (host === "panel")
@@ -81,25 +138,7 @@ export function WorkView({
 
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="shrink-0 px-2.5 py-2">
-        <ToggleGroup
-          aria-label="Work tabs"
-          size="segmented-compact"
-          className="w-full *:flex-1"
-          value={tab ? [tab] : []}
-          onValueChange={(values) => {
-            const next = workTab(values[0]);
-            if (next) selectTab(next);
-          }}
-        >
-          {WORK_TABS.map((id, index) => (
-            <Toggle key={id} value={id} disabled={!allowed[index]}>
-              {LABELS[id]}
-              {id === "work-map:pull-requests" && canReadPullRequests ? <PullRequestCount /> : null}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-      </div>
+      <WorkTabStrip tab={tab} thread={thread} onSelect={selectTab} />
       {tab === "work-map:map" ? <WorkMapView width={width} /> : null}
       {tab === "work-map:activity" ? (
         <WorkActivity
@@ -107,13 +146,11 @@ export function WorkView({
           thread={thread}
         />
       ) : null}
-      {tab === "work-map:pull-requests"
-        ? (pullRequests ?? (
-            <Suspense fallback={null}>
-              <PullRequestsTool />
-            </Suspense>
-          ))
-        : null}
+      {tab === "work-map:pull-requests" ? (
+        <Suspense fallback={null}>
+          <PullRequestsTool />
+        </Suspense>
+      ) : null}
       {tab === undefined ? (
         <p className="p-3 text-sm text-muted-foreground">Work is unavailable on this connection.</p>
       ) : null}

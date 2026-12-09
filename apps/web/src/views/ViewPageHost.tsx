@@ -49,13 +49,11 @@ function navigateToViewPage(
   replace = false,
   tab?: WorkTab,
 ) {
+  // Full-page Pull requests has one home, whichever way it is opened.
+  if (definition.id === "work-map" && tab === "work-map:pull-requests") {
+    return navigate({ to: "/pull-requests", search: readPullRequestListPreferences(), replace });
+  }
   switch (definition.page) {
-    case "/pull-requests":
-      return navigate({
-        to: "/pull-requests",
-        search: readPullRequestListPreferences(),
-        replace,
-      });
     case "/view/$viewId":
       return navigate({
         to: "/view/$viewId",
@@ -158,18 +156,10 @@ export function ViewPageHost({
   workTab?: WorkTab | undefined;
 }) {
   const resolution = resolveViewPage(viewId, VIEW_DEFINITIONS);
-  const navigate = useNavigate();
   const [focusHeading] = useState(() => (node: HTMLHeadingElement | null) => {
     node?.focus({ preventScroll: true });
   });
 
-  const ownRoute = resolution.kind === "own-route" ? resolution.definition : null;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A view with a route of its own opens there, replacing this entry so back skips it.
-  useEffect(() => {
-    if (ownRoute) void navigateToViewPage(navigate, ownRoute, true);
-  }, [navigate, ownRoute]);
-
-  if (ownRoute) return null;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">

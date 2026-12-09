@@ -1,4 +1,4 @@
-import { WorkView } from "../../views/WorkView";
+import { WorkTabStrip } from "../../views/WorkView";
 import { heldPullRequestListEntriesAtom } from "@weave/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -27,7 +27,15 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon, X } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import {
   collectPullRequestListFacets,
@@ -69,7 +77,12 @@ import {
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
-import { INVOLVEMENT_TABS, SORT_OPTIONS, STATE_TABS } from "./pullRequestListOptions";
+import {
+  INVOLVEMENT_TABS,
+  PULL_REQUEST_PAGE_SIZE,
+  SORT_OPTIONS,
+  STATE_TABS,
+} from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
@@ -139,12 +152,7 @@ function getShortcutContext() {
   };
 }
 
-/**
- * One whole page from the host and no more: every provider asks for one row beyond the page as
- * its "is there more" probe, and GitHub serves a hundred per request — so asking for ninety-nine
- * costs one round trip where a hundred costs two.
- */
-const PAGE_SIZE = 99;
+const PAGE_SIZE = PULL_REQUEST_PAGE_SIZE;
 const MAX_PAGE_SIZE = 500;
 const EMPTY_VIEWERS: PullRequestListResult["viewers"] = {};
 const EMPTY_PARTITIONS: PullRequestPartitionsSnapshot = { authored: [], reviewing: [] };
@@ -184,21 +192,23 @@ export function PullRequestsPage() {
   const openWork = useNavigate();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <WorkView
-        host="page"
-        width={720}
-        target={{ threadRef: null, draft: null }}
-        workTab="work-map:pull-requests"
-        onWorkTabChange={(tab) => {
-          if (tab !== "work-map:pull-requests") {
-            void openWork({ to: "/view/$viewId", params: { viewId: "work-map" }, search: { tab } });
-          }
-        }}
-        pullRequests={
-          <PullRequestsWorkspace
-            search={search}
-            replaceSearch={(update) => void navigate({ search: update, replace: true })}
-            panelRef={PULL_REQUESTS_PANEL_REF}
+      <PullRequestsWorkspace
+        search={search}
+        replaceSearch={(update) => void navigate({ search: update, replace: true })}
+        panelRef={PULL_REQUESTS_PANEL_REF}
+        workTabs={
+          <WorkTabStrip
+            tab="work-map:pull-requests"
+            thread={null}
+            onSelect={(tab) => {
+              if (tab === "work-map:pull-requests") return;
+              void openWork({
+                to: "/view/$viewId",
+                params: { viewId: "work-map" },
+                search: { tab },
+                replace: true,
+              });
+            }}
           />
         }
       />
@@ -225,11 +235,14 @@ function PullRequestsWorkspace({
   replaceSearch,
   panelRef,
   embedded = false,
+  workTabs = null,
 }: {
   search: PullRequestsSearch;
   replaceSearch: (update: (previous: PullRequestsSearch) => PullRequestsSearch) => void;
   panelRef: ScopedThreadRef;
   embedded?: boolean;
+  /** The Work tabs, under the page header. */
+  workTabs?: ReactNode;
 }) {
   const sort = search.sort ?? "ready";
   const statsPolicy: PullRequestStatsPolicy =
@@ -1402,6 +1415,7 @@ function PullRequestsWorkspace({
     rightPanelOpen: rightPanelState.isOpen,
     maximizedAway: embedded && rightPanelPresent,
     embedded,
+    workTabs,
     listBody,
     scrollRef,
   };

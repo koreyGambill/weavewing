@@ -87,6 +87,7 @@ export function PullRequestsColumn({
   rightPanelOpen,
   maximizedAway,
   embedded = false,
+  workTabs,
   listBody,
   scrollRef,
 }: {
@@ -108,6 +109,7 @@ export function PullRequestsColumn({
   rightPanelOpen: boolean;
   maximizedAway: boolean;
   embedded?: boolean;
+  workTabs?: ReactNode;
   listBody: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -233,6 +235,7 @@ export function PullRequestsColumn({
           {rightPanelControl}
         </WorkspacePageHeader>
       )}
+      {workTabs}
 
       <div
         ref={scrollRef}

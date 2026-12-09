@@ -1,4 +1,8 @@
-import type { PullRequestInvolvement, PullRequestListState } from "@weave/contracts";
+import type {
+  PullRequestInvolvement,
+  PullRequestListInput,
+  PullRequestListState,
+} from "@weave/contracts";
 import {
   CalendarArrowDownIcon,
   CalendarArrowUpIcon,
@@ -15,6 +19,20 @@ import {
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequestIcons";
+
+/**
+ * One whole page from the host and no more: every provider asks for one row beyond the page as
+ * its "is there more" probe, and GitHub serves a hundred per request — so asking for ninety-nine
+ * costs one round trip where a hundred costs two.
+ */
+export const PULL_REQUEST_PAGE_SIZE = 99;
+
+/** The first page of the page's default list, whose kept answer other surfaces may count. */
+export const OPEN_PULL_REQUESTS_FIRST_PAGE = {
+  state: "open",
+  involvement: "all",
+  limit: PULL_REQUEST_PAGE_SIZE,
+} as const satisfies PullRequestListInput;
 
 export const INVOLVEMENT_TABS = [
   { value: "all", label: "All", Icon: LayersIcon },

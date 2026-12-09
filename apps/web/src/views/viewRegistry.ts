@@ -34,7 +34,7 @@ export type RegisteredViewId = ViewId;
 export type ViewScope = "thread" | "global";
 export type ViewHost = "panel" | "tile" | "page";
 /** Where a global view opens full size: the shared view page or a route of its own. */
-export type ViewPage = "/view/$viewId" | "/pull-requests";
+export type ViewPage = "/view/$viewId";
 
 const UsageTool = lazy(async () => ({
   default: (await import("../components/usage/UsagePage")).UsageTool,
@@ -96,8 +96,7 @@ export interface ViewDefinition {
   readonly page?: ViewPage;
   /**
    * Hosts that render this view's body; omitted means panel and tile, plus the shared page when
-   * `page` is "/view/$viewId". `"page"` is that shared host: a view whose dedicated route
-   * renders it lists `[]` (page-only), never `["page"]`.
+   * `page` is "/view/$viewId".
    */
   readonly hosts?: ReadonlyArray<ViewHost>;
   readonly render: (props: {

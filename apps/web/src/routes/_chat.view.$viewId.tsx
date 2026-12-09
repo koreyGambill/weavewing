@@ -7,7 +7,7 @@ import { ViewPageHost } from "../views/ViewPageHost";
 function ViewPageRoute() {
   const { viewId } = Route.useParams();
   const { tab } = Route.useSearch();
-  return <ViewPageHost key={`${viewId}:${tab ?? ""}`} viewId={viewId} workTab={tab} />;
+  return <ViewPageHost key={viewId} viewId={viewId} workTab={tab} />;
 }
 
 export const Route = createFileRoute("/_chat/view/$viewId")({
@@ -15,7 +15,7 @@ export const Route = createFileRoute("/_chat/view/$viewId")({
     const tab = workTab(search.tab);
     return tab ? { tab } : {};
   },
-  beforeLoad: ({ params }) => {
+  beforeLoad: ({ params, search }) => {
     if (params.viewId === "activity" || params.viewId === "timeline") {
       throw redirect({
         to: "/view/$viewId",
@@ -24,7 +24,10 @@ export const Route = createFileRoute("/_chat/view/$viewId")({
         replace: true,
       });
     }
-    if (params.viewId === "pull-requests") {
+    if (
+      params.viewId === "pull-requests" ||
+      (params.viewId === "work-map" && search.tab === "work-map:pull-requests")
+    ) {
       throw redirect({
         to: "/pull-requests",
         search: readPullRequestListPreferences(),

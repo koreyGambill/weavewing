@@ -12,6 +12,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -44,6 +45,32 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 const NOW = Date.parse("2026-12-03T20:00:00.000Z");
+
+const EMPTY_PULL_REQUEST_LIST = {
+  viewers: {},
+  providers: [],
+  entries: [],
+  errors: [],
+  truncated: false,
+  nextCursors: {},
+};
+
+/** Counts pull request list reads and refresh subscriptions until disposed. */
+function watchPullRequestReads() {
+  const lists = vi.fn(() => Effect.succeed(EMPTY_PULL_REQUEST_LIST));
+  const refreshes = vi.fn(() => Stream.never);
+  const answers = [
+    answerRpc(WS_METHODS.pullRequestsList, lists),
+    answerRpc(WS_METHODS.pullRequestsSubscribeRefreshes, refreshes),
+  ];
+  return {
+    lists,
+    refreshes,
+    [Symbol.dispose]: () => {
+      for (const answer of answers) answer[Symbol.dispose]();
+    },
+  };
+}
 const isoAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
 it("renders deterministic Work map pieces with signals, PR links, and manual refresh", async () => {
@@ -138,16 +165,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   using _environment = installFakeEnvironment([lead, unrelated]);
   using _workMap = answerRpc(WS_METHODS.workMapSnapshot, calls);
-  using _pullRequests = answerRpc(WS_METHODS.pullRequestsList, () =>
-    Effect.succeed({
-      viewers: {},
-      providers: [],
-      entries: [],
-      errors: [],
-      truncated: false,
-      nextCursors: {},
-    }),
-  );
+  using pullRequestReads = watchPullRequestReads();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -176,7 +194,12 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
 
   const tabs = page.getByRole("group", { name: "Work tabs" });
   const side = page.getByRole("complementary", { name: "Side panel" });
-  await expect.element(tabs.getByRole("button", { name: "Pull requests 0" })).toBeEnabled();
+  // The count reads only a list already held, so Map alone asks the host for nothing.
+  await expect
+    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
+    .toBeEnabled();
+  expect(pullRequestReads.lists).not.toHaveBeenCalled();
+  expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
   expect(side.element().getBoundingClientRect().width).toBe(300);
   expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
   await expect
@@ -217,13 +240,40 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
         .toHaveAttribute("aria-pressed", "true");
     }
   }
+  expect(router.state.location.pathname).toBe("/pull-requests");
+  const pageHeading = page.getByRole("heading", { name: "Pull requests", level: 1 });
+  await expect.element(pageHeading).toBeVisible();
+  const pageTabs = page.getByRole("group", { name: "Work tabs" });
+  // The page counts the list the Work tab read, and its tabs sit below the page header.
   await expect
-    .element(
-      page
-        .getByRole("group", { name: "Work tabs" })
-        .getByRole("button", { name: /^Pull requests/ }),
-    )
+    .element(pageTabs.getByRole("button", { name: "Pull requests 0" }))
     .toHaveAttribute("aria-pressed", "true");
+  expect(pageTabs.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    pageHeading.element().getBoundingClientRect().bottom,
+  );
+  await userEvent.click(pageTabs.getByRole("button", { name: "Activity" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/work-map"));
+  const workTabs = page.getByRole("group", { name: "Work tabs" });
+  await expect
+    .element(workTabs.getByRole("button", { name: "Activity" }))
+    .toHaveAttribute("aria-pressed", "true");
+  const workHeading = page.getByRole("heading", { name: "Work", level: 1 }).element();
+  // Switching tabs keeps the page mounted, so focus stays on the tab.
+  await userEvent.click(workTabs.getByRole("button", { name: "Map" }));
+  await expect
+    .element(workTabs.getByRole("button", { name: "Map" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(workTabs.getByRole("button", { name: "Map" })).toHaveFocus();
+  expect(page.getByRole("heading", { name: "Work", level: 1 }).element()).toBe(workHeading);
+  await userEvent.click(workTabs.getByRole("button", { name: /^Pull requests/ }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
+  await act(() =>
+    router.navigate({
+      to: "/view/$viewId",
+      params: { viewId: "work-map" },
+      search: { tab: "work-map:pull-requests" },
+    }),
+  );
   expect(router.state.location.pathname).toBe("/pull-requests");
   await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "activity" } }));
   expect(router.state.location.pathname).toBe("/view/work-map");
@@ -234,7 +284,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     .toHaveAttribute("aria-pressed", "true");
 });
 
-it("keeps Pull requests available when the connection cannot read orchestration", async () => {
+it("disables every Work tab and reads no pull requests without orchestration reads", async () => {
   const thread = threadWithHistory("restricted-work", 1);
   await page.viewport(1280, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
@@ -247,6 +297,7 @@ it("keeps Pull requests available when the connection cannot read orchestration"
   }
   const deniedRead = vi.fn(() => Effect.die("Unexpected work map read"));
   using _map = answerRpc(WS_METHODS.workMapSnapshot, deniedRead);
+  using pullRequestReads = watchPullRequestReads();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -268,7 +319,10 @@ it("keeps Pull requests available when the connection cannot read orchestration"
     .element(tabs.getByRole("button", { name: "Activity" }))
     .toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(tabs.getByRole("button", { name: /^Pull requests/ }))
-    .toHaveAttribute("aria-pressed", "true");
+    .element(tabs.getByRole("button", { name: "Pull requests", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
+  await expect.element(page.getByText("Work is unavailable on this connection.")).toBeVisible();
   expect(deniedRead).not.toHaveBeenCalled();
+  expect(pullRequestReads.lists).not.toHaveBeenCalled();
+  expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
 });

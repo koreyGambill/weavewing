@@ -22,16 +22,11 @@ function view(overrides: Partial<ViewDefinition> & Pick<ViewDefinition, "id">): 
 }
 
 const calendar = view({ id: "calendar", page: "/view/$viewId" });
-const pullRequests = view({
-  id: "work-map",
-  page: "/pull-requests",
-  minWidthPx: 720,
-  hosts: [],
-});
+const tileOnly = view({ id: "work-map", page: "/view/$viewId", hosts: ["tile"] });
 const links = view({ id: "links", scope: "thread" });
 // A wide global view without a page, such as a board before it gets one.
 const board = view({ id: "throughput", minWidthPx: 720 });
-const definitions = [calendar, pullRequests, links, board];
+const definitions = [calendar, tileOnly, links, board];
 
 describe("view pages", () => {
   it("shows a global view with a page and refuses unknown, thread and pageless views", () => {
@@ -39,10 +34,7 @@ describe("view pages", () => {
       kind: "page",
       definition: calendar,
     });
-    expect(resolveViewPage("work-map", definitions)).toEqual({
-      kind: "own-route",
-      definition: pullRequests,
-    });
+    expect(resolveViewPage("work-map", definitions)).toEqual({ kind: "unknown" });
     expect(resolveViewPage("links", definitions)).toEqual({
       kind: "thread-view",
       definition: links,
@@ -71,10 +63,10 @@ describe("view pages", () => {
     });
   });
 
-  it("hosts a view in the panel and tiles by default, and a page-only view nowhere", () => {
+  it("hosts a view in the panel and tiles by default, and a view listing its hosts only there", () => {
     expect(viewHosts(calendar)).toEqual(["panel", "tile", "page"]);
     expect(viewHosts(links)).toEqual(["panel", "tile"]);
-    expect(viewHosts(pullRequests)).toEqual([]);
+    expect(viewHosts(tileOnly)).toEqual(["tile"]);
   });
 
   it("offers palette pages only for views on the shared page", () => {

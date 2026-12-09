@@ -110,7 +110,10 @@ function ThreadLink({
 }
 
 export function WorkActivitySummary({ thread }: { readonly thread: ScopedThreadRef }) {
-  const { map } = useAtomValue(mergedWorkMapAtom(environmentIdsKey([thread.environmentId])));
+  const deferred = useContext(DeferEnvironmentQueries);
+  const { map } = useAtomValue(
+    mergedWorkMapAtom(deferred ? "" : environmentIdsKey([thread.environmentId])),
+  );
   const pieces = map.pieces.filter((entry) => entry.environmentId === thread.environmentId);
   const piece =
     pieces.find((entry) =>
