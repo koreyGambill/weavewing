@@ -913,7 +913,7 @@ const PostMessage = memo(function PostMessage({
       {post.body ? (
         <>
           <div
-            className={showPreview ? "max-h-21 overflow-clip" : undefined}
+            className={showPreview ? "overflow-clip" : undefined}
             inert={showPreview || undefined}
           >
             <ChatMarkdown
@@ -922,6 +922,7 @@ const PostMessage = memo(function PostMessage({
               environmentId={environmentId}
               parseRawHtml={false}
               untrustedContent
+              readOnlyExcerpt={showPreview}
             />
           </div>
           {showPreview ? (

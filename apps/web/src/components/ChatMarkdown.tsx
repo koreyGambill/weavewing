@@ -230,6 +230,8 @@ interface ChatMarkdownProps {
   offlinePreview?: boolean;
   /** Accepts only web links and requires consent for each remote media load. */
   untrustedContent?: boolean;
+  /** Renders an excerpt without media loads or interactive controls. */
+  readOnlyExcerpt?: boolean;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -487,6 +489,7 @@ function useChatMarkdownState({
   previewCodeFences = false,
   offlinePreview = false,
   untrustedContent = false,
+  readOnlyExcerpt = false,
   text,
   inline = false,
   cwd,
@@ -936,6 +939,7 @@ function useChatMarkdownState({
     previewCodeFences,
     offlinePreview,
     untrustedContent,
+    readOnlyExcerpt,
     autoLoadRemoteMedia,
     canOperateHost,
     canOperatePreview,
@@ -1084,8 +1088,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   input: function MarkdownInput({ node: _node, type, checked, disabled: _disabled, ...props }) {
-    const { onTaskListChange } = use(ChatMarkdownRendererContext);
+    const { onTaskListChange, readOnlyExcerpt } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    if (readOnlyExcerpt) return type === "checkbox" ? <span>{checked ? "☑" : "☐"}</span> : null;
     if (type !== "checkbox" || !onTaskListChange) {
       return (
         <input
@@ -1117,6 +1122,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
     const {
       untrustedContent,
+      readOnlyExcerpt,
       canOperateHost,
       canOperatePreview,
       cwd,
@@ -1138,6 +1144,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    if (readOnlyExcerpt) return <span>{children}</span>;
     if (untrustedContent) {
       return href && isWebUrl(href) ? (
         <a href={href} target="_blank" rel="noopener noreferrer">
@@ -1419,6 +1426,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       mathEnabled,
       inline,
       untrustedContent,
+      readOnlyExcerpt,
     } = use(ChatMarkdownRendererContext);
     const math = mathEnabled ? mathKind(className) : null;
     if (math) {
@@ -1426,7 +1434,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <MarkdownMath
           tex={nodeToPlainText(children)}
           display={math === "display"}
-          focusable={!inline}
+          focusable={!inline && !readOnlyExcerpt}
         />
       );
     }
@@ -1457,6 +1465,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   img: function MarkdownImage({ node, title, src, alt, ...props }) {
     const {
       offlinePreview,
+      readOnlyExcerpt,
       autoLoadRemoteMedia,
       untrustedContent,
       expandMedia,
@@ -1472,6 +1481,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       resolvedTheme,
     } = use(ChatMarkdownRendererContext);
     const imageExpand = use(MarkdownLinkContext) ? undefined : expandMedia;
+    if (readOnlyExcerpt) return <span>{alt}</span>;
     const contextReference = typeof src === "string" ? parseComposerContextHref(src) : null;
     if (contextReference) {
       const label = alt || contextReference.contextId;
@@ -1689,14 +1699,26 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind={kind} />;
   },
   table: function MarkdownTableRenderer({ node: _node, ...props }) {
-    return <MarkdownTable {...props} />;
+    const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);
+    return readOnlyExcerpt ? (
+      <table {...props} className={cn(props.className, "table-fixed")} />
+    ) : (
+      <MarkdownTable {...props} />
+    );
   },
   details: function MarkdownDetailsRenderer({ node: _node, children, open: detailsOpen, dir }) {
-    return (
+    const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);
+    return readOnlyExcerpt ? (
+      <div dir={dir}>{children}</div>
+    ) : (
       <MarkdownDetails open={detailsOpen} dir={dir}>
         {children}
       </MarkdownDetails>
     );
+  },
+  summary: function MarkdownSummary({ node: _node, children, ...props }) {
+    const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);
+    return readOnlyExcerpt ? <p>{children}</p> : <summary {...props}>{children}</summary>;
   },
   pre: function MarkdownPre({ node, children, ...props }) {
     const {
@@ -1708,8 +1730,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
       inline,
       mathEnabled,
       previewCodeFences,
+      readOnlyExcerpt,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    if (readOnlyExcerpt) {
+      return (
+        <pre {...props} className={cn(props.className, "whitespace-pre-wrap wrap-anywhere")}>
+          {children}
+        </pre>
+      );
+    }
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
       return <pre {...props}>{children}</pre>;

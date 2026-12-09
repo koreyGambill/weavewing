@@ -2902,7 +2902,7 @@ it("formats Feed date dividers like post times across a UTC midnight", async () 
   ]);
 });
 
-it("keeps clipped Feed links and media buttons inert until expanded", async () => {
+it("shows Feed excerpt links and media as text until expanded", async () => {
   const channelId = "00000000-0000-4000-8000-000000000022" as Channel["id"];
   const introduction = [
     "A report with **formatted text**.",
@@ -2928,29 +2928,16 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
   const article = screen.getByRole("region", { name: "Feed" }).getByRole("article");
   const show = article.getByRole("button", { name: "Show full" });
   await expect.element(show).toBeVisible();
-  const link = article
-    .element()
-    .querySelector<HTMLAnchorElement>('a[href="https://example.com/report"]')!;
-  const load = article
-    .element()
-    .querySelector<HTMLButtonElement>('button[aria-label="Load image from example.invalid"]')!;
-  expect(link).not.toBeNull();
-  expect(load).not.toBeNull();
-  const preview = link.closest<HTMLElement>("[inert]");
   const formattedPreview = article.getByText("formatted text", { exact: true });
   await expect.element(formattedPreview).toBeVisible();
   expect(formattedPreview.element().tagName).toBe("STRONG");
+  const preview = formattedPreview.element().closest<HTMLElement>("[inert]");
   expect(preview).not.toBeNull();
   expect(preview?.contains(show.element())).toBe(false);
+  expect(preview?.textContent).toContain("Open report");
+  expect(preview?.textContent).toContain("Report chart");
+  expect(preview?.querySelector("a,button,input,[tabindex]")).toBeNull();
   await expect.element(article.getByText("…", { exact: true })).toBeVisible();
-  for (const control of [link, load]) {
-    const bounds = control.getBoundingClientRect();
-    expect(bounds.top).toBeGreaterThanOrEqual(preview!.getBoundingClientRect().bottom);
-    control.focus();
-    expect(document.activeElement).not.toBe(control);
-    expect(control.contains(document.elementFromPoint(bounds.x + 1, bounds.y + 1))).toBe(false);
-  }
-  expect(preview?.scrollTop).toBe(0);
   expect(article.element().textContent).not.toContain("x".repeat(600));
 
   await show.click();
@@ -2981,4 +2968,79 @@ it("keeps clipped Feed links and media buttons inert until expanded", async () =
   await article.getByRole("button", { name: "Collapse", exact: true }).click();
   await expect.element(show).toBeVisible();
   expect(article.element().textContent).not.toContain("x".repeat(600));
+});
+
+it("shows Feed table rows and code lines in excerpts without their controls", async () => {
+  const channelId = "00000000-0000-4000-8000-000000000023" as Channel["id"];
+  const table = [
+    "The nightly report stayed within budget.",
+    "",
+    "| Service | Cost | Change |",
+    "| --- | ---: | ---: |",
+    "| Compute | $20 | +2% |",
+    "| Storage | $15 | +1% |",
+    "| Network | $10 | +3% |",
+    "| Database | $5 | -3% |",
+    "| Other | $2 | +1% |",
+    "",
+    "The next report arrives tomorrow.",
+  ].join("\n");
+  const build = [
+    "The nightly build finished with the following steps:",
+    "",
+    "```text",
+    "Compile sources",
+    "Package artifacts",
+    "Verify checksums",
+    "Upload artifacts",
+    "Test deployment",
+    "Promote deployment",
+    "```",
+    "",
+    "End of log.",
+  ].join("\n");
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({
+      posts: [
+        { ...alertPost, id: 2, channelId, title: "Nightly build", body: build },
+        { ...alertPost, id: 1, channelId, title: "Daily spend", body: table },
+      ],
+      nextCursor: null,
+    }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const { stack, screen } = await mountApp(
+    [threadWithHistory("structured-feed-excerpts", 1)],
+    1280,
+  );
+  await using _app = stack;
+  await list.emit([{ ...alertChannel, id: channelId }]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${channelId}`));
+  const articles = screen.getByRole("region", { name: "Feed" }).getByRole("article");
+  const report = articles.filter({ hasText: "Daily spend" });
+  const log = articles.filter({ hasText: "Nightly build" });
+  await expect.element(report.getByRole("button", { name: "Show full" })).toBeVisible();
+  const reportExcerpt = report.element().querySelector<HTMLElement>("[inert]")!;
+  const bodyRows = [...reportExcerpt.querySelectorAll("tbody tr")];
+  expect(bodyRows.map((row) => row.querySelector("td")?.textContent)).toEqual([
+    "Compute",
+    "Storage",
+    "Network",
+  ]);
+  expect(bodyRows[2]!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    reportExcerpt.getBoundingClientRect().bottom,
+  );
+  expect(reportExcerpt.querySelector("button")).toBeNull();
+  const logExcerpt = log.element().querySelector<HTMLElement>("[inert]")!;
+  const code = logExcerpt.querySelector("pre")!;
+  expect(code.textContent).toContain("Compile sources\nPackage artifacts\nVerify checksums");
+  expect(code.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    logExcerpt.getBoundingClientRect().bottom,
+  );
+  expect(logExcerpt.querySelector("button")).toBeNull();
+
+  await log.getByRole("button", { name: "Show full" }).click();
+  await expect.element(log.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+  await expect.element(log.getByText(/Promote deployment/)).toBeInTheDocument();
 });
