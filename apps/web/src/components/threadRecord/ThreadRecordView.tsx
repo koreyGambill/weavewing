@@ -71,7 +71,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
   const copy = useSideToolCopy();
   const after = cursors.at(-1);
   const query = useEnvironmentQuery(
-    canRead && view === "entries"
+    canRead
       ? threadRecordRead({
           environmentId,
           input: {
@@ -148,7 +148,7 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
             value={view}
             onChange={setView}
             tabs={[
-              { value: "entries", label: "Entries", count: preview.data?.entries.length ?? 0 },
+              { value: "entries", label: "Entries", count: entries.length },
               { value: "preview", label: "Preview", count: preview.data?.estimatedTokens ?? 0 },
             ]}
           />

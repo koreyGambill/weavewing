@@ -6,6 +6,8 @@ import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { AppRoot } from "../../AppRoot";
+import "../../index.css";
+import "../ChatView";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
 import { useToolSidebarStore } from "../../toolSidebarStore";
@@ -134,4 +136,28 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
   await rail.click();
   await actions.click();
   await expect.element(utc).toHaveAttribute("aria-checked", "true");
+});
+
+it("counts the rows in Entries, including drafts, and updates the count when filtered", async () => {
+  const { thread, draft } = recordThread("record-count");
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
+    Effect.succeed(
+      view === "pending-count"
+        ? { entries: [], next: null, pendingCount: 1 }
+        : { entries: view === "current" ? [draft] : [], next: null },
+    ),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  await rail.click();
+  await expect
+    .element(panel.getByRole("button", { name: "Thread record views: Entries 1" }))
+    .toBeVisible();
+  await panel.getByRole("combobox", { name: "Filter record entries" }).click();
+  await page.getByRole("option", { name: "Expired" }).click();
+  await expect.element(panel.getByText("No expired entries.")).toBeVisible();
+  await expect
+    .element(panel.getByRole("button", { name: "Thread record views: Entries 0" }))
+    .toBeVisible();
 });
