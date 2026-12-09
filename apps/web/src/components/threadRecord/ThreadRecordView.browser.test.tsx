@@ -102,7 +102,7 @@ it("loads the deferred rail count when the record opens and stops reading when i
     }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
-  const { stack, rail, panel } = await mountRecordThread(thread);
+  const { stack, rail } = await mountRecordThread(thread);
   await using _app = stack;
   const badge = rail.getByText("1", { exact: true });
   await expect.element(badge).not.toBeInTheDocument();
@@ -111,7 +111,7 @@ it("loads the deferred rail count when the record opens and stops reading when i
   await expect.element(badge).toBeVisible();
 
   await rail.click();
-  await expect.element(panel).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.getElementById("side-area")).toBeNull());
   const readsAfterFirstOpen = countReads;
   pendingCount = 2;
   await rail.click();
@@ -120,7 +120,7 @@ it("loads the deferred rail count when the record opens and stops reading when i
   expect(countReads).toBeGreaterThan(readsAfterFirstOpen);
 
   await rail.click();
-  await expect.element(panel).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.getElementById("side-area")).toBeNull());
   const readsWhenClosed = countReads;
   using _timers = fakeTimers();
   await act(() => vi.advanceTimersByTime(15_000));
