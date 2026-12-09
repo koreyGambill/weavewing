@@ -24,10 +24,17 @@ it("bounds command and import sizes", () => {
   expect(
     validDispatch({ commandId: "rename", commands: [{ ...rename, name: rename.name + "x" }] }),
   ).toBe(false);
-  expect(validDispatch({ commandId: "batch", commands: Array(501).fill(rename) })).toBe(false);
+  expect(
+    validDispatch({
+      commandId: "batch",
+      commands: Array.from({ length: 501 }, () => ({ ...rename })),
+    }),
+  ).toBe(false);
   const group = { groupId, name: "Legacy", threadIds: [] };
   expect(validImport({ commandId: "import", groups: [group] })).toBe(true);
-  expect(validImport({ commandId: "import", groups: Array(201).fill(group) })).toBe(false);
+  expect(
+    validImport({ commandId: "import", groups: Array.from({ length: 201 }, () => ({ ...group })) }),
+  ).toBe(false);
   expect(
     validImport({
       commandId: "import",
@@ -37,7 +44,10 @@ it("bounds command and import sizes", () => {
   expect(
     validImport({
       commandId: "import",
-      groups: Array(6).fill({ ...group, threadIds: Array(1_000).fill("thread") }),
+      groups: Array.from({ length: 6 }, () => ({
+        ...group,
+        threadIds: Array(1_000).fill("thread"),
+      })),
     }),
   ).toBe(false);
 });
