@@ -732,8 +732,22 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     assert.strictEqual((yield* TestConsole.logLines).at(-1), '{"kind":"next","before":8}');
     yield* run(["list", "-o", "json", "--base-dir", baseDir]);
     assert.notInclude(String((yield* TestConsole.logLines).at(-1)), "unacknowledgedCount");
+    const errorsBefore = (yield* TestConsole.errorLines).length;
+    const largeBody = yield* run([
+      "post",
+      "Reports",
+      "--title",
+      "Bad",
+      "--body",
+      "x".repeat(16385),
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.flip);
+    assert.strictEqual(largeBody._tag, "ThreadUsageError");
+    assert.deepStrictEqual((yield* TestConsole.errorLines).slice(errorsBefore), [
+      "Invalid channel post. Check the title, link, and 16 KiB body limit.",
+    ]);
     for (const args of [
-      ["post", "Reports", "--title", "Bad", "--body", "x".repeat(16385)],
       ["post", "Reports", "--title", "Bad", "--body", "inline", "--body-file", bodyFile],
       ["list", "-o", "invalid"],
     ]) {
