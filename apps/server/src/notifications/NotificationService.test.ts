@@ -743,3 +743,55 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     assert.strictEqual(repeated?.unreadCount, 1);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("keeps report sources off the legacy stream and withdraws hidden legacy alerts", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "system", id: "fixture" } as const;
+    const report = yield* service.postChannel(
+      { name: "Alerts", title: "Script alert", importance: "urgent" },
+      author,
+    );
+    const old = yield* service.raise(raiseInput(agent("thread"), "Agent alert"));
+    const events = yield* subscribe;
+    assert.deepStrictEqual(
+      (yield* Queue.take(events)).items.map((item) => item.id),
+      [old.notification.id],
+    );
+    const [legacyPost] = (yield* service.pageChannel({
+      channelId: report.channelId,
+      notificationId: old.notification.id,
+    })).posts;
+    if (!legacyPost) return yield* Effect.die("Expected a legacy alert");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: report.channelId,
+        postId: legacyPost.id,
+        action: { type: "delete" },
+      },
+      author,
+    );
+    const refreshed = yield* Queue.take(events);
+    assert.strictEqual(refreshed.type, "snapshot");
+    assert.deepStrictEqual(refreshed.items, []);
+    const revived = yield* service.raise(raiseInput(agent("other"), "Another alert"));
+    assert.deepStrictEqual(
+      (yield* Queue.take(events)).items.map((item) => item.id),
+      [revived.notification.id],
+    );
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts settings");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: alerts.id,
+        settings: { ...alerts.settings, unreadDot: "muted" },
+      },
+      author,
+    );
+    const muted = yield* Queue.take(events);
+    assert.strictEqual(muted.type, "snapshot");
+    assert.deepStrictEqual(muted.items, []);
+  }).pipe(Effect.provide(testLayer)),
+);

@@ -275,7 +275,9 @@ const make = Effect.gen(function* () {
   const ringing = sql`channel_id IN (
     SELECT id FROM channels WHERE raise_bell = 1 AND unread_dot <> 'muted'
   )`;
-  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered} AND ${notifies}
+  const legacy = sql`CASE WHEN json_valid(source_json) THEN
+    json_extract(source_json, '$.kind') END IN ('agent', 'automation', 'review', 'bookmark')`;
+  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered} AND ${notifies} AND ${legacy}
       ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
 
   const counts = Effect.fn("NotificationService.counts")(function* () {
@@ -284,7 +286,7 @@ const make = Effect.gen(function* () {
       severity: NotificationSeverity;
       count: number;
     }>`SELECT severity, count(*) AS count FROM notifications
-      WHERE ${unread(now)} AND ${ringing} AND ${retained(now)}
+      WHERE ${unread(now)} AND ${ringing} AND ${retained(now)} AND ${legacy}
       AND (channel_id = ${ALERTS_ID} OR channel_sequence > (
         SELECT read_through FROM channels WHERE channels.id = notifications.channel_id
       )) GROUP BY severity`;
@@ -302,18 +304,32 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const snapshot = Effect.fn("NotificationService.snapshot")(function* () {
+    const items = yield* sql<Row>`${recentWindow}`.pipe(Effect.flatMap(toNotifications));
+    return {
+      type: "snapshot",
+      ...(yield* counts()),
+      items,
+    } satisfies NotificationStreamEvent;
+  });
+
   const publish = Effect.fn("NotificationService.publish")(function* (
     items: ReadonlyArray<Notification>,
     countsChanged = false,
+    replaceLegacy = false,
   ) {
     yield* PubSub.publish(channelChanges, undefined);
     const eligible = items.filter((item) => isDelivered(item.verification));
+    if (replaceLegacy) {
+      yield* PubSub.publish(changes, yield* snapshot());
+      return;
+    }
     const visibleIds =
       eligible.length === 0
         ? []
         : yield* sql<Pick<Row, "id">>`
       SELECT id FROM notifications WHERE id IN ${sql.in(eligible.map((item) => item.id))}
-        AND ${notifies}`;
+        AND ${notifies} AND ${legacy}`;
     const visible = eligible.filter((item) => visibleIds.some((row) => row.id === item.id));
     if (visible.length > 0 || countsChanged)
       yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts()), items: visible });
@@ -515,7 +531,7 @@ const make = Effect.gen(function* () {
     function* (input: NotificationUpdateInput) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const ids = sql.in(input.ids);
-      const targets = sql`id IN ${ids} AND ${delivered}`;
+      const targets = sql`id IN ${ids} AND ${delivered} AND ${legacy}`;
       const action = input.action;
       switch (action.type) {
         case "read":
@@ -554,7 +570,7 @@ const make = Effect.gen(function* () {
       const touched = yield* sql<{
         id: string;
       }>`UPDATE notifications SET read_at = ${now}
-        WHERE ${unread(now)} AND ${ringing} RETURNING id`;
+        WHERE ${unread(now)} AND ${ringing} AND ${legacy} RETURNING id`;
       if (touched.length > 0) {
         yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
         const readItems =
@@ -583,15 +599,6 @@ const make = Effect.gen(function* () {
     },
     (effect) => serialized(effect).pipe(Effect.mapError(failed("revise"))),
   );
-
-  const snapshot = Effect.fn("NotificationService.snapshot")(function* () {
-    const items = yield* sql<Row>`${recentWindow}`.pipe(Effect.flatMap(toNotifications));
-    return {
-      type: "snapshot",
-      ...(yield* counts()),
-      items,
-    } satisfies NotificationStreamEvent;
-  });
 
   const channelStorageError = () => new ChannelError({ reason: "storage" });
 
@@ -870,12 +877,16 @@ const make = Effect.gen(function* () {
           }
           const rows =
             yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND ${notifies}`;
-          yield* publish(yield* toNotifications(rows), true);
+          yield* publish(yield* toNotifications(rows), true, action.type === "delete");
           yield* scheduleWake;
           return;
         }
       }
-      yield* publish([], true);
+      yield* publish(
+        [],
+        true,
+        input.type === "channel.delete" || input.type === "channel.set-settings",
+      );
     },
     (effect) =>
       serialized(effect).pipe(

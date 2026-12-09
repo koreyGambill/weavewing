@@ -163,6 +163,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
   reason: Schema.Literals([
     "channel-not-found",
     "channel-name-taken",
+    "channel-limit",
+    "rate-limited",
     "channel-name-reserved",
     "post-not-found",
     "built-in",
@@ -172,6 +174,10 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
 }) {
   override get message(): string {
     switch (this.reason) {
+      case "channel-limit":
+        return "This environment has reached its channel limit.";
+      case "rate-limited":
+        return "This author has reached the channel posting rate limit. Try again later.";
       case "channel-name-taken":
         return "A channel already uses that name.";
       case "channel-name-reserved":
