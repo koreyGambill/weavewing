@@ -126,7 +126,12 @@ export function SideToolStrip({
         </>
       )}
       {filter}
-      <div className="hidden shrink-0 items-center gap-1 @min-[400px]/side-tool:flex">
+      <div
+        className={cn(
+          "hidden shrink-0 items-center gap-1 @min-[400px]/side-tool:flex",
+          !search && "ml-auto",
+        )}
+      >
         {actions}
       </div>
       <div className="shrink-0 @min-[400px]/side-tool:hidden">

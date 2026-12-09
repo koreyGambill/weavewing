@@ -307,3 +307,24 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
   await expect.element(activeRow).toBeVisible();
   await expect.element(draftRow).toBeVisible();
 });
+
+it("keeps the copy action at the right edge of a wide preview strip", async () => {
+  const { thread } = recordThread("record-preview-alignment");
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null, pendingCount: 0 }),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  await rail.click();
+  await panel.getByRole("button", { name: "Maximize side panel" }).click();
+  await panel.getByRole("tab", { name: /^Preview/ }).click();
+  const strip = panel.getByRole("group", { name: "Thread record controls" });
+  const copy = strip.getByRole("button", { name: "Copy delivered record" });
+  await expect.element(copy).toBeVisible();
+  await vi.waitFor(() => {
+    const stripEdge = strip.element().getBoundingClientRect().right;
+    const copyEdge = copy.element().getBoundingClientRect().right;
+    expect(stripEdge - copyEdge).toBeLessThan(20);
+  });
+});
