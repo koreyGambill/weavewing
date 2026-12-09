@@ -13,7 +13,7 @@ import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
-const failedQueries = vi.hoisted(() => new Set<number>());
+const failedQueries = vi.hoisted(() => new Set<number | undefined>());
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -206,8 +206,7 @@ vi.mock("../../state/feed", async () => {
         channelId: Channel["id"];
         before?: number;
       };
-      if (before !== undefined && failedQueries.has(before))
-        return AsyncResult.fail(new Error("Offline"));
+      if (failedQueries.has(before)) return AsyncResult.fail(new Error("Offline"));
       return AsyncResult.success(
         server.get(before) ?? {
           posts: before === undefined ? [channelId === alertChannel.id ? alertPost : post] : [],
@@ -522,6 +521,66 @@ it("refreshes bridged posts after flagging and deletion during a gap and drops t
   await render(6);
   expect(element.querySelectorAll("[data-post]")).toHaveLength(1);
   expect(row(20)).not.toBeNull();
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("keeps loaded posts and retries a failed head or bridge page", async () => {
+  const registry = AtomRegistry.make();
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const page = (ids: readonly number[], nextCursor: number | null): ChannelPostsPage => ({
+    posts: ids.map((id) => ({ ...post, id })),
+    nextCursor,
+  });
+  const render = (postsRevision: number) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage={false}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const click = async (label: string) => {
+    const target = [...element.querySelectorAll("button")].find(
+      (item) => item.textContent === label,
+    );
+    expect(target).toBeDefined();
+    await act(async () => target?.click());
+  };
+  const shown = () =>
+    [...element.querySelectorAll("[data-post]")].map((row) =>
+      Number(row.getAttribute("data-post")),
+    );
+  server.set(undefined, page([8, 7, 6], 6));
+  server.set(6, page([5, 4], null));
+  await render(1);
+  await click("Load older posts");
+  expect(shown()).toEqual([4, 5, 6, 7, 8]);
+  failedQueries.add(undefined);
+  await render(2);
+  expect(shown()).toEqual([4, 5, 6, 7, 8]);
+  failedQueries.clear();
+  server.set(undefined, page([9, 8, 7], 7));
+  server.set(9, page([8, 7, 6], 6));
+  await click("Retry loading posts");
+  expect(shown()).toEqual([4, 5, 6, 7, 8, 9]);
+
+  await click("Scroll to history");
+  server.set(undefined, page([20, 19, 18], 18));
+  failedQueries.add(10);
+  await render(3);
+  expect(shown()).toEqual([4, 5, 6, 7, 8, 9]);
+  failedQueries.clear();
+  server.set(10, page([9, 8, 7], 7));
+  await click("Retry loading posts");
+  expect(shown()).toEqual([4, 5, 6, 7, 8, 9]);
+  expect(element.textContent).not.toContain("Retry loading posts");
   await act(async () => root.unmount());
   registry.dispose();
 });

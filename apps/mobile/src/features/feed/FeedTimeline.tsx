@@ -146,10 +146,12 @@ function TimelineList({
     setSettled(window);
     if (received?.nextCursor === null && cursors.length > 0) setCursors([]);
   }
+  // The last head page received, kept while a refetch fails.
+  const head = window?.received;
   const gap = window?.gap === true;
   const bridges = window?.bridges ?? [];
   const olderCursors =
-    received?.nextCursor === null
+    head?.nextCursor === null
       ? []
       : [...new Set([...bridges.map(({ before }) => before), ...cursors])].sort((a, b) => b - a);
   const pages = useAtomValue(
@@ -177,16 +179,16 @@ function TimelineList({
         );
   if (lastPages?.snapshot !== pages) setLastPages({ snapshot: pages, good });
   const older = pages.map(
-    ({ before, result }) =>
-      good.get(before) ??
-      (AsyncResult.isInitial(result)
-        ? bridges.find((bridge) => bridge.before === before)?.initialPage
-        : undefined),
+    ({ before }) =>
+      good.get(before) ?? bridges.find((bridge) => bridge.before === before)?.initialPage,
   );
   const lastPage = pages.at(-1) ?? { atom: headAtom, result: headResult };
-  const cursor = pages.length ? older.at(-1)?.nextCursor : received?.nextCursor;
+  const failed = [{ atom: headAtom, result: headResult }, ...pages].filter(({ result }) =>
+    AsyncResult.isFailure(result),
+  );
+  const cursor = pages.length ? older.at(-1)?.nextCursor : head?.nextCursor;
   const settledPosts = mergeFeedPages([
-    ...(!gap && received ? [received] : []),
+    ...(!gap && head ? [head] : []),
     ...older.flatMap((page) => (page ? [page] : [])),
   ]);
   const now = useFeedNow(settledPosts);
@@ -221,7 +223,7 @@ function TimelineList({
     }
   };
   const latest = () => {
-    if (received) setSettled(reconcileFeedHead(null, received, true));
+    if (head) setSettled(reconcileFeedHead(null, head, true));
     setCursors([]);
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
@@ -256,8 +258,13 @@ function TimelineList({
       ListHeaderComponent={
         <View className="gap-2">
           {controls}
-          {AsyncResult.isFailure(lastPage.result) ? (
-            <Button label="Retry loading posts" onPress={() => registry.refresh(lastPage.atom)} />
+          {failed.length > 0 ? (
+            <Button
+              label="Retry loading posts"
+              onPress={() => {
+                for (const { atom } of failed) registry.refresh(atom);
+              }}
+            />
           ) : cursor != null && !lastPage.result.waiting ? (
             <Button label="Load older posts" onPress={loadOlder} />
           ) : null}
