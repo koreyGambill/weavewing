@@ -604,7 +604,7 @@ const make = Effect.gen(function* () {
           yield* sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}) WHERE ${targets}`;
           break;
         case "unread":
-          yield* sql`UPDATE notifications SET read_at = NULL WHERE ${targets}`;
+          yield* sql`UPDATE notifications SET read_at = NULL, acknowledged_by = NULL WHERE ${targets}`;
           break;
         case "dismiss":
           yield* sql`UPDATE notifications SET dismissed_at = coalesce(dismissed_at, ${now}) WHERE ${targets}`;
@@ -936,8 +936,13 @@ const make = Effect.gen(function* () {
         yield* publishChannelSnapshot();
       } else {
         const rows = yield* sql<Row>`SELECT * FROM notifications
-          WHERE channel_id = ${post.channelId} AND channel_sequence = ${post.id}`;
-        yield* publish(yield* toNotifications(rows), true);
+          WHERE channel_id = ${post.channelId} AND channel_sequence = ${post.id}
+            AND channel_id IN (SELECT id FROM channels WHERE unread_dot <> 'muted')`;
+        if (rows.length === 0) {
+          yield* publishChannelSnapshot();
+        } else {
+          yield* publish(yield* toNotifications(rows), true);
+        }
       }
       if ((post.alert?.repeatCount ?? 0) > 0) yield* scheduleWake;
       return post;
@@ -1071,7 +1076,7 @@ const make = Effect.gen(function* () {
           return;
         }
       }
-      if (input.type === "channel.delete" || (alerts && input.type === "channel.set-settings")) {
+      if (alerts && input.type === "channel.set-settings") {
         yield* publish([], true, true);
       } else {
         yield* publishChannelSnapshot();

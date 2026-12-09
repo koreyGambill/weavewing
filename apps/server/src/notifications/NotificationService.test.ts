@@ -775,6 +775,23 @@ it.effect("projects outside Alerts for legacy clients and withdraws deleted and 
     assert.deepStrictEqual(channelPost?.author, author);
     assert.strictEqual(channelPost?.title, "Script alert");
     assert.isNotNull(channelPost?.acknowledgedAt);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: report.channelId,
+        postId: report.id,
+        action: { type: "acknowledge" },
+      },
+      { kind: "user", id: "owner" },
+    );
+    yield* Queue.take(events);
+    yield* service.update({ ids: [outside.id], action: { type: "unread" } });
+    yield* Queue.take(events);
+    const unread = (yield* service.pageChannel({ channelId: report.channelId, postId: report.id }))
+      .posts[0];
+    assert.strictEqual(unread?.acknowledgedAt, null);
+    assert.strictEqual(unread?.acknowledgedBy, null);
+
     yield* service.update({
       ids: [outside.id],
       action: { type: "snooze", until: "1970-01-01T01:00:00.000Z" },
@@ -1223,7 +1240,7 @@ it.effect("invalidates pages when aging settings reveal an older retained post",
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("does not publish empty legacy inbox upserts for feed writes", () =>
+it.effect("keeps feed deletions and new muted Alerts off the legacy stream", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
     const events = yield* subscribe;
@@ -1246,6 +1263,37 @@ it.effect("does not publish empty legacy inbox upserts for feed writes", () =>
         action: { type: "flag" },
       },
       author,
+    );
+    yield* service.dispatchChannel({ type: "channel.delete", channelId: record.channelId }, author);
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: alerts.id,
+        settings: { ...alerts.settings, unreadDot: "muted" },
+      },
+      author,
+    );
+    const muted = yield* Queue.take(events);
+    assert.strictEqual(muted.type, "snapshot");
+    yield* service.postChannel(
+      { name: "Alerts", title: "Quiet script", importance: "important" },
+      author,
+    );
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: alerts.id,
+        settings: alerts.settings,
+      },
+      author,
+    );
+    const restored = yield* Queue.take(events);
+    assert.strictEqual(restored.type, "snapshot");
+    assert.deepStrictEqual(
+      restored.items.map((item) => item.title),
+      ["fixture: Quiet script"],
     );
     const { notification } = yield* service.raise(raiseInput(agent("fixture"), "Legacy alert"));
     const next = yield* Queue.take(events);
