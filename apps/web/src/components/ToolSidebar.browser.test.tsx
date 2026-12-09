@@ -2530,3 +2530,50 @@ it("keeps the expanded channel rail usable in a short window", async () => {
     .element(screen.getByRole("button", { name: "Switch channel" }).getByText("Rail feed 20"))
     .toBeVisible();
 });
+
+it("counts a suppressed unacknowledged post in its channel row without raising the bell", async () => {
+  const feed: Channel = {
+    id: "00000000-0000-4000-8000-000000000018" as Channel["id"],
+    name: "Build reports",
+    slug: "build-reports",
+    kind: "feed",
+    settings: { ...alertChannel.settings, raiseBell: true },
+    unreadCount: 0,
+    unreadHasIssues: false,
+    unacknowledgedCount: 1,
+    unacknowledgedAttentionCount: 0,
+    latestPostAt: channelTimestamp,
+  };
+  const post: ChannelPost = {
+    id: 1,
+    channelId: feed.id,
+    title: "Nightly build failed",
+    body: "",
+    outcome: "fail",
+    author: { kind: "system", id: "build" },
+    createdAt: channelTimestamp,
+    flagged: false,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    notificationSuppressed: true,
+  };
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
+    Effect.succeed({ posts: [post], nextCursor: null }),
+  );
+  using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const { stack, screen } = await mountApp([threadWithHistory("suppressed-report", 1)], 1280);
+  await using _app = stack;
+  await list.emit([feed]);
+  await act(() => {
+    openInbox();
+    useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
+  });
+  const channelList = screen.getByRole("navigation", { name: "Channel list" });
+  await expect.element(channelList.getByText(/^1 unacknowledged post/)).toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Nightly build failed" }))
+    .toBeVisible();
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
+  expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
+});

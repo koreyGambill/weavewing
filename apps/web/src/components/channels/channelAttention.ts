@@ -11,7 +11,7 @@ export function channelBellAttention(channels: Iterable<Channel>) {
       critical += channel.unacknowledgedAlerts?.urgent ?? 0;
       warning += channel.unacknowledgedAlerts?.important ?? 0;
     } else if (channel.settings.mustAcknowledge) {
-      warning += channel.unacknowledgedCount;
+      warning += channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;
     } else {
       unreadPosts += channel.unreadCount;
     }
