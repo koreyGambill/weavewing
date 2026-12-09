@@ -25,6 +25,7 @@ import {
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { MenuCheckboxItem, MenuItem } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { entryDraft, ThreadRecordEditor } from "./ThreadRecordEditor";
@@ -126,13 +127,23 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
     finishWrite(result, entry.state === "proposed" ? "Draft rejected" : "Entry retired");
   }
 
+  const canOpenEditor = canRead && canAdd;
+  const addDisabled = busy || editor !== null;
+  const copyDisabled = preview.error !== null || !preview.data?.text;
+  const previewCopied = copy.isCopied("preview");
+  const copyPreview = () => {
+    if (preview.data?.text) void copy.copy(preview.data.text, "preview");
+  };
+
   return (
-    <Tabs.Root value={view} onValueChange={setView} className="min-w-0">
+    <Tabs.Root value={view} onValueChange={setView} className="@container/side-tool min-w-0">
       <SideToolStrip
         name="Thread record"
         views={
           <SideToolTabs
             label="Thread record views"
+            value={view}
+            onChange={setView}
             tabs={[
               { value: "entries", label: "Entries", count: preview.data?.entries.length ?? 0 },
               { value: "preview", label: "Preview", count: preview.data?.estimatedTokens ?? 0 },
@@ -181,12 +192,8 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
               <fieldset disabled={editor !== null}>
                 <SideToolUtcToggle utc={utc} onChange={setUtc} />
               </fieldset>
-              {canRead && canAdd ? (
-                <Button
-                  size="xs"
-                  disabled={busy || editor !== null}
-                  onClick={() => setEditor("add")}
-                >
+              {canOpenEditor ? (
+                <Button size="xs" disabled={addDisabled} onClick={() => setEditor("add")}>
                   <PlusIcon /> Add
                 </Button>
               ) : null}
@@ -194,12 +201,28 @@ export function ThreadRecordView({ threadRef }: { threadRef: ScopedThreadRef }) 
           ) : (
             <SideToolCopyButton
               label="Copy delivered record"
-              copied={copy.isCopied("preview")}
-              disabled={preview.error !== null || !preview.data?.text}
-              onCopy={() => {
-                if (preview.data?.text) void copy.copy(preview.data.text, "preview");
-              }}
+              copied={previewCopied}
+              disabled={copyDisabled}
+              onCopy={copyPreview}
             />
+          )
+        }
+        overflowActions={
+          view === "entries" ? (
+            <>
+              <MenuCheckboxItem checked={utc} disabled={editor !== null} onCheckedChange={setUtc}>
+                Show times in UTC
+              </MenuCheckboxItem>
+              {canOpenEditor ? (
+                <MenuItem disabled={addDisabled} onClick={() => setEditor("add")}>
+                  Add
+                </MenuItem>
+              ) : null}
+            </>
+          ) : (
+            <MenuItem disabled={copyDisabled} onClick={copyPreview}>
+              {previewCopied ? "Copied" : "Copy delivered record"}
+            </MenuItem>
           )
         }
       />
