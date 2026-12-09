@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { ChannelError, MAX_CHANNEL_BODY_BYTES } from "@weave/contracts";
 import {
   squashAtomCommandFailure,
@@ -215,6 +216,8 @@ export function ChannelSettings({
   );
 }
 
+const isChannelError = Schema.is(ChannelError);
+
 /** Creates an empty channel or publishes a post and displays the server's validation errors. */
 export function ChannelWriteDialog({
   mode,
@@ -268,7 +271,7 @@ export function ChannelWriteDialog({
               }
               const failure = squashAtomCommandFailure(result);
               setError(
-                failure instanceof ChannelError && failure.reason === "channel-limit"
+                isChannelError(failure) && failure.reason === "channel-limit"
                   ? "This environment has reached its 100-channel limit."
                   : failure instanceof Error
                     ? failure.message
