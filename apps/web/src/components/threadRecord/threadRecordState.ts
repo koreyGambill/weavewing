@@ -6,7 +6,6 @@ import {
 import * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { environmentThreadShells } from "../../state/threads";
 
 const refreshOptions = { staleTimeMs: 0, idleTtlMs: 0, refreshIntervalMs: 5_000 };
 
@@ -31,22 +30,10 @@ export function cachedPendingRecordCount(environmentId: EnvironmentId, threadId:
   return pendingCounts(JSON.stringify([environmentId, threadId]));
 }
 
-const recordActivity = Atom.family((key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  return Atom.make((get) => {
-    const run = get(
-      environmentThreadShells.threadShellAtom({ environmentId, threadId }),
-    )?.latestRun;
-    return run?.completedAt ? run.runId : null;
-  });
-});
-
 const pendingRecordRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-record:pending",
   tag: WS_METHODS.threadRecordRead,
   idleTtlMs: 0,
-  refreshTrigger: ({ environmentId, input }) =>
-    recordActivity(JSON.stringify([environmentId, input.threadId])),
   onAnswer: ({ environmentId, input }, page, registry) =>
     Effect.sync(() =>
       registry.set(cachedPendingRecordCount(environmentId, input.threadId), page.pendingCount ?? 0),

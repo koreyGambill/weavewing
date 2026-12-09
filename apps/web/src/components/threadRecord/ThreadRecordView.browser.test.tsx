@@ -17,13 +17,11 @@ import "../../index.css";
 import "../ChatView";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useSideToolPreferences } from "../SideToolFrame";
 import {
   ENVIRONMENT_ID,
   answerRpc,
-  emitThreadShell,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -74,11 +72,9 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
   await page.viewport(1280, 800);
-  await act(() => appAtomRegistry.reset());
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    boringSidebarEnabled: false,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   stack.use(installFakeEnvironment([thread]));
@@ -88,9 +84,6 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
   await router.load();
   // AppRoot supplies its router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  await expect
-    .element(screen.getByTestId("sidebar-row-card").filter({ hasText: thread.title }))
-    .toBeVisible();
   const rail = screen.getByRole("button", { name: "Thread record", exact: true });
   await expect.element(rail).toBeVisible();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -118,25 +111,20 @@ it("loads the deferred rail count when the record opens and stops reading when i
   await expect.element(badge).toBeVisible();
   expect(countReads).toBe(1);
 
+  await rail.click();
+  await expect.element(panel).not.toBeInTheDocument();
   pendingCount = 2;
-  await emitThreadShell(threadWithHistory("record-badge", 2));
+  await rail.click();
   const refreshedBadge = rail.getByText("2", { exact: true });
   await expect.element(refreshedBadge).toBeVisible();
   expect(countReads).toBe(2);
 
   await rail.click();
   await expect.element(panel).not.toBeInTheDocument();
-  {
-    using _timers = fakeTimers();
-    await act(() => vi.advanceTimersByTime(15_000));
-    await expect.element(refreshedBadge).toBeVisible();
-    expect(countReads).toBe(2);
-  }
-
-  pendingCount = 3;
-  await rail.click();
-  await expect.element(rail.getByText("3", { exact: true })).toBeVisible();
-  expect(countReads).toBe(3);
+  using _timers = fakeTimers();
+  await act(() => vi.advanceTimersByTime(15_000));
+  await expect.element(refreshedBadge).toBeVisible();
+  expect(countReads).toBe(2);
 });
 
 it("tracks the shared UTC preference across tool changes and reopening", async () => {
