@@ -1226,7 +1226,8 @@ function makeLocalCommandHarness(input: {
   const forkThread = vi.fn<ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"]>(() =>
     Effect.succeed(sideChatThread),
   );
-  const sideChatSession = {
+  const usesNativePrompt = input.sideChat !== undefined || input.threadRecord !== undefined;
+  const promptSession = {
     driver: providerThread.driver,
     providerSession,
     ensureThread: () => Effect.succeed(sideChatThread),
@@ -1239,8 +1240,8 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined || input.threadRecord !== undefined
-      ? Effect.succeed(sideChatSession as never)
+    usesNativePrompt
+      ? Effect.succeed(promptSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
         : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
@@ -1275,7 +1276,7 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    usesNativePrompt
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
