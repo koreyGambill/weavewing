@@ -235,6 +235,21 @@ const resolveWslWindowsCommand = Effect.fn("externalLauncher.resolveWslWindowsCo
   return (yield* available(fallback, { env })) ? fallback : undefined;
 });
 
+const resolveWslRevealPowerShell = Effect.fn("externalLauncher.resolveWslRevealPowerShell")(
+  function* (explorer: string, env: NodeJS.ProcessEnv) {
+    if (explorer === WSL_EXPLORER_PATH) {
+      return yield* resolveWslWindowsCommand(
+        WSL_POWERSHELL_COMMAND,
+        resolveWslPowerShellPath(),
+        env,
+      );
+    }
+    return (yield* isCommandAvailable(WSL_POWERSHELL_COMMAND, { env }))
+      ? WSL_POWERSHELL_COMMAND
+      : undefined;
+  },
+);
+
 function shouldUseWindowsHostFromWsl(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv = {},
@@ -393,11 +408,12 @@ const fileManagerRevealKindForPlatform = Effect.fn(
       : undefined;
   }
   if (shouldUseWindowsHostFromWsl(platform, env)) {
+    const explorer = env.WSL_DISTRO_NAME?.trim()
+      ? yield* resolveWslWindowsCommand("explorer.exe", WSL_EXPLORER_PATH, env)
+      : undefined;
     if (
-      env.WSL_DISTRO_NAME?.trim() &&
-      (yield* resolveWslWindowsCommand("explorer.exe", WSL_EXPLORER_PATH, env)) !== undefined &&
-      (yield* resolveWslWindowsCommand(WSL_POWERSHELL_COMMAND, resolveWslPowerShellPath(), env)) !==
-        undefined
+      explorer !== undefined &&
+      (yield* resolveWslRevealPowerShell(explorer, env)) !== undefined
     ) {
       return "file-explorer";
     }
@@ -697,11 +713,7 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
     shouldUseWindowsHostFromWsl(platform, env) &&
     env.WSL_DISTRO_NAME !== undefined
   ) {
-    const powershell = yield* resolveWslWindowsCommand(
-      WSL_POWERSHELL_COMMAND,
-      resolveWslPowerShellPath(),
-      env,
-    );
+    const powershell = yield* resolveWslRevealPowerShell(command, env);
     if (powershell !== undefined) {
       // WSL names may contain quotes that Explorer's /select cannot encode.
       // Open the parent through the shell so replacement managers still apply.

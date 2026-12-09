@@ -333,16 +333,18 @@ describe("open in editor announcement", () => {
 
 it("remembers Vim after opening it and uses it for the favorite-editor shortcut", async () => {
   await using fixture = await setup();
-  const { screen, renderPicker, byLabel, click, pressOpenFavorite } = fixture;
+  const { renderPicker, byLabel, menuItems, click, pressOpenFavorite } = fixture;
   const onOpenInVim = vi.fn().mockResolvedValue(true);
   state.allowed.add(selected);
   await renderPicker(editors, false, { onOpenInVim });
-  using _timers = fakeTimers();
   await click(byLabel("Choose editor"));
-  await expect.element(screen.getByRole("menuitem", { name: "Open in Vim" })).toBeVisible();
-  await act(async () =>
-    (screen.getByRole("menuitem", { name: "Open in Vim" }).element() as HTMLElement).click(),
-  );
+  const vimItem = await vi.waitFor(() => {
+    const item = menuItems().find((element) => element.textContent?.includes("Open in Vim"));
+    expect(item).toBeDefined();
+    return item!;
+  });
+  using _timers = fakeTimers();
+  await click(vimItem);
   expect(onOpenInVim).toHaveBeenCalledTimes(1);
   expect(byLabel("Open in Vim").disabled).toBe(false);
   expect((await pressOpenFavorite()).defaultPrevented).toBe(true);

@@ -776,13 +776,7 @@ for (const wsl of [false, true]) {
                 command.command === "xdg-mime"
                   ? { stdout: "com.thisisgm.flea.desktop\n" }
                   : undefined,
-            }).pipe(
-              Layer.provide(
-                Layer.succeed(CommandAvailability, (command) =>
-                  Effect.succeed(wsl && command === "explorer.exe"),
-                ),
-              ),
-            ),
+            }),
           ),
         );
 
