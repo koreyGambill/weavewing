@@ -1776,11 +1776,13 @@ export default function FilePreviewPanel({
       tabIndex={canFindFile ? -1 : undefined}
       data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
       onClick={(event) => {
-        // The find widget's Close button focuses the editor; rest where Escape leaves it instead.
+        // The editor's find Close button focuses the editor; rest where Escape leaves it instead.
+        // Read-only find stays open on that button and keeps focus on its scrollable view.
+        if (!mayOpenEditor) return;
+        const path = event.nativeEvent.composedPath();
         if (
-          event.nativeEvent
-            .composedPath()
-            .some((node) => node instanceof Element && node.matches("[data-search-close]"))
+          path.includes(event.currentTarget) &&
+          path.some((node) => node instanceof Element && node.matches("[data-search-close]"))
         )
           event.currentTarget.focus({ preventScroll: true });
       }}

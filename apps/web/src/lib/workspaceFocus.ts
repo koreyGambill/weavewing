@@ -337,9 +337,10 @@ export function createWorkspaceFocusController(doc: Document) {
       if (remounted) remounted.focus({ preventScroll: true });
       else if (visibleTile) {
         // A chat tile's own controls sit outside its areas, so its composer comes first.
+        // An inline side chat's composer precedes the tile's own, which is last.
         const composer = Array.from(
           visibleTile.querySelectorAll<HTMLElement>('[data-workspace-area="composer"]'),
-        ).find(isWorkspaceElementVisible);
+        ).findLast(isWorkspaceElementVisible);
         if (composer && focusArea(composer)) return;
         const preferred = Array.from(
           visibleTile.querySelectorAll<HTMLElement>("[data-workspace-focus-default]"),
