@@ -526,8 +526,6 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   grant: Schema.optional(Schema.NullOr(ScheduledTaskGrant)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
-  /** Creates a wake instead of an automation. Ignored when the task already exists. */
-  wake: Schema.optional(Schema.Boolean),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

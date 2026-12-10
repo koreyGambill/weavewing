@@ -6238,7 +6238,9 @@ describe("OrchestratorMcpService wakes", () => {
   ) =>
     Effect.gen(function* () {
       const tasks = yield* Ref.make(initial);
-      const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+      const inputs = yield* Ref.make<
+        ReadonlyArray<ScheduledTaskUpsertInput & { readonly wake: boolean }>
+      >([]);
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -6254,6 +6256,7 @@ describe("OrchestratorMcpService wakes", () => {
               },
               runs: [],
             } as never),
+          getThreadShell: () => Effect.succeed(null),
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -6272,12 +6275,13 @@ describe("OrchestratorMcpService wakes", () => {
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           list: () => Ref.get(tasks).pipe(Effect.map((all) => ({ tasks: all }))),
-          upsert: (input) => {
+          upsert: (input, options) => {
             const task = stored("scheduled-task:new", {
               title: input.title,
               schedule: input.schedule as ScheduledTask["schedule"],
             });
-            return Ref.update(inputs, (all) => [...all, input]).pipe(Effect.as({ task }));
+            const saved = { ...input, wake: options?.wake === true };
+            return Ref.update(inputs, (all) => [...all, saved]).pipe(Effect.as({ task }));
           },
           delete: ({ id }) =>
             Ref.update(tasks, (all) => all.filter((task) => task.id !== id)).pipe(
@@ -6359,6 +6363,22 @@ describe("OrchestratorMcpService wakes", () => {
         }),
       );
       assert.include(Exit.isSuccess(result) ? result.value : "", "set_wake");
+      assert.deepEqual(inputs, []);
+    }),
+  );
+
+  it.effect("refuses to edit a wake through schedule_task and points to cancel_wake", () =>
+    Effect.gen(function* () {
+      const wake = stored("wake:deploy", {});
+      const { result, inputs } = yield* run([wake], (mcp) =>
+        mcp
+          .updateScheduledTask(scope, {
+            scheduledTaskId: wake.id,
+            schedule: { type: "interval", everyMs: 3_600_000 },
+          })
+          .pipe(Effect.flip),
+      );
+      assert.include(Exit.isSuccess(result) ? result.value.message : "", "cancel_wake");
       assert.deepEqual(inputs, []);
     }),
   );

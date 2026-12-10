@@ -192,7 +192,7 @@ it.effect.each([
       VALUES ('task-3', 'thread:main', 'root', 'codex', 'app_owned', 'completed', '2026-01-01T00:00:00Z', '{"title":"step 3"}')`;
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert(yield* decode({ ...input, schedule, wake: true }));
+      const { task } = yield* service.upsert(yield* decode({ ...input, schedule }), { wake: true });
       expect(task.wake).toBe(true);
       const summaries = yield* service.subscribeSummaries().pipe(Stream.runHead);
       expect(Option.getOrThrow(summaries).tasks).toEqual([
@@ -202,6 +202,59 @@ it.effect.each([
       yield* f.tick;
       expect(yield* Ref.get(f.sends)).toHaveLength(1);
       expect((yield* service.list()).tasks).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("keeps a wake a single run in its thread and lets no client make or reshape one", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const once = { type: "once", runAt: "1970-01-01T00:05:00Z" } as const;
+      const { task } = yield* service.upsert(yield* decode({ ...input, schedule: once }), {
+        wake: true,
+      });
+      const refused = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+      const save = (fields: Record<string, unknown>, options?: { readonly wake: boolean }) =>
+        Effect.flatMap(decode({ ...input, schedule: once, id: task.id, ...fields }), (decoded) =>
+          service.upsert(decoded, options),
+        );
+      // A client save carries no wake flag, so it cannot reach a wake's row.
+      expect(yield* refused(save({ title: "Renamed" }))).toContain("Cancel it");
+      expect(
+        yield* refused(save({ schedule: { type: "interval", everyMs: 60_000 } }, { wake: true })),
+      ).toContain("runs once");
+      expect(
+        yield* refused(save({ threadId: null, threadMode: "new_thread" }, { wake: true })),
+      ).toContain("runs once");
+      expect(yield* refused(save({ enabled: false }, { wake: true }))).toContain("runs once");
+      expect(yield* refused(save({ grant: { maxRunsPerHour: 1 } }, { wake: true }))).toContain(
+        "runs once",
+      );
+      expect(yield* refused(service.setEnabled({ id: task.id, enabled: false }))).toContain(
+        "cannot be paused",
+      );
+      expect(
+        yield* refused(
+          Effect.flatMap(
+            decode({ ...input, commandId: "unbound-wake", threadId: null, schedule: once }),
+            (decoded) => service.upsert(decoded, { wake: true }),
+          ),
+        ),
+      ).toContain("runs once");
+      expect((yield* service.list()).tasks).toEqual([
+        expect.objectContaining({
+          id: task.id,
+          wake: true,
+          enabled: true,
+          nextRunAt: "1970-01-01T00:05:00.000Z",
+        }),
+      ]);
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

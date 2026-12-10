@@ -2998,6 +2998,12 @@ const make = Effect.gen(function* () {
         }
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        if (existing.wake === true) {
+          return yield* failure(
+            "invalid_request",
+            `${existing.id} is a wake, not a scheduled task. Cancel it with cancel_wake, then set_wake again.`,
+          );
+        }
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -3133,23 +3139,25 @@ const make = Effect.gen(function* () {
           : stableCommandId({ scope, requestKey: input.clientRequestId, operation: "set-wake" });
       const { thread } = parent;
       const { task } = yield* scheduledTasks
-        .upsert({
-          title: input.title ?? titleFromPrompt(input.prompt, "Wake"),
-          prompt: input.prompt,
-          enabled: true,
-          schedule,
-          projectId: thread.projectId,
-          threadId: thread.id,
-          threadMode: "continue",
-          workspaceStrategy: { type: "root" },
-          modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
-          interactionMode: thread.interactionMode,
-          createdBy: "agent",
-          creationSource: "mcp",
-          wake: true,
-          ...(commandId === undefined ? {} : { commandId }),
-        })
+        .upsert(
+          {
+            title: input.title ?? titleFromPrompt(input.prompt, "Wake"),
+            prompt: input.prompt,
+            enabled: true,
+            schedule,
+            projectId: thread.projectId,
+            threadId: thread.id,
+            threadMode: "continue",
+            workspaceStrategy: { type: "root" },
+            modelSelection: thread.modelSelection,
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            createdBy: "agent",
+            creationSource: "mcp",
+            ...(commandId === undefined ? {} : { commandId }),
+          },
+          { wake: true },
+        )
         .pipe(
           Effect.mapError((error) =>
             failure("orchestration_error", `Could not set wake: ${error.message}`),

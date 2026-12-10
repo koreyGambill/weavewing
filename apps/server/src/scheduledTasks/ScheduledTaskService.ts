@@ -326,8 +326,10 @@ export class ScheduledTaskService extends Context.Service<
       ScheduledTaskSummaryListResult,
       ScheduledTaskError
     >;
+    /** `wake` creates an agent's wake; no client can ask for one, and a save keeps the kind. */
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
+      options?: { readonly wake?: boolean },
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
@@ -411,6 +413,31 @@ function nextRunAt(
   } catch {
     return null;
   }
+}
+
+/**
+ * A wake fires once in the thread that set it: at a time, or on one condition, with no limits of
+ * its own. Anything else would run on as an automation no list shows.
+ */
+function isSingleRunWake(
+  task: Pick<ScheduledTask, "schedule" | "threadId" | "threadMode" | "enabled" | "grant" | "agent">,
+): boolean {
+  const { schedule } = task;
+  const singleRun =
+    schedule.type === "once" ||
+    (schedule.type === "interval" &&
+      schedule.wakeWhen !== undefined &&
+      schedule.idleCheckin === undefined &&
+      schedule.checkin === undefined &&
+      schedule.alwaysRun === undefined);
+  return (
+    singleRun &&
+    task.threadId !== null &&
+    scheduledTaskThreadMode(task) === "continue" &&
+    task.enabled &&
+    task.grant === undefined &&
+    task.agent === undefined
+  );
 }
 
 /** A saved or resumed thread or task wake checks once now; events bring it back later. */
@@ -2302,7 +2329,7 @@ export const layer = Layer.effect(
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input) {
+    )(function* (input, options) {
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -2330,6 +2357,14 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      if (existingTask !== null && (existingTask.wake === true) !== (options?.wake === true)) {
+        return yield* taskError(
+          existingTask.wake === true
+            ? "This is an agent's wake, which fires once in its thread. Cancel it instead of editing it."
+            : "A task with this id already exists.",
+          { taskId: id },
+        );
+      }
       // A review reads threads and starts none, so it is never bound to one.
       const agent = input.agent ?? existingTask?.agent;
       const review = agent?.type === "review" ? agent : null;
@@ -2550,8 +2585,14 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
         ...(grant === undefined ? {} : { grant }),
-        ...((existingTask === null ? input.wake : existingTask.wake) ? { wake: true } : {}),
+        ...(options?.wake === true ? { wake: true } : {}),
       };
+      if (task.wake === true && !isSingleRunWake(task)) {
+        return yield* taskError(
+          "A wake runs once, at a time or on one condition, in the thread that set it.",
+          { taskId: id },
+        );
+      }
       yield* saveTask(
         task,
         input.requireExisting === true,
@@ -2633,6 +2674,11 @@ export const layer = Layer.effect(
     )(function* (input) {
       const existing = yield* loadTask(input.id);
       if (existing.enabled === input.enabled) return { task: existing };
+      if (existing.wake === true) {
+        return yield* taskError("A wake cannot be paused. Cancel it instead.", {
+          taskId: input.id,
+        });
+      }
       if (
         input.enabled &&
         existing.schedule.type === "webhook" &&
