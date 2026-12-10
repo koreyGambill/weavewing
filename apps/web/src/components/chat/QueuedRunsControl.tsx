@@ -44,7 +44,6 @@ import type { TimestampFormat } from "@weave/contracts/settings";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
-import { APP_BASE_NAME } from "~/branding";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -455,9 +454,6 @@ function QueuedMessage(props: {
   const origin = props.message ? nonUserMessageOrigin(props.message) : null;
   return (
     <>
-      {attribution === "weave" ? (
-        <p className="me-1 text-2xs text-muted-foreground/70">Sent by {APP_BASE_NAME}</p>
-      ) : null}
       {origin ? (
         <SenderCard
           text={props.previewText}

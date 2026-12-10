@@ -43,6 +43,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  queuedWakeSenderLabel,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
@@ -87,21 +88,24 @@ function QueuedRunSender(props: {
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
       : null,
   );
+  const wakeLabel = queuedWakeSenderLabel(props.message.origin);
   const sender =
-    attribution === "automation"
-      ? {
-          icon: "calendar.badge.clock" as const,
-          label:
-            tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ?? "Automation",
-        }
-      : attribution === "agent"
+    wakeLabel !== null
+      ? { icon: "clock" as const, label: wakeLabel }
+      : attribution === "automation"
         ? {
-            icon: "bubble.left.and.bubble.right" as const,
-            label: senderShell?.title.trim() || linkedSender?.title.trim() || "Agent",
+            icon: "calendar.badge.clock" as const,
+            label:
+              tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ?? "Automation",
           }
-        : attribution === "weave"
-          ? { icon: null, label: `Sent by ${APP_BASE_NAME}` }
-          : null;
+        : attribution === "agent"
+          ? {
+              icon: "bubble.left.and.bubble.right" as const,
+              label: senderShell?.title.trim() || linkedSender?.title.trim() || "Agent",
+            }
+          : attribution === "weave"
+            ? { icon: null, label: `Sent by ${APP_BASE_NAME}` }
+            : null;
   if (sender === null) return null;
   return (
     <View className="flex-row items-center gap-1">

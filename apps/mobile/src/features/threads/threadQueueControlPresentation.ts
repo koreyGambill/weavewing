@@ -1,9 +1,16 @@
-import type { EnvironmentId, RunId, ThreadId } from "@weave/contracts";
+import type { EnvironmentId, RunId, ThreadId, TurnOrigin } from "@weave/contracts";
 import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
+
+/** A queued wake's sender line, with what it waits on; null for any other sender. */
+export function queuedWakeSenderLabel(origin: TurnOrigin | undefined): string | null {
+  if (origin?.kind !== "wake") return null;
+  const detail = origin.detail.trim();
+  return detail === "" ? "Wake" : `Wake · ${detail}`;
+}
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = "Remove queued message";
 

@@ -350,6 +350,8 @@ it("opens the sender thread from a queued incoming card", async () => {
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("thread:lead", "environment:test");
   await page.getByRole("button", { name: /^Weavewing:/ }).click();
   await expect.element(page.getByText("Continue where you left off.")).toBeVisible();
+  // The sender card already names the app, so no separate sent-by line repeats it.
+  expect(page.getByText("Sent by Weavewing").elements()).toHaveLength(0);
 });
 
 it("stays inside the timeline scroller instead of growing the chat column", async () => {

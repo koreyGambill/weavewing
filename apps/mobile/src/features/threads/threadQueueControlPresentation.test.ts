@@ -3,7 +3,10 @@ import { formatAssistantCitationHref } from "@weave/shared/assistantCitations";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
+import {
+  queuedWakeSenderLabel,
+  resolveThreadQueueRowControls,
+} from "./threadQueueControlPresentation";
 
 describe("threadQueueControlPresentation", () => {
   it("can send newest context when idle but cannot promote it into an active turn", () => {
@@ -113,5 +116,16 @@ describe("threadQueueControlPresentation", () => {
     expect(editing.canEdit).toBe(false);
     expect(editing.canSend).toBe(false);
     expect(editing.canDismiss).toBe(true);
+  });
+});
+
+describe("queuedWakeSenderLabel", () => {
+  it("names a queued wake and what it waits on, and leaves other senders alone", () => {
+    expect(queuedWakeSenderLabel({ kind: "wake", detail: "Check the deploy" })).toBe(
+      "Wake · Check the deploy",
+    );
+    expect(queuedWakeSenderLabel({ kind: "wake", detail: " " })).toBe("Wake");
+    expect(queuedWakeSenderLabel({ kind: "system", event: "message" })).toBeNull();
+    expect(queuedWakeSenderLabel(undefined)).toBeNull();
   });
 });
