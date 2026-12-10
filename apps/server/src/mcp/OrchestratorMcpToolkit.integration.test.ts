@@ -626,6 +626,54 @@ describe("orchestrator MCP toolkit", () => {
             ...assignOtherLead,
             commandId: CommandId.make("restore-other-goal-lead"),
           });
+
+          const initiativeId = GroupId.make("6b0f3c1e-5a2d-4c8e-9f17-2d4b8a9c0e31");
+          const createInitiative = {
+            action: "create_initiative",
+            groupId: initiativeId,
+            name: "Checkout reliability",
+            threadIds: [anotherLead],
+            leadThreadId: parentThreadId,
+          };
+          const linkedWithThreads = yield* invoke(
+            "weave_thread_group_update",
+            createInitiative,
+            linkedInvocation,
+          );
+          expect(linkedWithThreads.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("capability_denied"),
+          });
+          const linkedEmpty = yield* invoke(
+            "weave_thread_group_update",
+            { action: "create_initiative", groupId: initiativeId, name: "Checkout reliability" },
+            linkedInvocation,
+          );
+          expect(linkedEmpty.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("cannot change this environment's goals"),
+          });
+          const missingMember = yield* invoke("weave_thread_group_update", {
+            ...createInitiative,
+            threadIds: [ThreadId.make("missing-initiative-member")],
+          });
+          expect(missingMember.isError).toBe(true);
+          expect((yield* groups.list()).groups.some(({ id }) => id === initiativeId)).toBe(false);
+          const created = yield* invoke("weave_thread_group_update", createInitiative);
+          expect(created.isError).not.toBe(true);
+          const afterCreate = yield* groups.list();
+          expect(afterCreate.groups.find(({ id }) => id === initiativeId)).toMatchObject({
+            name: "Checkout reliability",
+            kind: "initiative",
+            homeProject: { projectId },
+            leadThread: { threadId: parentThreadId },
+          });
+          expect(
+            afterCreate.memberships
+              .filter(({ groupId: memberOf }) => memberOf === initiativeId)
+              .map(({ thread }) => thread.threadId)
+              .toSorted(),
+          ).toEqual([anotherLead, parentThreadId].toSorted());
         }
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);

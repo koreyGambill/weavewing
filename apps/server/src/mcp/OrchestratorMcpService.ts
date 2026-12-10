@@ -4291,12 +4291,13 @@ const make = Effect.gen(function* () {
         const groupId = input.groupId;
         if (
           input.action === "create_goal" ||
+          input.action === "create_initiative" ||
           input.action === "rename" ||
           input.action === "set_status" ||
           input.action === "set_notes" ||
           input.action === "clear_lead"
         ) {
-          const { parent } = yield* loadCaller(scope, ["runs"]);
+          const { parent, limits } = yield* loadCaller(scope, ["runs"]);
           yield* assertNotLinked(
             { scope, caller: parent?.thread },
             "change this environment's goals",
@@ -4321,6 +4322,28 @@ const make = Effect.gen(function* () {
               if (input.trackerLink !== undefined)
                 commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
               break;
+            case "create_initiative": {
+              const memberIds = new Set([
+                ...(input.leadThreadId === undefined ? [] : [input.leadThreadId]),
+                ...(input.threadIds ?? []),
+              ]);
+              commands.push({
+                type: "group.create",
+                groupId,
+                name: input.name,
+                kind: "initiative",
+                homeProjectId: parent.thread.projectId,
+              });
+              for (const threadId of memberIds) {
+                const target =
+                  threadId === parent.thread.id ? parent : yield* loadTargetThread(scope, threadId);
+                yield* assertTargetWithinLimits(limits, target.thread);
+                commands.push({ type: "membership.add", groupId, threadId });
+              }
+              if (input.leadThreadId !== undefined)
+                commands.push({ type: "group.set-lead", groupId, threadId: input.leadThreadId });
+              break;
+            }
             case "rename":
               commands.push({ type: "group.rename", groupId, name: input.name });
               break;

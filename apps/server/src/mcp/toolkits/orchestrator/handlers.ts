@@ -207,7 +207,10 @@ const handlers = {
     }),
   ),
   weave_thread_group_update: McpToolAccess.writesThreads(
-    (input) => ["threadId" in input ? input.threadId : undefined],
+    (input) =>
+      input.action === "create_initiative"
+        ? [input.leadThreadId, ...(input.threadIds ?? [])]
+        : ["threadId" in input ? input.threadId : undefined],
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;

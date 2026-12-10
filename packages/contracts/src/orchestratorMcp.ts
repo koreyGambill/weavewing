@@ -682,6 +682,16 @@ const GoalThreadRelation = GroupMembershipRelation.annotate({
   description: "A member helps. Watches follows a thread working independently of the goal.",
 });
 
+const InitiativeName = GroupName.annotate({
+  description: "The shared effort, in a few words a person would recognize.",
+});
+const InitiativeThreadIds = Schema.Array(ThreadId)
+  .check(Schema.isMaxLength(50))
+  .annotate({ description: "Threads to add as members." });
+const InitiativeLeadThreadId = ThreadId.annotate({
+  description: "A top-level thread to lead the initiative; it is added as a member.",
+});
+
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...ThreadGroupUpdateFields,
@@ -703,6 +713,13 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     name: GoalName,
     notes: Schema.optionalKey(GoalNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("create_initiative"),
+    name: InitiativeName,
+    threadIds: Schema.optionalKey(InitiativeThreadIds),
+    leadThreadId: Schema.optionalKey(InitiativeLeadThreadId),
   }),
   Schema.Struct({
     ...GroupUpdateFields,
