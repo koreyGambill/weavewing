@@ -441,12 +441,14 @@ describe("rejected desktop-local bootstrap tokens", () => {
   });
 
   // regression: #16273 a rejected desktop-local credential was retried every poll
-  it("treats only authentication rejections as a dead credential", () => {
-    expect(
-      isRejectedBootstrapCredentialError(
-        new ConnectionBlockedError({ reason: "authentication", detail: "invalid" }),
-      ),
-    ).toBe(true);
+  it("treats only credential rejections as a dead credential", () => {
+    for (const reason of ["authentication", "session-expired"] as const) {
+      expect(
+        isRejectedBootstrapCredentialError(
+          new ConnectionBlockedError({ reason, detail: "invalid" }),
+        ),
+      ).toBe(true);
+    }
     expect(
       isRejectedBootstrapCredentialError(
         new ConnectionTransientError({ reason: "endpoint-unavailable", detail: "booting" }),

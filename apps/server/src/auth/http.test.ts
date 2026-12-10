@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CLIENT_CAPABILITIES_QUERY_PARAM,
@@ -11,6 +12,7 @@ import {
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,6 +23,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerConfig from "../config.ts";
@@ -288,4 +291,58 @@ it.effect.each([
     );
     expect(error.reason).toBe(expected);
   }),
+);
+
+// Served in this test's scope so the test and the routes share one session store.
+it.live("answers an expired session's ticket request by what the client declared", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableLogger: true, disableListenLog: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+      ),
+    );
+    const auth = Context.get(context, EnvironmentAuth.EnvironmentAuth);
+    // A session that expires as it is issued, so the route sees it expired without waiting.
+    const expired = yield* auth.issueSession({ ttl: Duration.millis(1) });
+    const client = yield* HttpClient.HttpClient;
+    const reasonFor = (query: string) =>
+      client
+        .post(`/api/auth/websocket-ticket${query}`, {
+          headers: { authorization: `Bearer ${expired.token}` },
+        })
+        .pipe(
+          Effect.flatMap((response) =>
+            response.json.pipe(
+              Effect.map((body) => [response.status, (body as { reason?: string }).reason]),
+            ),
+          ),
+          Effect.orDie,
+        );
+
+    expect(yield* reasonFor("")).toEqual([401, "invalid_credential"]);
+    expect(
+      yield* reasonFor(
+        `?${CLIENT_CAPABILITIES_QUERY_PARAM}=${EXPIRED_CREDENTIAL_REASON_CAPABILITY}`,
+      ),
+    ).toEqual([401, "expired_credential"]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeHttpServer.layerTest,
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(
+          ServerSecretStore.ServerSecretStore,
+          ServerSecretStore.ServerSecretStore.of({
+            get: () => Effect.succeedNone,
+            set: () => Effect.void,
+            create: () => Effect.void,
+            getOrCreateRandom: () => Effect.die("Not used by these routes."),
+            remove: () => Effect.void,
+          }),
+        ),
+      ),
+    ),
+  ),
 );

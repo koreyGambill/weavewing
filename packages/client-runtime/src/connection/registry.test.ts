@@ -1053,47 +1053,49 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
-  it.effect("a replaced platform bearer wakes a supervisor blocked on the old one", () =>
-    Effect.gen(function* () {
-      let storedCredentials: Ref.Ref<Map<string, ConnectionCredential>> | undefined;
-      const harness = yield* makeHarness([], [], [], {
-        beforePrepareRoute: (target) =>
-          target._tag !== "BearerConnectionTarget" || storedCredentials === undefined
-            ? Effect.undefined
-            : Ref.get(storedCredentials).pipe(
-                Effect.map((current) =>
-                  current.get(target.connectionId)?.token === "old-bearer"
-                    ? new ConnectionBlockedError({ reason: "authentication", detail: "revoked" })
-                    : undefined,
+  it.effect.each(["authentication", "session-expired"] as const)(
+    "a replaced platform bearer wakes a supervisor blocked on the old one (%s)",
+    (reason) =>
+      Effect.gen(function* () {
+        let storedCredentials: Ref.Ref<Map<string, ConnectionCredential>> | undefined;
+        const harness = yield* makeHarness([], [], [], {
+          beforePrepareRoute: (target) =>
+            target._tag !== "BearerConnectionTarget" || storedCredentials === undefined
+              ? Effect.undefined
+              : Ref.get(storedCredentials).pipe(
+                  Effect.map((current) =>
+                    current.get(target.connectionId)?.token === "old-bearer"
+                      ? new ConnectionBlockedError({ reason, detail: "revoked" })
+                      : undefined,
+                  ),
                 ),
-              ),
-      });
-      storedCredentials = harness.storedCredentials;
+        });
+        storedCredentials = harness.storedCredentials;
 
-      yield* Effect.gen(function* () {
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const registration = (token: string) =>
-          new BearerConnectionRegistration({
-            target: BEARER_TARGET,
-            profile: BEARER_PROFILE,
-            credential: new BearerConnectionCredential({ token }),
-          });
-        yield* registry.reconcilePlatform([registration("old-bearer")]);
-        yield* awaitConnectionState(
-          registry,
-          BEARER_TARGET.environmentId,
-          (state) => state.phase === "blocked",
-        );
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const registration = (token: string) =>
+            new BearerConnectionRegistration({
+              target: BEARER_TARGET,
+              profile: BEARER_PROFILE,
+              credential: new BearerConnectionCredential({ token }),
+            });
+          yield* registry.reconcilePlatform([registration("old-bearer")]);
+          yield* awaitConnectionState(
+            registry,
+            BEARER_TARGET.environmentId,
+            (state) => state.phase === "blocked",
+          );
 
-        yield* registry.reconcilePlatform([registration("new-bearer")]);
+          yield* registry.reconcilePlatform([registration("new-bearer")]);
 
-        yield* awaitConnectionState(
-          registry,
-          BEARER_TARGET.environmentId,
-          (state) => state.phase === "connected",
-        );
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
-    }),
+          yield* awaitConnectionState(
+            registry,
+            BEARER_TARGET.environmentId,
+            (state) => state.phase === "connected",
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
 
   it.effect("a replaced platform bearer reaches a connected session's HTTP requests", () =>

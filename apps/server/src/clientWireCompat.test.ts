@@ -333,7 +333,7 @@ describe("responses decode in the mobile build from before the Weave rename", ()
 });
 
 describe("auth failure reasons", () => {
-  it.each([BUILD_8_CAPABILITIES, RENAMED_CAPABILITIES, WEAVE_LITERALS_CAPABILITIES])(
+  it.each([null, BUILD_8_CAPABILITIES, RENAMED_CAPABILITIES, WEAVE_LITERALS_CAPABILITIES])(
     "map every reason to one a client declaring %s accepts",
     (declared) => {
       for (const reason of currentLiterals(EnvironmentAuthInvalidReason)) {

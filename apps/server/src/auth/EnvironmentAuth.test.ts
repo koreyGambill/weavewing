@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -782,6 +783,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
         const revoked = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
         yield* sessions.revoke(revoked.sessionId);
+        const removed = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM auth_sessions WHERE session_id = ${removed.sessionId}`;
+        const dpopBound = yield* sessions.issue({
+          ttl: Duration.minutes(5),
+          proofKeyThumbprint: makeDpopKey().thumbprint,
+        });
+        const cookie = yield* sessions.issue({
+          ttl: Duration.minutes(5),
+          method: "browser-session-cookie",
+        });
         // Tickets that outlive their sessions reach the session's own expiry check on upgrade.
         const ticket = (sessionId: typeof expiring.sessionId) =>
           sessions
@@ -835,6 +847,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             forged: yield* http(forged),
             badSignature: yield* http(`${payload}.${"A".repeat(signature?.length ?? 43)}`),
             revoked: yield* http(revoked.token),
+            removedRow: yield* http(removed.token),
+            // The session check runs before the proof check; whether that should hold is open.
+            dpopBoundWithoutProof: yield* http(dpopBound.token),
+            foreignOriginCookie: yield* reason(
+              serverAuth.authenticateHttpRequest({
+                cookies: { [sessions.cookieName]: cookie.token },
+                headers: { host: "127.0.0.1:3773", origin: "https://elsewhere.example" },
+              } as never),
+            ),
           },
           upgrade: {
             expiredBearer: yield* upgrade({ bearer: expiring.token }),
@@ -850,6 +871,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             forged: "invalid_credential",
             badSignature: "invalid_credential",
             revoked: "invalid_credential",
+            removedRow: "invalid_credential",
+            dpopBoundWithoutProof: "expired_credential",
+            foreignOriginCookie: "invalid_credential",
           },
           upgrade: {
             expiredBearer: "expired_credential",
