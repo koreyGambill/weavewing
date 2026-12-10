@@ -717,20 +717,15 @@ function AnswerFooter({
   ).length;
   const addDrafted = async () => {
     setAdding(true);
-    await addDraftedAnswersToComposer({
+    const added = await addDraftedAnswersToComposer({
       threadRef,
       workspace: workspace ?? null,
       writer: questionDraftWriter(scopedThreadKey(threadRef)),
       saveDraft,
+      elsewhereTitle,
     });
     setAdding(false);
-    if (elsewhereTitle === null) return;
-    goTo(threadRef);
-    toastManager.add({
-      type: "success",
-      title: `${toAdd === 1 ? "1 answer is" : `${toAdd} answers are`} in ${elsewhereTitle}'s composer`,
-      description: "They go with your next message there.",
-    });
+    if (added && elsewhereTitle !== null) goTo(threadRef);
   };
   return (
     <footer className="flex shrink-0 items-center gap-3 border-t border-border p-3 pe-9">

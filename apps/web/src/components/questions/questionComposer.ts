@@ -81,15 +81,17 @@ export function removeQuestionRecordsFromComposer(threadRef: ScopedThreadRef) {
 
 /**
  * Saves every waiting draft edit, then puts each drafted answer in the composer, except where
- * the composer holds a discussion of that question. Toasts the
- * outcome, and adds nothing when a save failed.
+ * the composer holds a discussion of that question. Toasts the outcome, naming `elsewhereTitle`
+ * as the composer's thread when it is not on screen, and adds nothing when a save failed.
+ * Resolves with whether the answers are in the composer.
  */
 export async function addDraftedAnswersToComposer(input: {
   readonly threadRef: ScopedThreadRef;
   readonly workspace: ThreadWorkspace | null;
   readonly writer: ReturnType<typeof questionDraftWriter>;
   readonly saveDraft: SaveQuestionDraft<ThreadWorkspace>;
-}) {
+  readonly elsewhereTitle?: string | null;
+}): Promise<boolean> {
   const drafted = draftedAnswersForComposer(
     input.threadRef.threadId,
     input.workspace,
@@ -108,13 +110,15 @@ export async function addDraftedAnswersToComposer(input: {
       title: "An answer did not save",
       description: "Nothing was added to the composer. Try again once the connection is back.",
     });
-    return;
+    return false;
   }
-  if (!addQuestionAnswersToComposer(input.threadRef, records)) return;
+  if (!addQuestionAnswersToComposer(input.threadRef, records)) return false;
+  const elsewhere = input.elsewhereTitle ?? null;
   if (records.length > 0)
     toastManager.add({
       type: "success",
-      title: `${records.length} ${records.length === 1 ? "answer" : "answers"} in the composer`,
-      description: "They go with your next message.",
+      title: `${records.length} ${records.length === 1 ? "answer" : "answers"} in ${elsewhere === null ? "the" : `${elsewhere}'s`} composer`,
+      description: `They go with your next message${elsewhere === null ? "" : " there"}.`,
     });
+  return true;
 }

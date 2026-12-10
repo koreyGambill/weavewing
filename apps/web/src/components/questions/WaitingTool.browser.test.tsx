@@ -12,6 +12,8 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { toastManager } from "../ui/toast";
+import { questionDraftWriter } from "./questionDraftWriter";
 import { WaitingTool } from "./WaitingTool";
 import { useWaitingToolStore } from "./waitingToolState";
 import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
@@ -275,6 +277,31 @@ it("opens the chosen thread when Answer queues its drafted answers", async () =>
   );
   await screen.getByRole("button", { name: "Answer 1" }).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+it("reports only the failure when Answer cannot save a drafted answer", async () => {
+  setup();
+  useWaitingToolStore.setState({ threadKey: "env-1:thread-b" });
+  const writer = questionDraftWriter("env-1:thread-b");
+  const saved = { chosenOptionIds: ["yes"], notes: "" };
+  await writer.edit("Q3", saved, { notes: "Up to a minute" }, async () => null);
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: "Answer 1" }).click();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "An answer did not save" }),
+    ),
+  );
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(screen.router?.state.location.pathname).toBe("/env-1/thread-a");
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(elsewhere)?.artifactAnswers ?? [],
+  ).toEqual([]);
+  await writer.edit("Q3", saved, {}, async () => workspaces.get("thread-b") as ThreadWorkspace);
 });
 
 it("steps past the folded Set aside rows with J", async () => {
