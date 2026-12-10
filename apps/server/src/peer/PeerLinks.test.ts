@@ -889,6 +889,46 @@ it.effect("ignores outcomes using the credential replaced by relinking", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a link in use outlives its first lifetime on both sides until the peer refuses it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      const storedExpiry = a.links
+        .get(box.environmentId)
+        .pipe(Effect.map((link) => Option.getOrThrow(link).expiresAt.epochMilliseconds));
+      const linkedExpiry = yield* storedExpiry;
+
+      yield* TestClock.adjust(Duration.days(2));
+      yield* probe(a);
+      expect(yield* storedExpiry).toBe(linkedExpiry + Duration.toMillis("2 days"));
+      // A call within a day of the last extension writes nothing.
+      yield* TestClock.adjust(Duration.hours(12));
+      yield* probe(a);
+      expect(yield* storedExpiry).toBe(linkedExpiry + Duration.toMillis("2 days"));
+
+      // Past the first lifetime, both the link and the peer's session still hold.
+      yield* TestClock.adjust(Duration.days(29));
+      yield* probe(a);
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+      const extendedExpiry = yield* storedExpiry;
+      expect(extendedExpiry).toBe(linkedExpiry + Duration.toMillis(Duration.hours(31 * 24 + 12)));
+
+      const [session] = yield* linkedSessions(b);
+      yield* b.auth.revokeSession(session!.sessionId);
+      yield* TestClock.adjust(Duration.days(2));
+      expect((yield* probe(a).pipe(Effect.flip)).code).toBe("capability_denied");
+      expect(yield* storedExpiry).toBe(extendedExpiry);
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {

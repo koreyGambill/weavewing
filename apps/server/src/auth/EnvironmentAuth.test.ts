@@ -1,11 +1,13 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { authScopeResponse, AuthStandardClientScopes } from "@weave/contracts";
+import { authScopeResponse, AuthStandardClientScopes, EnvironmentId } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
@@ -433,6 +435,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect("extends only paired-device bearer and peer-link sessions on use", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const mcpSession = (peerLink: boolean) =>
+          serverAuth
+            .issueMcpClientSession({
+              label: peerLink ? "Linked environment · Laptop" : "Agent",
+              access: "read-only",
+              peerLink,
+              ...(peerLink ? { peerEnvironmentId: EnvironmentId.make("environment-laptop") } : {}),
+              client: { deviceType: "bot" },
+            })
+            .pipe(Effect.map(({ token }) => token));
+        const tokens = {
+          pairedDevice: (yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            (yield* serverAuth.issuePairingCredential()).credential,
+            undefined,
+            requestMetadata,
+          )).access_token,
+          peerLink: yield* mcpSession(true),
+          browser: (yield* serverAuth.createBrowserSession(
+            (yield* serverAuth.issuePairingCredential()).credential,
+            requestMetadata,
+          )).sessionToken,
+          cliIssued: (yield* serverAuth.issueSession()).token,
+          mcpClient: yield* mcpSession(false),
+        };
+        const issuedAt = (yield* DateTime.now).epochMilliseconds;
+
+        yield* TestClock.adjust(Duration.days(2));
+        const lifetimeLeft = yield* Effect.forEach(Object.entries(tokens), ([kind, token]) =>
+          sessions
+            .verify(token)
+            .pipe(
+              Effect.map((session) => [
+                kind,
+                Duration.toDays(Duration.millis(session.expiresAt!.epochMilliseconds - issuedAt)),
+              ]),
+            ),
+        );
+        expect(Object.fromEntries(lifetimeLeft)).toEqual({
+          pairedDevice: 32,
+          peerLink: 32,
+          browser: 30,
+          cliIssued: 30,
+          mcpClient: 30,
+        });
+      }).pipe(Effect.provide(Layer.merge(layerEnvironmentAuth(), TestClock.layer()))),
     );
 
     it.effect("rotates desktop bearer sessions without accumulating authorized clients", () =>

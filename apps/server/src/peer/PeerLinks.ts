@@ -191,11 +191,16 @@ interface PeerLinkRow {
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
   readonly fenced: number;
+  /** The session lifetime the peer granted, which each accepted call renews there. */
+  readonly lifetime_seconds: number | null;
 }
 
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeUrls = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
+
+/** How far a link's expiry must move before an accepted call writes it, matching the peer's own step. */
+const LINK_EXTENSION_STEP = Duration.days(1);
 
 /** Fails with a fixed storage error that keeps its cause; the log gets the details. */
 const failStorage = (cause: unknown) =>
@@ -712,11 +717,11 @@ const make = Effect.gen(function* () {
       yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-          last_reached_at, last_error, fenced
+          last_reached_at, last_error, fenced, lifetime_seconds
         ) VALUES (
           ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
           ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-          ${DateTime.formatIso(now)}, NULL, 1
+          ${DateTime.formatIso(now)}, NULL, 1, ${issued.expires_in}
         )
         ON CONFLICT (environment_id) DO UPDATE SET
           secret_name = excluded.secret_name,
@@ -727,7 +732,8 @@ const make = Effect.gen(function* () {
           linked_at = excluded.linked_at,
           expires_at = excluded.expires_at,
           last_reached_at = excluded.last_reached_at,
-          last_error = NULL
+          last_error = NULL,
+          lifetime_seconds = excluded.lifetime_seconds
       `.pipe(Effect.catch(failStorage));
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
@@ -908,16 +914,52 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * The peer extends the link's session each time it accepts it, so an
+   * accepted call moves the link's expiry the same way.
+   */
+  const extendedExpiry = Effect.fn("PeerLinks.extendedExpiry")(function* (
+    resolved: ResolvedPeerLink,
+    now: DateTime.Utc,
+  ) {
+    const row = yield* readRow(resolved.link.environmentId);
+    if (Option.isNone(row) || row.value.secret_name !== resolved.secretName) return undefined;
+    const { lifetime_seconds: lifetimeSeconds, expires_at: storedExpiresAt } = row.value;
+    if (lifetimeSeconds === null) return undefined;
+    const expiresAt = DateTime.makeUnsafe(storedExpiresAt);
+    const extended = DateTime.add(now, { seconds: lifetimeSeconds });
+    if (
+      !DateTime.isGreaterThan(expiresAt, now) ||
+      !DateTime.isLessThan(
+        expiresAt,
+        DateTime.subtract(extended, { milliseconds: Duration.toMillis(LINK_EXTENSION_STEP) }),
+      )
+    ) {
+      return undefined;
+    }
+    return { from: storedExpiresAt, to: DateTime.formatIso(extended) };
+  });
+
   const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (resolved, outcome) =>
     DateTime.now.pipe(
       Effect.flatMap((now) =>
         outcome.error === null
-          ? sql`
-              UPDATE peer_environment_links
-              SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
-              WHERE environment_id = ${resolved.link.environmentId}
-                AND secret_name = ${resolved.secretName}
-            `
+          ? extendedExpiry(resolved, now).pipe(
+              Effect.flatMap(
+                (extension) => sql`
+                  UPDATE peer_environment_links
+                  SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
+                  ${
+                    extension === undefined
+                      ? sql``
+                      : sql`, expires_at = CASE WHEN expires_at = ${extension.from}
+                          THEN ${extension.to} ELSE expires_at END`
+                  }
+                  WHERE environment_id = ${resolved.link.environmentId}
+                    AND secret_name = ${resolved.secretName}
+                `,
+              ),
+            )
           : sql`
               UPDATE peer_environment_links
               SET last_error = CASE WHEN last_error = ${LINK_CREDENTIAL_REFUSED}

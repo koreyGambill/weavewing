@@ -395,6 +395,8 @@ export class SessionStore extends Context.Service<
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
+      /** Each successful verify moves the expiry to then plus `ttl`, so only an idle session expires. */
+      readonly extendsOnUse?: boolean;
       readonly replaceActiveForSubjectAndMethod?: boolean;
       readonly replaceSessionId?: AuthSessionId;
     }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
@@ -447,6 +449,8 @@ export class SessionStore extends Context.Service<
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
+/** How far an extending session's expiry must move before a use writes it, so busy sessions write about once a day. */
+const SESSION_EXTENSION_STEP = Duration.days(1);
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literals([1, 2]),
@@ -718,6 +722,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(input?.extendsOnUse === true ? { extendsOnUse: true } : {}),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -822,18 +827,11 @@ const make = Effect.gen(function* () {
       );
 
       const observedAt = yield* DateTime.now;
-      const expiresAt = DateTime.make(claims.exp);
-      if (Option.isNone(expiresAt)) {
+      const claimedExpiresAt = DateTime.make(claims.exp);
+      if (Option.isNone(claimedExpiresAt)) {
         return yield* new InvalidSessionExpirationClaimError({
           sessionId: claims.sid,
           expirationClaim: claims.exp,
-        });
-      }
-      if (claims.exp <= observedAt.epochMilliseconds) {
-        return yield* new SessionTokenExpiredError({
-          sessionId: claims.sid,
-          expiresAt: expiresAt.value,
-          observedAt,
         });
       }
 
@@ -844,6 +842,16 @@ const make = Effect.gen(function* () {
             (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
           ),
         );
+      // An extending session's row carries its current expiry; the signed claim keeps the issued one.
+      const extendsOnUse = Option.isSome(row) && row.value.extendsOnUse;
+      let expiresAt = extendsOnUse ? row.value.expiresAt : claimedExpiresAt.value;
+      if (expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
+        return yield* new SessionTokenExpiredError({
+          sessionId: claims.sid,
+          expiresAt,
+          observedAt,
+        });
+      }
       if (Option.isNone(row)) {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
@@ -852,6 +860,43 @@ const make = Effect.gen(function* () {
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
         });
+      }
+
+      if (extendsOnUse) {
+        const extendedExpiresAt = DateTime.add(observedAt, {
+          milliseconds: claims.exp - claims.iat,
+        });
+        const onlyIfExpiresBefore = DateTime.subtract(extendedExpiresAt, {
+          milliseconds: Duration.toMillis(SESSION_EXTENSION_STEP),
+        });
+        if (DateTime.isLessThan(expiresAt, onlyIfExpiresBefore)) {
+          // The update rechecks revocation and expiry, so a revoke that lands first wins.
+          const extended = yield* authSessions
+            .extendExpiry({
+              sessionId: claims.sid,
+              expiresAt: extendedExpiresAt,
+              observedAt,
+              onlyIfExpiresBefore,
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to extend session expiry.", { cause }).pipe(
+                  Effect.as(false),
+                ),
+              ),
+            );
+          if (extended) {
+            expiresAt = extendedExpiresAt;
+            yield* loadActiveSession(claims.sid).pipe(
+              Effect.flatMap((session) =>
+                Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
+              ),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to publish extended session.", { cause }),
+              ),
+            );
+          }
+        }
       }
 
       if (
@@ -881,7 +926,7 @@ const make = Effect.gen(function* () {
         token,
         method: claims.method,
         client: toClientMetadata(row.value.client),
-        expiresAt: expiresAt.value,
+        expiresAt,
         subject: claims.sub,
         scopes: row.value.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
@@ -1135,6 +1180,9 @@ const make = Effect.gen(function* () {
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
           if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
+          // A use while the socket is open can extend the session, so its expiry is reread.
+          const latest = rows.at(-1);
+          if (latest !== undefined && Option.isSome(latest)) current = latest.value;
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
