@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
-import { ChannelDispatchInput, ChannelError } from "./channels.ts";
+import { ChannelDispatchInput, ChannelError, MAX_CHANNEL_SUBSCRIPTIONS } from "./channels.ts";
 
 const decode = Schema.decodeUnknownOption(ChannelDispatchInput);
 const create = (guidance: string) => ({
@@ -46,4 +46,30 @@ it("names the channel and its hourly limit while older error shapes still decode
   expect(decodeError(older).message).toBe(
     "This channel has reached its hourly post limit. Try again later.",
   );
+});
+
+it("accepts event subscriptions narrowed to a project or initiative, up to the cap", () => {
+  const withSubscriptions = (subscriptions: unknown) => ({
+    ...create("Finished goals."),
+    settings: { ...create("Finished goals.").settings, subscriptions },
+  });
+  const initiative = "6f1f3c1e-6c55-4f4e-9d0e-0d6f2c1b9a11";
+  expect(
+    Option.getOrThrow(
+      decode(
+        withSubscriptions([
+          { event: "goal-finished" },
+          { event: "initiative-done", from: { kind: "initiative", groupId: initiative } },
+          { event: "goal-finished", from: { kind: "project", projectId: "project-1" } },
+        ]),
+      ),
+    ),
+  ).toMatchObject({ settings: { subscriptions: { length: 3 } } });
+  for (const invalid of [
+    [{ event: "turn-started" }],
+    [{ event: "goal-finished", from: { kind: "initiative", groupId: "not-a-uuid" } }],
+    Array.from({ length: MAX_CHANNEL_SUBSCRIPTIONS + 1 }, () => ({ event: "goal-finished" })),
+  ]) {
+    expect(Option.isNone(decode(withSubscriptions(invalid)))).toBe(true);
+  }
 });

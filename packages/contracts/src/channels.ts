@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { TrackerLinkUrl } from "./groups.ts";
+import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GroupId, TrackerLinkUrl } from "./groups.ts";
 
 const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID()).pipe(
   Schema.brand("ChannelId"),
@@ -19,6 +19,25 @@ const SingleParagraph = Schema.makeFilter(
 const ChannelGuidance = Schema.String.check(SingleParagraph).pipe(
   Schema.decodeTo(TrimmedNonEmptyString.check(SingleParagraph, Schema.isMaxLength(280))),
 );
+const ChannelThreadId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
+
+/** A server event a channel can subscribe to. The server writes the post. */
+export const ChannelEventKind = Schema.Literals(["goal-finished", "initiative-done"]);
+export type ChannelEventKind = typeof ChannelEventKind.Type;
+
+/** An event kind a channel receives, optionally only from one project or initiative. */
+export const ChannelSubscription = Schema.Struct({
+  event: ChannelEventKind,
+  from: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("project"), projectId: ProjectId }),
+      Schema.Struct({ kind: Schema.Literal("initiative"), groupId: GroupId }),
+    ]),
+  ),
+});
+export type ChannelSubscription = typeof ChannelSubscription.Type;
+export const MAX_CHANNEL_SUBSCRIPTIONS = 20;
+
 const ChannelSettings = Schema.Struct({
   unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
@@ -28,6 +47,9 @@ const ChannelSettings = Schema.Struct({
   guidance: Schema.optionalKey(ChannelGuidance),
   postsPerHour: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 })),
+  ),
+  subscriptions: Schema.optionalKey(
+    Schema.Array(ChannelSubscription).check(Schema.isMaxLength(MAX_CHANNEL_SUBSCRIPTIONS)),
   ),
 });
 const ChannelAuthor = Schema.Struct({
@@ -93,10 +115,20 @@ export const ChannelPost = Schema.Struct({
   alert: Schema.optionalKey(
     Schema.Struct({
       importance: Schema.Literals(["urgent", "important"]),
-      threadId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+      threadId: Schema.NullOr(ChannelThreadId),
       dismissedAt: Schema.NullOr(Timestamp),
       snoozedUntil: Schema.NullOr(Timestamp),
       repeatCount: NonNegativeInt,
+    }),
+  ),
+  /** Set on a post the server wrote for a subscribed event: what happened and what it is about. */
+  event: Schema.optionalKey(
+    Schema.Struct({
+      kind: ChannelEventKind,
+      /** The thread or group name shown beside the event kind. */
+      subject: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+      threadId: Schema.NullOr(ChannelThreadId),
+      groupId: Schema.NullOr(GroupId),
     }),
   ),
 });
@@ -124,6 +156,8 @@ export const ChannelPostsInput = Schema.Struct({
   notificationId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   unacknowledged: Schema.optionalKey(Schema.Boolean),
   flagged: Schema.optionalKey(Schema.Boolean),
+  /** Only posts authored by or about this thread. */
+  threadId: Schema.optionalKey(ChannelThreadId),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
 });
 export type ChannelPostsInput = typeof ChannelPostsInput.Type;
