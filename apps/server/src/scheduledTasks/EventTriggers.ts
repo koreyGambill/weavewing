@@ -299,7 +299,9 @@ export const dueWakesForEvent = Effect.fnUntraced(function* (
   const due = sql`CASE WHEN next_run_at IS ${target}
     THEN strftime('%Y-%m-%dT%H:%M:%fZ', ${target}, '+0.001 seconds') ELSE ${target} END`;
   // A wake with no next run is spent: it fired or failed, and only a new set_wake re-arms it.
-  const armable = sql`enabled = 1 AND NOT (wake = 1 AND next_run_at IS NULL)`;
+  // A task mid-run is left alone; its run settles its next time.
+  const armable = sql`enabled = 1 AND NOT (wake = 1 AND next_run_at IS NULL)
+    AND last_run_status <> 'running'`;
   if (
     event.type === "run.updated" &&
     event.payload.checkpointPending !== true &&

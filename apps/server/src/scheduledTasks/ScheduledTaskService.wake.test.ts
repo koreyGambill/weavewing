@@ -495,6 +495,41 @@ it.effect("holds a wake's one-minute floor when its event comes early", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("leaves a wake that is mid-run alone when its event comes", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decode({
+          ...input,
+          schedule: {
+            type: "interval",
+            everyMs: 60_000,
+            wakeWhen: { type: "thread_finished", threadId: "thread:child" },
+          },
+        }),
+        { wake: true },
+      );
+      yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running' WHERE task_id = ${task.id}`;
+      const before = (yield* service.list()).tasks;
+      const armed = yield* EventTriggers.dueWakesForEvent(
+        {
+          id: EventId.make("child-run:completed"),
+          type: "run.updated",
+          threadId: ThreadId.make("thread:child"),
+          occurredAt: yield* DateTime.now,
+          payload: { threadId: ThreadId.make("thread:child"), status: "completed" },
+        } as unknown as OrchestrationV2DomainEvent,
+        yield* DateTime.now,
+      );
+      expect(armed).toEqual([]);
+      expect((yield* service.list()).tasks).toEqual(before);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "fails a wake whose condition cannot be checked, and refuses a main that does not resolve",
   () =>
