@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { formatRelativeElapsed } from "@weave/client-runtime/relative-time";
+import { peerLinkHealth } from "@weave/client-runtime/state/peerLinks";
 import { presentClientLabel } from "~/connection/clientMetadata";
 
 /** A server this app knows, with what this app can read and change there. */
@@ -123,6 +124,8 @@ export interface SquareChanges {
   /** Setting a link level relinks from the linking side with a code from the receiving one. */
   readonly canRelink: boolean;
   readonly relinkBlockedReason: string | null;
+  /** What to do instead when this app cannot renew the link itself. */
+  readonly renewElsewhere: string | null;
   /** The access is held by this app or one of this computer's servers on another machine. */
   readonly ownOutbound: boolean;
 }
@@ -347,15 +350,30 @@ function serverSquare(
   const link =
     fromServer?.links?.find((candidate) => candidate.environmentId === to.environmentId) ?? null;
   const ownOutbound = from.onThisComputer && !to.onThisComputer;
-  const relinkBlockedReason = !manages(toServer)
-    ? lockedReason(to, toServer)
+  const toAnswers = toServer.appScopes !== null;
+  const [relinkBlockedReason, renewElsewhere] = !manages(toServer)
+    ? [
+        lockedReason(to, toServer),
+        !toAnswers
+          ? `Renew it once ${to.label} answers again.`
+          : `Renew it from a device with full access to ${to.label}.`,
+      ]
     : fromServer === undefined || fromServer.appScopes === null
-      ? `This app does not reach ${from.label}`
+      ? [
+          `This app does not reach ${from.label}`,
+          `Renew it from a device connected to ${from.label}.`,
+        ]
       : !fromServer.canManage
-        ? `Changing the level needs this app to manage ${from.label} too`
+        ? [
+            `Changing the level needs this app to manage ${from.label} too`,
+            `Renew it from a device with full access to ${from.label}.`,
+          ]
         : !fromServer.linksOffered || !toServer.linksOffered
-          ? "Linked environments is off on one of them (Settings → Labs)"
-          : null;
+          ? [
+              "Linked environments is off on one of them (Settings → Labs)",
+              "Turn on Linked environments on both (Settings → Labs) to renew it here.",
+            ]
+          : [null, null];
   const base = {
     from,
     to,
@@ -369,6 +387,7 @@ function serverSquare(
       ((manages(toServer) && sessionsFrom.length > 0) || (link !== null && manages(fromServer))),
     canRelink: relinkBlockedReason === null,
     relinkBlockedReason,
+    renewElsewhere,
     ownOutbound,
   });
 
@@ -424,6 +443,7 @@ function appSquare(app: ReachParty, to: ReachParty, server: ReachServerInput): R
     canRemove: false,
     canRelink: false,
     relinkBlockedReason: "This app keeps the level it paired with",
+    renewElsewhere: null,
     ownOutbound: !server.onThisComputer,
   };
   const arrivedVia: Arrival | null =
@@ -458,6 +478,7 @@ function deviceSquare(
     canRemove: manages(server) && sessions.length > 0,
     canRelink: false,
     relinkBlockedReason: "A device keeps the level it paired with. Pair it again to change it.",
+    renewElsewhere: null,
     ownOutbound: false,
   };
   const base = { from, to, link: null, changes };
@@ -516,6 +537,7 @@ function unconnectedLinkSquare(
       canRemove: manages(server),
       canRelink: false,
       relinkBlockedReason: `Renewing needs a new code from ${to.label}, which this app is not connected to`,
+      renewElsewhere: `Renew it from a device connected to ${to.label}.`,
       // This app cannot reach the target to get it back, so giving it up always asks first.
       ownOutbound: true,
     },
@@ -539,6 +561,7 @@ function unconnectedUnknownSquare(from: ReachParty, to: ReachParty): ReachSquare
       canRemove: false,
       canRelink: false,
       relinkBlockedReason: notConnected(to),
+      renewElsewhere: null,
       ownOutbound: false,
     },
   };
@@ -731,6 +754,7 @@ export function buildReachModel(input: {
             canRemove: false,
             canRelink: false,
             relinkBlockedReason: null,
+            renewElsewhere: null,
             ownOutbound: false,
           },
         });
@@ -805,7 +829,8 @@ export function accessHolders(model: ReachModel, to: ReachParty): ReadonlyArray<
 export const deviceParties = (model: ReachModel): ReadonlyArray<ReachParty> =>
   model.rows.filter((row) => row.kind === "device" || row.kind === "agent");
 
-export type SquareTarget = LinkLevelChoice | "none";
+/** "renew" links again at the link's own level, which may be one this page does not offer. */
+export type SquareTarget = LinkLevelChoice | "none" | "renew";
 
 export type SquareChangePlan =
   | { readonly kind: "blocked"; readonly reason: string }
@@ -814,7 +839,7 @@ export type SquareChangePlan =
       /** What will happen, shown before a raise or before giving up one's own access. */
       readonly sentence: string | null;
     } & (
-      | { readonly action: "relink"; readonly target: LinkLevelChoice }
+      | { readonly action: "relink"; readonly target: AuthMcpClientAccess }
       | { readonly action: "remove"; readonly target: "none" }
     ));
 
@@ -840,6 +865,17 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
         }
       : { kind: "apply", action: "remove", target, sentence: null };
   }
+  if (target === "renew") {
+    if (square.link === null) return { kind: "blocked", reason: "Nothing to renew" };
+    if (!changes.canRelink) {
+      return {
+        kind: "blocked",
+        reason: changes.renewElsewhere ?? changes.relinkBlockedReason ?? "Cannot renew this here",
+      };
+    }
+    // The same level again grants nothing new, so it needs no preview.
+    return { kind: "apply", action: "relink", target: square.link.access, sentence: null };
+  }
   if (!changes.canRelink) {
     return { kind: "blocked", reason: changes.relinkBlockedReason ?? "Cannot change this here" };
   }
@@ -863,4 +899,36 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
         sentence: `${from.label} drops to ${label} on ${to.label}. ${getBack}`,
       }
     : { kind: "apply", action: "relink", target, sentence: null };
+}
+
+export type RenewOffer =
+  | { readonly kind: "renew" }
+  | { readonly kind: "elsewhere"; readonly advice: string };
+
+/**
+ * Whether a link needs renewing, because it is expired, refused or near its end, and whether
+ * this app can renew it or must say where to instead. Null when it needs nothing.
+ */
+export function renewOffer(square: ReachSquare, now: DateTime.Utc): RenewOffer | null {
+  const { link, state, changes } = square;
+  if (link === null || state.kind !== "level") return null;
+  const health = peerLinkHealth(link, now);
+  const due =
+    state.broken !== null ||
+    health.kind === "expired" ||
+    (health.kind === "reachable" && health.expiresInDays !== null);
+  if (!due) return null;
+  if (changes.canRelink) return { kind: "renew" };
+  return changes.renewElsewhere === null
+    ? null
+    : { kind: "elsewhere", advice: changes.renewElsewhere };
+}
+
+/** Days left on a working link that is close to expiring; null for any other line. */
+export function expiresInDays(square: ReachSquare, now: DateTime.Utc): number | null {
+  if (square.link === null || square.state.kind !== "level" || square.state.broken !== null) {
+    return null;
+  }
+  const health = peerLinkHealth(square.link, now);
+  return health.kind === "reachable" ? health.expiresInDays : null;
 }

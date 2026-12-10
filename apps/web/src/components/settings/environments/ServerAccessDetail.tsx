@@ -22,7 +22,13 @@ import {
   toDesktopPairingLinkRecord,
 } from "../ConnectionsSettings.logic";
 import { ImportConversations } from "./ImportConversations";
-import { ArrivalTag, SquareChangeStatus } from "./LevelControls";
+import {
+  ArrivalTag,
+  expiryText,
+  RenewButton,
+  SquareChangeStatus,
+  useRenewal,
+} from "./LevelControls";
 import {
   accessHolders,
   LINK_LEVEL_CHOICES,
@@ -67,12 +73,18 @@ export function AccessLine({
   const level = state.kind === "level" ? state.level : null;
   const choice = LINK_LEVEL_CHOICES.find((candidate) => candidate === level) ?? null;
   const busy = change.busyKey !== null;
+  const { offer, daysLeft } = useRenewal(square);
   return (
     <div className="py-1">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="flex min-w-28 flex-1 items-center gap-1.5">
           <span className="truncate">{name}</span>
           <ArrivalTag square={square} />
+          {daysLeft !== null ? (
+            <span className="text-xs whitespace-nowrap text-warning-foreground">
+              {expiryText(daysLeft)}
+            </span>
+          ) : null}
         </span>
         {changes.canRelink && (choice !== null || level === null) ? (
           <Select
@@ -101,7 +113,8 @@ export function AccessLine({
         ) : (
           <span className="w-44 text-xs text-muted-foreground">{levelText(square, change)}</span>
         )}
-        <span className="flex w-20 justify-end">
+        <span className="flex min-w-20 justify-end gap-1.5">
+          {offer?.kind === "renew" ? <RenewButton change={change} square={square} /> : null}
           {changes.canRemove ? (
             <Button
               size="xs"
@@ -114,6 +127,9 @@ export function AccessLine({
           ) : null}
         </span>
       </div>
+      {offer?.kind === "elsewhere" ? (
+        <p className="mt-1 text-xs text-muted-foreground">{offer.advice}</p>
+      ) : null}
       <SquareChangeStatus change={change} square={square} />
     </div>
   );

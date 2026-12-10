@@ -85,6 +85,43 @@ describe("ReachGrid", () => {
       .toBeVisible();
   });
 
+  it("offers Renew in the popup of an expired link, at the link's own level", async () => {
+    const { change, request } = setup();
+    const model = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL" }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [
+            {
+              environmentId: WSL,
+              label: "WSL",
+              urls: ["https://wsl.example.test"],
+              access: "full-access",
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(10_000),
+              lastReachedAt: null,
+              lastError: null,
+              status: "expired",
+            },
+          ],
+        }),
+      ],
+    });
+    await using _screen = await render(<ReachGrid model={model} change={change} />);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "From Mac mini to WSL: Full access (expired)" }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Renew" }));
+
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ from: expect.objectContaining({ label: "Mac mini" }) }),
+      "renew",
+    );
+  });
+
   it("claims no level for a line whose relink was left uncertain", async () => {
     const { model, change } = setup();
     const square = [...model.squares.values()].find(

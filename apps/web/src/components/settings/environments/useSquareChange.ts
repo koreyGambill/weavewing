@@ -3,7 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
-import type { EnvironmentId } from "@weave/contracts";
+import type { AuthMcpClientAccess, EnvironmentId } from "@weave/contracts";
 import * as Result from "effect/Result";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useState } from "react";
@@ -17,7 +17,6 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { type RelinkOutcome, runRelink, settleUncertain } from "./relink.logic";
 import {
-  type LinkLevelChoice,
   planSquareChange,
   REACH_LEVEL_LABELS,
   type ReachSquare,
@@ -50,7 +49,7 @@ const failureText = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
 const keyOf = (square: ReachSquare) => `${square.from.id}>${square.to.id}`;
 
 /**
- * Changes one "From X to Y" line. Raising relinks X with a fresh code from Y; removing ends
+ * Changes one "From X to Y" line. Raising or renewing relinks X with a fresh code from Y; removing ends
  * the sessions on Y and forgets the link on X when this app may. A relink that fails once Y may
  * have changed says the access is uncertain and offers to link again.
  */
@@ -64,7 +63,10 @@ export function useSquareChange(): SquareChangeState {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [uncertain, setUncertain] = useState<
-    ReadonlyMap<string, { readonly square: ReachSquare; readonly target: LinkLevelChoice | null }>
+    ReadonlyMap<
+      string,
+      { readonly square: ReachSquare; readonly target: AuthMcpClientAccess | null }
+    >
   >(new Map());
   const registry = useContext(RegistryContext);
 
@@ -84,7 +86,10 @@ export function useSquareChange(): SquareChangeState {
       sameHost: desktopSameHostEnvironmentIds(environments, bootstraps),
     }).find((machine) => machine.environmentId === toId)?.urls ?? [];
 
-  const relink = async (square: ReachSquare, target: LinkLevelChoice): Promise<RelinkOutcome> => {
+  const relink = async (
+    square: ReachSquare,
+    target: AuthMcpClientAccess,
+  ): Promise<RelinkOutcome> => {
     const fromId = square.from.environmentId!;
     const toId = square.to.environmentId!;
     const [url, ...alternateUrls] =

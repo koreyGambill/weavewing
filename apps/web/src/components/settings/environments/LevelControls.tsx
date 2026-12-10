@@ -1,16 +1,21 @@
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import * as DateTime from "effect/DateTime";
 import { LockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import {
   ARRIVAL_LABELS,
+  expiresInDays,
   LINK_LEVEL_CHOICES,
   REACH_LEVEL_LABELS,
   type ReachLevel,
   type ReachSquare,
   type SquareState,
+  renewOffer,
   squareKey,
 } from "./reachModel.logic";
 import type { SquareChangeState } from "./useSquareChange";
@@ -197,5 +202,33 @@ export function LevelChoices({
         No access
       </Button>
     </div>
+  );
+}
+
+/** Whether a line needs renewing, and the days left on one about to expire, as of this minute. */
+export function useRenewal(square: ReachSquare) {
+  const now = DateTime.makeUnsafe(minuteTickMs(useNowMinute()));
+  return { offer: renewOffer(square, now), daysLeft: expiresInDays(square, now) };
+}
+
+export const expiryText = (days: number) => `expires in ${days} ${days === 1 ? "day" : "days"}`;
+
+/** Links again at the line's own level, with a fresh code from the receiving server. */
+export function RenewButton({
+  change,
+  square,
+}: {
+  readonly change: SquareChangeState;
+  readonly square: ReachSquare;
+}) {
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={change.busyKey !== null}
+      onClick={() => change.request(square, "renew")}
+    >
+      Renew
+    </Button>
   );
 }

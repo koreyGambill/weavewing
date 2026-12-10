@@ -8,11 +8,14 @@ import { Popover, PopoverPopup } from "../../ui/popover";
 import { SettingsSection } from "../settingsLayout";
 import { searchableSetting } from "../settingsSearch";
 import {
+  expiryText,
   GRID_LEGEND,
   LevelChoices,
+  RenewButton,
   SquareChangeStatus,
   SquareGlyph,
   squareSentence,
+  useRenewal,
 } from "./LevelControls";
 import { type ReachModel, type ReachParty, type ReachSquare, squareKey } from "./reachModel.logic";
 import type { SquareChangeState } from "./useSquareChange";
@@ -438,6 +441,16 @@ function PinnedControls({
   readonly unconnected: boolean;
 }) {
   const { state, changes } = square;
+  const { offer, daysLeft } = useRenewal(square);
+  const renewal = (
+    <>
+      {daysLeft !== null ? (
+        <p className="text-warning-foreground">The link {expiryText(daysLeft)}.</p>
+      ) : null}
+      {offer?.kind === "renew" ? <RenewButton change={change} square={square} /> : null}
+      {offer?.kind === "elsewhere" ? <p className="text-muted-foreground">{offer.advice}</p> : null}
+    </>
+  );
   if (state.kind === "no-path") {
     return (
       <p className="text-muted-foreground">
@@ -473,11 +486,7 @@ function PinnedControls({
             ? `${square.to.label} is not connected to this app, so only ${square.from.label}'s side of the link shows here.`
             : `${square.to.label} decides this. This app does not have full access to it.`}
         </p>
-        {unconnected && state.kind === "level" && state.broken !== null ? (
-          <p className="text-muted-foreground">
-            Renew it from a device connected to {square.to.label}.
-          </p>
-        ) : null}
+        {renewal}
         {changes.canRemove ? (
           <Button
             size="xs"
@@ -495,9 +504,10 @@ function PinnedControls({
   return (
     <>
       <LevelChoices change={change} square={square} />
-      {!changes.canRelink && changes.relinkBlockedReason ? (
+      {!changes.canRelink && changes.relinkBlockedReason && offer?.kind !== "elsewhere" ? (
         <p className="text-muted-foreground">{changes.relinkBlockedReason}</p>
       ) : null}
+      {renewal}
       <SquareChangeStatus change={change} square={square} />
     </>
   );

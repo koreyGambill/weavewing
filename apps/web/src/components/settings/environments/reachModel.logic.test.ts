@@ -20,8 +20,10 @@ import {
   describeDevice,
   accessHolders,
   deviceParties,
+  expiresInDays,
   isRaise,
   planSquareChange,
+  renewOffer,
   type ReachServerInput,
   serverPartyId,
   squareKey,
@@ -669,6 +671,52 @@ describe("planSquareChange", () => {
     });
   });
 
+  it("renews a broken link at its own level at once, including one this page does not offer", () => {
+    expect(planSquareChange(inbound, "renew")).toEqual({
+      kind: "apply",
+      action: "relink",
+      target: "full-access",
+      sentence: null,
+    });
+    const refused = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL" }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [link(WSL, "WSL", { access: "auto", status: "unauthorized" })],
+        }),
+      ],
+    });
+    expect(planSquareChange(state(refused, serverPartyId(MAC), WSL), "renew")).toMatchObject({
+      kind: "apply",
+      target: "auto",
+    });
+  });
+
+  it("says where to renew a link this app cannot renew", () => {
+    const model = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL" }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          canManage: false,
+          links: [link(WSL, "WSL", { status: "expired" })],
+        }),
+      ],
+    });
+    const square = state(model, serverPartyId(MAC), WSL);
+    expect(planSquareChange(square, "renew")).toEqual({
+      kind: "blocked",
+      reason: "Renew it from a device with full access to Mac mini.",
+    });
+    expect(renewOffer(square, DateTime.makeUnsafe(0))).toEqual({
+      kind: "elsewhere",
+      advice: "Renew it from a device with full access to Mac mini.",
+    });
+  });
+
   it("refuses an unchanged level and says why a change is blocked", () => {
     expect(planSquareChange(outbound, "approval-required")).toEqual({
       kind: "blocked",
@@ -685,5 +733,38 @@ describe("planSquareChange", () => {
       kind: "blocked",
       reason: "A device keeps the level it paired with. Pair it again to change it.",
     });
+  });
+});
+
+describe("renewOffer", () => {
+  const DAY_MS = 86_400_000;
+  const linked = (overrides: Partial<PeerLinkSummary>) =>
+    state(
+      buildReachModel({
+        servers: [
+          server({ environmentId: WSL, label: "WSL", links: [link(MAC, "Mac mini", overrides)] }),
+          server({ environmentId: MAC, label: "Mac mini" }),
+        ],
+      }),
+      serverPartyId(WSL),
+      MAC,
+    );
+  const now = DateTime.makeUnsafe(0);
+
+  it("offers renewal for a broken link or one about to expire, and nothing for a fresh one", () => {
+    expect(renewOffer(linked({ status: "expired" }), now)).toEqual({ kind: "renew" });
+    expect(renewOffer(linked({ status: "unauthorized" }), now)).toEqual({ kind: "renew" });
+    const soon = linked({ expiresAt: DateTime.makeUnsafe(3 * DAY_MS - 1) });
+    expect(renewOffer(soon, now)).toEqual({ kind: "renew" });
+    expect(expiresInDays(soon, now)).toBe(3);
+    const fresh = linked({ expiresAt: DateTime.makeUnsafe(20 * DAY_MS) });
+    expect(renewOffer(fresh, now)).toBeNull();
+    expect(expiresInDays(fresh, now)).toBeNull();
+  });
+
+  it("treats a link past its expiry as due even before its status says so", () => {
+    const lapsed = linked({ expiresAt: DateTime.makeUnsafe(DAY_MS) });
+    expect(renewOffer(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toEqual({ kind: "renew" });
+    expect(expiresInDays(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toBeNull();
   });
 });
