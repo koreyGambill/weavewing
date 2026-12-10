@@ -10,9 +10,11 @@ import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -174,6 +176,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       expect((yield* sessions.verify(issued.token)).expiresAt?.epochMilliseconds).toBe(extended);
       expect(yield* storedExpiry(issued.sessionId)).toBe(extended);
     }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("extends only once the expiry would move by more than one step", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const issued = yield* sessions.issue(extendingSessionInput);
+      const issuedExpiry = issued.expiresAt.epochMilliseconds;
+
+      yield* TestClock.adjust(Duration.days(1));
+      yield* sessions.verify(issued.token);
+      expect(yield* storedExpiry(issued.sessionId)).toBe(issuedExpiry);
+
+      yield* TestClock.adjust(Duration.millis(1));
+      yield* sessions.verify(issued.token);
+      expect(yield* storedExpiry(issued.sessionId)).toBe(
+        issuedExpiry + Duration.toMillis("1 day") + 1,
+      );
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("expires an extended session after a full lifetime without use", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const issued = yield* sessions.issue(extendingSessionInput);
+
+      yield* TestClock.adjust(Duration.days(2));
+      yield* sessions.verify(issued.token);
+      yield* TestClock.adjust(Duration.days(30));
+      const refused = yield* sessions.verify(issued.token).pipe(Effect.flip);
+      expect(refused._tag).toBe("SessionTokenExpiredError");
+      expect(yield* storedExpiry(issued.sessionId)).toBe(
+        issued.expiresAt.epochMilliseconds + Duration.toMillis("2 days"),
+      );
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("publishes one client update for a use that extends and records last use", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const issued = yield* sessions.issue(extendingSessionInput);
+      const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+      yield* sessions.streamChanges.pipe(
+        Stream.runForEach((change) => Queue.offer(changes, change)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* TestClock.adjust(Duration.days(2));
+      const used = yield* sessions.verify(issued.token);
+      const upserted = yield* Queue.take(changes);
+      expect(upserted.type === "clientUpserted" && upserted.clientSession).toMatchObject({
+        expiresAt: used.expiresAt,
+        lastConnectedAt: yield* DateTime.now,
+      });
+
+      yield* sessions.revoke(issued.sessionId);
+      expect((yield* Queue.take(changes)).type).toBe("clientRemoved");
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
   it.effect("expires an idle extending session at its lifetime and never extends it after", () =>

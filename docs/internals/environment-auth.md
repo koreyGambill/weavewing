@@ -97,18 +97,19 @@ transaction](../../apps/server/src/persistence/AuthSessions.ts); a failed
 replacement must leave the old credential usable. Pairing and browser sessions
 do not follow this replacement rule.
 
-A paired device's bearer session and a peer link's session expire when idle,
-not at a fixed date: [each successful
-verify](../../apps/server/src/auth/SessionStore.ts) moves the expiry to then
-plus the session's issued lifetime, writing at most once a day. For these
-sessions the database row holds the expiry and the token's signed `exp` only
-records the first one, so verification enforces the row's expiry, and the
-extending update itself refuses a revoked or expired row so a revocation always
-wins. A stolen token that keeps being used stays valid until it is removed.
-Browser cookies, DPoP tokens, CLI-issued tokens and ordinary MCP sign-ins keep
-the fixed lifetime they were issued with. The linking side moves a link's
-stored expiry the same way after each call the peer accepts, so it does not
-call a link expired while the peer still honors it.
+A bearer session exchanged from a pairing code, and the session of a peer link
+that names its environment, expire when idle, not at a fixed date:
+[each successful verify](../../apps/server/src/auth/SessionStore.ts) moves the
+expiry to then plus the session's issued lifetime, writing at most once a day.
+For these sessions the database row holds the expiry and the token's signed
+`exp` only records the first one, so verification enforces the row's expiry, and
+the extending update itself refuses a revoked or expired row so a revocation
+always wins. A stolen token that keeps being used stays valid until it is
+removed. Browser cookies, DPoP tokens, CLI-issued tokens, ordinary MCP sign-ins,
+and sessions exchanged from the desktop or startup bootstrap or the reusable dev
+credential keep the fixed lifetime they were issued with. The linking side moves
+a link's stored expiry the same way after each call the peer accepts, so it does
+not call a link expired while the peer still honors it.
 
 ### Reusable dev credential
 

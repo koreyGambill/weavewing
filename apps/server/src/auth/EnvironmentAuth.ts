@@ -904,14 +904,18 @@ export const make = Effect.gen(function* () {
                 method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
                 subject: grant.subject,
                 scopes: grantedScopes,
-                // A paired device's bearer session lives while it is used; a DPoP
-                // session is short-lived and renewed by its key instead.
+                // A device paired with a pairing code keeps its bearer session while it
+                // is used; a DPoP session is short-lived and renewed by its key instead.
+                // The startup code shares the method under its own subject and stays fixed.
                 ...(input?.proofKeyThumbprint
                   ? {
                       proofKeyThumbprint: input.proofKeyThumbprint,
                       ttl: Duration.hours(1),
                     }
-                  : { extendsOnUse: true }),
+                  : {
+                      extendsOnUse:
+                        grant.method === "one-time-token" && grant.subject === "one-time-token",
+                    }),
                 replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                 client: {
                   ...requestMetadata,
@@ -1287,7 +1291,8 @@ export const make = Effect.gen(function* () {
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,
-        extendsOnUse: input.peerLink,
+        // Only a link that relinking replaces extends; without an environment id, old sessions stay behind.
+        extendsOnUse: input.peerLink && input.peerEnvironmentId !== undefined,
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(

@@ -201,6 +201,14 @@ const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
 
 /** How far a link's expiry must move before an accepted call writes it, matching the peer's own step. */
 const LINK_EXTENSION_STEP = Duration.days(1);
+/** The longest lifetime a link stores, so a peer cannot keep a link alive for longer than its own sessions last. */
+const MAX_LINK_LIFETIME_SECONDS = Duration.toSeconds(Duration.days(30));
+
+/** The whole seconds a peer granted, capped; null when it granted nothing usable. */
+const storedLifetimeSeconds = (expiresIn: number) => {
+  const seconds = Math.floor(Math.min(expiresIn, MAX_LINK_LIFETIME_SECONDS));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+};
 
 /** Fails with a fixed storage error that keeps its cause; the log gets the details. */
 const failStorage = (cause: unknown) =>
@@ -721,7 +729,7 @@ const make = Effect.gen(function* () {
         ) VALUES (
           ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
           ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-          ${DateTime.formatIso(now)}, NULL, 1, ${issued.expires_in}
+          ${DateTime.formatIso(now)}, NULL, 1, ${storedLifetimeSeconds(issued.expires_in)}
         )
         ON CONFLICT (environment_id) DO UPDATE SET
           secret_name = excluded.secret_name,
@@ -924,14 +932,14 @@ const make = Effect.gen(function* () {
   ) {
     const row = yield* readRow(resolved.link.environmentId);
     if (Option.isNone(row) || row.value.secret_name !== resolved.secretName) return undefined;
-    const { lifetime_seconds: lifetimeSeconds, expires_at: storedExpiresAt } = row.value;
-    if (lifetimeSeconds === null) return undefined;
-    const expiresAt = DateTime.makeUnsafe(storedExpiresAt);
+    const { lifetime_seconds: lifetimeSeconds, expires_at: storedExpiresAt, fenced } = row.value;
+    if (fenced !== 1 || lifetimeSeconds === null || lifetimeSeconds <= 0) return undefined;
+    // No check against `now`: a call the peer accepted before the expiry may
+    // finish after it, and the peer has already extended its session.
     const extended = DateTime.add(now, { seconds: lifetimeSeconds });
     if (
-      !DateTime.isGreaterThan(expiresAt, now) ||
       !DateTime.isLessThan(
-        expiresAt,
+        DateTime.makeUnsafe(storedExpiresAt),
         DateTime.subtract(extended, { milliseconds: Duration.toMillis(LINK_EXTENSION_STEP) }),
       )
     ) {

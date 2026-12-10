@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -883,8 +884,13 @@ it.effect("ignores outcomes using the credential replaced by relinking", () =>
       yield* a.links.recordOutcome(yield* a.links.resolve(box.environmentId), {
         error: PeerLinks.LINK_CREDENTIAL_REFUSED,
       });
+      const relinkedExpiry = Option.getOrThrow(yield* a.links.get(box.environmentId)).expiresAt;
+      yield* TestClock.adjust(Duration.days(2));
       yield* a.links.recordOutcome(oldCredential, { error: null });
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).expiresAt).toEqual(
+        relinkedExpiry,
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -925,6 +931,124 @@ it.effect("a link in use outlives its first lifetime on both sides until the pee
       expect((yield* probe(a).pipe(Effect.flip)).code).toBe("capability_denied");
       expect(yield* storedExpiry).toBe(extendedExpiry);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** A peer that answers its token endpoint as if it granted `expiresIn` seconds. */
+const grantingLifetime = (expiresIn: number) =>
+  HttpRouter.middleware(
+    (httpEffect) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const response = yield* httpEffect;
+        if (request.url !== "/oauth/mcp/token" || response.body._tag !== "Uint8Array") {
+          return response;
+        }
+        const granted: object = JSON.parse(new TextDecoder().decode(response.body.body));
+        return HttpServerResponse.jsonUnsafe({ ...granted, expires_in: expiresIn });
+      }),
+    { global: true },
+  );
+
+it.effect.each([
+  { expiresIn: 400 * 24 * 60 * 60, stored: Duration.toSeconds(Duration.days(30)) },
+  { expiresIn: 3600.9, stored: 3600 },
+  { expiresIn: 0, stored: null },
+  { expiresIn: -60, stored: null },
+])("stores a granted lifetime of $expiresIn seconds as $stored", ({ expiresIn, stored }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* servePeer(
+        box,
+        Layer.merge(
+          McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+          grantingLifetime(expiresIn),
+        ),
+      );
+      const a = yield* makeA(laptop);
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      const rows = yield* a.sql<{
+        readonly lifetime_seconds: number | null;
+      }>`SELECT lifetime_seconds FROM peer_environment_links`;
+      expect(rows).toEqual([{ lifetime_seconds: stored }]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("extends a link by accepted calls only once its expiry would move by over a day", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      const resolved = yield* a.links.resolve(box.environmentId);
+      const storedExpiry = a.links
+        .get(box.environmentId)
+        .pipe(Effect.map((link) => Option.getOrThrow(link).expiresAt.epochMilliseconds));
+      const linkedExpiry = yield* storedExpiry;
+
+      yield* TestClock.adjust(Duration.days(1));
+      yield* a.links.recordOutcome(resolved, { error: null });
+      expect(yield* storedExpiry).toBe(linkedExpiry);
+      yield* TestClock.adjust(Duration.millis(1));
+      yield* a.links.recordOutcome(resolved, { error: null });
+      expect(yield* storedExpiry).toBe(linkedExpiry + Duration.toMillis("1 day") + 1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("extends a link whose accepted call is recorded after the link's expiry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      const accepted = yield* a.links.resolve(box.environmentId);
+
+      yield* TestClock.adjust(Duration.sum(Duration.days(30), Duration.minutes(1)));
+      yield* a.links.recordOutcome(accepted, { error: null });
+      const now = yield* DateTime.now;
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).expiresAt).toEqual(
+        DateTime.add(now, { days: 30 }),
+      );
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a link stored without a granted lifetime keeps its expiry however it is used", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      yield* a.sql`UPDATE peer_environment_links SET lifetime_seconds = NULL`;
+      const linkedExpiry = Option.getOrThrow(yield* a.links.get(box.environmentId)).expiresAt;
+
+      yield* TestClock.adjust(Duration.days(2));
+      yield* probe(a);
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).expiresAt).toEqual(
+        linkedExpiry,
+      );
+      yield* TestClock.adjust(Duration.days(28));
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

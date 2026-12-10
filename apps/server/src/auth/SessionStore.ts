@@ -862,6 +862,7 @@ const make = Effect.gen(function* () {
         });
       }
 
+      let rowChanged = false;
       if (extendsOnUse) {
         const extendedExpiresAt = DateTime.add(observedAt, {
           milliseconds: claims.exp - claims.iat,
@@ -887,14 +888,7 @@ const make = Effect.gen(function* () {
             );
           if (extended) {
             expiresAt = extendedExpiresAt;
-            yield* loadActiveSession(claims.sid).pipe(
-              Effect.flatMap((session) =>
-                Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
-              ),
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to publish extended session.", { cause }),
-              ),
-            );
+            rowChanged = true;
           }
         }
       }
@@ -904,21 +898,30 @@ const make = Effect.gen(function* () {
         (row.value.lastConnectedAt === null ||
           observedAt.epochMilliseconds - row.value.lastConnectedAt.epochMilliseconds >= 60_000)
       ) {
-        yield* authSessions
+        const recorded = yield* authSessions
           .setLastConnectedAt({
             sessionId: claims.sid,
             lastConnectedAt: observedAt,
             onlyIfBefore: DateTime.subtract(observedAt, { minutes: 1 }),
           })
           .pipe(
-            Effect.andThen(loadActiveSession(claims.sid)),
-            Effect.flatMap((session) =>
-              Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
-            ),
+            Effect.as(true),
             Effect.catch((cause) =>
-              Effect.logWarning("Failed to record session last use.", { cause }),
+              Effect.logWarning("Failed to record session last use.", { cause }).pipe(
+                Effect.as(false),
+              ),
             ),
           );
+        rowChanged ||= recorded;
+      }
+
+      if (rowChanged) {
+        yield* loadActiveSession(claims.sid).pipe(
+          Effect.flatMap((session) =>
+            Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
+          ),
+          Effect.catch((cause) => Effect.logWarning("Failed to publish session use.", { cause })),
+        );
       }
 
       return {

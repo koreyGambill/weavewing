@@ -3,15 +3,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { authScopeResponse, AuthStandardClientScopes, EnvironmentId } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
@@ -437,55 +437,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
-    it.effect("extends only paired-device bearer and peer-link sessions on use", () =>
+    it.effect("extends only pairing-code bearer and relinkable peer-link sessions on use", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
-        const mcpSession = (peerLink: boolean) =>
+        const repository = yield* AuthSessions.AuthSessionRepository;
+        const exchange = (credential: string, proofKeyThumbprint?: string) =>
+          serverAuth
+            .exchangeBootstrapCredentialForAccessToken(
+              credential,
+              undefined,
+              requestMetadata,
+              proofKeyThumbprint === undefined ? undefined : { proofKeyThumbprint },
+            )
+            .pipe(Effect.map((token) => token.access_token));
+        const pairingCode = serverAuth
+          .issuePairingCredential()
+          .pipe(Effect.map(({ credential }) => credential));
+        const mcpSession = (peerLink: boolean, peerEnvironmentId?: EnvironmentId) =>
           serverAuth
             .issueMcpClientSession({
               label: peerLink ? "Linked environment · Laptop" : "Agent",
               access: "read-only",
               peerLink,
-              ...(peerLink ? { peerEnvironmentId: EnvironmentId.make("environment-laptop") } : {}),
+              ...(peerEnvironmentId === undefined ? {} : { peerEnvironmentId }),
               client: { deviceType: "bot" },
             })
             .pipe(Effect.map(({ token }) => token));
         const tokens = {
-          pairedDevice: (yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
-            (yield* serverAuth.issuePairingCredential()).credential,
-            undefined,
-            requestMetadata,
-          )).access_token,
-          peerLink: yield* mcpSession(true),
-          browser: (yield* serverAuth.createBrowserSession(
-            (yield* serverAuth.issuePairingCredential()).credential,
-            requestMetadata,
-          )).sessionToken,
+          pairedDevice: yield* exchange(yield* pairingCode),
+          peerLink: yield* mcpSession(true, EnvironmentId.make("environment-laptop")),
+          dpop: yield* exchange(yield* pairingCode, makeDpopKey().thumbprint),
+          desktopBootstrap: yield* exchange("desktop-bootstrap-token"),
+          administrativeBootstrap: yield* exchange(
+            (yield* serverAuth.createPairingLink({
+              subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+              purpose: "startup",
+            })).credential,
+          ),
+          reusableDevToken: yield* exchange("reusable-dev-auth-token-that-is-long-enough"),
+          peerLinkWithoutEnvironment: yield* mcpSession(true),
+          browser: (yield* serverAuth.createBrowserSession(yield* pairingCode, requestMetadata))
+            .sessionToken,
           cliIssued: (yield* serverAuth.issueSession()).token,
           mcpClient: yield* mcpSession(false),
         };
-        const issuedAt = (yield* DateTime.now).epochMilliseconds;
 
-        yield* TestClock.adjust(Duration.days(2));
-        const lifetimeLeft = yield* Effect.forEach(Object.entries(tokens), ([kind, token]) =>
-          sessions
-            .verify(token)
-            .pipe(
-              Effect.map((session) => [
-                kind,
-                Duration.toDays(Duration.millis(session.expiresAt!.epochMilliseconds - issuedAt)),
-              ]),
-            ),
+        const extending = yield* Effect.forEach(Object.entries(tokens), ([kind, token]) =>
+          sessions.verify(token).pipe(
+            Effect.flatMap((session) => repository.getById({ sessionId: session.sessionId })),
+            Effect.map((row) => [kind, Option.getOrThrow(row).extendsOnUse]),
+          ),
         );
-        expect(Object.fromEntries(lifetimeLeft)).toEqual({
-          pairedDevice: 32,
-          peerLink: 32,
-          browser: 30,
-          cliIssued: 30,
-          mcpClient: 30,
+        expect(Object.fromEntries(extending)).toEqual({
+          pairedDevice: true,
+          peerLink: true,
+          dpop: false,
+          desktopBootstrap: false,
+          administrativeBootstrap: false,
+          reusableDevToken: false,
+          peerLinkWithoutEnvironment: false,
+          browser: false,
+          cliIssued: false,
+          mcpClient: false,
         });
-      }).pipe(Effect.provide(Layer.merge(layerEnvironmentAuth(), TestClock.layer()))),
+      }).pipe(
+        Effect.provide(
+          layerEnvironmentAuth({
+            mode: "web",
+            devUrl: new URL("http://127.0.0.1:5173"),
+            devAuthToken: Redacted.make("reusable-dev-auth-token-that-is-long-enough"),
+            desktopBootstrapToken: "desktop-bootstrap-token",
+          }),
+        ),
+      ),
     );
 
     it.effect("rotates desktop bearer sessions without accumulating authorized clients", () =>
