@@ -78,7 +78,7 @@ export function AccessLine({
   return (
     <div className="py-1">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="flex min-w-28 flex-1 items-center gap-1.5">
+        <span className="flex min-w-28 flex-1 flex-wrap items-center gap-1.5">
           <span className="truncate">{name}</span>
           <ArrivalTag square={square} />
           {daysLeft !== null ? (
