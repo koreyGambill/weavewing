@@ -6,6 +6,7 @@ import {
   type EnvironmentConnectionPresentation,
 } from "@weave/client-runtime/connection";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { useNavigation } from "@react-navigation/native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -20,6 +21,8 @@ function noticeTitle(phase: EnvironmentConnectionPhase, environmentLabel: string
       return `Reconnecting to ${environmentLabel}...`;
     case "unsupported":
       return "Client not supported";
+    case "session-expired":
+      return "Session expired";
     case "error":
       return `${environmentLabel} is unavailable`;
     case "available":
@@ -46,6 +49,8 @@ function noticeDetail(
       return `The ${resourceName} will load as soon as the environment is ready.`;
     case "unsupported":
       return "Use compatible versions of the app and server to connect.";
+    case "session-expired":
+      return `Pair this device again to load the ${resourceName}.`;
     case "available":
     case "error":
       return `Reconnect the environment to load the ${resourceName}.`;
@@ -60,6 +65,7 @@ export function EnvironmentConnectionNotice(props: {
   readonly resourceName: string;
   readonly onRetry: () => void;
 }) {
+  const navigation = useNavigation();
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
 
@@ -87,7 +93,15 @@ export function EnvironmentConnectionNotice(props: {
           ) : null}
         </Text>
 
-        {props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
+        {props.connection.phase === "session-expired" ? (
+          <View className="mt-1">
+            <Button
+              label="Pair again"
+              tone="secondary"
+              onPress={() => navigation.navigate("ConnectionsNew")}
+            />
+          </View>
+        ) : props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">
             <Button label="Retry now" tone="secondary" onPress={props.onRetry} />
           </View>

@@ -129,6 +129,8 @@ export function connectionFloatingStatus(input: {
       return unavailable("You are offline");
     case "unsupported":
       return unavailable("Client not supported");
+    case "session-expired":
+      return unavailable(`Session with ${environmentLabel} expired`);
     case "error":
       return unavailable(
         input.connectionError

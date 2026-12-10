@@ -36,6 +36,7 @@ import type { EnvironmentPresentation } from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "~/state/server";
+import { savedBackendStatus } from "./SavedEnvironmentRows.logic";
 import {
   OutdatedServerUpdateAction,
   ServerUpdateAction,
@@ -53,37 +54,6 @@ type SavedBackendListRowProps = {
   accessDetail?: ReactNode;
   menuItems?: ReactNode;
 };
-
-function savedBackendStatus(environment: EnvironmentPresentation): {
-  readonly text: string;
-  readonly tone: "muted" | "error";
-} {
-  if (!environment.entry.enabled && environment.connection.phase !== "unsupported")
-    return { text: "Off", tone: "muted" };
-  const { connection } = environment;
-  switch (connection.phase) {
-    case "connected":
-      return { text: "Connected", tone: "muted" };
-    case "connecting":
-      return { text: "Connecting", tone: "muted" };
-    case "reconnecting":
-      return {
-        text: connection.error ? `Reconnecting: ${connection.error}` : "Reconnecting",
-        tone: "error",
-      };
-    case "unsupported":
-      return { text: "Client not supported", tone: "muted" };
-    case "error":
-      return {
-        text: connection.error ? `Connection failed: ${connection.error}` : "Connection failed",
-        tone: "error",
-      };
-    case "offline":
-      return { text: "Offline", tone: "muted" };
-    case "available":
-      return { text: "Not connected", tone: "muted" };
-  }
-}
 
 export function SavedBackendListRow({
   environment,
@@ -311,6 +281,11 @@ export function SavedBackendListRow({
           targetVersion={APP_VERSION}
           label={serverUpdateState.status === "failed" ? "Retry update" : "Update"}
         />
+      ) : null}
+      {enabled && status.pairAgain ? (
+        <Button type="button" size="xs" variant="outline" onClick={() => onAddRoute(environment)}>
+          Pair again
+        </Button>
       ) : null}
       {showUpdateAction ? (
         <ServerUpdateAction

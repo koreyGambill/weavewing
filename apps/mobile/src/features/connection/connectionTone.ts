@@ -27,6 +27,12 @@ export function connectionTone(state: RemoteClientConnectionState): StatusTone {
         pillClassName: "bg-subtle",
         textClassName: "text-foreground-secondary",
       };
+    case "session-expired":
+      return {
+        label: "Session expired",
+        pillClassName: "bg-danger",
+        textClassName: "text-danger-foreground",
+      };
     case "error":
       return {
         label: "Connection failed",

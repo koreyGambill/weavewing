@@ -16,6 +16,7 @@ export function deriveAssetUrlState(input: {
     input.connectionPhase === "offline" ||
     input.connectionPhase === "reconnecting" ||
     input.connectionPhase === "error" ||
+    input.connectionPhase === "session-expired" ||
     input.connectionPhase === "unsupported"
   ) {
     return { _tag: "Failure", reason: "disconnected" };

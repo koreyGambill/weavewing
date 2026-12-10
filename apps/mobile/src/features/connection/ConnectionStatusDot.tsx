@@ -34,6 +34,7 @@ function statusDotTone(
       };
     case "offline":
     case "error":
+    case "session-expired":
       return {
         dotColor: theme["--color-danger-foreground"],
         haloColor: themeColorWithAlpha(theme["--color-danger-foreground"], 0.48),

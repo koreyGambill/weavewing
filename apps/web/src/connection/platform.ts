@@ -12,6 +12,7 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   Connectivity,
+  isCredentialRejectedReason,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -588,7 +589,7 @@ export function nextRejectedSecondaryBootstrap(
 }
 
 export function isRejectedBootstrapCredentialError(error: ConnectionAttemptError): boolean {
-  return error._tag === "ConnectionBlockedError" && error.reason === "authentication";
+  return error._tag === "ConnectionBlockedError" && isCredentialRejectedReason(error.reason);
 }
 
 export function secondaryRegistrationsToRetainAfterTopologyRead(
