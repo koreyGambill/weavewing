@@ -107,6 +107,10 @@
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
     },
+    "./decisions": {
+      "types": "./src/decisions.ts",
+      "default": "./src/decisions.ts"
+    },
     "./automations": {
       "types": "./src/automations.ts",
       "default": "./src/automations.ts"

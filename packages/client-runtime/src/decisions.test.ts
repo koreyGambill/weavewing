@@ -1,7 +1,7 @@
 import { ProjectId, type DecisionScopeOption } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decisionExpiryFromChoice, decisionWidenWarning } from "./decisionCard.logic";
+import { decisionExpiryFromChoice, decisionWidenWarning } from "./decisions.ts";
 
 const thread: DecisionScopeOption = { scope: { kind: "thread" }, threadCount: 1 };
 const project: DecisionScopeOption = {

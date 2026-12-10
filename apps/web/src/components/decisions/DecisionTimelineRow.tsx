@@ -37,7 +37,7 @@ import {
   decisionScopeOptionLabel,
   decisionWidenWarning,
   type DecisionExpiryChoice,
-} from "./decisionCard.logic";
+} from "@weave/client-runtime/decisions";
 import {
   decisionsConfirm,
   decisionsCorrect,
