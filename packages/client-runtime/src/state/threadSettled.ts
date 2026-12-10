@@ -435,3 +435,11 @@ export function hasUnseenRunFailure(
   if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
   return failedAtMs > lastVisitedAtMs;
 }
+
+/**
+ * Whether a thread can have delegates to settle. Shells omit finished, idle subagents, so this
+ * cannot ask whether any delegate is still open; the server settles nothing when none is.
+ */
+export function canHaveDelegates(thread: Pick<EnvironmentThreadShell, "lineage">): boolean {
+  return thread.lineage.relationshipToParent !== "subagent";
+}

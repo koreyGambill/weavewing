@@ -28,6 +28,11 @@ import {
 } from "./ThreadGitControls";
 
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
+import {
+  SETTLE_FINISHED_DELEGATES_TITLE,
+  useCanSettleDelegates,
+  useSettleFinishedDelegates,
+} from "./settleFinishedDelegates";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
@@ -62,6 +67,8 @@ export function ThreadHeader(props: {
 }) {
   const goBack = useWorkspaceBackNavigation();
   const canHandoff = useCanHandoffThread(props.thread.environmentId);
+  const canSettleDelegates = useCanSettleDelegates(props.thread);
+  const settleDelegates = useSettleFinishedDelegates();
   const openLinkedThread = useOpenLinkedThread();
   const handoffTarget = props.thread.continuedOn ?? props.thread.continuedFrom;
   const { presentation: handoffMachine } = useEnvironmentPresentation(
@@ -211,6 +218,14 @@ export function ThreadHeader(props: {
         onPress: () => setOpenSheet("automations"),
       });
     }
+  }
+  if (!props.draft && canSettleDelegates) {
+    items.push({
+      id: "settle-delegates",
+      title: SETTLE_FINISHED_DELEGATES_TITLE,
+      icon: "checkmark.circle",
+      onPress: () => settleDelegates(props.thread),
+    });
   }
   if (!props.draft && canHandoff && props.thread.archivedAt === null) {
     items.push({

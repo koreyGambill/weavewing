@@ -104,6 +104,11 @@ import {
   threadListV2RowAccessibilityLabel,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
+import {
+  SETTLE_FINISHED_DELEGATES_TITLE,
+  useCanSettleDelegates,
+  useSettleFinishedDelegates,
+} from "./settleFinishedDelegates";
 import { ThreadWaitingBadge } from "./waiting/ThreadWaitingBadge";
 import { useThreadWaitDetail } from "./useThreadWaitDetail";
 import { waitingBadgeLabel } from "./waiting/waitingStrip.logic";
@@ -801,6 +806,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [onRegenerateThreadTitle, thread],
   );
   const handleSettle = useCallback(() => onSettleThread(thread), [onSettleThread, thread]);
+  const canSettleDelegates = useCanSettleDelegates(thread);
+  const settleDelegates = useSettleFinishedDelegates();
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
   // Recycling changes identity without remounting; clear local UI directly because equality may skip the render closure.
   const rowIdentity = `${thread.environmentId}:${thread.id}`;
@@ -933,6 +940,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : [],
     [props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
+  const delegateMenuItems = useMemo<MenuAction[]>(
+    () =>
+      canSettleDelegates
+        ? [
+            {
+              id: "settle-delegates",
+              title: SETTLE_FINISHED_DELEGATES_TITLE,
+              image: "checkmark.circle",
+            },
+          ]
+        : [],
+    [canSettleDelegates],
+  );
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       { id: "rename", title: "Rename", image: "square.and.pencil" },
@@ -1007,6 +1027,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         pin: [],
         secondary: [
           ...titleMenuItems,
+          ...delegateMenuItems,
           ...autoSettleMenuItems,
           LEGACY_MENU_ACTIONS[0]!,
           SNOOZED_MENU_ACTIONS[1]!,
@@ -1019,7 +1040,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         direct: [...direct, LEGACY_MENU_ACTIONS[0]!],
         reorder: reorderMenuItems,
         pin: pinMenuItems,
-        secondary: [...titleMenuItems, LEGACY_MENU_ACTIONS[1]!],
+        secondary: [...titleMenuItems, ...delegateMenuItems, LEGACY_MENU_ACTIONS[1]!],
       });
     }
     if (canUnsettle) {
@@ -1032,6 +1053,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         pin: pinMenuItems,
         secondary: [
           ...titleMenuItems,
+          ...delegateMenuItems,
           ...autoSettleMenuItems,
           LEGACY_MENU_ACTIONS[0]!,
           SLIM_MENU_ACTIONS[1]!,
@@ -1052,6 +1074,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       pin: pinMenuItems,
       secondary: [
         ...titleMenuItems,
+        ...delegateMenuItems,
         ...autoSettleMenuItems,
         LEGACY_MENU_ACTIONS[0]!,
         CARD_MENU_ACTIONS[1]!,
@@ -1060,6 +1083,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [
     autoSettleMenuItems,
     canOperateThread,
+    delegateMenuItems,
     groupMenuItems,
     canUnsettle,
     pinMenuItems,
@@ -1134,6 +1158,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
+      if (nativeEvent.event === "settle-delegates") settleDelegates(thread);
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
@@ -1216,6 +1241,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleUnsnooze,
       markThreadUnread,
       setCustomSnoozeOpen,
+      settleDelegates,
       snoozePresets,
       props.snoozePresets,
     ],
