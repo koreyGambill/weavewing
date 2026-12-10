@@ -92,6 +92,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarRowSettings } from "./SidebarRowSettings";
 import { Switch } from "../ui/switch";
+import { AgentGuideSettings } from "./AgentGuideSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -1918,6 +1919,8 @@ export function ThreadsSettingsPanel() {
           />
         </SettingsSection>
       ) : null}
+
+      {!isProjectScope ? <AgentGuideSettings /> : null}
 
       <SettingsSection id="usage-limits" title="Usage limits">
         <SettingsRow

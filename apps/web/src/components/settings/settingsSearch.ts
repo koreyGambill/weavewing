@@ -496,6 +496,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["question answer decision task todo waiting strip count sidebar defer"],
   },
   {
+    id: "agent-guide",
+    title: "Agent guide",
+    to: "/settings/threads",
+    scope: "environment",
+    searchTerms: ["guide topics guidance pages design choices agents tools instructions turn off"],
+  },
+  {
     id: "snooze-limited-threads",
     title: "Snooze until limits reset",
     to: "/settings/threads",
