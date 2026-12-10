@@ -17,6 +17,11 @@ import type { RightPanelSurface } from "../rightPanelStore";
 
 export type ViewSurface = Extract<RightPanelSurface, { kind: "view" }>;
 
+/** Thread views and Work can show another thread; other global views span every thread. */
+function showsOneThread(viewId: ViewId): boolean {
+  return viewId === "work-map" || !isGlobalViewId(viewId);
+}
+
 /**
  * A view tab in a thread's tiles. Its id names another thread only when it shows one, so a view of
  * the tile's own thread, or a global view, has the same id in every thread and can be saved.
@@ -30,9 +35,7 @@ export function viewSurface(
   const key = viewId === "work-map" && tab ? WORK_TILE_KEYS[tab] : storedViewId(viewId);
   const id: ViewSurface["id"] = `view:${key}`;
   const other =
-    (viewId === "work-map" || !isGlobalViewId(viewId)) &&
-    thread !== null &&
-    scopedThreadKey(thread) !== scopedThreadKey(owner)
+    showsOneThread(viewId) && thread !== null && scopedThreadKey(thread) !== scopedThreadKey(owner)
       ? thread
       : null;
   return other
@@ -64,7 +67,7 @@ export function viewTileThread(
   surface: ViewSurface,
   owner: ScopedThreadRef,
 ): ScopedThreadRef | null {
-  if (surface.viewId !== "work-map" && isGlobalViewId(surface.viewId)) return null;
+  if (!showsOneThread(surface.viewId)) return null;
   return surface.threadRef ?? owner;
 }
 
@@ -93,9 +96,11 @@ export function restoreViewSurface(
 ): ViewSurface | null {
   const decoded = decodeStoredViewSurface(value);
   if (decoded._tag === "None") return null;
-  const { id, viewId: stored, threadRef } = decoded.value;
+  const { id, viewId: stored } = decoded.value;
   const view = migrateViewTarget(stored);
-  if (!view || (threadRef && isGlobalViewId(view.view) && view.view !== "work-map")) return null;
+  // Waiting once showed one thread, so a tile stored locked to one reopens as the unlocked view.
+  const threadRef = view?.view === "questions" ? undefined : decoded.value.threadRef;
+  if (!view || (threadRef && !showsOneThread(view.view))) return null;
   const target = threadRef ? `:${scopedThreadKey(threadRef)}` : "";
   const canonical = `view:${storedViewId(view.view)}${target}`;
   const tabId = normalizeStoredViewTabId(id);
@@ -139,6 +144,7 @@ export function normalizeStoredViewTabId(tabId: string): string {
   const [id = "", ...target] = tabId.slice("view:".length).split(":");
   const view = normalizeStoredViewId(id);
   if (view === null) return tabId;
+  if (view === "questions") return `view:${storedViewId(view)}`;
   const tileId =
     id === "activity" || id === "timeline"
       ? "timeline"

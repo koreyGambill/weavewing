@@ -133,6 +133,22 @@ it.each([
   expect(restoreViewSurface(persistViewSurface(restored))).toEqual(restored);
 });
 
+it("reopens a Waiting tile stored locked to a thread as the unlocked Waiting tile", () => {
+  const locked = {
+    id: "view:questions:env:other",
+    kind: "view",
+    viewId: "questions",
+    threadRef: other,
+  };
+  const unlocked = { id: "view:questions", kind: "view", viewId: "questions" };
+  expect(normalizeStoredViewTabId(locked.id)).toBe(unlocked.id);
+  expect(restoreViewSurface(locked)).toEqual(unlocked);
+  expect(restoreViewSurface(locked, new Set([unlocked.id]))).toBeNull();
+  const opened = viewSurface("questions", owner, other);
+  expect(opened).toEqual(unlocked);
+  expect(viewTileThread(opened, owner)).toBeNull();
+});
+
 it("keeps a migrated Activity tile locked to its original thread", () => {
   const restored = restoreViewSurface({
     id: "view:activity:env:other",
