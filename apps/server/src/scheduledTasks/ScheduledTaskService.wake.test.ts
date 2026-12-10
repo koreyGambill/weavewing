@@ -113,17 +113,28 @@ const fixture = Effect.gen(function* () {
     Layer.mock(SecretRequests.SecretRequests)({}),
     Layer.mock(GitVcsDriver.GitVcsDriver)({
       execute: (request) =>
-        Ref.get(landed).pipe(
-          Effect.map((isLanded) => ({
-            exitCode: ChildProcessSpawner.ExitCode(
-              request.args[0] === "rev-parse" || isLanded ? 0 : 1,
-            ),
-            stdout: "0123456789abcdef0123456789abcdef01234567\n",
-            stderr: "",
-            stdoutTruncated: false,
-            stderrTruncated: false,
-          })),
-        ),
+        // `missing` never resolves; `deleted` resolves when a wake is set and is gone when checked.
+        request.args.includes("missing^{commit}")
+          ? Effect.fail(new Error("fatal: Needed a single revision") as never)
+          : request.args[0] === "merge-base" && request.args.includes("deleted")
+            ? Effect.succeed({
+                exitCode: ChildProcessSpawner.ExitCode(128),
+                stdout: "",
+                stderr: "fatal: Not a valid object name deleted",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              })
+            : Ref.get(landed).pipe(
+                Effect.map((isLanded) => ({
+                  exitCode: ChildProcessSpawner.ExitCode(
+                    request.args[0] === "rev-parse" || isLanded ? 0 : 1,
+                  ),
+                  stdout: "0123456789abcdef0123456789abcdef01234567\n",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                })),
+              ),
     }),
   );
   return {
@@ -393,6 +404,129 @@ it.effect.each([
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         expect((yield* service.list()).tasks).toEqual([expect.objectContaining(spent)]);
+      }).pipe(Effect.provide(f.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("arms a spent wake set again on a new condition, without its old error", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('child-run', 'thread:child', 1, 'codex', 'completed', '1970-01-01T00:00:00Z', '{}')`;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const wake = (threadId: string) =>
+        Effect.flatMap(
+          decode({
+            ...input,
+            schedule: {
+              type: "interval",
+              everyMs: 60_000,
+              wakeWhen: { type: "thread_finished", threadId },
+            },
+          }),
+          (decoded) => service.upsert(decoded, { wake: true }),
+        );
+      yield* Ref.set(f.sendFails, true);
+      const { task } = yield* wake("thread:child");
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      expect((yield* service.list()).tasks).toEqual([
+        expect.objectContaining({ lastRunStatus: "failed", nextRunAt: null }),
+      ]);
+      yield* wake("thread:other");
+      const summaries = Option.getOrThrow(yield* service.subscribeSummaries().pipe(Stream.runHead));
+      expect(summaries.tasks).toEqual([expect.objectContaining({ id: task.id })]);
+      expect(summaries.tasks[0]?.wakeError).toBeUndefined();
+      const armed = yield* EventTriggers.dueWakesForEvent(
+        {
+          id: EventId.make("other-run:completed"),
+          type: "run.updated",
+          threadId: ThreadId.make("thread:other"),
+          occurredAt: yield* DateTime.now,
+          payload: { threadId: ThreadId.make("thread:other"), status: "completed" },
+        } as unknown as OrchestrationV2DomainEvent,
+        yield* DateTime.now,
+      );
+      expect(armed).toEqual([{ task_id: task.id }]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("holds a wake's one-minute floor when its event comes early", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decode({
+          ...input,
+          schedule: {
+            type: "interval",
+            everyMs: 60_000,
+            wakeWhen: { type: "thread_finished", threadId: "thread:child" },
+          },
+        }),
+        { wake: true },
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('child-run', 'thread:child', 1, 'codex', 'completed', '1970-01-01T00:00:00Z', '{}')`;
+      yield* EventTriggers.dueWakesForEvent(
+        {
+          id: EventId.make("child-run:completed"),
+          type: "run.updated",
+          threadId: ThreadId.make("thread:child"),
+          occurredAt: yield* DateTime.now,
+          payload: { threadId: ThreadId.make("thread:child"), status: "completed" },
+        } as unknown as OrchestrationV2DomainEvent,
+        yield* DateTime.now,
+      );
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(0);
+      yield* TestClock.adjust("51 seconds");
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(1);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "fails a wake whose condition cannot be checked, and refuses a main that does not resolve",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const wake = (main: string) =>
+          Effect.flatMap(
+            decode({
+              ...input,
+              commandId: `waits-on-${main}`,
+              schedule: {
+                type: "interval",
+                everyMs: 60_000,
+                wakeWhen: { type: "git_landed", repoPath: "/repo", ref: "feature", main },
+              },
+            }),
+            (decoded) => service.upsert(decoded, { wake: true }),
+          );
+        const missing = yield* wake("missing").pipe(Effect.flip);
+        expect(missing.message).toContain("Could not resolve wake condition");
+        const { task } = yield* wake("deleted");
+        yield* TestClock.adjust("1 minute");
+        yield* f.tick;
+        const failed = { id: task.id, lastRunStatus: "failed", nextRunAt: null };
+        expect((yield* service.list()).tasks).toEqual([expect.objectContaining(failed)]);
+        const summaries = Option.getOrThrow(
+          yield* service.subscribeSummaries().pipe(Stream.runHead),
+        );
+        expect(summaries.tasks[0]?.wakeError).toContain("Could not check the wake condition");
+        yield* TestClock.adjust("5 minutes");
+        yield* f.tick;
+        expect((yield* service.list()).tasks).toEqual([expect.objectContaining(failed)]);
       }).pipe(Effect.provide(f.layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

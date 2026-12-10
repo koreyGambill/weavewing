@@ -292,9 +292,14 @@ export const dueWakesForEvent = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const nowIso = iso(now);
-  const due = sql`CASE WHEN next_run_at IS ${nowIso} THEN ${isoAfter(nowIso, 1)} ELSE ${nowIso} END`;
-  // A wake whose send failed is spent; it waits, with its error, to be dismissed.
-  const armable = sql`enabled = 1 AND NOT (wake = 1 AND last_run_status = 'failed')`;
+  // A wake keeps its one-minute floor from when it was last set (a pending wake's updated_at),
+  // so two threads cannot trade wakes at turn speed.
+  const floor = sql`strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+60 seconds')`;
+  const target = sql`CASE WHEN wake = 1 AND ${floor} > ${nowIso} THEN ${floor} ELSE ${nowIso} END`;
+  const due = sql`CASE WHEN next_run_at IS ${target}
+    THEN strftime('%Y-%m-%dT%H:%M:%fZ', ${target}, '+0.001 seconds') ELSE ${target} END`;
+  // A wake with no next run is spent: it fired or failed, and only a new set_wake re-arms it.
+  const armable = sql`enabled = 1 AND NOT (wake = 1 AND next_run_at IS NULL)`;
   if (
     event.type === "run.updated" &&
     event.payload.checkpointPending !== true &&

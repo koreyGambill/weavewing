@@ -1466,16 +1466,37 @@ export const layer = Layer.effect(
         }
 
         const wake = active.schedule.type === "interval" ? active.schedule.wakeWhen : undefined;
-        const reason =
+        const checked =
           wake === undefined
             ? null
             : yield* wakeReason(active).pipe(
                 Effect.provideService(SqlClient.SqlClient, sql),
                 Effect.provideContext(gitContext),
-                Effect.mapError((cause) =>
-                  taskError("Could not check wake condition.", { taskId: active.id, cause }),
-                ),
+                Effect.result,
               );
+        if (checked !== null && Result.isFailure(checked)) {
+          if (active.wake !== true) {
+            return yield* taskError("Could not check wake condition.", {
+              taskId: active.id,
+              cause: checked.failure,
+            });
+          }
+          // A wake whose condition cannot be checked would retry every pass; it fails instead,
+          // so the thread's chip shows why.
+          yield* sql`UPDATE scheduled_tasks
+            SET last_run_status = 'failed',
+                last_run_error = ${`Could not check the wake condition: ${errorMessage(checked.failure)}`},
+                next_run_at = NULL,
+                updated_at = ${iso(startedAt)}
+            WHERE task_id = ${active.id} AND next_run_at IS ${active.nextRunAt}`.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not record the wake's failure.", { taskId: active.id, cause }),
+            ),
+          );
+          yield* notifyChanged;
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
+        const reason = checked === null ? null : checked.success;
         if (wake !== undefined && reason === null) {
           yield* sql`UPDATE scheduled_tasks SET next_run_at = ${nextRunAt(active, startedAt)} WHERE task_id = ${active.id} AND enabled = 1 AND next_run_at = ${active.nextRunAt}`.pipe(
             Effect.mapError((cause) =>
@@ -2216,9 +2237,9 @@ export const layer = Layer.effect(
     // and event tasks resume the fires they had queued.
     yield* Effect.gen(function* () {
       const now = iso(yield* localNow);
-      // A wake whose send failed, or that a restart interrupted above, is spent and stays so.
+      // A spent wake, one that failed or that a restart interrupted above, stays spent.
       yield* sql`UPDATE scheduled_tasks SET next_run_at = ${now}
-        WHERE enabled = 1 AND NOT (wake = 1 AND last_run_status = 'failed')
+        WHERE enabled = 1 AND NOT (wake = 1 AND next_run_at IS NULL)
           AND json_extract(schedule_json, '$.wakeWhen.type') IN ('thread_finished', 'task_finished')`;
       yield* sql`UPDATE scheduled_tasks SET next_run_at = (
           SELECT MIN(due_at) FROM scheduled_task_event_subjects s
@@ -2298,7 +2319,8 @@ export const layer = Layer.effect(
                     : {}),
                   ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
                   ...(row.wake === 1 ? { wake: true } : {}),
-                  ...(row.wake === 1 && row.last_run_status === "failed"
+                  // A failed wake set again is pending, so its old error no longer applies.
+                  ...(row.wake === 1 && row.next_run_at === null && row.last_run_status === "failed"
                     ? { wakeError: row.last_run_error ?? "The wake could not fire." }
                     : {}),
                 };

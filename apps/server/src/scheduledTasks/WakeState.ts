@@ -25,6 +25,14 @@ export const pinGitWake = Effect.fn("ScheduledTaskService.pinGitWake")(function*
     cwd: condition.repoPath,
     args: ["rev-parse", "--verify", "--end-of-options", `${condition.ref}^{commit}`],
   });
+  // `main` moves, so it stays a name; a name that does not resolve now is refused at once.
+  if (condition.main !== undefined) {
+    yield* git.execute({
+      operation: "ScheduledTaskService.pinGitWake",
+      cwd: condition.repoPath,
+      args: ["rev-parse", "--verify", "--end-of-options", `${condition.main}^{commit}`],
+    });
+  }
   return { ...condition, ref: result.stdout.trim() };
 });
 
