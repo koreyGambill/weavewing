@@ -278,18 +278,31 @@ export function readHtmlRenderLinkRequest(data: unknown):
     : undefined;
 }
 
-// Keeps tabs, line breaks and the joiners emoji and scripts need (U+200C, U+200D); drops other
-// control characters and characters that hide or reorder text: bidi marks and overrides, zero-width
-// spaces, soft hyphens, line and paragraph separators, and Unicode tag characters.
+// Keeps tabs, line breaks, and the joiners and selectors emoji need; drops other control
+// characters and those that hide or reorder text: bidi controls, zero-width, filler and invisible
+// operator characters, soft hyphens, separators, variation selectors, annotations and tags.
 const ANSWER_STRIPPED_CHARACTERS =
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180b-\u180f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]|\u034f|[\ufe00-\ufe0d]/gu;
 
-/** A page's text with the characters above removed and blank-line runs collapsed to one. */
+// A run of joiners and presentation selectors can carry hidden data, so a run keeps its first
+// character; a presentation selector then a joiner, as in a flag or heart emoji, stays whole.
+const ANSWER_JOINER_RUN =
+  /(\ufe0e|\ufe0f)\u200d|(\u200c|\u200d|\ufe0e|\ufe0f)(?:\u200c|\u200d|\ufe0e|\ufe0f)+/gu;
+
+/**
+ * A page's text with the characters above removed, joiner runs shortened, and blank-line runs
+ * collapsed to one.
+ */
 export function stripHtmlRenderAnswerText(text: string): string {
   return text
     .replace(/\r\n?/g, "\n")
     .replace(ANSWER_STRIPPED_CHARACTERS, "")
-    .replace(/\n(?:[ \t]*\n){2,}/g, "\n\n")
+    .replace(
+      ANSWER_JOINER_RUN,
+      (run: string, pair: string | undefined, first: string | undefined) =>
+        pair === undefined ? (first ?? run) : run,
+    )
+    .replace(/\n(?:[^\S\n]*\n){2,}/g, "\n\n")
     .trim();
 }
 

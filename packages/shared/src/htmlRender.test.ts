@@ -151,6 +151,53 @@ describe("readHtmlRenderAnswerRequest", () => {
     });
   });
 
+  it("strips fillers, invisible operators, annotations and variation characters", () => {
+    const hidden = String.fromCodePoint(
+      0x034f,
+      0x115f,
+      0x1160,
+      0x180b,
+      0x180f,
+      0x2061,
+      0x2064,
+      0x206a,
+      0x206f,
+      0x3164,
+      0xfe00,
+      0xfe0d,
+      0xffa0,
+      0xfff9,
+      0xfffb,
+      0x1d173,
+      0x1d17a,
+      0xe0080,
+      0xe0fff,
+    );
+    expect(readHtmlRenderAnswerRequest(answer(`Use${hidden} Harbor`))).toEqual({
+      id: "weave-answer-1",
+      text: "Use Harbor",
+    });
+  });
+
+  it("shortens runs of joiners and presentation selectors but keeps emoji whole", () => {
+    const [zwnj, zwj, text, emoji] = [0x200c, 0x200d, 0xfe0e, 0xfe0f].map((code) =>
+      String.fromCodePoint(code),
+    );
+    const flag = `🏳${emoji}${zwj}🌈`;
+    const hiddenBits = [zwnj, zwj, zwj, zwnj, text, emoji, zwnj].join("");
+    expect(readHtmlRenderAnswerRequest(answer(`Harbor${hiddenBits} ${flag} ok`))).toEqual({
+      id: "weave-answer-1",
+      text: `Harbor${zwnj} ${flag} ok`,
+    });
+  });
+
+  it("collapses blank lines made of any whitespace", () => {
+    const [nbsp, ideographic] = [0x00a0, 0x3000].map((code) => String.fromCodePoint(code));
+    expect(
+      readHtmlRenderAnswerRequest(answer(`Harbor\n${nbsp}\n${ideographic}${nbsp}\n\ngreys`)),
+    ).toEqual({ id: "weave-answer-1", text: "Harbor\n\ngreys" });
+  });
+
   it("collapses runs of blank lines to one", () => {
     expect(readHtmlRenderAnswerRequest(answer("Harbor\n\n\n\nwarm\n \t\n\ngreys\n\nend"))).toEqual({
       id: "weave-answer-1",
