@@ -682,7 +682,7 @@ export async function stopLocalRuntime(home: string, digest: string, environment
   return { stopped: true, pid: current.pid, forced };
 }
 
-class PeerCredentialRefused extends Error {}
+const PEER_CREDENTIAL_REFUSED = "peer-credential-refused";
 
 async function checkMcpResponds(endpoint: string, authorization: string, deadline: number) {
   const requestSignal = () => {
@@ -704,7 +704,7 @@ async function checkMcpResponds(endpoint: string, authorization: string, deadlin
       signal: requestSignal(),
     });
     if (response.status === 401 || response.status === 403)
-      throw new PeerCredentialRefused(`MCP returned HTTP ${response.status}`);
+      throw new Error(`MCP returned HTTP ${response.status}`, { cause: PEER_CREDENTIAL_REFUSED });
     if (!response.ok) throw new Error(`MCP returned HTTP ${response.status}`);
     const session = response.headers.get("mcp-session-id");
     if (session) headers["mcp-session-id"] = session;
@@ -895,7 +895,7 @@ export async function checkLocalLink(
       ? error instanceof Error
         ? error.message
         : "Peer identity check failed"
-      : error instanceof PeerCredentialRefused
+      : error instanceof Error && error.cause === PEER_CREDENTIAL_REFUSED
         ? "Peer refused the existing credential; the link expired or was revoked"
         : "Authenticated read-only MCP check failed with the existing peer credential";
   }
