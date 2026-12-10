@@ -748,7 +748,7 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
     ...threadWithHistory("thread-answer-chip", 1),
     // A waiting question with no tool item gets its card at the top of the timeline.
     shell: {
-      waitingCounts: { question: 1, qa: 0 as const, task: 0 },
+      waitingCounts: { question: 1, task: 0 },
       waiting: [
         {
           kind: "question" as const,

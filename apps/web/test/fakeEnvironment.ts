@@ -229,7 +229,12 @@ export interface FakeThread {
   readonly shell?: Partial<
     Pick<
       OrchestrationV2ThreadShell,
-      "pullRequests" | "automationTaskId" | "branch" | "recordDraftCount"
+      | "pullRequests"
+      | "automationTaskId"
+      | "branch"
+      | "recordDraftCount"
+      | "waiting"
+      | "waitingCounts"
     >
   >;
   /** Makes this a side chat of that thread. */
