@@ -661,6 +661,35 @@ it("bounds numbers, tells a present value from a missing one, and reads target.o
   assert.lengthOf(failed(shared, delegates()), 1);
 });
 
+it("checks every item an everyArg path reaches, across every successful call", () => {
+  const expect = {
+    everyArg: [
+      { tool: "design_ask", path: "choices.options", args: { mock: "~", cost: "~" } },
+      { tool: "design_ask", path: "choices", args: { options: [{ recommended: true }] } },
+    ],
+  };
+  const option = (id: string, extra: object = {}) => ({ id, mock: "<p/>", cost: "Low", ...extra });
+  const ask = (...choices: ReadonlyArray<ReadonlyArray<object>>) => ({
+    step: 0,
+    tool: "design_ask",
+    input: { choices: choices.map((options) => ({ options })) },
+  });
+  const run = (...calls: ReadonlyArray<SampleRun["calls"][number]>): SampleRun => ({
+    calls,
+    text: "",
+    stopReason: "end_turn",
+  });
+  const good = [option("a", { recommended: true }), option("b")];
+  assert.deepEqual(failed(expect, run(ask(good, good))), []);
+  assert.lengthOf(failed(expect, run(ask(good, [option("a"), option("b")]))), 1);
+  assert.lengthOf(
+    failed(expect, run(ask(good, [option("a", { recommended: true, cost: undefined })]))),
+    1,
+  );
+  assert.lengthOf(failed(expect, run({ ...ask([option("a")]), failed: true }, ask(good))), 0);
+  assert.lengthOf(failed(expect, run()), 2);
+});
+
 const template = {
   system: [
     { type: "text", text: "x-anthropic-billing-header: cc_version=1;" },

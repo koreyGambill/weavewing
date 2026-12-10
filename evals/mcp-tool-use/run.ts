@@ -285,6 +285,13 @@ const McpToolUseExpect = Schema.Struct({
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
   /** Every call of `tool` passes the same present value at the dotted path `arg`. */
   sharedArg: Schema.optional(Schema.Struct({ tool: Schema.String, arg: Schema.String })),
+  /**
+   * Every value at the dotted `path` of every successful `tool` call matches `args`, as `calls`
+   * args do; a list on the path is checked item by item. Fails when no call succeeded.
+   */
+  everyArg: Schema.optional(
+    Schema.Array(Schema.Struct({ tool: Schema.String, path: Schema.String, args: Schema.Unknown })),
+  ),
   /** No call may match any entry. */
   callsMustNot: Schema.optional(Schema.Array(McpToolUseCall)),
   notCalls: Schema.optional(Schema.Array(Schema.String)),
@@ -2425,6 +2432,14 @@ const matches = (expected: unknown, actual: unknown): boolean => {
   return Object.entries(expected).every(([path, value]) => matches(value, at(path)));
 };
 
+/** The values at a dotted path, walking into every item of a list on the way. */
+const valuesAt = (value: unknown, keys: ReadonlyArray<string>): ReadonlyArray<unknown> => {
+  if (Array.isArray(value)) return value.flatMap((item) => valuesAt(item, keys));
+  const [key, ...rest] = keys;
+  if (key === undefined) return [value];
+  return valuesAt(isRecord(value) ? value[key] : undefined, rest);
+};
+
 /** Each new top-level thread request in a run; a failed call created nothing. */
 const newThreadRequests = (calls: ReadonlyArray<Call>) =>
   calls.flatMap((call): ReadonlyArray<{ request: unknown; brief: unknown }> => {
@@ -2588,6 +2603,16 @@ export const gradeSample = (
       values.length > 0 &&
         values.every((value) => value !== undefined && value !== null) &&
         new Set(values.map(valueText)).size === 1,
+    );
+  }
+  for (const { tool, path, args } of expect.everyArg ?? []) {
+    const succeeded = calls.filter((call) => call.tool === tool && call.failed !== true);
+    add(
+      `everyArg ${tool} ${path} ${valueText(args)}`,
+      succeeded.length > 0 &&
+        succeeded.every((call) =>
+          valuesAt(call.input, path.split(".")).every((value) => matches(args, value)),
+        ),
     );
   }
   for (const call of expect.callsMustNot ?? [])
