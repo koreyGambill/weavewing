@@ -1,7 +1,7 @@
 import { Alert, Linking } from "react-native";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { parseFeedDestination } from "../../lib/feedLinkDestination";
-import { openFeedDestination, openFeedLink } from "./openFeedLink";
+import { confirmFeedDestination, openFeedLink } from "./openFeedLink";
 
 vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
@@ -72,14 +72,13 @@ it.each([
   expect(Alert.alert).not.toHaveBeenCalled();
 });
 
-it("opens a post's link button directly unless its destination is suspicious", () => {
-  openFeedDestination(parseFeedDestination("https://example.test/report")!);
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://example.test/report");
-  vi.clearAllMocks();
-  openFeedDestination(parseFeedDestination("https://xn--bcher-kva.example/report")!);
-  confirmation().press("Open");
-  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://xn--bcher-kva.example/report");
+it("asks before a post's own link opens, naming its real host", () => {
+  confirmFeedDestination(parseFeedDestination("https://evil.test/login")!);
+  const { title, paragraphs, press } = confirmation();
+  expect(title).toBe("evil.test");
+  expect(paragraphs).toEqual(["https://evil.test/login"]);
+  press("Open");
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://evil.test/login");
 });
 
 it.each(["bаnk.example", "bank\u{1D41A}.example"])(

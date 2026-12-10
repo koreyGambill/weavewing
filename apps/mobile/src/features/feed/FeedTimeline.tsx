@@ -24,7 +24,7 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
-import { openFeedDestination } from "./openFeedLink";
+import { confirmFeedDestination } from "./openFeedLink";
 import { parseFeedDestination, revealFeedLinkControls } from "../../lib/feedLinkDestination";
 import { nextSnoozeWake, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
@@ -385,7 +385,7 @@ function TimelineList({
                     <Pressable
                       accessibilityRole="link"
                       accessibilityLabel={`${destination.host}, ${revealFeedLinkControls(linkLabel)}`}
-                      onPress={() => openFeedDestination(destination)}
+                      onPress={() => confirmFeedDestination(destination)}
                       className="max-w-full self-start rounded-xl px-3 py-1.5 active:opacity-70"
                     >
                       <Text className="font-weave-medium text-primary-text">
