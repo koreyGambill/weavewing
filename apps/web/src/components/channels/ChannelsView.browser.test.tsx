@@ -592,3 +592,32 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await expect.element(chip).not.toBeInTheDocument();
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
 });
+
+it("edits a channel's event subscriptions and saves them with its settings", async () => {
+  const subscribed: Channel = {
+    ...feed,
+    settings: { ...feed.settings, subscriptions: [{ event: "initiative-done" }] },
+  };
+  const mounted = await mountFeed([subscribed], [post(1)]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  const list = dialog.getByRole("list", { name: "Subscriptions" });
+  await expect.element(list.getByText("Initiative done")).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove Initiative done from All projects" }).click();
+  expect(dialog.getByRole("list", { name: "Subscriptions" }).query()).toBeNull();
+  await dialog.getByRole("button", { name: "Add subscription" }).click();
+  await dialog
+    .getByRole("group", { name: "Add subscription" })
+    .getByRole("button", { name: "Add" })
+    .click();
+  await expect.element(list.getByText("Goal finished")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.set-settings",
+      channelId: feed.id,
+      settings: expect.objectContaining({ subscriptions: [{ event: "goal-finished" }] }),
+    }),
+  );
+});

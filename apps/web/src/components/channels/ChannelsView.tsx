@@ -670,7 +670,12 @@ function ChannelFeed({
         />
       ) : null}
       {settingsOpen ? (
-        <ChannelSettings channel={channel} mutate={mutate} close={() => setSettingsOpen(false)} />
+        <ChannelSettings
+          environmentId={environmentId}
+          channel={channel}
+          mutate={mutate}
+          close={() => setSettingsOpen(false)}
+        />
       ) : null}
     </section>
   );

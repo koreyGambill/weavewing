@@ -6,7 +6,8 @@ import {
   type AtomCommandResult,
 } from "@weave/client-runtime/state/runtime";
 import { Textarea } from "../ui/textarea";
-import type { Channel, ChannelDispatchInput } from "@weave/contracts";
+import type { Channel, ChannelDispatchInput, EnvironmentId } from "@weave/contracts";
+import { ChannelSubscriptions } from "./ChannelSubscriptions";
 import { useId, useState } from "react";
 import { Button } from "../ui/button";
 import {
@@ -95,10 +96,12 @@ function invalidGuidance(value: string): string | null {
 
 /** Edits the metadata and attention settings of a channel. */
 export function ChannelSettings({
+  environmentId,
   channel,
   mutate,
   close,
 }: {
+  environmentId: EnvironmentId;
   channel: Channel;
   mutate: (input: ChannelDispatchInput) => Promise<boolean>;
   close: () => void;
@@ -342,6 +345,14 @@ export function ChannelSettings({
                 default is {defaultPostsPerHour}.
               </p>
             </div>
+            {channel.kind === "feed" ? (
+              <ChannelSubscriptions
+                environmentId={environmentId}
+                value={settings.subscriptions ?? []}
+                disabled={saving}
+                onChange={(subscriptions) => setSettings({ ...settings, subscriptions })}
+              />
+            ) : null}
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={saving || !name.trim()}>
                 Save settings
