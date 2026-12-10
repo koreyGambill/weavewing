@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { UserRoundIcon } from "lucide-react";
+import { HourglassIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
@@ -89,7 +89,7 @@ export function WaitingOnYouRow() {
       data-waiting-on-you-row
       onClick={() => setOpen(true)}
     >
-      <UserRoundIcon />
+      <HourglassIcon />
       <span className="min-w-0 flex-1 truncate text-sidebar-foreground">Waiting</span>
       <span className="flex shrink-0 items-center gap-1">
         {waitingCount > 0 ? (

@@ -56,6 +56,8 @@ it("opens from the keyboard, moves with arrows, and hands focus back to the row 
   );
   const row = screen.getByRole("button", { name: "Waiting: 2 threads waiting on you" });
   await expect.element(row).toBeVisible();
+  // The row wears the Waiting tool's hourglass, not the old person icon.
+  expect(row.element().querySelector("svg.lucide-hourglass")).not.toBeNull();
 
   row.element().focus();
   await userEvent.keyboard("{Enter}");
