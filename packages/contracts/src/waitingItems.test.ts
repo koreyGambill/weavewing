@@ -94,12 +94,22 @@ describe("waitingMirror", () => {
 });
 
 const decodeCounts = Schema.decodeUnknownSync(WaitingCounts);
+const encodeCounts = Schema.encodeSync(WaitingCounts);
 
 describe("WaitingCounts", () => {
   it("reads counts stored before the exact numbers were kept as missing, not zero", () => {
     expect(decodeCounts({ question: 1, qa: 0, task: 2 })).toEqual({
       question: 1,
       task: 2,
+    });
+  });
+
+  it("always sends the retired qa count as zero for mobile builds that require it", () => {
+    expect(encodeCounts({ question: 1, task: 2, live: 3 })).toEqual({
+      question: 1,
+      qa: 0,
+      task: 2,
+      live: 3,
     });
   });
 });

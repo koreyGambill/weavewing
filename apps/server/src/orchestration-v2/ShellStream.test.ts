@@ -716,7 +716,7 @@ describe("omitUnchangedWaitingRows", () => {
     ...extra,
   });
   const rows = [row("T1"), row("T2")];
-  const counts = { question: 0, qa: 0, task: 2, discussing: 0, liveQuestions: 0, live: 2 };
+  const counts = { question: 0, task: 2, discussing: 0, liveQuestions: 0, live: 2 };
   const waitingShell = (
     id: string,
     waiting: ReadonlyArray<WaitingItemSummary>,

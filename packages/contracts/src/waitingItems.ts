@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, RetiredKey, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { threadQuestionTitle, type ListItem, type ThreadQuestion } from "./threadWorkspace.ts";
 import type { TrackedAnswerWaitingRow } from "./trackedAnswers.ts";
 
@@ -51,6 +51,8 @@ export type WaitingItemSummary = typeof WaitingItemSummary.Type;
  */
 export const WaitingCounts = Schema.Struct({
   question: NonNegativeInt,
+  /** The retired Q&A kind; mobile builds from before its removal require the count. */
+  qa: RetiredKey(0),
   task: NonNegativeInt,
   // Absent on a thread stored before they were kept, until its startup rebuild; a client then
   // derives them from the rows it has, so a missing number never reads as zero.

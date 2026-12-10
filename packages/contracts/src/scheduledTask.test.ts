@@ -6,11 +6,30 @@ import {
   ScheduledTaskAgentUpsertSchedule,
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
+  ScheduledTaskWebhookEndpoint,
 } from "./scheduledTask.ts";
 
 const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 const decodeAgentSchedule = Schema.decodeUnknownSync(ScheduledTaskAgentUpsertSchedule);
+const decodeWebhookEndpoint = Schema.decodeUnknownSync(ScheduledTaskWebhookEndpoint);
+const encodeWebhookEndpoint = Schema.encodeSync(ScheduledTaskWebhookEndpoint);
+
+describe("ScheduledTaskWebhookEndpoint", () => {
+  it("sends the retired url as null and ignores one it receives", () => {
+    const endpoint = decodeWebhookEndpoint({
+      path: "deploys",
+      url: "https://hooks.test/deploys",
+      hasSecret: true,
+    });
+    expect(endpoint).toEqual({ path: "deploys", hasSecret: true });
+    expect(encodeWebhookEndpoint(endpoint)).toEqual({
+      path: "deploys",
+      url: null,
+      hasSecret: true,
+    });
+  });
+});
 
 describe("ScheduledTaskSchedule", () => {
   it("keeps legacy sub-minute persisted schedules readable", () => {

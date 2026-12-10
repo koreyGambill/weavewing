@@ -45,6 +45,21 @@ export type DpopFailureReason = typeof DpopFailureReason.Type;
 export const IsoDateTime = Schema.String;
 export type IsoDateTime = typeof IsoDateTime.Type;
 
+/**
+ * A key the type no longer has that still encodes as `encoded`, because clients built before its
+ * removal require it. Decoding ignores whatever is there.
+ */
+export const RetiredKey = <const Encoded extends null | number>(encoded: Encoded) =>
+  Schema.optionalKey(Schema.Unknown).pipe(
+    Schema.decodeTo(
+      Schema.optionalKey(Schema.Never),
+      SchemaTransformation.transformOptional<never, unknown>({
+        decode: () => Option.none(),
+        encode: () => Option.some(encoded),
+      }),
+    ),
+  );
+
 /** Discards unreadable values so the containing object can still be sent as JSON. */
 export const ForwardCompatibleOptional = <Value extends Schema.Top>(value: Value) => {
   const decodeValue = Schema.decodeUnknownOption(value as never);

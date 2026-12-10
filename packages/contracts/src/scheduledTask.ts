@@ -7,6 +7,7 @@ import {
   MessageId,
   NonNegativeInt,
   ProjectId,
+  RetiredKey,
   ScheduledTaskId,
   SecretRef,
   ThreadId,
@@ -353,6 +354,8 @@ export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
 export const ScheduledTaskWebhookEndpoint = Schema.Struct({
   path: TrimmedNonEmptyString,
+  /** The retired public URL; mobile builds from before its removal require the key. */
+  url: RetiredKey(null),
   hasSecret: Schema.Boolean,
 });
 export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.Type;
