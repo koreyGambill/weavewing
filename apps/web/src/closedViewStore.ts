@@ -151,14 +151,22 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;
         if (!Array.isArray(entries)) return current;
-        return {
-          ...current,
-          entries: entries.flatMap((entry) => {
-            if (entry?.kind !== "panel-tab" || entry.surface?.kind !== "view") return [entry];
-            const surface = restoreViewSurface(entry.surface);
-            return surface ? [{ ...entry, surface }] : [];
-          }),
-        };
+        const kept: ClosedViewEntry[] = [];
+        for (const entry of entries) {
+          if (entry?.kind !== "panel-tab" || entry.surface?.kind !== "view") {
+            kept.push(entry);
+            continue;
+          }
+          const surface = restoreViewSurface(entry.surface);
+          // Restoring can fold two stored IDs into one view, such as a Waiting tile once locked to a thread.
+          const restored = surface ? { ...entry, surface } : null;
+          if (
+            restored &&
+            !kept.some((view) => view?.kind === "panel-tab" && sameTarget(view, restored))
+          )
+            kept.push(restored);
+        }
+        return { ...current, entries: kept };
       },
       partialize: ({ entries }) => ({
         entries: entries

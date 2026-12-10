@@ -65,6 +65,33 @@ describe("closedViewStore", () => {
     });
   });
 
+  it("keeps one closed Waiting tab when a thread-locked copy restores as the same tab", async () => {
+    const waiting = {
+      id: "closed-waiting",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "view:questions", kind: "view", viewId: "questions" },
+    } as const;
+    const locked = {
+      id: "closed-waiting-locked",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        id: "view:questions:env-2:thread-A",
+        kind: "view",
+        viewId: "questions",
+        threadRef: refB,
+      },
+    } as const;
+    const { storage, name, version } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: { entries: [waiting, locked] as unknown as ClosedViewEntry[] },
+      version: version ?? 0,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toEqual([waiting]);
+  });
+
   it("retains distinct area instances when migrating closed history", async () => {
     const store = useClosedViewStore.getState();
     const first = store.remember({
