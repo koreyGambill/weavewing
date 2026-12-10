@@ -134,16 +134,18 @@ export function SideToolStrip({
       >
         {actions}
       </div>
-      <div className="shrink-0 @min-[400px]/side-tool:hidden">
-        <Menu>
-          <MenuTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label={`${name} actions`} />}
-          >
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">{overflowActions}</MenuPopup>
-        </Menu>
-      </div>
+      {overflowActions ? (
+        <div className="shrink-0 @min-[400px]/side-tool:hidden">
+          <Menu>
+            <MenuTrigger
+              render={<Button variant="ghost" size="icon-sm" aria-label={`${name} actions`} />}
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">{overflowActions}</MenuPopup>
+          </Menu>
+        </div>
+      ) : null}
     </div>
   );
 }

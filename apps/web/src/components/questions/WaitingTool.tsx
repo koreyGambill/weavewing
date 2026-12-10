@@ -8,7 +8,7 @@ import {
 } from "@weave/client-runtime/state/thread-questions";
 import type { ScopedThreadRef, ThreadQuestion, ThreadQuestionSentNote } from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -201,16 +201,18 @@ export function WaitingTool({
                   render={
                     <Button
                       variant={threadKey === null ? "ghost" : "secondary"}
-                      size="sm"
+                      size="xs"
                       aria-label={`Show threads: ${threadKey === null ? "All threads" : chosenTitle}`}
-                      className="ml-auto min-w-0 max-w-48"
+                      className="ml-auto min-w-0 max-w-48 shrink"
                     />
                   }
                 >
-                  <span className="truncate">
+                  {/* Narrow hosts keep only the icon, so the tab selector keeps its room. */}
+                  <ListFilterIcon className="@min-[400px]/side-tool:hidden" />
+                  <span className="hidden truncate @min-[400px]/side-tool:inline">
                     {threadKey === null ? "All threads" : chosenTitle}
                   </span>
-                  <ChevronDownIcon />
+                  <ChevronDownIcon className="hidden @min-[400px]/side-tool:block" />
                 </MenuTrigger>
                 <MenuPopup align="end" className="max-w-80">
                   <MenuRadioGroup
@@ -250,9 +252,7 @@ export function WaitingTool({
             overflowActions={
               tab === "questions" && footerThread !== null ? (
                 <RefreshQuestionsButton threadRef={footerThread} asMenuItem />
-              ) : (
-                <MenuItem disabled>Nothing to do here</MenuItem>
-              )
+              ) : null
             }
           />
           <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
@@ -643,7 +643,7 @@ function RefreshQuestionsButton({
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="inline-flex" />}>
-        <Button size="sm" variant="ghost" disabled={!canAct} onClick={requestRefresh}>
+        <Button size="xs" variant="ghost" disabled={!canAct} onClick={requestRefresh}>
           Refresh questions
         </Button>
       </TooltipTrigger>
@@ -684,12 +684,12 @@ function AnswerFooter({
   return (
     <footer className="flex shrink-0 items-center gap-3 border-t border-border p-3 pe-9">
       {/* One line that gives way to Answer N, so the button never moves. */}
-      <p className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
+      <p className="hidden min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs whitespace-nowrap text-muted-foreground @min-[400px]/side-tool:flex">
         <Kbd>J</Kbd>
         <Kbd>K</Kbd> move · <Kbd>1</Kbd>–<Kbd>9</Kbd> choose · <Kbd>N</Kbd> defer
       </p>
       <Tooltip>
-        <TooltipTrigger render={<span className="inline-flex" />}>
+        <TooltipTrigger render={<span className="ms-auto inline-flex" />}>
           <Button
             size="sm"
             variant={canAct && toAdd > 0 ? "default" : "contrast-outline"}
