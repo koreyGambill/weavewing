@@ -24,10 +24,24 @@ type ThreadWakeSource = Pick<
   "id" | "title" | "threadId" | "schedule" | "nextRunAt" | "wake" | "wakeError"
 >;
 
-/** The thread's pending wakes, timed ones soonest first, then those that wait on an event. */
+/** What an untimed wake waits on, naming a watched thread by its title when the client knows it. */
+function wakeEventLabel(
+  schedule: NonNullable<ThreadWakeSource["schedule"]>,
+  threadTitle: (threadId: ThreadId) => string | null,
+): string | null {
+  const wake = schedule.type === "interval" ? schedule.wakeWhen : undefined;
+  const title = wake?.type === "thread_finished" ? threadTitle(wake.threadId) : null;
+  return title ? `When thread “${title}” finishes` : scheduledWakeLabel(schedule);
+}
+
+/**
+ * The thread's pending wakes, timed ones soonest first, then those that wait on an event.
+ * `threadTitle` names a thread a wake waits on; without a title the wake shows the thread's id.
+ */
 export function resolveThreadWakes(
   threadId: ThreadId,
   tasks: ReadonlyArray<ThreadWakeSource> | null,
+  threadTitle: (threadId: ThreadId) => string | null = () => null,
 ): ReadonlyArray<ThreadWake> {
   if (tasks === null) return [];
   // Hermes has no Array#toSorted, and the filtered copy is already a fresh array.
@@ -44,7 +58,7 @@ export function resolveThreadWakes(
         id: task.id,
         title: task.title,
         at: task.schedule?.type === "once" ? task.schedule.runAt : null,
-        event: task.schedule === undefined ? null : scheduledWakeLabel(task.schedule),
+        event: task.schedule === undefined ? null : wakeEventLabel(task.schedule, threadTitle),
         failed: task.nextRunAt === null ? (task.wakeError ?? null) : null,
       }))
       .sort(

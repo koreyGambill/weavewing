@@ -6,7 +6,7 @@ import type {
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { Atom } from "effect/reactivity";
 import { HourglassIcon, ZapIcon } from "lucide-react";
 import { type MouseEvent, type Ref, useImperativeHandle, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell } from "~/state/entities";
 import { scheduledTaskSummariesByEnvironmentAtom } from "~/state/scheduledTasks";
+import { environmentThreadShells } from "~/state/threads";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import {
   resolveThreadPullRequestBadgePresentation,
@@ -80,12 +81,31 @@ function useThreadAutomations(
   return resolveThreadAutomations({ threadId: threadRef.threadId, startedByTaskId, tasks, thread });
 }
 
+/** A thread's wakes, naming each thread a wake waits on by the title this client holds for it. */
+const threadWakesAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => {
+    const ref = parseScopedThreadKey(threadKey);
+    if (ref === null) return NO_WAKES;
+    const tasks = get(scheduledTaskSummariesByEnvironmentAtom).get(ref.environmentId) ?? null;
+    return resolveThreadWakes(
+      ref.threadId,
+      tasks,
+      (threadId) =>
+        get(
+          environmentThreadShells.quietThreadShellAtom({
+            environmentId: ref.environmentId,
+            threadId,
+          }),
+        )?.title ?? null,
+    );
+  }),
+);
+const NO_WAKES_ATOM = Atom.make(NO_WAKES);
+
 function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<ThreadWake> {
-  const tasks = useAtomValue(scheduledTaskSummariesByEnvironmentAtom, (byEnvironment) =>
-    threadRef === null ? null : (byEnvironment.get(threadRef.environmentId) ?? null),
+  return useAtomValue(
+    threadRef === null ? NO_WAKES_ATOM : threadWakesAtom(scopedThreadKey(threadRef)),
   );
-  if (threadRef === null) return NO_WAKES;
-  return resolveThreadWakes(threadRef.threadId, tasks);
 }
 
 function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
@@ -138,7 +158,7 @@ function ComposerRowAutomationChip({
       <MenuPopup
         side="top"
         align="end"
-        className="w-[min(20rem,calc(100vw-2rem))]"
+        className="w-[min(28rem,calc(100vw-2rem))]"
         {...composerFloatingLayerProps}
         {...(rowPlacement?.inMenu
           ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
@@ -201,7 +221,7 @@ export function ComposerRowWakeChip({
       <MenuPopup
         side="top"
         align="end"
-        className="w-[min(20rem,calc(100vw-2rem))]"
+        className="w-[min(28rem,calc(100vw-2rem))]"
         {...composerFloatingLayerProps}
         {...(rowPlacement?.inMenu
           ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
@@ -216,7 +236,7 @@ export function ComposerRowWakeChip({
                 <span className="min-w-0 flex-1 truncate">{wake.title}</span>
                 <MenuItemDetail truncate>{wakeWaitsOnDetail(wake, nowMs)}</MenuItemDetail>
               </MenuSubTrigger>
-              <MenuSubPopup className="w-[min(18rem,calc(100vw-2rem))]">
+              <MenuSubPopup className="w-[min(24rem,calc(100vw-2rem))]">
                 <div className="flex flex-col gap-0.5 px-2 py-1.5 text-sm">
                   <span className="break-words">{wake.title}</span>
                   <span className="break-words text-muted-foreground text-xs">

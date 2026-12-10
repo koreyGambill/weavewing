@@ -48,6 +48,26 @@ describe("resolveThreadWakes", () => {
     expect(summarizeThreadWakes([], NOW)).toBeNull();
   });
 
+  it("names the thread a wake waits on by its title, and by its id when it is unknown", () => {
+    const watched = ThreadId.make("mcp-launch-0123");
+    const followUp = {
+      ...review,
+      id: ScheduledTaskId.make("follow-up"),
+      schedule: {
+        type: "interval" as const,
+        everyMs: 60_000,
+        wakeWhen: { type: "thread_finished" as const, threadId: watched },
+      },
+    };
+    const titles = new Map([[watched, "Follow up after the payments review"]]);
+    const [named] = resolveThreadWakes(threadId, [followUp], (id) => titles.get(id) ?? null);
+    expect(named && wakeWaitsOnDetail(named, NOW)).toBe(
+      "when thread “Follow up after the payments review” finishes",
+    );
+    const [unknown] = resolveThreadWakes(threadId, [followUp], () => null);
+    expect(unknown?.event).toBe("When thread mcp-launch-0123 finishes");
+  });
+
   it("lists a wake that failed, last and with its error, and drops one that is done", () => {
     const failed = {
       ...deploy,
