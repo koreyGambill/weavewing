@@ -598,6 +598,17 @@ function EventTriggerFields(props: {
           Descendants must also belong to a selected trigger project.
         </Text>
       ) : null}
+      {event.saved.event === "run_ended" ? (
+        <FormField
+          label="Every (turns)"
+          value={event.everyTurns}
+          placeholder="1"
+          keyboardType="number-pad"
+          disabled={disabled}
+          borderTop
+          onChange={(everyTurns) => onChange((current) => ({ ...current, everyTurns }))}
+        />
+      ) : null}
       <FormField
         label="Cooldown (seconds)"
         value={event.cooldownSeconds}
@@ -619,6 +630,9 @@ function EventTriggerFields(props: {
         onChange={(coalesceSeconds) => onChange((current) => ({ ...current, coalesceSeconds }))}
       />
       <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        {event.saved.event === "run_ended"
+          ? "Every counts turn ends across all the threads above; leave it blank to run after every turn. "
+          : ""}
         Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events
         over the hourly run limit wait. The run's prompt ends with what happened.
       </Text>

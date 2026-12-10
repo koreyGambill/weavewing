@@ -8,6 +8,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   DEFAULT_REVIEW_TARGETS,
+  MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_REVIEW_RULES,
   type ScheduledTask,
@@ -283,6 +284,7 @@ describe("event trigger drafts", () => {
     { type: "event", event: "run_ended", threadIds: [], includeDescendants: false },
     { type: "event", event: "run_ended", threadIds: [thread], includeDescendants: true },
     { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
+    { type: "event", event: "run_ended", everyTurns: 5 },
   ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
     expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);
   });
@@ -352,6 +354,29 @@ describe("event trigger drafts", () => {
     ).toEqual({ ...schedule, coalesceSeconds: 3600 });
   });
 
+  it("runs a turn-end trigger every N turns and clears a stored count with 1", () => {
+    const schedule: ScheduledTaskEventSchedule = { type: "event", event: "run_ended" };
+    const setEvery = (stored: ScheduledTaskEventSchedule, everyTurns: string) =>
+      scheduleFromDraft(withEvent(stored, (event) => ({ ...event, everyTurns })));
+    expect(withEvent({ ...schedule, everyTurns: 5 }).event?.everyTurns).toBe("5");
+    expect(setEvery(schedule, " 3 ")).toEqual({ ...schedule, everyTurns: 3 });
+    expect(setEvery(schedule, String(MAX_EVENT_EVERY_TURNS))).toEqual({
+      ...schedule,
+      everyTurns: MAX_EVENT_EVERY_TURNS,
+    });
+    expect(setEvery({ ...schedule, everyTurns: 5 }, "")).toEqual({ ...schedule, everyTurns: 1 });
+    expect(setEvery(schedule, "")).toEqual(schedule);
+    for (const everyTurns of ["0", "1.5", String(MAX_EVENT_EVERY_TURNS + 1), "often"])
+      expect(setEvery(schedule, everyTurns)).toBeNull();
+  });
+
+  it("ignores a turn count on other events", () => {
+    const created: ScheduledTaskEventSchedule = { type: "event", event: "thread_created" };
+    expect(
+      scheduleFromDraft(withEvent(created, (event) => ({ ...event, everyTurns: "often" }))),
+    ).toEqual(created);
+  });
+
   it("stops adding watched threads at the limit", () => {
     let event = withEvent({ type: "event", event: "run_ended" }).event;
     if (!event) throw new Error("Missing event draft");
@@ -394,6 +419,7 @@ describe("event trigger drafts", () => {
     expect(edit((event) => ({ ...event, includeDescendants: true }))).toBe(true);
     expect(edit((event) => ({ ...event, cooldownSeconds: "5" }))).toBe(true);
     expect(edit((event) => ({ ...event, coalesceSeconds: "5" }))).toBe(true);
+    expect(edit((event) => ({ ...event, everyTurns: "3" }))).toBe(true);
   });
 });
 

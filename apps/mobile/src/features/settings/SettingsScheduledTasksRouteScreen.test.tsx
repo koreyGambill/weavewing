@@ -784,6 +784,14 @@ describe("event trigger editing", () => {
     });
   });
 
+  it("offers a turn count only on a turn-end trigger", () => {
+    const everyField = () => container.querySelector('input[aria-label="Every (turns)"]');
+    act(() => editEventTask({ type: "event", event: "run_ended", everyTurns: 5 }));
+    expect(everyField()).not.toBeNull();
+    act(() => editEventTask({ type: "event", event: "thread_created" }));
+    expect(everyField()).toBeNull();
+  });
+
   it("changes the trigger project without moving where the task runs", async () => {
     act(() =>
       editEventTask({ type: "event", event: "run_ended", projectId: ProjectId.make("project") }),

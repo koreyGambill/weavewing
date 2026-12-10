@@ -1,6 +1,7 @@
 import {
   DEFAULT_REVIEW_TARGETS,
   isWebhookDedupeTemplate,
+  MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
   MAX_REVIEW_INSTRUCTION_FILES,
@@ -96,6 +97,8 @@ export type EventTriggerDraft = {
   readonly includeDescendants: boolean;
   readonly cooldownSeconds: string;
   readonly coalesceSeconds: string;
+  /** Turn ends only: run on every this many; blank runs on every one. */
+  readonly everyTurns: string;
   /**
    * Set on a new trigger until its projects are chosen: it watches the task's own project, so
    * `projectIds` means nothing until `eventTriggerForRunProject` resolves it.
@@ -164,6 +167,7 @@ export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTr
     includeDescendants: schedule.includeDescendants === true,
     cooldownSeconds: schedule.cooldownSeconds === undefined ? "" : String(schedule.cooldownSeconds),
     coalesceSeconds: schedule.coalesceSeconds === undefined ? "" : String(schedule.coalesceSeconds),
+    everyTurns: schedule.everyTurns === undefined ? "" : String(schedule.everyTurns),
   };
 }
 
@@ -189,6 +193,13 @@ export function eventTriggerErrors(event: EventTriggerDraft): ReadonlyArray<stri
     errors.push("Cooldown must be whole seconds from 0 to 86400, or blank.");
   if (parseWholeSeconds(event.coalesceSeconds, 3600) === null)
     errors.push("Coalesce must be whole seconds from 0 to 3600, or blank.");
+  if (
+    event.saved.event === "run_ended" &&
+    parseWhole(event.everyTurns, 1, MAX_EVENT_EVERY_TURNS) === null
+  )
+    errors.push(
+      `Every must be a whole number of turns from 1 to ${MAX_EVENT_EVERY_TURNS}, or blank.`,
+    );
   if (event.projectIds?.length === 0)
     errors.push("Choose at least one trigger project, or All projects.");
   if (event.threadIds.length > MAX_EVENT_FILTER_THREADS)
@@ -251,9 +262,16 @@ export function eventScheduleFromDraft(
   const { saved } = event;
   const cooldownSeconds = parseWholeSeconds(event.cooldownSeconds, 86_400) ?? undefined;
   const coalesceSeconds = parseWholeSeconds(event.coalesceSeconds, 3600) ?? undefined;
+  // A save without everyTurns keeps the stored count, so clearing a stored count sends 1.
+  const everyTurns =
+    saved.event !== "run_ended"
+      ? undefined
+      : (parseWhole(event.everyTurns, 1, MAX_EVENT_EVERY_TURNS) ??
+        (saved.everyTurns === undefined ? undefined : 1));
   const timing = {
     ...(cooldownSeconds === undefined ? {} : { cooldownSeconds }),
     ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
+    ...(everyTurns === undefined ? {} : { everyTurns }),
   };
   const opened = eventTriggerDraft(saved);
   const selectedProjects = event.projectIds ?? [];
@@ -819,6 +837,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
           draft.schedule.event.includeDescendants,
           draft.schedule.event.cooldownSeconds,
           draft.schedule.event.coalesceSeconds,
+          draft.schedule.event.everyTurns,
         ]
       : null,
     draft.threadMode,
