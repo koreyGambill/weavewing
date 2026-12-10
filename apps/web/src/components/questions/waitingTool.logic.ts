@@ -97,8 +97,10 @@ export function waitingToolLists(
         readonly group?: string | undefined;
       },
       blocksThread = false,
+      setAside = false,
     ): WaitingToolRow => ({
-      key: `${threadKey}:${tab}:${item.group === undefined ? item.key : `group:${item.group}`}`,
+      // A group can have open and set-aside choices at once, and each list shows it as a row.
+      key: `${threadKey}:${tab}:${item.group === undefined ? item.key : `group:${item.group}${setAside ? ":deferred" : ""}`}`,
       tab,
       thread: ref,
       threadKey,
@@ -119,7 +121,7 @@ export function waitingToolLists(
     for (const item of collapseWaitingGroups(
       waiting.filter((item) => item.kind === "question" && item.state === "deferred"),
     ))
-      deferred.push(row("questions", item));
+      deferred.push(row("questions", item, false, true));
     for (const item of waiting)
       if (item.kind === "task" && waitsOnUser(item)) tasks.push(row("tasks", item));
     for (const answer of thread.waitingAnswers ?? []) {

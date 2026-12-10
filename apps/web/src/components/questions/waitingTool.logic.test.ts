@@ -137,6 +137,23 @@ describe("waitingToolLists", () => {
     expect(waitingBadge(grouped).count).toBe(2);
   });
 
+  it("keys a group's open row and its set-aside row apart", () => {
+    const split = waitingToolLists(
+      [
+        thread("design", 1, {
+          waiting: [
+            item("question", "Q1", "open", { group: "G1" }),
+            item("question", "Q2", "deferred", { group: "G1" }),
+          ],
+        }),
+      ],
+      [ENV],
+    );
+    expect(split.questions.map((row) => row.ref)).toEqual(["G1"]);
+    expect(split.deferred.map((row) => row.ref)).toEqual(["G1"]);
+    expect(split.deferred[0]!.key).not.toBe(split.questions[0]!.key);
+  });
+
   it("badges questions and tasks but not answers, flagging a stopped thread", () => {
     expect(waitingBadge(lists)).toEqual({ count: 4, blocking: true });
     expect(waitingBadge(filterWaitingLists(lists, "env-a:newer"))).toEqual({

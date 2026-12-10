@@ -31,7 +31,9 @@ vi.mock(import("./waitingOnYou"), () => ({
         {
           ...entry("t1", "Retry toast"),
           counts: [{ kind: "question", count: 2 }],
-          items: [{ kind: "question", ref: "Q12", key: "q12", title: "Keep the retry cap?" }],
+          items: [
+            { kind: "question", ref: "Q12", key: "q12", title: "Keep the retry cap?", rows: 1 },
+          ],
         } satisfies WaitingThread,
         entry("t2", "Webhook backoff"),
       ],

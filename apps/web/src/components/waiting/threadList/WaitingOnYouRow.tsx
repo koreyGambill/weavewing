@@ -274,7 +274,7 @@ function ThreadEntry({
     ...(thread.owedAnswers ? [trackedAnswerCountLabel(thread.owedAnswers, "owed")] : []),
   ].join(", ");
   const total = thread.counts.reduce((sum, entry) => sum + entry.count, 0);
-  const more = total - thread.items.length;
+  const more = total - thread.items.reduce((sum, item) => sum + item.rows, 0);
   const header = (
     <button
       type="button"

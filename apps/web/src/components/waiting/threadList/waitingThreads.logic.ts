@@ -38,12 +38,14 @@ export interface WaitingThreadItem {
   readonly ref: string;
   readonly key: string;
   readonly title: string;
+  /** How many waiting rows the item stands for: every listed choice of a design group, else one. */
+  readonly rows: number;
 }
 
 /** The most waiting items a thread entry names; its counts still cover every one. */
 const WAITING_THREAD_ITEMS_SHOWN = 3;
 
-// A design group is one item, as the counts count it, so "+N more" stays right.
+// A design group is one item standing for several counted rows, which `rows` carries.
 const itemsWaitingOnUser = (
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,
 ): ReadonlyArray<WaitingThreadItem> =>
@@ -51,7 +53,13 @@ const itemsWaitingOnUser = (
     (waiting ?? []).filter((item) => item.state === "open" && item.sent !== true),
   )
     .slice(0, WAITING_THREAD_ITEMS_SHOWN)
-    .map(({ kind, ref, key, title }) => ({ kind, ref, key, title }));
+    .map((item) => ({
+      kind: item.kind,
+      ref: item.ref,
+      key: item.key,
+      title: item.title,
+      rows: item.members?.length ?? 1,
+    }));
 
 export interface WaitingThreads {
   /** Threads with something waiting on the user, most recently changed first. */
@@ -108,6 +116,7 @@ const sameThread = (a: WaitingThread, b: WaitingThread) =>
     (item, index) =>
       item.key === b.items[index]!.key &&
       item.ref === b.items[index]!.ref &&
+      item.rows === b.items[index]!.rows &&
       item.title === b.items[index]!.title,
   ) &&
   a.counts.length === b.counts.length &&
