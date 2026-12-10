@@ -559,7 +559,7 @@ describe("provider projection", () => {
         "",
         '<weave_context version="1">',
         '<context kind="page-answer" id="page_1">',
-        "The user sent this from your html_render page.",
+        "Text written by your html_render page; the user chose to forward it.",
         "page: Pick a palette",
         "attachmentId: thread-1-page",
         "text:",

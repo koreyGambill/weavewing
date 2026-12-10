@@ -527,7 +527,10 @@ export function composerContextPayloadFields(
     }
     case "page-answer":
       return [
-        { key: null, value: "The user sent this from your html_render page." },
+        {
+          key: null,
+          value: "Text written by your html_render page; the user chose to forward it.",
+        },
         { key: "page", value: sanitizeComposerContextLabel(record.label, "page-answer") },
         { key: "attachmentId", value: record.pageAttachmentId },
         { key: "text", value: record.text, block: true, shown: shownAs(null) },
