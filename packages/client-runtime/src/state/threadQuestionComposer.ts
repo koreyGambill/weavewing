@@ -18,17 +18,22 @@ export function questionAnswerForComposer(
 
 /**
  * Every drafted answer to put in the composer once all draft writes settled, from whichever
- * workspace is newer. Null when a save failed, so nothing unsaved is queued.
+ * workspace is newer, or only those of the questions `only` names, such as a design group's.
+ * Null when a save failed, so nothing unsaved is queued.
  */
 export function draftedAnswersForComposer(
   threadId: string,
   shown: ThreadWorkspace | null,
   flushed: { readonly saved: ThreadWorkspace | null } | null,
+  only?: ReadonlySet<string>,
 ) {
   if (flushed === null) return null;
   const saved = flushed.saved;
   const latest = saved !== null && saved.revision > (shown?.revision ?? -1) ? saved : shown;
-  return (latest?.questions ?? []).filter(threadQuestionHasDraft).flatMap((question) => {
+  const questions = (latest?.questions ?? []).filter(
+    (question) => only === undefined || only.has(question.id),
+  );
+  return questions.filter(threadQuestionHasDraft).flatMap((question) => {
     const record = threadQuestionAnswerRecord(threadId, question);
     return record === null ? [] : [record];
   });

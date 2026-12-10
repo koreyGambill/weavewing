@@ -99,6 +99,22 @@ describe("draftedAnswersForComposer", () => {
     ).toEqual(["Q1"]);
   });
 
+  it("queues only a design group's choices, each reading as its prompt, pick and note", () => {
+    const shown = workspace([
+      open("Q1", draft(["pg"], 2)),
+      open("Q2", { ...draft(["lite"], 2), notes: "Smaller to ship." }),
+      open("Q3", draft(["pg"], 2)),
+    ]);
+    expect(
+      draftedAnswersForComposer("t1", shown, { saved: null }, new Set(["Q2", "Q3"]))?.map(
+        ({ questionId, question, choice, note }) => ({ questionId, question, choice, note }),
+      ),
+    ).toEqual([
+      { questionId: "Q2", question: "Prompt Q2", choice: "SQLite", note: "Smaller to ship." },
+      { questionId: "Q3", question: "Prompt Q3", choice: "Postgres", note: "" },
+    ]);
+  });
+
   it("queues nothing when a save failed", () => {
     expect(
       draftedAnswersForComposer("t1", workspace([open("Q1", draft(["pg"], 2))]), null),

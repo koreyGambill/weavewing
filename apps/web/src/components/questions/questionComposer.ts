@@ -91,11 +91,14 @@ export async function addDraftedAnswersToComposer(input: {
   readonly writer: ReturnType<typeof questionDraftWriter>;
   readonly saveDraft: SaveQuestionDraft<ThreadWorkspace>;
   readonly elsewhereTitle?: string | null;
+  /** Only these questions' answers, such as a design group's choices. */
+  readonly only?: ReadonlySet<string>;
 }): Promise<boolean> {
   const drafted = draftedAnswersForComposer(
     input.threadRef.threadId,
     input.workspace,
     await input.writer.flushAll(input.saveDraft),
+    input.only,
   );
   // A question the user is discussing in the composer stays a discussion, not an answer.
   const discussing = new Set(
