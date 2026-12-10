@@ -295,6 +295,11 @@ describe("responses decode in the mobile build from before the Weave rename", ()
             payload: { settings },
           }) as { payload: { settings: { worktreeProvider: string } } }
         ).payload.settings,
+        (
+          respond(WS_METHODS.serverGetConfig, { settings }) as {
+            settings: { worktreeProvider: string };
+          }
+        ).settings,
         respond(WS_METHODS.serverUpdateSettings, settings) as { worktreeProvider: string },
       ]) {
         assert.include(PRE_RENAME_WORKTREE_PROVIDERS, mapped.worktreeProvider, value);

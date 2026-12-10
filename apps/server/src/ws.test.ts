@@ -1203,12 +1203,28 @@ const rawRequest = (socket: WebSocket, id: string, tag: string, payload: unknown
   Effect.promise(
     () =>
       new Promise<RawFrame>((resolve, reject) => {
-        socket.on("message", (data) => {
+        const onMessage = (data: unknown) => {
           const message = JSON.parse(String(data)) as RawFrame;
-          if (message.requestId === id) resolve(message);
-        });
-        socket.once("error", reject);
-        socket.once("close", (code) => reject(new Error(`Socket closed (${code}) before ${tag}`)));
+          if (message.requestId !== id) return;
+          detach();
+          resolve(message);
+        };
+        const onError = (error: Error) => {
+          detach();
+          reject(error);
+        };
+        const onClose = (code: number) => {
+          detach();
+          reject(new Error(`Socket closed (${code}) before ${tag}`));
+        };
+        const detach = () => {
+          socket.off("message", onMessage);
+          socket.off("error", onError);
+          socket.off("close", onClose);
+        };
+        socket.on("message", onMessage);
+        socket.once("error", onError);
+        socket.once("close", onClose);
         socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
       }),
   );

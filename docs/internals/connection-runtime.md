@@ -187,7 +187,8 @@ ignores it on decode, as `WaitingCounts.qa` and `ScheduledTaskWebhookEndpoint.ur
 
 The mappings serve the mobile build shipped before the Weave rename, until a newer
 one replaces it. Clients built after the rename decode both names, so a mapping must
-not change what they receive.
+not change what they decode: some of them receive the older value on the wire and
+decode it back to the current one.
 [`clientWireCompat.test.ts`](../../apps/server/src/clientWireCompat.test.ts) holds the
 values that mobile build accepts for each mapped field, and fails when one can send a
 value outside them.
