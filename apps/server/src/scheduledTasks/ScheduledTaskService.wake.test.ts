@@ -252,6 +252,7 @@ it.effect("keeps a wake a single run in its thread and lets no client make or re
       expect(yield* refused(service.setEnabled({ id: task.id, enabled: false }))).toContain(
         "cannot be paused",
       );
+      expect(yield* refused(service.runNow({ id: task.id }))).toContain("cancel_wake");
       expect(
         yield* refused(
           Effect.flatMap(

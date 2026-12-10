@@ -2879,6 +2879,9 @@ export const layer = Layer.effect(
       "ScheduledTaskService.runNow",
     )(function* (input: ScheduledTaskRunNowInput, options?: { readonly byAgent?: boolean }) {
       const task = yield* loadTask(input.id);
+      // A wake fires once, on its own time or condition; nothing runs it early.
+      if (task.wake === true)
+        return yield* taskError(wakeIsNotATask(task.id), { taskId: input.id });
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
