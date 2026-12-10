@@ -2804,7 +2804,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             driver,
             ...(owner.finalized ? { sessionScoped: true } : {}),
             turnItem: {
-              id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
+              // Agents number compactions per session, so the thread and turn scope the row.
+              id: providerTurnItemId(
+                `${owner.input.threadId}:${owner.nativeThreadId}:${owner.providerTurnId}:${nativeItemId}`,
+              ),
               threadId: owner.input.threadId,
               runId: owner.input.runId,
               nodeId: owner.input.rootNodeId,

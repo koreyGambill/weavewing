@@ -223,7 +223,7 @@ const make = Effect.gen(function* () {
       WHERE is_current = 1 AND retired = 0 AND json_extract(payload_json, '$.state') = 'proposed'
       UNION
       SELECT thread_id FROM orchestration_v2_projection_threads
-      WHERE json_extract(payload_json, '$.recordDraftCount') > 0
+      WHERE deleted_at IS NULL AND json_extract(payload_json, '$.recordDraftCount') > 0
     `.pipe(
       Effect.map((rows) => rows.map((row) => row.thread_id)),
       Effect.mapError(storage),

@@ -770,13 +770,14 @@ const pollProtocolMethods = (events: Queue.Queue<EffectAcpProtocol.AcpProtocolLo
 const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
   environment: Readonly<Record<string, string>>,
   prepareAttachments = false,
+  name = "instruction-compaction",
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const selfInvocation = yield* resolveSelfInvocation();
   const mockAgentPath = yield* bundledMockAgentPath;
   const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
   const instanceId = ProviderInstanceId.make("acp-test-instruction-compaction");
-  const threadId = ThreadId.make("thread-acp-instruction-compaction");
+  const threadId = ThreadId.make(`thread-acp-${name}`);
   yield* (yield* McpProviderSessions.McpProviderSessions).set({
     environmentId: EnvironmentId.make("environment-acp-instruction-compaction"),
     threadId,
@@ -857,7 +858,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
   const modelSelection = { instanceId, model: "default" } as const;
   const runtime = yield* adapter.openSession({
     threadId,
-    providerSessionId: ProviderSessionId.make("provider-session-acp-instruction-compaction"),
+    providerSessionId: ProviderSessionId.make(`provider-session-acp-${name}`),
     modelSelection,
     runtimePolicy,
   });
@@ -2663,6 +2664,45 @@ describe("AcpAdapterV2", () => {
       const recorded = yield* nextCompaction;
       assert.isTrue(recorded.sessionScoped);
       assert.deepInclude(recorded.turnItem, { runId: runIdOf(1), title: "Context compacted" });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("gives each thread's first reported compaction its own turn item", () =>
+    Effect.gen(function* () {
+      const compacted = { success: true, outcome: "applied", trigger: "threshold" };
+      const ids = [];
+      for (const name of ["compaction-thread-a", "compaction-thread-b"]) {
+        const harness = yield* makeInstructionCompactionHarness({}, false, name);
+        yield* harness.runTurn("Start work.");
+        yield* harness.idleCopilotSessionEvent({
+          type: "session.compaction_complete",
+          data: compacted,
+        });
+        const recorded = yield* harness.nextCompaction;
+        assert.equal(recorded.turnItem.threadId, ThreadId.make(`thread-acp-${name}`));
+        ids.push(recorded.turnItem.id);
+      }
+      assert.notEqual(ids[0], ids[1]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("gives a compaction id the agent reuses on a later turn its own turn item", () =>
+    Effect.gen(function* () {
+      const { runTurn, idleSessionUpdate, nextCompaction, runIdOf } =
+        yield* makeInstructionCompactionHarness({});
+      const compaction = {
+        sessionUpdate: "compaction_update",
+        compactionId: "compact-1",
+        status: "completed",
+      } as const;
+      yield* runTurn("Start work.");
+      yield* idleSessionUpdate(compaction);
+      const first = yield* nextCompaction;
+      yield* runTurn("Continue work.");
+      yield* idleSessionUpdate(compaction);
+      const second = yield* nextCompaction;
+      assert.deepEqual([first.turnItem.runId, second.turnItem.runId], [runIdOf(1), runIdOf(2)]);
+      assert.notEqual(first.turnItem.id, second.turnItem.id);
     }).pipe(Effect.provide(layerTest)),
   );
 
