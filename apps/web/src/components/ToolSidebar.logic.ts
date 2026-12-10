@@ -630,9 +630,9 @@ const RETIRED_VIEWS: Partial<
   context: { view: "details", section: "details:inspect" },
   // Status sources were removed; their alerts landed in the inbox.
   status: { view: "inbox" },
-  // Alerts and Waiting on you merged into the Inbox as tabs.
+  // Alerts merged into the Inbox as a tab; Waiting on you became the Waiting tool.
   alerts: { view: "inbox" },
-  waiting: { view: "inbox" },
+  waiting: { view: "questions" },
 };
 
 export const WORK_TABS = ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const;

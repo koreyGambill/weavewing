@@ -125,7 +125,7 @@ describe("side area", () => {
         toolOrder: ["alerts", "waiting", "checklist", "automations", "inbox", "calendar"],
       }).toolGroups,
     );
-    expect(order.slice(0, 4)).toEqual(["inbox", "checklist", "automations", "calendar"]);
+    expect(order.slice(0, 4)).toEqual(["inbox", "questions", "checklist", "automations"]);
   });
 
   it("returns a floated tool to the still-open side panel", () => {
@@ -150,8 +150,12 @@ describe("side area", () => {
     },
   );
 
-  it.each(["alerts", "waiting"])("opens a stored %s view, now merged, as the Inbox", (retired) => {
-    expect(restoreSideArea({ ...basePanel, view: retired })).toMatchObject({ view: "inbox" });
+  it("opens a stored alerts view, now merged, as the Inbox", () => {
+    expect(restoreSideArea({ ...basePanel, view: "alerts" })).toMatchObject({ view: "inbox" });
+  });
+
+  it("opens a stored Waiting on you view as the Waiting tool", () => {
+    expect(restoreSideArea({ ...basePanel, view: "waiting" })).toMatchObject({ view: "questions" });
   });
 
   it("stores Questions behind a recognized view id so a downgrade keeps panel settings", () => {
@@ -453,7 +457,7 @@ describe("side area", () => {
     ["environments", { view: "details", section: "details:environments" }],
     ["inspect", { view: "details", section: "details:inspect" }],
     ["automations", { view: "automations" }],
-    ["waiting", { view: "inbox" }],
+    ["waiting", { view: "questions" }],
     ["inbox", { view: "inbox" }],
     ["calendar", { view: "calendar" }],
     ["status", { view: "inbox" }],
