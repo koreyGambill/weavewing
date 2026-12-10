@@ -100,6 +100,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const setUtc = useSideToolPreferences((preferences) => preferences.setUtc);
   const nowMs = minuteTickMs(useNowMinute());
   const listRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const inventory = useAutomationInventory(connected);
   const deletable = useDeletableEnvironments(connected);
   const creatable = useCreatableEnvironments(connected);
@@ -124,14 +125,16 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the side panel, including after focus fell back to the page.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the tool or its side panel, including after focus fell back to the page.
   useEffect(() => {
     if (selectedKey === null || tab !== "rules") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
       const inPanel = target === null || target === document.body;
-      if (!inPanel && !target?.closest("[data-side-area]")) return;
+      // The tool also opens as a page and in a tile, where no side panel surrounds it.
+      const inTool = target !== null && rootRef.current?.contains(target) === true;
+      if (!inPanel && !inTool && !target?.closest("[data-side-area]")) return;
       // Menus and dialogs close themselves first.
       if (target?.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
       event.preventDefault();
@@ -333,6 +336,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
 
   return (
     <Tabs.Root
+      ref={rootRef}
       value={tab}
       onValueChange={(value) => setTab(value === "runs" ? "runs" : "rules")}
       className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col text-xs"

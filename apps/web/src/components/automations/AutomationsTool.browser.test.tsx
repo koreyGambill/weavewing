@@ -274,3 +274,14 @@ it("says when no automation reaches the scoped thread and offers a way out", asy
   await click(screen.getByRole("button", { name: "Show all threads" }));
   await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
 });
+
+it("returns from a rule's detail on Escape outside the side panel, as on its page or in a tile", async () => {
+  using _now = setup();
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await expect.element(screen.getByRole("heading", { name: "Idle check-in" })).toBeInTheDocument();
+  (screen.getByRole("button", { name: "Run now" }).element() as HTMLElement).focus();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toHaveFocus();
+});
