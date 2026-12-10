@@ -217,7 +217,10 @@ for the security model.
 
 `xwing app test` runs CI's fast checks for your branch's changes: format and lint of the
 changed files, `knip:check` when code or a manifest changes, the generated GraphQL checks, typecheck
-of the affected packages and their dependents, and the test files beside the changed files. It also
+of the affected packages and their dependents, the test files beside the changed files, and the
+test files that import a changed module or sit beside a module that does. A test that imports a
+changed module only through a package entry, such as `@weave/contracts`, runs only when 25 or fewer
+tests import that entry; the summary names the entries it left to CI. It also
 runs the checks that read other files: the agent context budget when the server is affected, and
 React Compiler coverage for only the changed web and mobile files. It maps
 files to packages with [ci-changes.cjs](../../.github/scripts/ci-changes.cjs), as CI does. It
