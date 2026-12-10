@@ -982,3 +982,53 @@ describe("image file previews", () => {
     await expect.element(screen.getByText("100%")).toBeVisible();
   });
 });
+
+describe("rendered Markdown previews", () => {
+  it("keeps the rendered file and its scroll while the thread changes the workspace", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const contents = Array.from({ length: 300 }, (_, i) => `Paragraph ${i}.`).join("\n\n");
+    const preview = (mutation: string) => {
+      // Each refetch returns a new object with the same contents.
+      state.file = {
+        relativePath: "notes.md",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          {filePreview("notes.md", mutation)}
+        </div>
+      );
+    };
+    const scroller = (from: Element) => {
+      for (let node = from.parentElement; node; node = node.parentElement) {
+        if (
+          node.scrollHeight > node.clientHeight + 100 &&
+          /auto|scroll/.test(getComputedStyle(node).overflowY)
+        ) {
+          return node;
+        }
+      }
+      throw new Error("The rendered Markdown has no scroll container");
+    };
+    await using screen = await render(preview("mutation-1"));
+    await expect.element(screen.getByText("Paragraph 299.")).toBeInTheDocument();
+    const paragraph = screen.getByText("Paragraph 150.").element();
+    const container = scroller(paragraph);
+    container.scrollTop = 2000;
+    await vi.waitFor(() => expect(container.scrollTop).toBe(2000));
+
+    await screen.rerender(preview("mutation-2"));
+    await screen.rerender(preview("mutation-3"));
+
+    expect(screen.getByText("Paragraph 150.").element(), "the rendered file was remounted").toBe(
+      paragraph,
+    );
+    expect(container.scrollTop).toBe(2000);
+  });
+});
