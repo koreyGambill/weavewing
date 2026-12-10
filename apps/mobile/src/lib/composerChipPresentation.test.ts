@@ -114,4 +114,11 @@ describe("contextChipPresentation", () => {
   it("draws a mentioned machine as a machine, not the generic file chip", () => {
     expect(contextChipPresentation("environment")).toEqual({ accent: "#3f9a4f", icon: "server" });
   });
+
+  it("draws a page answer as a message, not the unavailable chip", () => {
+    expect(contextChipPresentation("page-answer")).toEqual({
+      accent: "#7f8793",
+      icon: "message-circle",
+    });
+  });
 });

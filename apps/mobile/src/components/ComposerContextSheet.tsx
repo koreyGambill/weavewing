@@ -381,6 +381,12 @@ export function ComposerContextSheet(props: {
               />
             ) : null}
             {record.kind === "response" ? <SentRecordSections record={record} /> : null}
+            {record.kind === "page-answer" ? (
+              <View className="gap-3">
+                <ContextField label="Page" value={record.title} />
+                <ContextField label="Text" value={record.text} />
+              </View>
+            ) : null}
             {record.kind === "skill" ? (
               <View className="gap-3">
                 <ContextField label="Skill" value={record.name} />

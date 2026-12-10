@@ -51,6 +51,8 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   response: { accent: "#7f8793", icon: null },
   // A QA change the message discusses, added by the waiting list's Discuss.
   "waiting-item": { accent: "#7f8793", icon: "message-circle" },
+  // Text an html_render page added to the composer when the user clicked one of its buttons.
+  "page-answer": { accent: "#7f8793", icon: "message-circle" },
 } as const satisfies Record<string, ContextChipPresentation>;
 
 const CHIP_CONTRAST = 5;
