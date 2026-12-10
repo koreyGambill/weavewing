@@ -349,9 +349,9 @@ export const ThreadDesignAskInput = Schema.Struct({
           why: Schema.optional(DesignText(500)),
           recommended: Schema.optional(Schema.Boolean),
           marks: Schema.optional(
-            Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(24))).check(
-              Schema.isMaxLength(3),
-            ),
+            Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(24)))
+              .check(Schema.isMaxLength(3))
+              .annotate({ description: 'Short labels such as "current"; not for recommending.' }),
           ),
           mock: Schema.optional(
             Schema.String.check(
