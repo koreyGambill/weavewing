@@ -5,6 +5,8 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 
+import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
 import { randomUUID } from "../../lib/utils";
@@ -77,6 +79,9 @@ export function useStagePageAnswer(
           return refuse(notAdded, "The page's answer is empty.");
       }
     }
+    // A fork shows its parent's pages, whose answers the server would drop from this thread.
+    if (!pageAnswerBelongsToThread(page.attachmentId, threadRef.threadId))
+      return refuse(notAdded, "This page came from another thread, so its answers go there.");
     if (!canSend)
       return refuse(notAdded, "This connection can read this thread but not send to it.");
     if (shell !== null && isProviderNativeSubagentThread(shell.source))

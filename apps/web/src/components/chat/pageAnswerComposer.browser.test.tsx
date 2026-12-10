@@ -27,7 +27,10 @@ function setup(input: { readonly canSend: boolean }) {
   session.canSend = input.canSend;
 }
 
-const PAGE = { attachmentId: "thread-page-1b9f2c3d-0000-4000-8000-000000000001", title: "Palette" };
+const pageOf = (threadId: string) => ({
+  attachmentId: `${threadId}-1b9f2c3d-0000-4000-8000-000000000001`,
+  title: "Palette",
+});
 
 const PICKER = `<!doctype html><html><body>
   <button id="harbor">Harbor</button>
@@ -86,8 +89,16 @@ function threadFixture(id: string) {
   };
 }
 
-function Page(props: { readonly src: string; readonly thread: ReturnType<typeof threadFixture> }) {
-  const onAnswer = useStagePageAnswer(props.thread.threadRef, PAGE);
+function Page(props: {
+  readonly src: string;
+  readonly thread: ReturnType<typeof threadFixture>;
+  /** The thread that made the page; a fork shows pages its parent made. */
+  readonly pageThreadId?: string;
+}) {
+  const onAnswer = useStagePageAnswer(
+    props.thread.threadRef,
+    pageOf(props.pageThreadId ?? props.thread.threadRef.threadId),
+  );
   return (
     <>
       <button type="button">Send</button>
@@ -110,7 +121,7 @@ it("stages each clicked choice in the thread's composer as a chip of its own", a
   expect(thread.draft()?.pageAnswers).toEqual([
     expect.objectContaining({
       kind: "page-answer",
-      pageAttachmentId: PAGE.attachmentId,
+      pageAttachmentId: pageOf("thread-page-stage").attachmentId,
       title: "Palette",
       text: "Palette: Harbor\nNote: warmer greys",
     }),
@@ -220,4 +231,25 @@ it("adds an answer the page sends without a click, and ignores one from another 
   );
   await delivered;
   expect(thread.draft()?.pageAnswers.map((record) => record.text)).toEqual(["Palette: Harbor"]);
+});
+
+it("refuses an answer from a page another thread made, as a fork shows its parent's pages", async () => {
+  setup({ canSend: true });
+  using thread = threadFixture("thread-page-fork");
+  using picker = pageUrl(PICKER);
+  using reports = pageStatuses();
+  await using screen = await render(
+    <Page src={picker.url} thread={thread} pageThreadId="thread-page-parent" />,
+  );
+  using toast = vi.spyOn(toastManager, "add");
+  const frame = page.frameLocator(screen.getByTitle("Palette"));
+
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() =>
+    expect(reports.statuses.at(-1)).toBe(
+      "refused: This page came from another thread, so its answers go there.",
+    ),
+  );
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  expect(thread.draft()?.pageAnswers ?? []).toEqual([]);
 });
