@@ -353,6 +353,8 @@ describe("sidebar cross-machine project identity", () => {
       await page.viewport(380, 620);
       const previousSettings = getClientSettings();
       localStorage.setItem("weave:sidebar:group-by:v1", JSON.stringify("project"));
+      // This test asserts the activity order; the default is the fixed one.
+      localStorage.setItem("weave:sidebar:thread-order", JSON.stringify("recency"));
       __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
       setupMocks(primary);
       try {
@@ -385,6 +387,7 @@ describe("sidebar cross-machine project identity", () => {
         expect(weavewingFolder?.querySelector("img")?.getAttribute("src")).toBe(MARK_DATA_URL);
       } finally {
         localStorage.removeItem("weave:sidebar:group-by:v1");
+        localStorage.removeItem("weave:sidebar:thread-order");
         __setClientSettingsForTests(previousSettings);
       }
     },
