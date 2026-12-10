@@ -264,3 +264,22 @@ it("keeps rendered posts when an unrelated channel list update arrives", async (
     .toBeVisible();
   expect(postRenders()).toBe(before);
 });
+
+it("reads only a few post bounds when the scrollback scrolls", async () => {
+  const posts = Array.from({ length: 300 }, (_, index) => post(index + 1));
+  const mounted = await mountFeed([feed], posts);
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Backup report 300")).toBeVisible();
+  const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
+  using bounds = vi.spyOn(Element.prototype, "getBoundingClientRect");
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight / 2;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  const postReads = () =>
+    bounds.mock.contexts.filter(
+      (element) => element instanceof HTMLElement && element.dataset.channelPost !== undefined,
+    ).length;
+  expect(postReads()).toBeGreaterThan(0);
+  expect(postReads()).toBeLessThan(60);
+});

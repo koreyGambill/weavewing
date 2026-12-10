@@ -53,11 +53,25 @@ function reconcile(
   };
 }
 
+function postRows(viewport: HTMLElement): HTMLElement[] {
+  return [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")];
+}
+
+/** Rows stack in document order, so bisection finds the first one ending below `top`. */
+function firstRowEndingBelow(rows: readonly HTMLElement[], top: number): number {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (rows[middle]!.getBoundingClientRect().bottom > top) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
 function firstVisiblePost(viewport: HTMLElement) {
-  const top = viewport.getBoundingClientRect().top;
-  return [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")].find(
-    (row) => row.getBoundingClientRect().bottom > top,
-  );
+  const rows = postRows(viewport);
+  return rows[firstRowEndingBelow(rows, viewport.getBoundingClientRect().top)];
 }
 
 function positionInViewport(row: HTMLElement, viewport: HTMLElement): number {
@@ -66,11 +80,12 @@ function positionInViewport(row: HTMLElement, viewport: HTMLElement): number {
 
 function visiblePostIds(viewport: HTMLElement): Set<number> {
   const { top, bottom } = viewport.getBoundingClientRect();
+  const rows = postRows(viewport);
   const visible = new Set<number>();
-  for (const row of viewport.querySelectorAll<HTMLElement>("[data-channel-post]")) {
-    const bounds = row.getBoundingClientRect();
-    if (bounds.top >= bottom) break;
-    if (bounds.bottom > top) visible.add(Number(row.dataset.channelPost));
+  for (let index = firstRowEndingBelow(rows, top); index < rows.length; index++) {
+    const row = rows[index]!;
+    if (row.getBoundingClientRect().top >= bottom) break;
+    visible.add(Number(row.dataset.channelPost));
   }
   return visible;
 }
