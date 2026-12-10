@@ -1,25 +1,35 @@
 import { render } from "../../../test/render";
-import { DEFAULT_UNIFIED_SETTINGS } from "@weave/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
-import type { ScopedSettingsPatch } from "./scopedSettings";
+import { resolveSettingsScope } from "./settingsScope";
+
+const environment = (id: string, disabledGuideTopics: readonly string[]) => ({
+  environmentId: EnvironmentId.make(id),
+  label: id,
+  connection: { phase: "connected" as const },
+  serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, disabledGuideTopics } },
+});
 
 const state = vi.hoisted(() => ({
-  disabled: [] as ReadonlyArray<string>,
-  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  environments: [] as ReturnType<typeof environment>[],
+  runPlan: vi.fn(),
 }));
 
+vi.mock(import("./SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: (() => ({
+    scope: resolveSettingsScope({}, [], state.environments),
+    environments: state.environments,
+    targets: state.environments.map((entry) => ({ settings: entry.serverConfig.settings })),
+  })) as never,
+}));
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
-  useScopedSettings: (() => ({
-    ...DEFAULT_UNIFIED_SETTINGS,
-    disabledGuideTopics: state.disabled,
-  })) as never,
-  useScopedSettingsMixed: () => false,
-  useUpdateScopedSettings: () => state.updateSettings,
+  useRunScopedPlan: () => state.runPlan,
 }));
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
@@ -35,26 +45,25 @@ vi.mock(import("./settingsLayout"), async (original) => ({
 
 import { AgentGuideSettings } from "./AgentGuideSettings";
 
-it("turns a guide topic off and back on without touching the others", async () => {
-  state.disabled = [];
-  const screen = await render(<AgentGuideSettings />);
-  state.updateSettings.mockReset().mockImplementation((patch) => {
-    state.disabled = patch.disabledGuideTopics ?? state.disabled;
-    void screen.rerender(<AgentGuideSettings />);
-  });
+it("shows each topic's own state and switches one topic per environment", async () => {
+  state.environments = [environment("Laptop", ["design-choices"]), environment("Server", [])];
+  await render(<AgentGuideSettings />);
 
-  await expect.element(page.getByText("Design choices")).toBeVisible();
   const pages = page.getByRole("switch", { name: "Agent guide: Inline pages" });
   await expect.element(pages).toBeChecked();
-
-  await userEvent.click(pages);
-  expect(state.updateSettings).toHaveBeenLastCalledWith({ disabledGuideTopics: ["pages"] });
-  await expect.element(pages).not.toBeChecked();
+  await expect.element(page.getByText("Design choices")).toBeVisible();
   await expect
     .element(page.getByRole("switch", { name: "Agent guide: Design choices" }))
-    .toBeChecked();
+    .not.toBeChecked();
 
   await userEvent.click(pages);
-  expect(state.updateSettings).toHaveBeenLastCalledWith({ disabledGuideTopics: [] });
-  await expect.element(pages).toBeChecked();
+  const [environments, planner] = state.runPlan.mock.lastCall!;
+  expect(
+    planner(environments).serverWrites.map(
+      ({ label, patch }: { label: string; patch: unknown }) => [label, patch],
+    ),
+  ).toEqual([
+    ["Laptop", { disabledGuideTopics: ["design-choices", "pages"] }],
+    ["Server", { disabledGuideTopics: ["pages"] }],
+  ]);
 });
