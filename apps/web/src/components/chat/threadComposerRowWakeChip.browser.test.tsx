@@ -43,7 +43,8 @@ it("shows a thread's wakes with what each waits on, and cancels one", async () =
     />,
   );
   const chip = screen.getByRole("button", { name: /^2 wakes: Check the deploy/ });
-  await expect.element(chip).toHaveTextContent(/^2· in \d+/);
+  await expect.element(chip).toBeVisible();
+  expect(chip.element().textContent).toMatch(/^2\W+in \d+d$/);
   await chip.click();
   await page.getByRole("menuitem", { name: /Merge after review/ }).click();
   await expect.element(page.getByText("When task review finishes").last()).toBeVisible();
