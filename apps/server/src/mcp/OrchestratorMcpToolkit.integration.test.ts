@@ -674,6 +674,17 @@ describe("orchestrator MCP toolkit", () => {
               .map(({ thread }) => thread.threadId)
               .toSorted(),
           ).toEqual([anotherLead, parentThreadId].toSorted());
+          const reused = yield* invoke("weave_thread_group_update", {
+            action: "create_initiative",
+            groupId: initiativeId,
+            name: "Overwritten",
+          });
+          expect(reused.isError).toBe(true);
+          const afterReuse = yield* groups.list();
+          expect(afterReuse.groups.find(({ id }) => id === initiativeId)).toMatchObject({
+            name: "Checkout reliability",
+            leadThread: { threadId: parentThreadId },
+          });
         }
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
