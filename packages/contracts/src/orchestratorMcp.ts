@@ -37,8 +37,8 @@ import {
 } from "./baseSchemas.ts";
 import {
   ScheduledTaskRunStatus,
+  ScheduledTaskAgentUpsertSchedule,
   ScheduledTaskSchedule,
-  ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import {
@@ -82,13 +82,13 @@ export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema
 
 // OpenCode 1.15 serializes nested MCP union objects as JSON strings; decode that form at the boundary.
 const OrchestratorMcpScheduleFromJsonString = Schema.fromJsonString(
-  ScheduledTaskUpsertSchedule,
+  ScheduledTaskAgentUpsertSchedule,
 ).annotate({
   description: "JSON-text schedule. Prefer the object form.",
 });
 
 const OrchestratorMcpSchedule = Schema.Union([
-  ScheduledTaskUpsertSchedule,
+  ScheduledTaskAgentUpsertSchedule,
   OrchestratorMcpScheduleFromJsonString,
 ]).annotate({
   description:

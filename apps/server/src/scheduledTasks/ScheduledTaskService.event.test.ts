@@ -170,6 +170,7 @@ const withService = <A, E, R>(
       subject: string,
       keyPrefix: string,
     ) => Effect.Effect<void, SqlError, SqlClient.SqlClient>,
+    counted: (expected: number) => Effect.Effect<void, SqlError, SqlClient.SqlClient>,
   ) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
@@ -188,7 +189,17 @@ const withService = <A, E, R>(
         );
         while (!(yield* isQueued)) yield* Queue.take(updates);
       });
-    return yield* body(service, queued);
+    /** Waits until the every-N-turns task's count reads `expected`. */
+    const counted = (expected: number) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const isCounted = sql<{ turn_count: number }>`SELECT turn_count FROM scheduled_tasks
+          WHERE json_extract(schedule_json, '$.everyTurns') IS NOT NULL`.pipe(
+          Effect.map((rows) => rows[0]?.turn_count === expected),
+        );
+        while (!(yield* isCounted)) yield* Queue.take(updates);
+      });
+    return yield* body(service, queued, counted);
   }).pipe(Effect.provide(f.layer));
 
 const insertThread = (
@@ -817,6 +828,138 @@ it.effect("a failed dispatch keeps the event and retries a minute later", () =>
         const launches = yield* Ref.get(f.launches);
         expect(launches).toHaveLength(1);
         expect(launches[0]).toContain("A turn ended (completed) on thread thread:a.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const everyTurns = (n: number) => ({ type: "event", event: "run_ended", everyTurns: n });
+
+it.effect("an every-N-turns rule counts turn ends across threads and fires on the Nth", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        yield* service.upsert(yield* decode({ ...input, schedule: everyTurns(3) }));
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* counted(1);
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* counted(2);
+        expect((yield* service.list()).tasks[0]).toMatchObject({ turnCount: 2 });
+        const [summaries] = yield* service
+          .subscribeSummaries()
+          .pipe(Stream.take(1), Stream.runCollect);
+        expect(summaries?.tasks[0]).toMatchObject({ turnCount: 2 });
+        // A replayed turn end is not counted again, so the third turn is a2's.
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(0);
+        yield* f.publish(yield* runEnded("run:a2", "thread:a", "message:run:a2", { ordinal: 2 }));
+        yield* queued("thread:a", "run:run:a2");
+        yield* counted(0);
+        yield* f.tick;
+        const launches = yield* Ref.get(f.launches);
+        expect(launches).toHaveLength(1);
+        expect(launches[0]).toContain("on thread thread:a.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("an every-N-turns count survives a restart", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* withService(f, (service, _queued, counted) =>
+      Effect.gen(function* () {
+        yield* service.upsert(yield* decode({ ...input, schedule: everyTurns(2) }));
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* counted(1);
+      }),
+    );
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        expect((yield* service.list()).tasks[0]).toMatchObject({ turnCount: 1 });
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* queued("thread:b", "run:run:b1");
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a rule paused mid-count keeps its count and counts no turns while paused", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    for (const thread of ["thread:a", "thread:b", "thread:c", "thread:marker"]) {
+      yield* insertThread(thread);
+    }
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* decode({ ...input, title: "Counted", schedule: everyTurns(2) }),
+        );
+        // Turn ends are handled in order, so this task queuing the marker turn means b1 was handled.
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            title: "Marker",
+            schedule: { type: "event", event: "run_ended", threadIds: ["thread:marker"] },
+          }),
+        );
+        const counter = Effect.map(service.list(), ({ tasks }) =>
+          tasks.find((candidate) => candidate.id === task.id),
+        );
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* counted(1);
+        yield* service.setEnabled({ id: task.id, enabled: false });
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* f.publish(yield* runEnded("run:m1", "thread:marker"));
+        yield* queued("thread:marker", "run:run:m1");
+        yield* service.setEnabled({ id: task.id, enabled: true });
+        // An edit that keeps the count setting keeps the count, even from a client that omits it.
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            id: task.id,
+            title: "Renamed",
+            schedule: { type: "event", event: "run_ended" },
+          }),
+        );
+        expect(yield* counter).toMatchObject({ turnCount: 1, schedule: { everyTurns: 2 } });
+        // Had b1 counted while paused, c1 would start a new count and queue nothing.
+        yield* f.publish(yield* runEnded("run:c1", "thread:c"));
+        yield* queued("thread:c", "run:run:c1");
+        yield* f.tick;
+        const launches = yield* Ref.get(f.launches);
+        expect(launches.filter((prompt) => prompt.includes("on thread thread:c."))).toHaveLength(1);
+        expect(launches.filter((prompt) => prompt.includes("on thread thread:b."))).toHaveLength(0);
+        // A new count setting starts counting again.
+        yield* service.upsert(yield* decode({ ...input, id: task.id, schedule: everyTurns(3) }));
+        expect(yield* counter).toMatchObject({ turnCount: 0 });
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("only a turn-ended trigger can count turns", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const error = yield* service
+          .upsert(
+            yield* decode({
+              ...input,
+              schedule: { type: "event", event: "thread_created", everyTurns: 2 },
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(error.message).toBe("Only a turn-ended trigger can count turns.");
       }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

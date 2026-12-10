@@ -146,10 +146,15 @@ tasks run at most 12 times an hour unless **Limits** sets another number; events
 over it wait for the next hour. A task that runs when a turn ends waits 60 seconds
 per thread by default. Threads a task starts, and its own turns, never trigger it.
 
+To run less often than every turn, set **Every** to a number of turns. The task then
+counts turn ends across all the threads it watches and runs on every one that reaches
+the number; the count keeps through a pause and a restart, and starts over when you
+change the number. Automations shows how many turns are left, such as "In 3 turns".
+
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. Open an existing event task there to
 edit its filters, cooldown, and coalesce time; use web or desktop to change which
-event starts a saved task.
+event starts a saved task or how many turns it counts. Saving there keeps the count.
 
 **Limits** caps each run of the task: its cost in dollars, its tokens, how many
 subagents it may start, and runs per hour. In threads the task started, including

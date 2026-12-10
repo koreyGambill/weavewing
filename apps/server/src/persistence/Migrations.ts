@@ -142,6 +142,7 @@ import Migration0129 from "./Migrations/129_ChannelUnacknowledgedIndex.ts";
 import Migration0130 from "./Migrations/130_ChannelPostingRates.ts";
 import Migration0131 from "./Migrations/131_ChannelGuidance.ts";
 import Migration0132 from "./Migrations/132_ChannelHourlyLimits.ts";
+import Migration0133 from "./Migrations/133_ScheduledTaskTurnCounts.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -277,6 +278,7 @@ const migrationEntries = [
   [130, "ChannelPostingRates", Migration0130, false],
   [131, "ChannelGuidance", Migration0131, false],
   [132, "ChannelHourlyLimits", Migration0132, true],
+  [133, "ScheduledTaskTurnCounts", Migration0133, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

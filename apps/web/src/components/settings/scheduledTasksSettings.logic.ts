@@ -8,6 +8,7 @@ import {
 } from "@weave/contracts";
 import {
   EnvironmentId,
+  MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
   type ProjectId,
@@ -154,6 +155,8 @@ export interface DraftState {
   readonly eventProjectIds: ReadonlyArray<ProjectId> | null | undefined;
   readonly eventCooldownSeconds: string;
   readonly eventCoalesceSeconds: string;
+  /** Run on every this many turn ends; blank runs on every one. */
+  readonly eventEveryTurns: string;
   /** Set when the automation reviews threads instead of running a turn. */
   readonly review: ReviewDraft | null;
   readonly maxRunsPerHour: string;
@@ -179,6 +182,7 @@ export const EVENT_DRAFT_DEFAULTS = {
   eventProjectIds: undefined,
   eventCooldownSeconds: "",
   eventCoalesceSeconds: "",
+  eventEveryTurns: "",
 } as const;
 
 function parseWhole(value: string, minimum: number, maximum: number): number | null | undefined {
@@ -223,6 +227,14 @@ export function scheduleDraftErrors(draft: DraftState) {
       errors.push({
         title: "Invalid coalescing window",
         description: "Enter whole seconds from 0 to 3600, or leave it blank.",
+      });
+    if (
+      draft.eventKind === "run_ended" &&
+      parseWhole(draft.eventEveryTurns, 1, MAX_EVENT_EVERY_TURNS) === null
+    )
+      errors.push({
+        title: "Invalid turn count",
+        description: `Enter a whole number of turns from 1 to ${MAX_EVENT_EVERY_TURNS}, or leave it blank.`,
       });
     if (draft.eventProjectIds?.length === 0)
       errors.push({
@@ -357,6 +369,10 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
         ? { includeDescendants: true }
         : {}),
       ...timing,
+      // Blank sends 1 so a cleared count is saved; the server keeps the stored count otherwise.
+      ...(draft.eventKind === "run_ended"
+        ? { everyTurns: parseWhole(draft.eventEveryTurns, 1, MAX_EVENT_EVERY_TURNS) ?? 1 }
+        : {}),
     };
   }
   if (draft.scheduleMode === "idle_checkin")
@@ -446,6 +462,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
             schedule.cooldownSeconds === undefined ? "" : String(schedule.cooldownSeconds),
           eventCoalesceSeconds:
             schedule.coalesceSeconds === undefined ? "" : String(schedule.coalesceSeconds),
+          eventEveryTurns: schedule.everyTurns === undefined ? "" : String(schedule.everyTurns),
         }
       : EVENT_DRAFT_DEFAULTS),
     review: task.agent?.type === "review" ? reviewDraftFromAgent(task.agent) : null,

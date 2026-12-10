@@ -24,6 +24,7 @@ import {
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
+  type ScheduledTaskEventSchedule,
   type ScheduledTaskDeleteResult,
   type ScheduledTaskGetWebhookDeliveryInput,
   type ScheduledTaskGetWebhookDeliveryResult,
@@ -248,6 +249,7 @@ interface ScheduledTaskRow {
   readonly last_run_error: string | null;
   readonly run_count: number;
   readonly last_run_ended_at?: string | null;
+  readonly turn_count?: number;
   readonly disabled_thread_ids_json?: string;
   readonly agent_json?: string | null;
   readonly grant_json?: string | null;
@@ -273,6 +275,23 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+/**
+ * A save that omits `everyTurns` keeps the stored count setting, so clients that predate it don't
+ * clear it; 1 means every turn, which is stored as no count at all.
+ */
+function eventScheduleWithTurns(
+  schedule: ScheduledTaskEventSchedule,
+  existing: ScheduledTask["schedule"] | undefined,
+): ScheduledTaskEventSchedule {
+  const { everyTurns: requested, ...rest } = schedule;
+  const everyTurns =
+    requested ??
+    (existing?.type === "event" && existing.event === schedule.event
+      ? existing.everyTurns
+      : undefined);
+  return everyTurns === undefined || everyTurns <= 1 ? rest : { ...rest, everyTurns };
+}
+
 function sameSummaries(
   left: ScheduledTaskSummaryListResult,
   right: ScheduledTaskSummaryListResult,
@@ -287,6 +306,7 @@ function sameSummaries(
         task.threadId === other.threadId &&
         task.enabled === other.enabled &&
         task.nextRunAt === other.nextRunAt &&
+        task.turnCount === other.turnCount &&
         JSON.stringify(task.schedule) === JSON.stringify(other.schedule) &&
         (task.disabledThreadIds ?? []).join("\n") === (other.disabledThreadIds ?? []).join("\n")
       );
@@ -493,6 +513,9 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(row.last_run_ended_at == null ? {} : { lastRunEndedAt: row.last_run_ended_at }),
+      ...(schedule.type === "event" && schedule.everyTurns !== undefined
+        ? { turnCount: row.turn_count ?? 0 }
+        : {}),
       ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
       ...(grant === undefined ? {} : { grant }),
       ...(webhook === undefined ? {} : { webhook }),
@@ -775,6 +798,7 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         last_run_ended_at,
+        turn_count,
         disabled_thread_ids_json,
         agent_json,
         grant_json,
@@ -818,6 +842,7 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         last_run_ended_at,
+        turn_count,
         disabled_thread_ids_json,
         agent_json,
         grant_json,
@@ -939,6 +964,23 @@ export const layer = Layer.effect(
           prompt = excluded.prompt,
           enabled = excluded.enabled,
           schedule_json = excluded.schedule_json,
+          -- A new count, or a different event, starts counting again.
+          turn_count = CASE
+            WHEN json_extract(scheduled_tasks.schedule_json, '$.everyTurns')
+                IS json_extract(excluded.schedule_json, '$.everyTurns')
+              AND json_extract(scheduled_tasks.schedule_json, '$.event')
+                IS json_extract(excluded.schedule_json, '$.event')
+            THEN scheduled_tasks.turn_count
+            ELSE 0
+          END,
+          turn_count_key = CASE
+            WHEN json_extract(scheduled_tasks.schedule_json, '$.everyTurns')
+                IS json_extract(excluded.schedule_json, '$.everyTurns')
+              AND json_extract(scheduled_tasks.schedule_json, '$.event')
+                IS json_extract(excluded.schedule_json, '$.event')
+            THEN scheduled_tasks.turn_count_key
+            ELSE NULL
+          END,
           project_id = excluded.project_id,
           -- A first run may bind the thread while an ordinary save is in flight.
           thread_id = CASE
@@ -2173,9 +2215,10 @@ export const layer = Layer.effect(
         readonly enabled: number;
         readonly schedule_json: string;
         readonly next_run_at: string | null;
+        readonly turn_count: number;
         readonly disabled_thread_ids_json: string | null;
       }>`
-        SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at,
+        SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at, turn_count,
           disabled_thread_ids_json
         FROM scheduled_tasks
         ORDER BY created_at DESC, task_id ASC
@@ -2198,6 +2241,11 @@ export const layer = Layer.effect(
                   enabled: row.enabled === 1,
                   ...(Option.isSome(schedule) ? { schedule: schedule.value } : {}),
                   nextRunAt: row.next_run_at,
+                  ...(Option.isSome(schedule) &&
+                  schedule.value.type === "event" &&
+                  schedule.value.everyTurns !== undefined
+                    ? { turnCount: row.turn_count }
+                    : {}),
                   ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
                 };
               }),
@@ -2397,7 +2445,14 @@ export const layer = Layer.effect(
             }
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
-            : input.schedule;
+            : input.schedule.type === "event"
+              ? eventScheduleWithTurns(input.schedule, existingTask?.schedule)
+              : input.schedule;
+      if (schedule.type === "event" && schedule.everyTurns !== undefined) {
+        if (schedule.event !== "run_ended") {
+          return yield* taskError("Only a turn-ended trigger can count turns.", { taskId: id });
+        }
+      }
       if (schedule.type === "interval" && schedule.wakeWhen !== undefined) {
         if (
           threadId === null ||

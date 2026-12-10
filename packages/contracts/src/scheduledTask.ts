@@ -221,7 +221,7 @@ export const MAX_DISABLED_THREADS = 200;
 export const DEFAULT_EVENT_MAX_RUNS_PER_HOUR = 12;
 export const DEFAULT_RUN_ENDED_COOLDOWN_SECONDS = 60;
 
-export const ScheduledTaskEventSchedule = Schema.Struct({
+const ScheduledTaskEventScheduleFields = {
   type: Schema.Literal("event"),
   event: ScheduledTaskEventKind,
   projectId: Schema.optional(ProjectId).annotate({ description: "Only threads in this project." }),
@@ -245,10 +245,32 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
   ).annotate({
     description: "Wait this long after the first event, then run once with the latest.",
   }),
-}).annotate({
+};
+
+const SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS = {
   description:
     "Run on a server event; the prompt gets it appended. The task's own turns and threads never trigger it.",
-});
+};
+
+export const MAX_EVENT_EVERY_TURNS = 1000;
+
+/**
+ * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns`, so that tool's
+ * schema stays as it was; a save without it keeps the stored setting.
+ */
+const ScheduledTaskAgentEventSchedule = Schema.Struct(ScheduledTaskEventScheduleFields).annotate(
+  SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS,
+);
+
+export const ScheduledTaskEventSchedule = Schema.Struct({
+  ...ScheduledTaskEventScheduleFields,
+  everyTurns: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_EVENT_EVERY_TURNS })),
+  ).annotate({
+    description:
+      "run_ended only: run on every Nth turn end, counted across all matching threads. Omitted on save: keep the stored setting. 1: every turn.",
+  }),
+}).annotate(SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS);
 export type ScheduledTaskEventSchedule = typeof ScheduledTaskEventSchedule.Type;
 
 /** Projects whose threads can trigger the automation. An empty list matches all projects. */
@@ -277,23 +299,34 @@ export const ScheduledTaskSchedule = Schema.Union([
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 
-export const ScheduledTaskUpsertSchedule = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("interval"),
-    idleCheckin: Schema.optional(Schema.Literal(true)),
-    ...CheckinFields,
-    everyMs: ScheduledTaskIntervalMs.check(
-      Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
-    ).annotate({
-      description: "Min 60000.",
-    }),
+const ScheduledTaskUpsertIntervalSchedule = Schema.Struct({
+  type: Schema.Literal("interval"),
+  idleCheckin: Schema.optional(Schema.Literal(true)),
+  ...CheckinFields,
+  everyMs: ScheduledTaskIntervalMs.check(
+    Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
+  ).annotate({
+    description: "Min 60000.",
   }),
+});
+
+export const ScheduledTaskUpsertSchedule = Schema.Union([
+  ScheduledTaskUpsertIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
   ScheduledTaskEventSchedule,
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
+
+/** The triggers agents' scheduling tool accepts: every one but the counted turn trigger. */
+export const ScheduledTaskAgentUpsertSchedule = Schema.Union([
+  ScheduledTaskUpsertIntervalSchedule,
+  ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskOnceSchedule,
+  ScheduledTaskUpsertWebhookSchedule,
+  ScheduledTaskAgentEventSchedule,
+]);
 
 export const ScheduledTaskRunStatus = Schema.Literals([
   "never",
@@ -399,6 +432,8 @@ export const ScheduledTask = Schema.Struct({
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** When the latest recorded run ended, so clients know to refetch its history. */
   lastRunEndedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Turns counted toward an every-N-turns trigger since it last fired. */
+  turnCount: Schema.optional(NonNegativeInt),
   /** Threads where this automation is switched off; its events there queue no runs. */
   disabledThreadIds: Schema.optional(
     Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
@@ -433,6 +468,7 @@ export const ScheduledTaskSummary = Schema.Struct({
   /** Its trigger, so a thread view can tell which event rules reach it. Absent from older servers. */
   schedule: Schema.optional(ScheduledTaskSchedule),
   nextRunAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  turnCount: Schema.optional(NonNegativeInt),
   disabledThreadIds: Schema.optional(
     Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
   ),
@@ -683,6 +719,9 @@ export function eventCooldownSeconds(schedule: ScheduledTaskEventSchedule): numb
 }
 
 export function scheduledTaskEventLabel(schedule: ScheduledTaskEventSchedule): string {
+  if (schedule.event === "run_ended" && (schedule.everyTurns ?? 1) > 1) {
+    return `Every ${schedule.everyTurns} turns`;
+  }
   return EVENT_LABELS[schedule.event];
 }
 

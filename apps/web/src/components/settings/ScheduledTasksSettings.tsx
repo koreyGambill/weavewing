@@ -85,6 +85,7 @@ import {
   clampManagedRuntimeMode,
   DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
   DEFAULT_RUN_ENDED_COOLDOWN_SECONDS,
+  MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
   isEventDrivenWake,
@@ -428,6 +429,24 @@ function EventTriggerFields({
           </SelectPopup>
         </Select>
       </Field>
+      {draft.eventKind === "run_ended" ? (
+        <Field label="Every" hint="turns" htmlFor="scheduled-task-event-every-turns">
+          <Input
+            id="scheduled-task-event-every-turns"
+            type="number"
+            nativeInput
+            min={1}
+            max={MAX_EVENT_EVERY_TURNS}
+            placeholder="1"
+            value={draft.eventEveryTurns}
+            onChange={(event) => update({ eventEveryTurns: event.target.value })}
+          />
+          <p className="text-xs text-muted-foreground">
+            Runs once every this many turn ends, counted across all the threads below. Leave it
+            blank to run after every turn.
+          </p>
+        </Field>
+      ) : null}
       <Field label="Trigger projects" htmlFor="scheduled-task-event-project">
         <Menu>
           <MenuTrigger

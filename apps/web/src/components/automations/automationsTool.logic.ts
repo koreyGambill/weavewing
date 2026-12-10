@@ -62,6 +62,7 @@ export function isSpentOneOff(
 /** When a rule fires next, as the list sorts and labels it. */
 export type NextFiring =
   | { readonly kind: "at"; readonly at: number }
+  | { readonly kind: "turns"; readonly left: number }
   | { readonly kind: "event" }
   | { readonly kind: "webhook" }
   | { readonly kind: "none" };
@@ -71,22 +72,31 @@ export function nextFiring(task: {
   readonly enabled: boolean;
   readonly schedule?: ScheduledTaskSchedule | undefined;
   readonly nextRunAt?: string | null | undefined;
+  readonly turnCount?: number | undefined;
 }): NextFiring {
   if (!task.enabled) return { kind: "none" };
   const at = task.nextRunAt == null ? Number.NaN : Date.parse(task.nextRunAt);
   if (!Number.isNaN(at)) return { kind: "at", at };
+  const everyTurns = task.schedule?.type === "event" ? (task.schedule.everyTurns ?? 1) : 1;
+  if (everyTurns > 1) {
+    return { kind: "turns", left: Math.max(1, everyTurns - (task.turnCount ?? 0)) };
+  }
   if (task.schedule?.type === "event") return { kind: "event" };
   if (task.schedule?.type === "webhook") return { kind: "webhook" };
   return { kind: "none" };
 }
 
-const FIRING_RANK = { at: 0, event: 1, webhook: 2, none: 3 } as const;
+const FIRING_RANK = { at: 0, turns: 1, event: 2, webhook: 3, none: 4 } as const;
 
-/** Soonest first: timed runs by time, then event rules, webhooks, and rules that will not fire. */
+/**
+ * Soonest first: timed runs by time, counted turn rules by turns left, then event rules, webhooks,
+ * and rules that will not fire.
+ */
 export function compareNextFiring(a: NextFiring, b: NextFiring): number {
   const rank = FIRING_RANK[a.kind] - FIRING_RANK[b.kind];
   if (rank !== 0) return rank;
-  return a.kind === "at" && b.kind === "at" ? a.at - b.at : 0;
+  if (a.kind === "at" && b.kind === "at") return a.at - b.at;
+  return a.kind === "turns" && b.kind === "turns" ? a.left - b.left : 0;
 }
 
 function compareFiring(left: AutomationListRow, right: AutomationListRow): number {
@@ -108,6 +118,8 @@ export function nextFiringLabel(firing: NextFiring, nowMs: number): string {
   switch (firing.kind) {
     case "at":
       return untilLabel(firing.at, nowMs);
+    case "turns":
+      return firing.left === 1 ? "Next turn" : `In ${firing.left} turns`;
     case "event":
       return "On event";
     case "webhook":

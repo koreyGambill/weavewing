@@ -22,6 +22,7 @@ import {
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
+  scheduleDraftErrors,
   scheduleFromDraft,
   scheduleLabel,
   taskToDraft,
@@ -278,7 +279,7 @@ describe("event scheduled tasks", () => {
     } as const;
     const draft = taskToDraft({ ...legacyTask, schedule });
     expect(draft.scheduleMode).toBe("event");
-    expect(scheduleFromDraft(draft)).toEqual(schedule);
+    expect(scheduleFromDraft(draft)).toEqual({ ...schedule, everyTurns: 1 });
     expect(
       scheduleFromDraft({
         ...draft,
@@ -286,12 +287,31 @@ describe("event scheduled tasks", () => {
         eventThreadIds: [],
         eventCoalesceSeconds: "",
       }),
-    ).toEqual({ type: "event", event: "run_ended", cooldownSeconds: 600 });
+    ).toEqual({ type: "event", event: "run_ended", cooldownSeconds: 600, everyTurns: 1 });
     const projectIds = [ProjectId.make("project:other"), legacyTask.projectId];
     expect(scheduleFromDraft({ ...draft, eventProjectIds: [] })).toBeNull();
     const selected = { ...schedule, projectId: projectIds[0]!, projectIds };
-    expect(scheduleFromDraft(taskToDraft({ ...legacyTask, schedule: selected }))).toEqual(selected);
+    expect(scheduleFromDraft(taskToDraft({ ...legacyTask, schedule: selected }))).toEqual({
+      ...selected,
+      everyTurns: 1,
+    });
     expect(scheduleFromDraft({ ...draft, eventCoalesceSeconds: "3601" })).toBeNull();
+  });
+
+  it("round-trips a turn count, sends 1 to clear it, and offers it only for turn ends", () => {
+    const schedule = { type: "event", event: "run_ended", everyTurns: 5 } as const;
+    const draft = taskToDraft({ ...legacyTask, schedule });
+    expect(draft.eventEveryTurns).toBe("5");
+    expect(scheduleFromDraft(draft)).toMatchObject({ everyTurns: 5 });
+    expect(scheduleFromDraft({ ...draft, eventEveryTurns: "" })).toMatchObject({ everyTurns: 1 });
+    expect(scheduleFromDraft({ ...draft, eventEveryTurns: "0" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, eventEveryTurns: "1001" })).toBeNull();
+    expect(scheduleDraftErrors({ ...draft, eventEveryTurns: "2.5" })).toEqual([
+      expect.objectContaining({ title: "Invalid turn count" }),
+    ]);
+    const created = scheduleFromDraft({ ...draft, eventKind: "thread_created" });
+    expect(created).not.toHaveProperty("everyTurns");
+    expect(scheduleLabel(schedule)).toBe("Every 5 turns");
   });
 });
 

@@ -112,7 +112,9 @@ const COMPACT_EVENT_LABELS = {
 export function compactScheduleLabel(schedule: ScheduledTaskSchedule): string | null {
   switch (schedule.type) {
     case "event":
-      return COMPACT_EVENT_LABELS[schedule.event];
+      return schedule.event === "run_ended" && (schedule.everyTurns ?? 1) > 1
+        ? `Every ${schedule.everyTurns} turns`
+        : COMPACT_EVENT_LABELS[schedule.event];
     case "webhook":
       return "On webhook";
     case "interval": {

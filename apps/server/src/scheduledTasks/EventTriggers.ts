@@ -165,7 +165,7 @@ export interface CandidateTask {
 /**
  * Queue a fire for each enabled event task the fact matches. The run waits for the coalescing window
  * after the first event and for the subject's cooldown; later events replace the pending one.
- * Returns the tasks whose next run moved.
+ * Returns the tasks whose next run or turn count moved.
  */
 export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEventFact")(function* (
   fact: EventFact,
@@ -219,6 +219,20 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
         }>`SELECT due_at, event_key, last_event_key, last_fired_at FROM scheduled_task_event_subjects
           WHERE task_id = ${task.id} AND subject = ${fact.subject}`;
         if (row?.event_key === fact.key || row?.last_event_key === fact.key) return false;
+        // An every-N-turns rule counts across all its threads and queues only on the Nth turn.
+        // The key of the last counted turn keeps a replayed event from counting twice.
+        const everyTurns = task.schedule.everyTurns ?? 1;
+        if (everyTurns > 1) {
+          const [counter] = yield* sql<{ turn_count: number; turn_count_key: string | null }>`
+            SELECT turn_count, turn_count_key FROM scheduled_tasks
+            WHERE task_id = ${task.id} AND enabled = 1`;
+          if (counter === undefined || counter.turn_count_key === fact.key) return false;
+          const counted = counter.turn_count + 1;
+          yield* sql`UPDATE scheduled_tasks
+            SET turn_count = ${counted >= everyTurns ? 0 : counted}, turn_count_key = ${fact.key}
+            WHERE task_id = ${task.id}`;
+          if (counted < everyTurns) return true;
+        }
         const coalesceDue = isoAfter(nowIso, (task.schedule.coalesceSeconds ?? 0) * 1_000);
         const cooldownDue =
           row?.last_fired_at == null

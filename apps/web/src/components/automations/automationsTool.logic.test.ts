@@ -45,13 +45,37 @@ describe("automationList", () => {
           task: task("event", { schedule: { type: "event", event: "thread_created" } }),
         },
         { environmentId: local, task: task("soon", { nextRunAt: at(5) }) },
+        {
+          environmentId: local,
+          task: task("turns-far", {
+            schedule: { type: "event", event: "run_ended", everyTurns: 10 },
+            turnCount: 2,
+          }),
+        },
+        {
+          environmentId: remote,
+          task: task("turns-near", {
+            schedule: { type: "event", event: "run_ended", everyTurns: 3 },
+            turnCount: 2,
+          }),
+        },
       ],
       options,
     );
-    expect(ids(list.rules)).toEqual(["soon", "later", "event", "webhook", "paused"]);
+    expect(ids(list.rules)).toEqual([
+      "soon",
+      "later",
+      "turns-near",
+      "turns-far",
+      "event",
+      "webhook",
+      "paused",
+    ]);
     expect(list.rules.map((row) => row.environmentId)).toEqual([
       local,
       remote,
+      remote,
+      local,
       local,
       local,
       local,
@@ -133,6 +157,10 @@ describe("labels", () => {
     expect(label({ nextRunAt: at(0) })).toBe("Now");
     expect(label({ schedule: { type: "event", event: "run_ended" } })).toBe("On event");
     expect(label({ schedule: { type: "webhook" } })).toBe("On request");
+    const turns = { type: "event", event: "run_ended", everyTurns: 3 };
+    expect(label({ schedule: turns })).toBe("In 3 turns");
+    expect(label({ schedule: turns, turnCount: 2 })).toBe("Next turn");
+    expect(label({ schedule: turns, turnCount: 2, enabled: false })).toBe("Not scheduled");
     expect(label({ enabled: false, nextRunAt: at(5) })).toBe("Not scheduled");
   });
 
