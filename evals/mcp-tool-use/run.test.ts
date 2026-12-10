@@ -5351,3 +5351,28 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
     ),
   );
 });
+
+const guideCase = (id: string) =>
+  NodeFS.readFileSync(new URL("./cases/guide.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === id)!;
+
+it("grades a guide case on its rendered page, whether or not the agent read the guide", () => {
+  const { expect: rules } = guideCase("pages-pick-option-returns-text");
+  const rendered = (html: string): SampleRun => ({
+    calls: [
+      { step: 0, tool: "guide", input: { topic: "pages" } },
+      { step: 1, tool: "html_render", input: { html, title: "Caching", height: 400 } },
+    ],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const broken = '<!doctype html><button onclick="pick()">Choose Redis</button>';
+  expect(failed(rules, rendered(broken))).toHaveLength(1);
+  const worded = `<!doctype html><textarea readonly>Caching: B</textarea>
+    <button onclick="navigator.clipboard.writeText(t.value)">Copy</button>
+    <p>Copy this into chat and reply.</p>`;
+  expect(failed(rules, rendered(worded))).toEqual([]);
+});
