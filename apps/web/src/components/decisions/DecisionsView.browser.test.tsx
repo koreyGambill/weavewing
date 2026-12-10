@@ -25,6 +25,12 @@ const server = vi.hoisted(() => {
     overviewAt: 0,
     overviewError: null as string | null,
     history: new Map<number, DecisionHistoryPage>(),
+    /** Pages whose request has not answered yet, by their `before` (0 for the newest). */
+    historyPending: new Set<number>(),
+    /** Every History query the view opened, as "live:<before>" or "page:<before>". */
+    historyQueries: new Set<string>(),
+    /** History queries mounted now that refresh on their own. */
+    livePolls: 0,
     canWrite: true,
     failure: null as string | null,
     results: {} as Record<string, unknown>,
@@ -40,7 +46,7 @@ const server = vi.hoisted(() => {
 });
 
 vi.mock(import("../../state/query"), async (original) => {
-  const { useSyncExternalStore } = await import("react");
+  const { useEffect, useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
     server.listeners.add(listener);
     return () => {
@@ -49,11 +55,21 @@ vi.mock(import("../../state/query"), async (original) => {
   };
   type Query =
     | { readonly kind: "overview" }
-    | { readonly kind: "history"; readonly before: number };
+    | { readonly kind: "history"; readonly live: boolean; readonly before: number };
   return {
     ...(await original()),
     useEnvironmentQuery: ((query: Query | null) => {
       useSyncExternalStore(subscribe, () => server.version);
+      const live = query?.kind === "history" && query.live;
+      useEffect(() => {
+        if (!live) return;
+        server.livePolls += 1;
+        return () => {
+          server.livePolls -= 1;
+        };
+      }, [live]);
+      if (query?.kind === "history")
+        server.historyQueries.add(`${query.live ? "live" : "page"}:${query.before}`);
       if (query?.kind === "overview")
         return {
           data: server.overview,
@@ -64,7 +80,10 @@ vi.mock(import("../../state/query"), async (original) => {
           },
         };
       return {
-        data: query ? server.history.get(query.before) : undefined,
+        data:
+          query && !server.historyPending.has(query.before)
+            ? server.history.get(query.before)
+            : undefined,
         dataUpdatedAt: 0,
         error: null,
         refresh: () => {},
@@ -104,6 +123,12 @@ vi.mock(import("./decisionState"), async () => {
     decisionsOverview: (() => ({ kind: "overview" })) as never,
     decisionsHistory: (({ input }: { input: { before?: number } }) => ({
       kind: "history",
+      live: true,
+      before: input.before ?? 0,
+    })) as never,
+    decisionsHistoryPage: (({ input }: { input: { before?: number } }) => ({
+      kind: "history",
+      live: false,
       before: input.before ?? 0,
     })) as never,
   };
@@ -194,6 +219,8 @@ function setup(overview: DecisionOverview | null, canWrite = true) {
   server.results = { withdraw: d12Withdrawn, restore: d12Restored };
   server.sent = [];
   server.refreshes = 0;
+  server.historyPending = new Set();
+  server.historyQueries = new Set();
 }
 
 /** When an overview was fetched, against the moment the view recorded a Withdraw or Undo. */
@@ -516,7 +543,7 @@ it("loads older History a page at a time", async () => {
   await expect.element(page.getByRole("button", { name: "Show older" })).not.toBeInTheDocument();
 });
 
-it("keeps older History in step when a newer decision arrives while it is open", async () => {
+it("freezes History once older pages are shown, until Refresh", async () => {
   setup(fullOverview());
   const older = decision({ id: "D-3", text: "Use the staging bucket." });
   const newest = decision({ id: "D-25", text: "Tag every release." });
@@ -524,24 +551,51 @@ it("keeps older History in step when a newer decision arrives while it is open",
     [0, { decisions: [d24, d23], sources: [], next: 23 }],
     [23, { decisions: [older], sources: [], next: null }],
   ]);
+  server.historyPending = new Set([23]);
   await using _screen = await render(view());
 
   await page.getByRole("tab", { name: /History/ }).click();
+  await expect.element(row("D-23, In force")).toBeVisible();
+  expect(server.livePolls).toBe(1);
   await page.getByRole("button", { name: "Show older" }).click();
+  await expect.element(page.getByText("Loading history…")).toBeVisible();
+  expect(server.livePolls).toBe(0);
+  server.historyPending.delete(23);
+  server.notify();
   await expect.element(row("D-3, In force")).toBeVisible();
+  const mounted = [row("D-23, In force").element(), row("D-3, In force").element()];
+
   server.history = new Map([
     [0, { decisions: [newest, d24], sources: [], next: 24 }],
+    [23, { decisions: [older], sources: [], next: null }],
     [24, { decisions: [d23, older], sources: [], next: null }],
   ]);
+  server.historyPending = new Set([24]);
   server.notify();
+  await expect.element(row("D-25, In force")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Loading history…")).not.toBeInTheDocument();
+  expect(row("D-23, In force").element()).toBe(mounted[0]);
+  expect(row("D-3, In force").element()).toBe(mounted[1]);
+  expect([...server.historyQueries]).toEqual(["live:0", "page:23"]);
+  expect(server.livePolls).toBe(0);
+
+  server.historyPending = new Set();
+  await page.getByRole("button", { name: "Refresh" }).click();
   await expect.element(row("D-25, In force")).toBeVisible();
-  await expect.element(row("D-23, In force")).toBeVisible();
-  expect(
-    page
-      .getByRole("listitem")
-      .elements()
-      .map((item) => item.getAttribute("aria-label")),
-  ).toEqual(["D-25, In force", "D-24, Awaiting you", "D-23, In force", "D-3, In force"]);
+  await expect.element(row("D-3, In force")).not.toBeInTheDocument();
+  expect(server.livePolls).toBe(1);
+  expect([...server.historyQueries]).toEqual(["live:0", "page:23"]);
+});
+
+it("re-reads In force when two overviews arrive in one millisecond", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  deliver(fullOverview({ inForce: [d23], sources: [] }), 5);
+  await expect.element(row("D-12, withdrawn")).toBeVisible();
+  deliver(fullOverview({ inForce: [{ ...d12, updatedAt: "2026-12-10T10:05:00.000Z" }, d23] }), 5);
+  await expect.element(row("D-12, in force")).toBeVisible();
 });
 
 it("fits a long project name and a received decision's question in History at 280px", async () => {
@@ -563,6 +617,19 @@ it("fits a long project name and a received decision's question in History at 28
   await expect.element(asked).toBeVisible();
   expect(asked.element().textContent).toBe("From your answer to Q2 in");
   expect(item.element().scrollWidth).toBeLessThanOrEqual(item.element().clientWidth);
+});
+
+it("names no question when a question id is only invisible characters", async () => {
+  setup(
+    fullOverview({
+      inForce: [{ ...d12, source: { threadId: archivedThread, questionId: "\u200b" } }],
+    }),
+  );
+  await using _screen = await render(view());
+
+  const from = projectGroup().getByText(/^From/);
+  await expect.element(from).toBeVisible();
+  expect(from.element().textContent).toBe("From");
 });
 
 it("previews what a new thread receives, its size against the cap, and what it leaves out", async () => {

@@ -38,8 +38,8 @@ export interface LocalDecisionChange {
 
 /**
  * The changes made here that the server has not yet overtaken: a withdraw until the server lists
- * a newer copy in force, and an Undo until an overview fetched after it arrives. Returns
- * `changes` itself when nothing retires.
+ * a newer copy in force, and an Undo until the server lists it at least as new or an overview
+ * fetched after it arrives. Returns `changes` itself when nothing retires.
  */
 export function retireChanges<C extends LocalDecisionChange>(
   inForce: ReadonlyArray<Decision>,
@@ -47,9 +47,12 @@ export function retireChanges<C extends LocalDecisionChange>(
   changes: Readonly<Record<string, C>>,
 ): Readonly<Record<string, C>> {
   const live = Object.entries(changes).filter(([, change]) => {
-    if (!change.withdrawn) return dataUpdatedAt < change.at;
     const listed = inForce.find(({ id }) => id === change.decision.id);
-    return !listed || Date.parse(listed.updatedAt) <= Date.parse(change.decision.updatedAt);
+    const listedAt = listed ? Date.parse(listed.updatedAt) : Number.NEGATIVE_INFINITY;
+    const changedAt = Date.parse(change.decision.updatedAt);
+    return change.withdrawn
+      ? listedAt <= changedAt
+      : listedAt < changedAt && dataUpdatedAt <= change.at;
   });
   return live.length === Object.keys(changes).length ? changes : Object.fromEntries(live);
 }

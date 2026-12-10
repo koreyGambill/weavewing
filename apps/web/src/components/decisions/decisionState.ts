@@ -48,11 +48,19 @@ export const decisionsOverview = createEnvironmentRpcQueryAtomFamily(connectionA
   refreshIntervalMs: 5_000,
 });
 
-// Read only while History is open, one page per query, refreshed like the overview.
+// History's newest page, refreshed like the overview while it is the only page shown.
 export const decisionsHistory = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "decisions:history",
   tag: WS_METHODS.decisionsHistory,
   staleTimeMs: 0,
   idleTtlMs: 0,
   refreshIntervalMs: 5_000,
+});
+
+// History's pages once the user shows older ones, each read once.
+export const decisionsHistoryPage = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "decisions:history-page",
+  tag: WS_METHODS.decisionsHistory,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
 });

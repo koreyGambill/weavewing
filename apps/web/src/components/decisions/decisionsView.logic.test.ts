@@ -157,6 +157,22 @@ describe("retireChanges and reconcileInForce", () => {
     });
   });
 
+  it("keeps an undone row when a stale overview arrives in the Undo's millisecond", () => {
+    expect(shown([], restoredHere.at, { "D-12": restoredHere })).toEqual({
+      rows: ["D-12"],
+      withdrawn: [],
+    });
+  });
+
+  it("retires an Undo as soon as the server lists it at least as new, in any millisecond", () => {
+    const restored = decision(12, project, at(T2));
+    expect(retireChanges([restored], restoredHere.at, { "D-12": restoredHere })).toEqual({});
+    expect(retireChanges([restored], restoredHere.at - 1, { "D-12": restoredHere })).toEqual({});
+    expect(retireChanges([listed], restoredHere.at, { "D-12": restoredHere })).toEqual({
+      "D-12": restoredHere,
+    });
+  });
+
   it("returns the same changes when nothing retires", () => {
     const changes = { "D-12": withdrawnHere };
     expect(retireChanges([], 1_500, changes)).toBe(changes);

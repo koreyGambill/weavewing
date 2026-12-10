@@ -5,6 +5,7 @@ import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environme
 import {
   AuthOrchestrationReadScope,
   type Decision,
+  type DecisionHistoryPage,
   type DecisionOverview,
   type DecisionSourceThread,
   type ScopedThreadRef,
@@ -37,6 +38,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   decisionsHistory,
+  decisionsHistoryPage,
   decisionsOverview,
   decisionsRestore,
   decisionsWithdraw,
@@ -97,9 +99,9 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const [busy, setBusy] = useState<string | null>(null);
   const copy = useSideToolCopy();
   const overview = query.data;
-  const [seenUpdatedAt, setSeenUpdatedAt] = useState(query.dataUpdatedAt);
-  if (overview && query.dataUpdatedAt !== seenUpdatedAt) {
-    setSeenUpdatedAt(query.dataUpdatedAt);
+  const [seen, setSeen] = useState({ overview, at: query.dataUpdatedAt });
+  if (overview && (overview !== seen.overview || query.dataUpdatedAt !== seen.at)) {
+    setSeen({ overview, at: query.dataUpdatedAt });
     const live = retireChanges(overview.inForce, query.dataUpdatedAt, changes);
     if (live !== changes) setChanges(live);
   }
@@ -301,7 +303,9 @@ function InForce({
           <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">
               {group.label}{" "}
-              <span className="tabular-nums opacity-75">{group.decisions.length}</span>
+              <span className="tabular-nums opacity-75">
+                {group.decisions.filter(({ id }) => !withdrawn.has(id)).length}
+              </span>
             </span>
             <span className="shrink-0 font-normal">{group.reach}</span>
           </h3>
@@ -477,10 +481,7 @@ function DecisionSource({
   readonly sources: ReadonlyArray<DecisionSourceThread>;
 }) {
   const { threadId } = decision.source;
-  const questionId =
-    decision.source.questionId === undefined
-      ? undefined
-      : withoutInvisibleCharacters(decision.source.questionId);
+  const questionId = withoutInvisibleCharacters(decision.source.questionId ?? "") || undefined;
   if (threadId !== threadRef.threadId) {
     const source = sources.find((entry) => entry.threadId === threadId);
     const title = source ? withoutInvisibleCharacters(source.title) : "";
@@ -589,39 +590,77 @@ const reachLabel = (decision: Decision) => {
 };
 
 /**
- * History, newest page first. Each older page reads from where the page above it ends now, so a
- * decision recorded while History is open shifts the pages below instead of falling between them.
+ * History. The newest page refreshes on its own until the user shows older pages; then the
+ * newest page is kept as it was and each older page is read once, from the boundary it was
+ * opened at, so nothing shifts under the reader. Refresh goes back to the live newest page.
  */
 function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const [older, setOlder] = useState(0);
+  const [frozen, setFrozen] = useState<{
+    readonly first: DecisionHistoryPage;
+    readonly older: ReadonlyArray<number>;
+  } | null>(null);
   return (
     <div className="text-xs">
-      <HistoryPage
-        threadRef={threadRef}
-        before={undefined}
-        older={older}
-        onShowOlder={() => setOlder(older + 1)}
-      />
+      {frozen === null ? (
+        <HistoryPage
+          threadRef={threadRef}
+          family={decisionsHistory}
+          before={undefined}
+          last
+          onShowOlder={(first) => setFrozen({ first, older: [first.next!] })}
+        />
+      ) : (
+        <>
+          <HistoryIntro onRefresh={() => setFrozen(null)} />
+          <HistoryRows threadRef={threadRef} page={frozen.first} />
+          {frozen.older.map((before, index) => (
+            <HistoryPage
+              key={before}
+              threadRef={threadRef}
+              family={decisionsHistoryPage}
+              before={before}
+              last={index === frozen.older.length - 1}
+              onShowOlder={(page) => setFrozen({ ...frozen, older: [...frozen.older, page.next!] })}
+            />
+          ))}
+        </>
+      )}
     </div>
+  );
+}
+
+function HistoryIntro({ onRefresh }: { readonly onRefresh?: () => void }) {
+  return (
+    <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
+      <span className="min-w-0 flex-1">
+        Newest first: every decision that reaches this thread, in every state
+      </span>
+      {onRefresh ? (
+        <Button size="xs" variant="ghost" onClick={onRefresh}>
+          Refresh
+        </Button>
+      ) : null}
+    </p>
   );
 }
 
 function HistoryPage({
   threadRef,
+  family,
   before,
-  older,
+  last,
   onShowOlder,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly family: typeof decisionsHistory;
   readonly before: number | undefined;
-  /** How many older pages to show below this one. */
-  readonly older: number;
-  readonly onShowOlder: () => void;
+  readonly last: boolean;
+  readonly onShowOlder: (page: DecisionHistoryPage) => void;
 }) {
   const first = before === undefined;
   const { environmentId, threadId } = threadRef;
   const query = useEnvironmentQuery(
-    decisionsHistory({
+    family({
       environmentId,
       input: before === undefined ? { threadId } : { threadId, before },
     }),
@@ -647,57 +686,60 @@ function HistoryPage({
     );
   return (
     <>
-      {first ? (
-        <p className="border-b px-2.5 py-1.5 text-muted-foreground">Newest first, in every state</p>
-      ) : null}
-      <ul>
-        {page.decisions.map((decision) => {
-          const badge = historyBadge(decision);
-          return (
-            <li
-              key={decision.id}
-              aria-label={`${decision.id}, ${badge.label}`}
-              className={cn("border-b px-2.5 py-2", !badge.inForce && "text-muted-foreground")}
-            >
-              <div className="flex min-w-0 items-start gap-2">
-                <span className="shrink-0 font-medium tabular-nums">{decision.id}</span>
-                <p
-                  className={cn(
-                    "min-w-0 flex-1 text-sm wrap-anywhere whitespace-pre-wrap",
-                    badge.inForce && "text-foreground",
-                  )}
-                >
-                  {withoutInvisibleCharacters(decision.text)}
-                </p>
-                <Badge variant={badge.inForce ? "success-outline" : "outline"} size="sm">
-                  {badge.label}
-                </Badge>
-                <DecisionTime iso={decision.createdAt} verb="Recorded" />
-              </div>
-              <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
-                <span className="min-w-0 wrap-anywhere">Decision · {reachLabel(decision)} ·</span>
-                <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />
-                <HistoryOutcome decision={decision} />
-              </p>
-            </li>
-          );
-        })}
-      </ul>
-      {page.next === null ? null : older > 0 ? (
-        <HistoryPage
-          threadRef={threadRef}
-          before={page.next}
-          older={older - 1}
-          onShowOlder={onShowOlder}
-        />
-      ) : (
+      {first ? <HistoryIntro /> : null}
+      <HistoryRows threadRef={threadRef} page={page} />
+      {last && page.next !== null ? (
         <div className="flex p-2">
-          <Button size="xs" variant="outline" onClick={onShowOlder}>
+          <Button size="xs" variant="outline" onClick={() => onShowOlder(page)}>
             Show older
           </Button>
         </div>
-      )}
+      ) : null}
     </>
+  );
+}
+
+function HistoryRows({
+  threadRef,
+  page,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly page: DecisionHistoryPage;
+}) {
+  return (
+    <ul>
+      {page.decisions.map((decision) => {
+        const badge = historyBadge(decision);
+        return (
+          <li
+            key={decision.id}
+            aria-label={`${decision.id}, ${badge.label}`}
+            className={cn("border-b px-2.5 py-2", !badge.inForce && "text-muted-foreground")}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="shrink-0 font-medium tabular-nums">{decision.id}</span>
+              <p
+                className={cn(
+                  "min-w-0 flex-1 text-sm wrap-anywhere whitespace-pre-wrap",
+                  badge.inForce && "text-foreground",
+                )}
+              >
+                {withoutInvisibleCharacters(decision.text)}
+              </p>
+              <Badge variant={badge.inForce ? "success-outline" : "outline"} size="sm">
+                {badge.label}
+              </Badge>
+              <DecisionTime iso={decision.createdAt} verb="Recorded" />
+            </div>
+            <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
+              <span className="min-w-0 wrap-anywhere">Decision · {reachLabel(decision)} ·</span>
+              <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />
+              <HistoryOutcome decision={decision} />
+            </p>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
