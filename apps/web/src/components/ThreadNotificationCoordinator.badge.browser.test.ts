@@ -277,7 +277,7 @@ function setup() {
   const routeListeners = new Set<() => void>();
   const route = { params: {} as Record<string, string> };
   const router = {
-    state: { matches: [route] },
+    state: { matches: [route], location: { pathname: "/", state: { __TSR_index: 0 } } },
     navigate: state.navigate,
     subscribe: (_event: string, listener: () => void) => {
       routeListeners.add(listener);

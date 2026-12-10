@@ -2518,21 +2518,27 @@ it("keeps raw HTML literal and allows only safe web links in channel Markdown bo
   const node = article.element();
   expect(node.textContent).toContain(raw);
   expect(node.querySelectorAll("script,img")).toHaveLength(0);
-  expect(
-    [...node.querySelectorAll("a")].map((link) => ({
-      href: link.getAttribute("href"),
-      target: link.getAttribute("target"),
-      rel: link.getAttribute("rel"),
-    })),
-  ).toEqual(
-    ["https://example.com/report", "http://example.com/report"].map((href) => ({
-      href,
-      target: "_blank",
-      rel: "noopener noreferrer",
-    })),
-  );
+  const links = [...node.querySelectorAll("a")];
+  expect(links.map((link) => link.textContent)).toEqual(["Web", "HTTP"]);
+  for (const link of links) {
+    expect(link.hasAttribute("href")).toBe(false);
+    expect(link.hasAttribute("target")).toBe(false);
+  }
   for (const label of ["Script", "File", "Mail", "Editor"])
     expect(node.textContent).toContain(label);
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
+  for (const [label, url] of [
+    ["Web", "https://example.com/report"],
+    ["HTTP", "http://example.com/report"],
+  ] as const) {
+    await article.getByRole("link", { name: label, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "example.com" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toContain(url);
+    expect(opened).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+  }
 });
 
 it("lets a read-only connection browse channels without dispatching mutations", async () => {
@@ -2966,10 +2972,16 @@ it("shows Feed excerpt links and media as text until expanded", async () => {
     (target.element() as HTMLElement).focus();
     expect(document.activeElement).toBe(target.element());
   }
-  const clicked = vi.fn((event: Event) => event.preventDefault());
-  expandedLink.element().addEventListener("click", clicked, { once: true });
+  expect(expandedLink.element().hasAttribute("href")).toBe(false);
+  expect(expandedLink.element().hasAttribute("target")).toBe(false);
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
   await expandedLink.click();
-  expect(clicked).toHaveBeenCalledOnce();
+  const dialog = page.getByRole("dialog", { name: "example.com" });
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().textContent).toContain("https://example.com/report");
+  expect(opened).not.toHaveBeenCalled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
   await expandedLoad.click();
   await expect.element(expandedLoad).not.toBeInTheDocument();
 
