@@ -6,6 +6,8 @@ import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import { NotificationService } from "../notifications/NotificationService.ts";
+import { readChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
@@ -28,6 +30,7 @@ import {
   type OrchestrationV2TurnItem,
   type MessageId,
   isCompactionCommandMessage,
+  isDelegatedAppThread,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -122,6 +125,9 @@ export const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
   kiro: "compaction-item",
   cursor: "explicit-compact",
 };
+
+/** Drivers whose adapters deliver channel guidance through their own context channels. */
+const NATIVE_CHANNEL_GUIDANCE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -264,6 +270,7 @@ export const layer: Layer.Layer<
     );
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const workspaces = yield* ThreadWorkspace;
+    const notifications = Option.getOrUndefined(yield* Effect.serviceOption(NotificationService));
     const threadRecord = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
     );
@@ -1100,7 +1107,8 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const capabilities = (yield* mcpSessions.read(projection.thread.id))?.capabilities;
+      const mcpSession = yield* mcpSessions.read(projection.thread.id);
+      const capabilities = mcpSession?.capabilities;
       const available = {
         questions: capabilities?.has("questions") === true,
         lists: capabilities?.has("orchestration") === true,
@@ -1189,6 +1197,14 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
+      // Other drivers get the owner's notes inline on each prompted turn, as Claude and Codex
+      // get them on each prompt, and only where the Weave tools the notes name are attached.
+      const channelGuidance =
+        mcpSession === undefined ||
+        NATIVE_CHANNEL_GUIDANCE_DRIVERS.has(session.driver) ||
+        isDelegatedAppThread(projection.thread)
+          ? ""
+          : yield* readChannelGuidance(notifications);
       const recordContext =
         threadRecord === undefined
           ? ""
@@ -1259,6 +1275,7 @@ export const layer: Layer.Layer<
         // the provider as its exact text, and a resume continues the provider's own turn with
         // no new input; an answer still owed reaches the next ordinary turn.
         const questions = deferred || input.resume ? "" : waitingContext;
+        const guidance = deferred || input.resume ? "" : channelGuidance;
         const sameConversation =
           input.target.id === providerThread.id &&
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
@@ -1275,6 +1292,7 @@ export const layer: Layer.Layer<
           restartNote,
           newestContext,
           questions,
+          guidance,
           record,
         ]
           .filter((part) => part !== "")

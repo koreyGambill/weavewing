@@ -31,6 +31,8 @@ import {
 } from "@weave/contracts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
+import { NotificationService } from "../notifications/NotificationService.ts";
+import { renderChannelGuidance } from "../provider/ChannelGuidance.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -530,6 +532,9 @@ function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
   readonly recordDriver?: string;
+  /** The owner's notes for the channels, newest first. */
+  readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
+  readonly delegated?: boolean;
   readonly recordBefore?: { readonly covered: number | null; readonly latest: number };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
@@ -678,7 +683,11 @@ function makeLocalCommandHarness(input: {
       branch: input.worktreePath === undefined ? null : "feature/restore",
       worktreePath: input.worktreePath ?? null,
       forkedFrom: null,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: input.delegated === true ? "subagent" : null,
+        rootThreadId: threadId,
+      },
       ...(input.waiting === undefined ? {} : { waiting: input.waiting }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
@@ -1246,7 +1255,10 @@ function makeLocalCommandHarness(input: {
   const forkThread = vi.fn<ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"]>(() =>
     Effect.succeed(sideChatThread),
   );
-  const usesNativePrompt = input.sideChat !== undefined || input.threadRecord !== undefined;
+  const usesNativePrompt =
+    input.sideChat !== undefined ||
+    input.threadRecord !== undefined ||
+    input.channelGuidance !== undefined;
   const promptSession = {
     driver: providerThread.driver,
     providerSession,
@@ -1451,6 +1463,11 @@ function makeLocalCommandHarness(input: {
         input.discovery === undefined
           ? Layer.empty
           : Layer.succeed(Discovery.DevelopmentEnvironmentDiscovery, input.discovery),
+        input.channelGuidance === undefined
+          ? Layer.empty
+          : Layer.mock(NotificationService)({
+              channelGuidance: () => Effect.succeed(input.channelGuidance ?? []),
+            }),
         input.scratch !== true
           ? Layer.empty
           : Layer.mock(ManagedFolders.ManagedProjectFolders)({
@@ -2647,6 +2664,54 @@ effectIt.effect.each(["goal", "resume"] as const)(
       );
       expect(followUp.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
     }),
+);
+
+effectIt.effect.each(
+  (
+    [
+      ["claudeAgent", false],
+      ["codex", false],
+      ["acpRegistry", true],
+      ["antigravity", true],
+      ["cursor", true],
+      ["fx", true],
+      ["grok", true],
+      ["kiro", true],
+      ["muse", true],
+      ["opencode", true],
+      ["pi", true],
+    ] as const
+  ).map(([driver, inline]) => ({ driver, inline })),
+)(
+  "delivers channel guidance inline only where $driver has no native channel",
+  ({ driver, inline }) =>
+    Effect.gen(function* () {
+      const channelGuidance = [{ slug: "builds", guidance: "Post finished regression reports." }];
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        recordDriver: driver,
+        channelGuidance,
+      });
+      yield* harness.start;
+      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+        inline
+          ? withInlineContext(renderChannelGuidance(channelGuidance), "Continue the release.")
+          : "Continue the release.",
+      );
+    }),
+);
+
+effectIt.effect("keeps channel guidance out of a delegated thread's prompt", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      recordDriver: "opencode",
+      delegated: true,
+      channelGuidance: [{ slug: "builds", guidance: "Post finished regression reports." }],
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("Continue the release.");
+  }),
 );
 
 effectIt.effect("delivers the record on the first Cursor prompt after manual compaction", () =>
