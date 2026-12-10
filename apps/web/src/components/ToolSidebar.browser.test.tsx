@@ -2325,14 +2325,13 @@ it("opens the exact Alerts post by desktop notification ID", async () => {
   expect(read).toHaveBeenCalledWith({ channelId: alertChannel.id, notificationId: id, limit: 1 });
 });
 
-it("titles the separate Waiting panel without changing its stored view", async () => {
+it("opens the Waiting tool from the waiting command, keeping its stored view id", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting-title", 1)], 1280);
   await using _app = stack;
   await act(() => openWaitingView());
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("heading", { name: "Waiting", exact: true })).toBeVisible();
-  await expect.element(panel.getByRole("region", { name: "Waiting", exact: true })).toBeVisible();
-  expect(useToolSidebarStore.getState().view).toBe("inbox");
+  expect(useToolSidebarStore.getState().view).toBe("questions");
   await screen.getByRole("button", { name: "Feed", exact: true }).click();
   await expect.element(panel.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
 });
@@ -2959,7 +2958,7 @@ it("keeps the Feed overflow count inline and opens Feed from Waiting", async () 
   const { stack, screen } = await mountApp([threadWithHistory("overflow-waiting", 1)], 1280);
   await using _app = stack;
   await list.emit([alertChannel]);
-  await act(() => openWaitingView());
+  await act(() => openChannels("waiting"));
   const rail = screen.getByRole("toolbar", { name: "Side panel views" });
   const breakout = rail.element().querySelector("[data-channel-breakout]");
   const available = breakout?.parentElement?.parentElement;

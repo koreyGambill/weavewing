@@ -382,7 +382,7 @@ export function overflowSections(
 /** Each view's name, for hosts that label a view without rendering it. */
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
-  questions: "Questions",
+  questions: "Waiting",
   "thread-record": "Thread record",
   artifacts: "Artifacts",
   links: "Links",

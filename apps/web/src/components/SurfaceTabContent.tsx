@@ -23,7 +23,7 @@ import {
   Files,
   Globe2,
   GitForkIcon,
-  MessageCircleQuestionIcon,
+  HourglassIcon,
   MessagesSquare,
   NotebookPen,
   Smartphone,
@@ -146,7 +146,7 @@ export function surfaceTitle(
     case "notes":
       return "Notes";
     case "questions":
-      return "Questions";
+      return "Waiting";
     case "view":
       return viewTabTitle(
         viewTileTitle(surface.viewId, workTileTab(surface)),
@@ -232,7 +232,7 @@ export function SurfaceIcon({
     case "notes":
       return <NotebookPen className="size-3 shrink-0" />;
     case "questions":
-      return <MessageCircleQuestionIcon className="size-3 shrink-0" />;
+      return <HourglassIcon className="size-3 shrink-0" />;
     case "view": {
       const Icon = VIEW_ICONS[surface.viewId];
       return <Icon className="size-3 shrink-0" />;

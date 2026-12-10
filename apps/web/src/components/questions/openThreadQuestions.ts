@@ -13,3 +13,8 @@ export function openThreadQuestions(ref: ScopedThreadRef, arriving = false) {
     .getState()
     .dispatch({ type: "show", view: "questions", thread: ref, arriving });
 }
+
+/** Opens the Waiting tool, which lists what waits on the user across every thread. */
+export function openWaitingTool() {
+  useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
+}

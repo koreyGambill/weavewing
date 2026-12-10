@@ -5,11 +5,10 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { registerCommands } from "../../../shortcuts/dispatcher";
-import { openThreadQuestions } from "../../questions/openThreadQuestions";
+import { openThreadQuestions, openWaitingTool } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
 import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../../ToolSidebar.logic";
-import { openChannels } from "../../channels/channelNavigation";
 import { Badge } from "../../ui/badge";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../../ui/sheet";
 import { SidebarMenuButton, useSidebar } from "../../ui/sidebar";
@@ -123,9 +122,9 @@ export function WaitingOnYouRow() {
   );
 }
 
-/** Opens the thread waiting list from the rail or palette. */
+/** Opens the Waiting tool from the palette or the waiting shortcut. */
 export function openWaitingView() {
-  openChannels("waiting");
+  openWaitingTool();
 }
 
 /**

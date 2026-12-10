@@ -11,7 +11,7 @@ import {
   IdCardIcon,
   LinkIcon,
   ListChecksIcon,
-  MessageCircleQuestionIcon,
+  HourglassIcon,
   WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -21,7 +21,7 @@ import type { ViewId } from "../components/ToolSidebar.logic";
 /** Each view's icon, for places that label a view without loading its code, such as a tab. */
 export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   checklist: ListChecksIcon,
-  questions: MessageCircleQuestionIcon,
+  questions: HourglassIcon,
   "thread-record": NotebookPenIcon,
   artifacts: FilesIcon,
   links: LinkIcon,
