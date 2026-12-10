@@ -87,7 +87,7 @@ const threadWakesAtom = Atom.family((threadKey: string) =>
     const ref = parseScopedThreadKey(threadKey);
     if (ref === null) return NO_WAKES;
     const tasks = get(scheduledTaskSummariesByEnvironmentAtom).get(ref.environmentId) ?? null;
-    return resolveThreadWakes(
+    const wakes = resolveThreadWakes(
       ref.threadId,
       tasks,
       (threadId) =>
@@ -98,6 +98,8 @@ const threadWakesAtom = Atom.family((threadKey: string) =>
           }),
         )?.title ?? null,
     );
+    // The same empty list each time, so other threads' automation changes do not re-render.
+    return wakes.length === 0 ? NO_WAKES : wakes;
   }),
 );
 const NO_WAKES_ATOM = Atom.make(NO_WAKES);
