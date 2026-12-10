@@ -37,6 +37,9 @@ describe("presentConnectionDiagnosis", () => {
     );
     expect(diagnose(backoff(failure))?.headline).toBe("Weavewing on Mac mini did not answer");
     expect(results(backoff(failure))).toEqual(["device:ok", "server:failed"]);
+    expect(diagnose(backoff(failure))?.steps[0]).toBe(
+      "Make sure Weavewing is running on Mac mini.",
+    );
   });
 
   it("reports this device as offline before any other hop", () => {
@@ -65,6 +68,8 @@ describe("presentConnectionDiagnosis", () => {
       detail: "The environment credential is invalid.",
     });
     expect(results(backoff(failure))).not.toContainEqual(expect.stringMatching(/:ok$/));
+    // Nothing shows the host refused a credential, so pairing again is not the advice.
+    expect(diagnose(backoff(failure))?.steps.join(" ")).not.toContain("Pair this device");
   });
 
   it("asks to pair again when the host rejects this device's credential", () => {
@@ -91,15 +96,6 @@ describe("presentConnectionDiagnosis", () => {
       "Pair this device with Mac mini again, using a new pairing link or code that grants the access you need.",
       "If pairing again does not help, copy the diagnostics.",
     ]);
-  });
-
-  it("asks to check the host is running when it does not answer", () => {
-    const failure = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
-    );
-    expect(diagnose(backoff(failure))?.steps[0]).toBe(
-      "Make sure Weavewing is running on Mac mini.",
-    );
   });
 
   it("renders a plain-text report for bug reports", () => {

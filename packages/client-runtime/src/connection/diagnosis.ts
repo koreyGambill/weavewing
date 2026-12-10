@@ -46,6 +46,15 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   return { hop: "server", cause: null, guessed: true };
 }
 
+// The credential problem the host itself reported. A failure that names no hop, such as
+// a cancelled SSH setup, never reached the host, so pairing again would not help it.
+function rejected(located: Located, failure: ConnectionAttemptError | null) {
+  if (located.guessed) return null;
+  return failure?.reason === "authentication" || failure?.reason === "permission"
+    ? failure.reason
+    : null;
+}
+
 function headline(host: string, located: Located, failure: ConnectionAttemptError | null): string {
   switch (located.cause) {
     case "offline":
@@ -59,7 +68,7 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
     case "device":
       return "This device could not prepare the connection";
     case "server":
-      return failure?.reason === "authentication" || failure?.reason === "permission"
+      return rejected(located, failure) !== null
         ? `${PRODUCT_NAME} on ${host} did not accept this device`
         : `${PRODUCT_NAME} on ${host} did not answer`;
   }
@@ -81,13 +90,13 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
         `If it keeps failing, remove ${host} from this device and add it again.`,
       ];
     case "server":
-      if (failure?.reason === "authentication") {
+      if (rejected(located, failure) === "authentication") {
         return [
           `Pair this device with ${host} again, using a new pairing link or code from ${PRODUCT_NAME} on ${host}.`,
           "If pairing again does not help, copy the diagnostics.",
         ];
       }
-      if (failure?.reason === "permission") {
+      if (rejected(located, failure) === "permission") {
         return [
           `Pair this device with ${host} again, using a new pairing link or code that grants the access you need.`,
           "If pairing again does not help, copy the diagnostics.",
