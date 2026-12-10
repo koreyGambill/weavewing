@@ -1,7 +1,4 @@
-export const pages = {
-  name: "pages",
-  summary: "Build an inline page with html_preview and html_render, and let the user answer on it.",
-  markdown: `# Inline pages
+export const pages = `# Inline pages
 
 An inline page is a small HTML page shown in the thread with \`html_render\`. Use one when prose would be slow or lossy: many options, anything the user must see, options side by side, a value judged by eye, or a place the user would point at. A yes or no, or a choice between two short options, stays in prose.
 
@@ -42,5 +39,4 @@ Never build a Submit or Send button that looks as if it reaches you, and never w
 - **Tune.** Range inputs, toggles and selects over a live preview. Start every control at the product's current value and show that value as "current", so the user can return to it.
 - **Mark up a mock.** A click on the mock or image drops a numbered pin and opens a comment box. Put \`data-name\` on the parts of a mock the user may point at, so each line names the part it sits on; percentage coordinates locate pins on an image. In a full-access thread, a local image named by its absolute path is inlined.
 - **Read-only page.** No result box or button. Give charts fixed pixel heights.
-`,
-};
+`;

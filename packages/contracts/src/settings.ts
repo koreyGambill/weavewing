@@ -1901,6 +1901,10 @@ export const ServerSettings = Schema.Struct({
    * a change.
    */
   waitingCardsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Guide topics agents may not read; a topic missing here is on, so new topics start on. */
+  disabledGuideTopics: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   tailnetConnect: TailnetConnectSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TailnetConnectSettings)({}))),
   ),
@@ -2338,6 +2342,7 @@ export const ServerSettingsPatch = Schema.Struct({
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   waitingCardsEnabled: Schema.optionalKey(Schema.Boolean),
+  disabledGuideTopics: Schema.optionalKey(Schema.Array(Schema.String)),
   tailnetConnect: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),

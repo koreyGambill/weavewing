@@ -1726,6 +1726,96 @@ it.effect("hides tools for links and refuses another environment while the beta 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("lists guide while a topic is on and refuses a topic turned off in Settings", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const token = "guideToken";
+      const scope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId,
+        requestNamespace: token,
+        thread: {
+          threadId: ThreadId.make("thread-guide"),
+          providerSessionId: token,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+      const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+      const serverLayer = McpHttpServer.layerMcpTransport(McpHttpServer.layerGuideToolkit).pipe(
+        Layer.provide(Layer.succeedContext(settingsContext)),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: (presented) => Effect.succeed(presented === token ? scope : undefined),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      };
+      const initialize = yield* httpClient.post("/mcp", {
+        headers,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+          "application/json",
+        ),
+      });
+      const rpc = (method: string, params: object) =>
+        httpClient
+          .post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": initialize.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.text(
+              JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+              "application/json",
+            ),
+          })
+          .pipe(Effect.flatMap((response) => response.json));
+      const listed = rpc("tools/list", {}).pipe(
+        Effect.map((body) =>
+          (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools.map(
+            (tool) => tool.name,
+          ),
+        ),
+      );
+      const guide = (args: object) =>
+        rpc("tools/call", { name: "guide", arguments: args }).pipe(
+          Effect.map(
+            (body) =>
+              (body as { result: { isError?: boolean; content: ReadonlyArray<{ text: string }> } })
+                .result,
+          ),
+        );
+
+      expect(yield* listed).toEqual(["guide"]);
+      yield* settings.updateSettings({ disabledGuideTopics: ["pages"] });
+      expect(yield* listed).toEqual(["guide"]);
+      const list = (yield* guide({})).content[0]!.text;
+      expect(list).toContain("design-choices");
+      expect(list).not.toContain("pages");
+      expect(yield* guide({ topic: "pages" })).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining('There is no guide topic \\"pages\\"') }],
+      });
+
+      yield* settings.updateSettings({ disabledGuideTopics: ["pages", "design-choices"] });
+      expect(yield* listed).toEqual([]);
+      expect((yield* guide({})).content[0]!.text).toContain("No guide topics are turned on.");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("lists pull request watch tools only to threads that are not delegated children", () =>
   Effect.scoped(
     Effect.gen(function* () {

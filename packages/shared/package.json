@@ -179,6 +179,10 @@
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
     },
+    "./guideTopics": {
+      "types": "./src/guideTopics.ts",
+      "import": "./src/guideTopics.ts"
+    },
     "./htmlRender": {
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"

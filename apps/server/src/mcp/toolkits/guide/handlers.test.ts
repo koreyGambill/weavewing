@@ -4,11 +4,12 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as Guide from "../../../guide/Guide.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as GuideHandlers from "./handlers.ts";
 import { GuideToolkit } from "./tools.ts";
 
-const call = (topic?: string) =>
+const call = (topic?: string, disabledGuideTopics: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const toolkit = yield* GuideToolkit;
     return yield* toolkit.handle("guide", topic === undefined ? {} : { topic }).pipe(
@@ -18,7 +19,10 @@ const call = (topic?: string) =>
     );
   }).pipe(
     Effect.provide(
-      McpToolAccess.HandlersLayer.layer(GuideHandlers.layer).pipe(Layer.provideMerge(Guide.layer)),
+      McpToolAccess.HandlersLayer.layer(GuideHandlers.layer).pipe(
+        Layer.provideMerge(Guide.layer),
+        Layer.provide(ServerSettings.layerTest({ disabledGuideTopics: [...disabledGuideTopics] })),
+      ),
     ),
   );
 
@@ -51,6 +55,23 @@ it.effect("answers an unknown topic with an invalid request that lists the topic
       message: expect.stringMatching(
         /^There is no guide topic "charts"\. Topics:\n- `pages`: .+\n- `design-choices`: /,
       ),
+    });
+  }),
+);
+
+it.effect("leaves a topic turned off in Settings out of the list and refuses it", () =>
+  Effect.gen(function* () {
+    const listed = yield* call(undefined, ["pages"]);
+    expect(JSON.stringify(listed)).toContain("- `design-choices`: ");
+    expect(JSON.stringify(listed)).not.toContain("`pages`");
+    expect(yield* call("pages", ["pages"])).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringMatching(
+        /^There is no guide topic "pages"\. Topics:\n- `design-choices`: /,
+      ),
+    });
+    expect(yield* call("pages", ["pages", "design-choices"])).toMatchObject({
+      message: 'There is no guide topic "pages". No topics are turned on.',
     });
   }),
 );

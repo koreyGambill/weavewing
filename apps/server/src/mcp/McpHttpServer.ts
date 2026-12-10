@@ -1373,7 +1373,20 @@ export const layerDecisionToolkit = toolkitRegistration(
   DecisionHandlers.layer,
 ).pipe(Layer.provide(questionToolsVisible.layer));
 
-const layerGuideToolkit = toolkitRegistration(GuideToolkit, GuideHandlers.layer).pipe(
+// With every topic turned off there is nothing to read, so the list leaves guide out; a call
+// still answers that no topic is on.
+const guideVisible = McpServer.visibility(
+  Effect.gen(function* () {
+    const guide = yield* Guide.Guide;
+    // Untraced: it runs on every list request.
+    return Effect.fnUntraced(function* ({ method }: McpServer.MiddlewareOptions) {
+      return method !== "tools/list" || (yield* guide.anyTopicOn);
+    });
+  }),
+);
+
+export const layerGuideToolkit = toolkitRegistration(GuideToolkit, GuideHandlers.layer).pipe(
+  Layer.provide(guideVisible.layer),
   Layer.provide(Guide.layer),
 );
 

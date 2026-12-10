@@ -1,8 +1,4 @@
-export const designChoices = {
-  name: "design-choices",
-  summary:
-    "Ask the user to choose between designs or approaches with design_ask, one mock per option.",
-  markdown: `# Design choices
+export const designChoices = `# Design choices
 
 \`design_ask\` asks the user to choose between two or more options that are easier to judge with a picture: layouts, flows, visual styles, or approaches and plans drawn as small sketches. Weave shows the options with their mocks, and the answers arrive like \`question_ask\` answers. Use \`question_ask\` when a picture adds nothing, and a page from the \`pages\` topic when the user should tune, rank or mark something up rather than pick.
 
@@ -29,5 +25,4 @@ Check a mock before you ask: run \`html_preview\` on \`<!doctype html><html><hea
 ## After the answer
 
 Apply the picked option exactly. When the user's note changes an option, treat the change as a new option: show it with a fresh \`design_ask\` beside the original, rather than building something they have not seen. Ask in prose only about what the options could not express.
-`,
-};
+`;

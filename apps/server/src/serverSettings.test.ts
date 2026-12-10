@@ -698,6 +698,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("saves turned-off guide topics and reads them back, defaulting to none", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      assert.deepStrictEqual((yield* service.getSettings).disabledGuideTopics, []);
+      yield* service.updateSettings({ disabledGuideTopics: ["pages"] });
+      assert.deepInclude(JSON.parse(yield* fs.readFileString(config.settingsPath)), {
+        disabledGuideTopics: ["pages"],
+      });
+      assert.deepStrictEqual((yield* service.getSettings).disabledGuideTopics, ["pages"]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("tells clients it reads idle compaction modes before any settings are saved", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

@@ -98,6 +98,7 @@ import {
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
 import * as Guide from "../../apps/server/src/guide/Guide.ts";
+import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
 import {
   weaveWaitingContext,
   trackedAskAboutLine,
@@ -2363,7 +2364,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       const read = yield* Effect.gen(function* () {
         const guide = yield* Guide.Guide;
         return yield* guide.read(typeof input.topic === "string" ? input.topic : undefined);
-      }).pipe(Effect.provide(Guide.layer), Effect.result);
+      }).pipe(
+        Effect.provide(Guide.layer.pipe(Layer.provide(ServerSettings.layerTest()))),
+        Effect.result,
+      );
       return Result.isSuccess(read)
         ? toolResult(call.id, { guide: read.success })
         : failed(read.failure.message);
