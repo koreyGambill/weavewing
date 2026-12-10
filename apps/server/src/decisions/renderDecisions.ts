@@ -1,4 +1,4 @@
-import { DECISION_INVISIBLE_CHARACTERS, type Decision, type DecisionScope } from "@weave/contracts";
+import { type Decision, type DecisionScope, withoutInvisibleCharacters } from "@weave/contracts";
 
 /** The most bytes the decisions block adds to a prompt; past it the agent reads decision_list. */
 export const DECISIONS_PROMPT_MAX_BYTES = 2_000;
@@ -15,8 +15,7 @@ const escapeData = (text: string) =>
  * One visible line per field, so stored text cannot start a line that reads as another decision
  * or carry characters the user never saw.
  */
-const oneLine = (text: string) =>
-  text.replaceAll(DECISION_INVISIBLE_CHARACTERS, "").replaceAll(/\s+/g, " ").trim();
+const oneLine = (text: string) => withoutInvisibleCharacters(text).replaceAll(/\s+/g, " ").trim();
 
 /**
  * Where a decision applies, as the threads it reaches read it. A fixed phrase, never the project

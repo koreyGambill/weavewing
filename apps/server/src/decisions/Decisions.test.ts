@@ -459,6 +459,54 @@ it("names a decision's reach in fixed words, never the agent-editable project ti
   ]);
 });
 
+it.effect(
+  "reads, delivers and withdraws a stored decision whose wording has invisible characters",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("decision-stored-hidden");
+      yield* createThread(threadId);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const stored = {
+        id: "D-1",
+        text: "Ship\u200b it\u202e now.",
+        condition: "only\u2066 on main",
+        scope: { kind: "thread" },
+        expiry: { kind: "replaced" },
+        source: { threadId },
+        state: "confirmed",
+        createdAt: now,
+        updatedAt: now,
+      };
+      yield* sql`
+      INSERT INTO decisions (number, source_thread_id, state, scope_kind, payload_json)
+      VALUES (1, ${threadId}, 'confirmed', 'thread', ${JSON.stringify(stored)})
+    `;
+
+      expect((yield* decisions.list({ threadId })).decisions.map(({ id }) => id)).toEqual(["D-1"]);
+      const inForce = yield* decisions.inForce(threadId);
+      expect(inForce.map(listedDecision)).toEqual([
+        {
+          id: "D-1",
+          text: "Ship it now.",
+          condition: "only on main",
+          appliesTo: "this thread",
+          until: "replaced",
+        },
+      ]);
+      const delivery = yield* decisions.promptDelivery({
+        threadId,
+        providerThreadId: ProviderThreadId.make("decision-stored-hidden"),
+        nativeThreadId: "native",
+        canList: true,
+      });
+      expect(delivery.text).toContain("): Ship it now.\n");
+      expect(delivery.text).toContain('The user\'s condition: "only on main"');
+      expect(yield* decisions.withdraw({ id: "D-1" })).toMatchObject({ state: "withdrawn" });
+    }).pipe(Effect.provide(layer)),
+);
+
 it("leaves out a decision too large for the block, keeps the ones after it, and points to decision_list only where it exists", () => {
   const now = "2026-12-09T00:00:00.000Z";
   const decision = (id: string, text: string) => ({

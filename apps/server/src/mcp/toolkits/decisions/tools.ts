@@ -5,6 +5,7 @@ import {
   DecisionId,
   DecisionState,
   OrchestratorMcpFailure,
+  withoutInvisibleCharacters,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -36,8 +37,10 @@ export type ListedDecision = typeof ListedDecision.Type;
 /** A confirmed decision as `decision_list` shows it. */
 export const listedDecision = (decision: Decision): ListedDecision => ({
   id: decision.id,
-  text: decision.text,
-  ...(decision.condition === undefined ? {} : { condition: decision.condition }),
+  text: withoutInvisibleCharacters(decision.text),
+  ...(decision.condition === undefined
+    ? {}
+    : { condition: withoutInvisibleCharacters(decision.condition) }),
   // A thread-scoped decision listed here is always this thread's own.
   appliesTo: decisionReach(decision.scope),
   until: decision.expiry.kind === "date" ? decision.expiry.at : "replaced",

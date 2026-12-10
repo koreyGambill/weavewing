@@ -16,16 +16,26 @@ export type DecisionId = typeof DecisionId.Type;
  * Characters a reader cannot see: control characters other than tab and line breaks, format
  * characters such as zero-width spaces and bidirectional overrides, and Unicode tags.
  */
-export const DECISION_INVISIBLE_CHARACTERS =
+const DECISION_INVISIBLE_CHARACTERS =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cf}\u{E0000}-\u{E007F}]/gu;
 
-const decisionWording = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(1_000),
+/** Wording as some threads read it: any invisible characters removed. */
+export const withoutInvisibleCharacters = (text: string) =>
+  text.replaceAll(DECISION_INVISIBLE_CHARACTERS, "");
+
+/**
+ * Stored wording. It has no character filter, so a row written before the filter still decodes
+ * and can be listed and withdrawn; readers strip what the filter would refuse.
+ */
+const storedWording = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
+
+const decisionWording = storedWording.check(
   Schema.makeFilter((text: string) => text.search(DECISION_INVISIBLE_CHARACTERS) === -1, {
     expected: "text without invisible characters, such as zero-width spaces or direction overrides",
   }),
 );
 
+/** Wording an agent or the user sends. */
 export const DecisionText = decisionWording;
 /** The user's condition, quoted exactly as they wrote it. */
 export const DecisionCondition = decisionWording;
@@ -62,8 +72,8 @@ export type DecisionState = typeof DecisionState.Type;
 
 export const Decision = Schema.Struct({
   id: DecisionId,
-  text: DecisionText,
-  condition: Schema.optionalKey(DecisionCondition),
+  text: storedWording,
+  condition: Schema.optionalKey(storedWording),
   scope: DecisionScope,
   expiry: DecisionExpiry,
   /** The thread that recorded it, and the question whose answer it came from. */
