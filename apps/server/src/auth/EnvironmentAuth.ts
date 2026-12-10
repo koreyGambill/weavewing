@@ -571,6 +571,9 @@ const attributeToSession =
             ...(error.dpopFailureReason === undefined
               ? {}
               : { dpopFailureReason: error.dpopFailureReason }),
+            ...(error.credentialExpired === undefined
+              ? {}
+              : { credentialExpired: error.credentialExpired }),
             ...(error.cause === undefined ? {} : { cause: error.cause }),
             sessionId,
           })

@@ -1168,6 +1168,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
+    it.effect("records an expired session apart from a revoked one that also expired", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const expired = yield* sessions.issue({ ttl: Duration.hours(1) });
+        const revoked = yield* sessions.issue({ ttl: Duration.hours(1) });
+        yield* sessions.revoke(revoked.sessionId);
+        yield* TestClock.adjust(Duration.hours(2));
+
+        const expiredError = yield* Effect.flip(
+          serverAuth.authenticateHttpRequest(makeBearerRequest(expired.token)),
+        );
+        const revokedError = yield* Effect.flip(
+          serverAuth.authenticateHttpRequest(makeBearerRequest(revoked.token)),
+        );
+
+        expect(expiredError).toMatchObject({ credentialExpired: true });
+        expect(revokedError).not.toHaveProperty("credentialExpired");
+        expect((yield* listAttempts).attempts).toMatchObject([
+          {
+            outcome: "revoked_session",
+            status: 401,
+            detail: "SessionTokenRevokedError",
+            sessionId: revoked.sessionId,
+          },
+          {
+            outcome: "expired_session",
+            status: 401,
+            detail: "SessionTokenExpiredError",
+            sessionId: expired.sessionId,
+          },
+        ]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("records a refused MCP sign-in with the session it named", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
