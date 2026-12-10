@@ -7,7 +7,7 @@ import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationIn
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
-import { readChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
@@ -1202,6 +1202,7 @@ export const layer: Layer.Layer<
         isDelegatedAppThread(projection.thread)
           ? ""
           : yield* readChannelGuidance(notifications);
+      const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
       const recordContext =
         threadRecord === undefined
           ? ""
@@ -1213,8 +1214,8 @@ export const layer: Layer.Layer<
         providerThreadId: target.id,
         nativeThreadId: target.nativeThreadRef?.nativeId ?? "",
       });
-      const recordState =
-        threadRecord === undefined || recordContext === ""
+      const deliveryState =
+        threadRecord === undefined || (recordContext === "" && channelGuidance === "")
           ? undefined
           : yield* threadRecord
               .promptDeliveryState({
@@ -1272,16 +1273,24 @@ export const layer: Layer.Layer<
         // the provider as its exact text, and a resume continues the provider's own turn with
         // no new input; an answer still owed reaches the next ordinary turn.
         const questions = deferred || input.resume ? "" : waitingContext;
-        const guidance = deferred || input.resume ? "" : channelGuidance;
         const sameConversation =
           input.target.id === providerThread.id &&
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
         const recordDue =
-          recordState !== undefined &&
+          deliveryState !== undefined &&
           (!sameConversation ||
-            recordState.covered === null ||
-            recordState.latest > recordState.covered);
+            deliveryState.covered === null ||
+            deliveryState.latest > deliveryState.covered);
         const record = deferred || input.resume || !recordDue ? "" : recordContext;
+        // Inline guidance stays in the agent's history, so it is sent again only to a new
+        // conversation, after a compaction the agent may have dropped it in, or once it changes.
+        const guidanceDue =
+          deliveryState === undefined ||
+          !sameConversation ||
+          deliveryState.guidanceCovered === null ||
+          deliveryState.latest > deliveryState.guidanceCovered ||
+          deliveryState.guidanceDigest !== guidanceDigest;
+        const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         const context = [
           input.history,
           rewindSummaryContext,
@@ -1300,7 +1309,8 @@ export const layer: Layer.Layer<
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
-          deliveredRecordOrdinal: record === "" ? undefined : (recordState?.latest ?? 0),
+          deliveredRecordOrdinal: record === "" ? undefined : (deliveryState?.latest ?? 0),
+          deliveredGuidanceOrdinal: guidance === "" ? undefined : (deliveryState?.latest ?? 0),
         };
       };
       // A one-character history stands in so the separators history brings are measured too.
@@ -2737,6 +2747,7 @@ export const layer: Layer.Layer<
               rewindSummary,
               rewindSummaryContext,
               deliveredRecordOrdinal,
+              deliveredGuidanceOrdinal,
             } = promptFor({ ...promptShape, history: delivery.context });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
@@ -2786,6 +2797,27 @@ export const layer: Layer.Layer<
                               runId,
                               cause,
                             }),
+                          ),
+                        ),
+                    ]),
+                ...(threadRecord === undefined || deliveredGuidanceOrdinal === undefined
+                  ? []
+                  : [
+                      threadRecord
+                        .noteGuidanceDelivery(
+                          recordDeliveryKey(runningProviderThread),
+                          deliveredGuidanceOrdinal,
+                          guidanceDigest,
+                        )
+                        .pipe(
+                          Effect.catch((cause) =>
+                            Effect.logWarning(
+                              "Failed to record accepted channel guidance delivery",
+                              {
+                                runId,
+                                cause,
+                              },
+                            ),
                           ),
                         ),
                     ]),

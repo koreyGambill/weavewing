@@ -401,18 +401,56 @@ it.effect(
       VALUES (${String(ordinal)}, ${threadId}, ${providerThreadId}, ${ordinal}, 'compaction', ${status}, '1970-01-01T00:00:00Z', '{}')
     `;
       yield* createThread(threadId);
-      expect(yield* record.promptDeliveryState(read)).toEqual({ covered: null, latest: 0 });
+      expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: null, latest: 0 });
       yield* compaction(10, "completed");
       yield* compaction(11, "failed");
       const selected = yield* record.promptDeliveryState(read);
-      expect(selected).toEqual({ covered: null, latest: 10 });
+      expect(selected).toMatchObject({ covered: null, latest: 10 });
       yield* compaction(12, "completed");
       yield* record.notePromptDelivery(key, selected.latest);
-      expect(yield* record.promptDeliveryState(read)).toEqual({ covered: 10, latest: 12 });
+      expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: 10, latest: 12 });
       yield* record.notePromptDelivery(key, 12);
       yield* record.notePromptDelivery(key, 10);
-      expect(yield* record.promptDeliveryState(read)).toEqual({ covered: 12, latest: 12 });
+      expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: 12, latest: 12 });
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("tracks channel guidance delivery apart from the record's in the same conversation", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("guidance-delivery");
+    const key = {
+      providerThreadId: ProviderThreadId.make("guidance-conversation"),
+      nativeThreadId: "native-guidance",
+    };
+    const read = { ...key, threadId, replayCompactions: true };
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    expect(yield* record.promptDeliveryState(read)).toEqual({
+      covered: null,
+      latest: 0,
+      guidanceCovered: null,
+      guidanceDigest: null,
+    });
+    yield* record.noteGuidanceDelivery(key, 4, "first");
+    yield* record.noteGuidanceDelivery(key, 2, "second");
+    expect(yield* record.promptDeliveryState(read)).toEqual({
+      covered: null,
+      latest: 0,
+      guidanceCovered: 4,
+      guidanceDigest: "second",
+    });
+    yield* record.notePromptDelivery(key, 3);
+    expect(yield* record.promptDeliveryState(read)).toMatchObject({
+      covered: 3,
+      guidanceCovered: 4,
+      guidanceDigest: "second",
+    });
+    yield* record.resetPromptDelivery(key);
+    expect(yield* record.promptDeliveryState(read)).toMatchObject({
+      covered: null,
+      guidanceCovered: null,
+    });
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect(

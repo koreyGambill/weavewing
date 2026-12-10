@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A stable digest compares guidance across restarts.
+import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import type { NotificationService } from "../notifications/NotificationService.ts";
 
@@ -42,3 +44,7 @@ export const readChannelGuidance = Effect.fn("ChannelGuidance.read")(function* (
     Effect.orElseSucceed(() => ""),
   );
 });
+
+/** Identifies the guidance a conversation received, so a changed note is sent again. */
+export const channelGuidanceDigest = (guidance: string): string =>
+  NodeCrypto.createHash("sha256").update(guidance).digest("hex");

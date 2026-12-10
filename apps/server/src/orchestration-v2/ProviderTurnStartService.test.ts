@@ -32,7 +32,7 @@ import {
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
-import { renderChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -534,6 +534,8 @@ function makeLocalCommandHarness(input: {
   readonly recordDriver?: string;
   /** The owner's notes for the channels, newest first. */
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
+  /** What the conversation's last guidance delivery covered. */
+  readonly guidanceBefore?: { readonly covered: number | null; readonly digest: string | null };
   /** The adapter carries channel guidance itself. */
   readonly nativeGuidance?: boolean;
   readonly delegated?: boolean;
@@ -1251,6 +1253,9 @@ function makeLocalCommandHarness(input: {
   const notePromptDelivery = vi.fn<ThreadRecord["Service"]["notePromptDelivery"]>(
     () => Effect.void,
   );
+  const noteGuidanceDelivery = vi.fn<ThreadRecord["Service"]["noteGuidanceDelivery"]>(
+    () => Effect.void,
+  );
   const sideChatThread = {
     ...providerThread,
     nativeThreadRef: {
@@ -1464,8 +1469,11 @@ function makeLocalCommandHarness(input: {
             Effect.succeed({
               covered: input.recordBefore?.covered ?? null,
               latest: replayCompactions ? (input.recordBefore?.latest ?? 0) : 0,
+              guidanceCovered: input.guidanceBefore?.covered ?? null,
+              guidanceDigest: input.guidanceBefore?.digest ?? null,
             }),
           notePromptDelivery,
+          noteGuidanceDelivery,
         }),
         input.discovery === undefined
           ? Layer.empty
@@ -1590,6 +1598,7 @@ function makeLocalCommandHarness(input: {
     startRootRun,
     startTurn,
     notePromptDelivery,
+    noteGuidanceDelivery,
     forkThread,
     interruptTurn,
     tryHandlePromptCommand,
@@ -2601,6 +2610,78 @@ effectIt.effect(
     }),
 );
 
+effectIt.effect.each(
+  (
+    [
+      ["claudeAgent", false],
+      ["codex", false],
+      ["cursor", false],
+      ["acpRegistry", true],
+      ["antigravity", true],
+      ["fx", true],
+      ["grok", true],
+      ["kiro", true],
+      ["muse", true],
+      ["opencode", true],
+      ["pi", true],
+    ] as const
+  ).map(([driver, observesCompaction]) => ({ driver, observesCompaction })),
+)(
+  "uses $driver's record delivery policy after the first prompt",
+  ({ driver, observesCompaction }) =>
+    Effect.gen(function* () {
+      const threadRecord = "A confirmed release record.";
+      for (const latest of [0, 12]) {
+        const harness = makeLocalCommandHarness({
+          text: "Continue the release.",
+          threadRecord,
+          recordDriver: driver,
+          recordBefore: { covered: 0, latest },
+        });
+        yield* harness.start;
+        const shouldSend = observesCompaction && latest > 0;
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+          shouldSend
+            ? withInlineContext(threadRecord, "Continue the release.")
+            : "Continue the release.",
+        );
+        if (shouldSend)
+          expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), latest);
+        else expect(harness.notePromptDelivery).not.toHaveBeenCalled();
+      }
+    }),
+);
+
+effectIt.effect.each(["goal", "resume"] as const)(
+  "keeps post-compaction record delivery pending across a %s turn",
+  (mode) =>
+    Effect.gen(function* () {
+      const common = {
+        threadRecord: "A confirmed release record.",
+        recordDriver: "opencode",
+        recordBefore: { covered: 0, latest: 12 },
+      };
+      const deferred = makeLocalCommandHarness({
+        ...common,
+        text: mode === "goal" ? "/goal finish the release" : "",
+        nativeGoals: true,
+        manualContinuation: mode === "resume",
+        sideChat: { contextRun: "delivered" },
+      });
+      deferred.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+      yield* deferred.start;
+      expect(deferred.startTurn).toHaveBeenCalledOnce();
+      expect(deferred.startTurn.mock.calls[0]?.[0].message.text).not.toContain(common.threadRecord);
+      expect(deferred.notePromptDelivery).not.toHaveBeenCalled();
+      const followUp = makeLocalCommandHarness({ ...common, text: "Continue the release." });
+      yield* followUp.start;
+      expect(followUp.startTurn.mock.calls[0]?.[0].message.text).toBe(
+        withInlineContext(common.threadRecord, "Continue the release."),
+      );
+      expect(followUp.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
+    }),
+);
+
 const GUIDANCE = [{ slug: "builds", guidance: "Post finished regression reports." }];
 const GUIDANCE_TEXT = renderChannelGuidance(GUIDANCE);
 
@@ -2620,7 +2701,44 @@ effectIt.effect.each([false, true])(
           ? "Continue the release."
           : withInlineContext(GUIDANCE_TEXT, "Continue the release."),
       );
+      if (nativeGuidance) expect(harness.noteGuidanceDelivery).not.toHaveBeenCalled();
+      else
+        expect(harness.noteGuidanceDelivery).toHaveBeenCalledWith(
+          { providerThreadId: "new-provider-thread", nativeThreadId: "side-chat-native" },
+          0,
+          channelGuidanceDigest(GUIDANCE_TEXT),
+        );
     }),
+);
+
+effectIt.effect.each([
+  { case: "the conversation already has this guidance", covered: 12, same: true, send: false },
+  { case: "a compaction followed the last delivery", covered: 10, same: true, send: true },
+  { case: "the guidance changed since the last delivery", covered: 12, same: false, send: true },
+])("resends inline channel guidance only when $case", ({ covered, same, send }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      recordDriver: "opencode",
+      recordBefore: { covered: null, latest: 12 },
+      channelGuidance: GUIDANCE,
+      guidanceBefore: {
+        covered,
+        digest: same ? channelGuidanceDigest(GUIDANCE_TEXT) : channelGuidanceDigest("older"),
+      },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      send ? withInlineContext(GUIDANCE_TEXT, "Continue the release.") : "Continue the release.",
+    );
+    if (send)
+      expect(harness.noteGuidanceDelivery).toHaveBeenCalledWith(
+        expect.anything(),
+        12,
+        channelGuidanceDigest(GUIDANCE_TEXT),
+      );
+    else expect(harness.noteGuidanceDelivery).not.toHaveBeenCalled();
+  }),
 );
 
 effectIt.effect("keeps channel guidance out of a delegated thread's prompt", () =>
