@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { injectHtmlRenderBootstrap } from "@weave/shared/htmlRender";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -23,6 +23,8 @@ import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { toastManager } from "../ui/toast";
 import { useStagePageAnswer } from "./pageAnswerComposer";
 
+// Host input is recorded once per document, so tests that press outside the page do it at clock
+// times before 5,000 and the others answer at 10,000 or later, long after it.
 function setup(input: { readonly canSend: boolean }) {
   session.canSend = input.canSend;
 }
@@ -88,7 +90,12 @@ function threadFixture(id: string) {
 
 function Page(props: { readonly src: string; readonly thread: ReturnType<typeof threadFixture> }) {
   const onAnswer = useStagePageAnswer(props.thread.threadRef, PAGE);
-  return <HtmlRenderDocument src={props.src} title="Palette" onAnswer={onAnswer} />;
+  return (
+    <>
+      <button type="button">Send</button>
+      <HtmlRenderDocument src={props.src} title="Palette" onAnswer={onAnswer} />
+    </>
+  );
 }
 
 it("stages the clicked choice in the thread's composer, and a second choice replaces it", async () => {
@@ -133,13 +140,95 @@ it("refuses a second answer from the same page within a second", async () => {
 
   await frame.getByRole("button", { name: "Harbor" }).click();
   await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
+  using toast = vi.spyOn(toastManager, "add");
+  await frame.getByRole("button", { name: "Meadow" }).click();
   await frame.getByRole("button", { name: "Meadow" }).click();
   await vi.waitFor(() =>
-    expect(reports.statuses.at(-1)).toBe("refused: Wait a second before adding again."),
+    expect(reports.statuses).toEqual([
+      "added",
+      "refused: Wait a second before adding again.",
+      "refused: Wait a second before adding again.",
+    ]),
   );
+  // One notice for a burst of quick clicks, so a second choice never fails unseen.
+  expect(toast.mock.calls).toEqual([
+    [
+      expect.objectContaining({
+        type: "error",
+        description: "Wait a second before choosing again.",
+      }),
+    ],
+  ]);
   expect(thread.draft()?.pageAnswers.map((record) => record.text)).toEqual([
     "Palette: Harbor\nNote: warmer greys",
   ]);
+});
+
+it("refuses, without a notice, an answer that follows the reader's input outside the page", async () => {
+  setup({ canSend: true });
+  using thread = threadFixture("thread-page-host-input");
+  using picker = pageUrl(PICKER);
+  using reports = pageStatuses();
+  await using screen = await render(<Page src={picker.url} thread={thread} />);
+  using now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  using toast = vi.spyOn(toastManager, "add");
+  const frame = page.frameLocator(screen.getByTitle("Palette"));
+
+  // A press on Send leaves the app's activation live, as a page click would.
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() =>
+    expect(reports.statuses.at(-1)).toBe(
+      "refused: weave.answer works only from a click on the page.",
+    ),
+  );
+
+  // That refusal counts toward the page's one call a second.
+  now.mockReturnValue(5_900);
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  now.mockReturnValue(6_500);
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() =>
+    expect(reports.statuses).toEqual([
+      "refused: weave.answer works only from a click on the page.",
+      "refused: weave.answer works only from a click on the page.",
+      "refused: Wait a second before adding again.",
+    ]),
+  );
+  expect(toast.mock.calls.map(([options]) => options.description)).toEqual([
+    "Wait a second before choosing again.",
+  ]);
+  expect(thread.draft()?.pageAnswers ?? []).toEqual([]);
+
+  now.mockReturnValue(7_000);
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
+});
+
+it("refuses an answer while the reader holds the pointer down outside the page", async () => {
+  setup({ canSend: true });
+  using thread = threadFixture("thread-page-pointer-held");
+  using picker = pageUrl(PICKER);
+  using reports = pageStatuses();
+  await using screen = await render(<Page src={picker.url} thread={thread} />);
+  using now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  const frame = page.frameLocator(screen.getByTitle("Palette"));
+  const send = screen.getByRole("button", { name: "Send" }).element();
+
+  send.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  now.mockReturnValue(60_000);
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() =>
+    expect(reports.statuses.at(-1)).toBe(
+      "refused: weave.answer works only from a click on the page.",
+    ),
+  );
+
+  send.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  now.mockReturnValue(61_000);
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
+  expect(thread.draft()?.pageAnswers).toHaveLength(1);
 });
 
 it("refuses an answer over 4,000 characters where the page and the user can see it", async () => {
@@ -148,6 +237,7 @@ it("refuses an answer over 4,000 characters where the page and the user can see 
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
   await using screen = await render(<Page src={picker.url} thread={thread} />);
+  using _now = vi.spyOn(Date, "now").mockReturnValue(10_000);
   using toast = vi.spyOn(toastManager, "add");
   const frame = page.frameLocator(screen.getByTitle("Palette"));
 
@@ -157,6 +247,12 @@ it("refuses an answer over 4,000 characters where the page and the user can see 
   );
   expect(toast).toHaveBeenCalledWith(
     expect.objectContaining({ type: "error", title: "Not added to the composer" }),
+  );
+
+  // A refused answer still uses the page's one call a second.
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() =>
+    expect(reports.statuses.at(-1)).toBe("refused: Wait a second before adding again."),
   );
   expect(thread.draft()?.pageAnswers ?? []).toEqual([]);
 });

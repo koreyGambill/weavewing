@@ -14,7 +14,7 @@ import { toastManager } from "../ui/toast";
 /** A page's `weave.answer` call after the host read it: its text, or why it has none. */
 export type PageAnswerRequest =
   | { readonly text: string }
-  | { readonly rejected: "empty" | "too-long" };
+  | { readonly rejected: "empty" | "too-long" | "too-soon" };
 
 /** Stages a page answer; resolves to null once it is in the composer, or the reason it is not. */
 export type StagePageAnswer = (request: PageAnswerRequest) => string | null;
@@ -68,13 +68,19 @@ export function useStagePageAnswer(
   if (threadRef === undefined) return undefined;
   return (request) => {
     const notAdded = "Not added to the composer";
-    if ("rejected" in request)
-      return request.rejected === "too-long"
-        ? refuse(
+    if ("rejected" in request) {
+      switch (request.rejected) {
+        case "too-long":
+          return refuse(
             notAdded,
             `The page's answer is over ${COMPOSER_CONTEXT_PAGE_ANSWER_TEXT_MAX_CHARS.toLocaleString("en-US")} characters.`,
-          )
-        : refuse(notAdded, "The page's answer is empty.");
+          );
+        case "too-soon":
+          return refuse(notAdded, "Wait a second before choosing again.");
+        case "empty":
+          return refuse(notAdded, "The page's answer is empty.");
+      }
+    }
     if (!canSend)
       return refuse(notAdded, "This connection can read this thread but not send to it.");
     if (shell !== null && isProviderNativeSubagentThread(shell.source))
