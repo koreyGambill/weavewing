@@ -166,6 +166,17 @@ export function useChannelScrollback({
   };
   const returnToLatest = () => resetHistory(latest);
 
+  const { before: _before, limit: _limit, ...filters } = target.input;
+  const queryKey = JSON.stringify([target.environmentId, filters]);
+  const startOver = useStableCallback(() => resetHistory());
+  const firstQuery = useRef(queryKey);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Another channel or filter starts its own history, so pages and anchors read for the old query are dropped before paint.
+  useLayoutEffect(() => {
+    if (firstQuery.current === queryKey) return;
+    firstQuery.current = queryKey;
+    startOver();
+  }, [queryKey, startOver]);
+
   const rememberAnchor = useStableCallback((node: HTMLElement) => {
     const row = firstVisiblePost(node);
     anchor.current = row?.dataset.channelPost
@@ -279,7 +290,6 @@ export function useChannelScrollback({
     onScroll,
     loadOlder,
     returnToLatest,
-    resetHistory,
     gap: window.gap,
     hasOlder: cursor != null,
     isLoading,

@@ -223,6 +223,8 @@ function ChannelFeed({
   const sideThread = useSideAreaThreadRef();
   const besideThread = sideThread?.environmentId === environmentId ? sideThread : null;
   const besideTitle = useThreadShell(besideThread)?.title ?? "This thread";
+  // With no thread beside the Feed the switch has nothing to follow, so it turns off.
+  if (thisThread && besideThread === null) setThisThread(false);
   const threadFilter = thisThread && besideThread ? besideThread.threadId : null;
   const narrowed = filter !== "all" || threadFilter !== null;
   const postFilters = {
@@ -293,7 +295,6 @@ function ChannelFeed({
     onScroll,
     loadOlder,
     returnToLatest,
-    resetHistory,
     gap,
     hasOlder,
     isLoading,
@@ -461,7 +462,6 @@ function ChannelFeed({
                     const next = filters.find((item) => item.value === value);
                     if (!next) return;
                     if (next.value === filter) return;
-                    resetHistory();
                     setFilter(next.value);
                   }}
                 >
@@ -477,7 +477,6 @@ function ChannelFeed({
                   disabled={besideThread === null}
                   closeOnClick
                   onCheckedChange={(checked) => {
-                    resetHistory();
                     setThisThread(checked);
                   }}
                 >
@@ -552,7 +551,6 @@ function ChannelFeed({
               aria-label={`Showing only ${besideTitle}. Show all threads`}
               render={<button type="button" />}
               onClick={() => {
-                resetHistory();
                 setThisThread(false);
               }}
             >
@@ -612,7 +610,6 @@ function ChannelFeed({
                           size="sm"
                           variant="outline"
                           onClick={() => {
-                            resetHistory();
                             setThisThread(false);
                           }}
                         >

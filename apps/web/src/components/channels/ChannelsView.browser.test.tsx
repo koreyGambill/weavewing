@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  ThreadId,
   WS_METHODS,
   type Channel,
   type ChannelDispatchInput,
@@ -165,7 +166,14 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
       useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
     });
     const feedRegion = page.getByRole("region", { name: "Feed" });
-    return { stack: stack.move(), dispatched, postQueries, emitChannels, feed: feedRegion };
+    return {
+      stack: stack.move(),
+      dispatched,
+      postQueries,
+      emitChannels,
+      feed: feedRegion,
+      router,
+    };
   } finally {
     await stack.disposeAsync();
   }
@@ -358,6 +366,40 @@ describe("a filter that shrinks the posts", () => {
     await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
     expect(renderedIds(mounted.feed)).toEqual([]);
     expect(mounted.postQueries).toHaveLength(2);
+  });
+
+  it("drops loaded history when Only this thread applies while scrolled back", async () => {
+    const posts = Array.from({ length: 120 }, (_, index) =>
+      post(
+        index + 1,
+        (index + 1) % 2 === 0
+          ? {
+              event: {
+                kind: "goal-finished",
+                subject: "Feed host",
+                threadId: "feed-host",
+                groupId: null,
+              },
+            }
+          : {},
+      ),
+    );
+    const mounted = await mountFeed([feed], posts);
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
+    const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
+    await act(() => {
+      viewport.scrollTop = 0;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await expect
+      .element(mounted.feed.getByText("Backup report 30", { exact: true }))
+      .toBeInTheDocument();
+    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+    await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
+    // The thread's posts fill more than a page, so only a reset keeps older unrelated pages out.
+    const threadPage = Array.from({ length: 50 }, (_, index) => 22 + index * 2);
+    await vi.waitFor(() => expect(renderedIds(mounted.feed)).toEqual(threadPage));
   });
 
   it("drops loaded history when a filter applies while scrolled back", async () => {
@@ -599,6 +641,26 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await vi.waitFor(() => expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined());
   await expect.element(chip).not.toBeInTheDocument();
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
+});
+
+it("turns Only this thread off when no thread sits beside the Feed", async () => {
+  const mounted = await mountFeed([feed], [post(1, { title: "Unrelated report" })]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
+  const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
+  await expect.element(chip).toBeVisible();
+  // A side area locked to a thread in another environment has no thread beside this channel.
+  const elsewhere = {
+    environmentId: "environment:elsewhere" as typeof ENVIRONMENT_ID,
+    threadId: ThreadId.make("elsewhere"),
+  };
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: elsewhere }));
+  await expect.element(chip).not.toBeInTheDocument();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: null }));
+  await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
+  expect(chip.query()).toBeNull();
+  expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined();
 });
 
 it("edits a channel's event subscriptions and saves them with its settings", async () => {
