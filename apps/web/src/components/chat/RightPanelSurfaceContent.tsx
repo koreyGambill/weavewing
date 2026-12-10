@@ -29,7 +29,7 @@ import {
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { GatedThreadQuestionsPanel } from "../questions/ThreadQuestionsPanel";
+import { WaitingTool } from "../questions/WaitingTool";
 import { APP_BASE_NAME } from "~/branding";
 import { ViewTile } from "./ViewTile";
 
@@ -108,14 +108,13 @@ export function RightPanelSurfaceContent(props: {
   if (surface === null) return null;
   switch (surface.kind) {
     case "questions":
-      return props.startedThread ? (
-        <GatedThreadQuestionsPanel
-          key={scopedThreadKey(threadRef)}
-          threadRef={threadRef}
+      return (
+        <WaitingTool
+          threadRef={props.startedThread ? threadRef : null}
           active={visible}
           onClose={() => onCloseSurface(surface)}
         />
-      ) : null;
+      );
     case "notes":
       return (
         <Suspense fallback={null}>

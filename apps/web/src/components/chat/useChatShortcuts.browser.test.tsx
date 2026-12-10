@@ -7,7 +7,7 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useChatShortcuts } from "./useChatShortcuts";
-import { QUESTION_PANEL_KEY_SHORTCUTS } from "../questions/ThreadQuestionsPanel.logic";
+import { QUESTION_PANEL_KEY_SHORTCUTS } from "../questions/questionKeys.logic";
 
 const shortcutContext = {
   terminalFocus: false,

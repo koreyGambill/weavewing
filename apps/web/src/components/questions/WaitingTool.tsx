@@ -1,0 +1,705 @@
+import { Tabs } from "@base-ui/react/tabs";
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import {
+  threadQuestionHasDraft,
+  threadQuestionReplaced,
+  withQuestionsRefreshRequest,
+} from "@weave/client-runtime/state/thread-questions";
+import type { ScopedThreadRef, ThreadQuestion, ThreadQuestionSentNote } from "@weave/contracts";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+
+import { cn } from "~/lib/utils";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { useProjects } from "../../state/entities";
+import {
+  threadQuestionDraft,
+  threadQuestionUpdate,
+  useSaveQuestionDraft,
+  useThreadQuestionsWorkspace,
+  waitingCardsEnvironmentIdsAtom,
+} from "../../state/threadQuestions";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { TrackedAnswerBody } from "../answers/ThreadAnswerCard";
+import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
+import { CheckedLabel } from "../ToolFilterMenuTrigger";
+import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
+import { ThreadTaskCard } from "../tasks/ThreadTaskCard";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
+import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
+import { openThreadQuestions } from "./openThreadQuestions";
+import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
+import { questionDraftWriter } from "./questionDraftWriter";
+import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
+import { ThreadQuestionCard } from "./ThreadQuestionCard";
+import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
+import { useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
+import {
+  filterWaitingLists,
+  WAITING_TABS,
+  waitingFilterThreads,
+  type WaitingTab,
+  type WaitingToolRow,
+} from "./waitingTool.logic";
+
+const TAB_LABELS: Record<WaitingTab, string> = {
+  questions: "Questions",
+  answers: "Answers",
+  tasks: "Tasks",
+};
+
+const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
+  questions: {
+    title: "No questions are waiting on you",
+    hint: "Questions agents ask in any thread appear here.",
+  },
+  answers: {
+    title: "No answers to read",
+    hint: "When an agent answers a message you tracked, its answer appears here.",
+  },
+  tasks: {
+    title: "No tasks are waiting on you",
+    hint: "Work an agent asks only you to do appears here.",
+  },
+};
+
+const toggleRow = (key: string) =>
+  useWaitingToolStore.setState((state) => ({
+    openKey: state.openKey === key ? null : key,
+    focusThreadKey: null,
+  }));
+
+/** Hands an open question's 1–9 and N keys to its card, which holds the full question. */
+type DetailKeys = (key: string) => boolean;
+
+/**
+ * What waits on you across every thread and project, in three tabs: questions to decide, tracked
+ * answers to read and tasks only you can do. A row opens under itself, and a question is answered
+ * there the way its card works in the chat: the answer goes into its thread's composer.
+ * `threadRef` is the thread on screen, which the answer footer acts on when no thread is chosen.
+ */
+export function WaitingTool({
+  threadRef,
+  active,
+  onClose,
+}: {
+  readonly threadRef: ScopedThreadRef | null;
+  /** Its tab is the one shown, so the tool takes keyboard focus. */
+  readonly active: boolean;
+  readonly onClose: () => void;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const detailKeysRef = useRef<DetailKeys | null>(null);
+  const detailKeys = useStableCallback((keys: DetailKeys | null) => {
+    detailKeysRef.current = keys;
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves keyboard focus into the tool as its tab is shown, so its keys never reach a hidden composer
+  useEffect(() => {
+    const root = rootRef.current;
+    if (active && root && !root.contains(document.activeElement))
+      root.focus({ preventScroll: true });
+  }, [active]);
+  const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  const lists = useAtomValue(waitingToolListsAtom);
+  const tab = useWaitingToolStore((state) => state.tab);
+  const threadKey = useWaitingToolStore((state) => state.threadKey);
+  const storedOpenKey = useWaitingToolStore((state) => state.openKey);
+  const focusThreadKey = useWaitingToolStore((state) => state.focusThreadKey);
+  const shown = filterWaitingLists(lists, threadKey);
+  const rows = shown[tab];
+  const openKey =
+    storedOpenKey ??
+    (focusThreadKey === null
+      ? null
+      : (shown.questions.find((row) => row.threadKey === focusThreadKey)?.key ?? null));
+  const threads = waitingFilterThreads(lists);
+  const onScreenKey = useRouteThreadKey();
+  const footerThread =
+    threadKey === null
+      ? threadRef
+      : (threads.find((entry) => entry.key === threadKey)?.ref ?? null);
+  const places = usePlaces();
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "Escape" && isEditableFocused(event.target)) return;
+    const lower = event.key.toLowerCase();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (openKey !== null) useWaitingToolStore.setState({ openKey: null, focusThreadKey: null });
+      else onClose();
+      return;
+    }
+    if (lower === "j" || lower === "k") {
+      const order = tab === "questions" ? [...rows, ...shown.deferred] : rows;
+      const index = order.findIndex((row) => row.key === openKey);
+      const next = order[index === -1 ? 0 : index + (lower === "j" ? 1 : -1)];
+      if (next === undefined) return;
+      event.preventDefault();
+      useWaitingToolStore.setState({ openKey: next.key, focusThreadKey: null });
+      rootRef.current
+        ?.querySelector(`[data-waiting-row="${CSS.escape(next.key)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (detailKeysRef.current?.(event.key)) event.preventDefault();
+  };
+
+  const tabs = WAITING_TABS.map((value) => ({
+    value,
+    label: TAB_LABELS[value],
+    count: shown[value].length,
+  }));
+  const chosenTitle = threads.find((entry) => entry.key === threadKey)?.title ?? "Chosen thread";
+
+  return (
+    <div
+      ref={rootRef}
+      className="flex h-full min-h-0 min-w-0 flex-col outline-none"
+      tabIndex={-1}
+      aria-label="Waiting"
+      aria-keyshortcuts={QUESTION_PANEL_KEY_SHORTCUTS}
+      onKeyDown={onKeyDown}
+    >
+      {enabled.length === 0 ? (
+        <SideToolEmpty>
+          Turn on agent questions for an environment in Settings to see what waits on you.
+        </SideToolEmpty>
+      ) : (
+        <Tabs.Root
+          value={tab}
+          onValueChange={(value: WaitingTab) => useWaitingToolStore.setState({ tab: value })}
+          className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          <SideToolStrip
+            name="Waiting"
+            views={
+              <SideToolTabs
+                label="Waiting tabs"
+                tabs={tabs}
+                value={tab}
+                onChange={(value) => useWaitingToolStore.setState({ tab: value as WaitingTab })}
+              />
+            }
+            search={null}
+            filter={
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      variant={threadKey === null ? "ghost" : "secondary"}
+                      size="sm"
+                      aria-label={`Show threads: ${threadKey === null ? "All threads" : chosenTitle}`}
+                      className="ml-auto min-w-0 max-w-48"
+                    />
+                  }
+                >
+                  <span className="truncate">
+                    {threadKey === null ? "All threads" : chosenTitle}
+                  </span>
+                  <ChevronDownIcon />
+                </MenuTrigger>
+                <MenuPopup align="end" className="max-w-80">
+                  <MenuRadioGroup
+                    value={threadKey ?? ""}
+                    onValueChange={(value) =>
+                      useWaitingToolStore.setState({
+                        threadKey: value === "" ? null : String(value),
+                        openKey: null,
+                        focusThreadKey: null,
+                      })
+                    }
+                  >
+                    <MenuRadioItem value="" closeOnClick>
+                      <CheckedLabel>All threads</CheckedLabel>
+                    </MenuRadioItem>
+                    {threads.map((entry) => (
+                      <MenuRadioItem key={entry.key} value={entry.key} closeOnClick>
+                        <CheckedLabel>
+                          <span className="min-w-0 truncate">
+                            {entry.title}
+                            {entry.key === onScreenKey ? (
+                              <span className="text-muted-foreground"> · this thread</span>
+                            ) : null}
+                          </span>
+                        </CheckedLabel>
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
+            }
+            actions={
+              tab === "questions" && footerThread !== null ? (
+                <RefreshQuestionsButton threadRef={footerThread} />
+              ) : null
+            }
+            overflowActions={
+              tab === "questions" && footerThread !== null ? (
+                <RefreshQuestionsButton threadRef={footerThread} asMenuItem />
+              ) : (
+                <MenuItem disabled>Nothing to do here</MenuItem>
+              )
+            }
+          />
+          <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
+            {rows.length === 0 ? (
+              <SideToolEmpty>
+                <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
+                {threadKey === null ? (
+                  EMPTY[tab].hint
+                ) : (
+                  <Button
+                    size="xs"
+                    variant="link"
+                    onClick={() => useWaitingToolStore.setState({ threadKey: null })}
+                  >
+                    Show all threads
+                  </Button>
+                )}
+              </SideToolEmpty>
+            ) : (
+              <WaitingRows rows={rows} openKey={openKey} places={places} detailKeys={detailKeys} />
+            )}
+            {tab === "questions" && shown.deferred.length > 0 ? (
+              <DeferredRows
+                rows={shown.deferred}
+                openKey={openKey}
+                places={places}
+                detailKeys={detailKeys}
+              />
+            ) : null}
+          </Tabs.Panel>
+          {tab === "questions" && footerThread !== null ? (
+            <AnswerFooter
+              threadRef={footerThread}
+              threadTitle={threadKey === null ? "the thread on screen" : `${chosenTitle}`}
+            />
+          ) : null}
+        </Tabs.Root>
+      )}
+    </div>
+  );
+}
+
+/** Each row's project, and its machine while more than one is connected, by thread key. */
+function usePlaces() {
+  const projects = useProjects();
+  const machines = useWaitingMachines();
+  return (row: WaitingToolRow) => {
+    const project = projects.find(
+      (entry) => entry.environmentId === row.thread.environmentId && entry.id === row.projectId,
+    );
+    const machine = machines?.get(row.thread.environmentId);
+    return [project?.title, machine].filter(Boolean).join(" · ");
+  };
+}
+
+function WaitingRows({
+  rows,
+  openKey,
+  places,
+  detailKeys,
+}: {
+  readonly rows: ReadonlyArray<WaitingToolRow>;
+  readonly openKey: string | null;
+  readonly places: (row: WaitingToolRow) => string;
+  readonly detailKeys: (keys: DetailKeys | null) => void;
+}) {
+  return (
+    <ul className="divide-y divide-border border-b border-border">
+      {rows.map((row) => (
+        <li key={row.key}>
+          <WaitingRowLine row={row} open={row.key === openKey} place={places(row)} />
+          {row.key === openKey ? <WaitingRowDetail row={row} detailKeys={detailKeys} /> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Questions you set aside, folded under the list so they can be reopened. */
+function DeferredRows(props: Parameters<typeof WaitingRows>[0]) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <section aria-label="Set aside" className="border-b border-border">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        {expanded ? (
+          <ChevronDownIcon className="size-3.5" />
+        ) : (
+          <ChevronRightIcon className="size-3.5" />
+        )}
+        Set aside <span className="tabular-nums">{props.rows.length}</span>
+      </button>
+      {expanded ? <WaitingRows {...props} /> : null}
+    </section>
+  );
+}
+
+const TAB_ICON: Record<WaitingTab, typeof WaitingAnswerIcon> = {
+  questions: WAITING_KIND_ICON.question,
+  answers: WaitingAnswerIcon,
+  tasks: WAITING_KIND_ICON.task,
+};
+
+/** One row's line. Its props are plain values, so a change in another row never re-renders it. */
+const WaitingRowLine = memo(function WaitingRowLine({
+  row,
+  open,
+  place,
+}: {
+  readonly row: WaitingToolRow;
+  readonly open: boolean;
+  readonly place: string;
+}) {
+  const Icon = TAB_ICON[row.tab];
+  return (
+    <button
+      type="button"
+      data-waiting-row={row.key}
+      aria-expanded={open}
+      aria-label={`${row.ref} ${row.title}, in ${row.threadTitle}${row.blocksThread ? ", blocks its thread" : ""}`}
+      onClick={() => toggleRow(row.key)}
+      className={cn(
+        "flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        open && "bg-accent/40",
+      )}
+    >
+      <span className="flex w-full min-w-0 items-baseline gap-1.5">
+        <Icon aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
+        <span className="shrink-0 font-semibold tabular-nums text-info-foreground">{row.ref}</span>
+        <span className="min-w-0 flex-1 truncate">{row.title}</span>
+        {row.blocksThread ? (
+          <Badge variant="warning" size="sm" className="shrink-0">
+            Blocks thread
+          </Badge>
+        ) : null}
+      </span>
+      <span className="flex min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate">{row.threadTitle}</span>
+        {place ? <span className="shrink-0 truncate">· {place}</span> : null}
+      </span>
+    </button>
+  );
+});
+
+/** Opens the row's thread on its card in the chat, keeping Waiting open beside it. */
+function useOpenInThread() {
+  const navigate = useNavigate();
+  return (row: WaitingToolRow, reveal: () => void) => {
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(row.thread) });
+    openThreadQuestions(row.thread, true);
+    reveal();
+  };
+}
+
+function WaitingRowDetail({
+  row,
+  detailKeys,
+}: {
+  readonly row: WaitingToolRow;
+  readonly detailKeys: (keys: DetailKeys | null) => void;
+}) {
+  const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
+  const openInThread = useOpenInThread();
+  const key = scopedThreadKey(row.thread);
+  const frame = (children: ReactNode) => (
+    <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
+      {children}
+    </div>
+  );
+  if (workspace == null)
+    return frame(
+      <p role="status" className="text-xs text-muted-foreground">
+        {error ?? "Loading…"}
+      </p>,
+    );
+  const openButton = (reveal: () => void) => (
+    <Button size="xs" variant="contrast-outline" onClick={() => openInThread(row, reveal)}>
+      Open in thread
+    </Button>
+  );
+  switch (row.tab) {
+    case "questions": {
+      const question = workspace.questions.find((entry) => entry.id === row.itemKey);
+      if (question === undefined)
+        return frame(<p className="text-xs text-muted-foreground">This question has closed.</p>);
+      return frame(
+        <QuestionDetail
+          row={row}
+          question={question}
+          allQuestions={workspace.questions}
+          sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
+          detailKeys={detailKeys}
+          actions={openButton(() => revealQuestionInChat(key, question.id))}
+        />,
+      );
+    }
+    case "tasks": {
+      const task = workspace.items.find((entry) => entry.id === row.itemKey);
+      if (task === undefined || task.ref === undefined)
+        return frame(<p className="text-xs text-muted-foreground">This task has closed.</p>);
+      const ref = task.ref;
+      return frame(
+        <div className="space-y-2">
+          <WaitedFor since={task.createdAt} verb="Asked" />
+          <ThreadTaskCard
+            threadRef={row.thread}
+            task={{ ...task, ref }}
+            revision={workspace.revision}
+          />
+          <div className="flex justify-end">
+            {openButton(() => revealTaskInChat(key, ref, () => {}))}
+          </div>
+        </div>,
+      );
+    }
+    case "answers": {
+      const ask = (workspace.asks ?? []).find((entry) => entry.id === row.itemKey);
+      const answer = ask?.answers.at(-1);
+      if (ask === undefined || answer === undefined)
+        return frame(<p className="text-xs text-muted-foreground">This answer has closed.</p>);
+      return frame(
+        <AnswerDetail
+          row={row}
+          answeredAt={answer.answeredAt}
+          body={<TrackedAnswerBody answer={answer} threadRef={row.thread} />}
+          openButton={openButton(() => revealAnswerInChat(key, ask.id, answer.n))}
+        />,
+      );
+    }
+  }
+}
+
+function WaitedFor({ since, verb }: { readonly since: string; readonly verb: string }) {
+  const label = formatRelativeTimeLabel(since);
+  if (!label) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<time dateTime={since} className="block text-xs text-muted-foreground" />}
+      >
+        {verb} {label}
+      </TooltipTrigger>
+      <TooltipPopup>{new Date(since).toLocaleString()}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function QuestionDetail({
+  row,
+  question,
+  allQuestions,
+  sentNotes,
+  detailKeys,
+  actions,
+}: {
+  readonly row: WaitingToolRow;
+  readonly question: ThreadQuestion;
+  readonly allQuestions: ReadonlyArray<ThreadQuestion>;
+  readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
+  readonly detailKeys: (keys: DetailKeys | null) => void;
+  readonly actions: ReactNode;
+}) {
+  const saveDraft = useSaveQuestionDraft(row.thread);
+  const writer = questionDraftWriter(scopedThreadKey(row.thread));
+  const update = useAtomCommand(threadQuestionUpdate);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this card's 1–9 and N keys with the tool's key handler while it is open
+  useEffect(() => {
+    detailKeys((key) => {
+      const action = questionPanelKeyAction({ key, order: [question], selectedId: question.id });
+      if (action?.type === "choose") {
+        void writer.edit(
+          question.id,
+          {
+            chosenOptionIds: question.answer?.chosenOptionIds ?? [],
+            notes: question.answer?.notes ?? "",
+          },
+          { chosenOptionIds: action.chosenOptionIds },
+          saveDraft,
+        );
+        return true;
+      }
+      if (action?.type === "defer") {
+        void update({
+          environmentId: row.thread.environmentId,
+          input: { threadId: row.thread.threadId, id: question.id, state: "deferred" },
+        });
+        return true;
+      }
+      return false;
+    });
+    return () => detailKeys(null);
+  });
+  return (
+    <div className="space-y-1.5">
+      <WaitedFor since={question.createdAt} verb="Asked" />
+      <ThreadQuestionCard
+        question={question}
+        threadRef={row.thread}
+        replaces={threadQuestionReplaced(allQuestions, question.id)}
+        sentNotes={sentNotes}
+        actions={actions}
+      />
+    </div>
+  );
+}
+
+function AnswerDetail({
+  row,
+  answeredAt,
+  body,
+  openButton,
+}: {
+  readonly row: WaitingToolRow;
+  readonly answeredAt: string;
+  readonly body: ReactNode;
+  readonly openButton: ReactNode;
+}) {
+  const { canUpdate, submit } = useUpdateTrackedAsk(row.thread);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="space-y-2">
+      <WaitedFor since={answeredAt} verb="Answered" />
+      {body}
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {openButton}
+        <Button
+          size="xs"
+          disabled={!canUpdate || busy}
+          onClick={async () => {
+            setBusy(true);
+            await submit({ threadId: row.thread.threadId, id: row.itemKey, action: "close" });
+            setBusy(false);
+          }}
+        >
+          Got it
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function RefreshQuestionsButton({
+  threadRef,
+  asMenuItem = false,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly asMenuItem?: boolean;
+}) {
+  const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const requestRefresh = () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(
+      threadRef,
+      withQuestionsRefreshRequest(store.getComposerDraft(threadRef)?.prompt ?? ""),
+    );
+    requestWorkspaceFocus({ area: "composer" });
+    toastManager.add({
+      type: "success",
+      title: "Refresh request in the composer",
+      description: "Send it when you are ready.",
+    });
+  };
+  if (asMenuItem)
+    return (
+      <MenuItem disabled={!canAct} onClick={requestRefresh}>
+        Refresh questions
+      </MenuItem>
+    );
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex" />}>
+        <Button size="sm" variant="ghost" disabled={!canAct} onClick={requestRefresh}>
+          Refresh questions
+        </Button>
+      </TooltipTrigger>
+      <TooltipPopup side="bottom" className="max-w-72">
+        Ask the thread's agent to withdraw stale questions and replace outdated ones. It goes in
+        your composer; nothing is sent until you send it.
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** Queues every drafted answer of one thread in its composer, as the per-thread panel did. */
+function AnswerFooter({
+  threadRef,
+  threadTitle,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadTitle: string;
+}) {
+  const { workspace } = useThreadQuestionsWorkspace(threadRef, true);
+  const [adding, setAdding] = useState(false);
+  const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const saveDraft = useSaveQuestionDraft(threadRef);
+  const inComposer = useQuestionsInComposer(threadRef);
+  const toAdd = (workspace?.questions ?? []).filter(
+    (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
+  ).length;
+  const addDrafted = async () => {
+    setAdding(true);
+    await addDraftedAnswersToComposer({
+      threadRef,
+      workspace: workspace ?? null,
+      writer: questionDraftWriter(scopedThreadKey(threadRef)),
+      saveDraft,
+    });
+    setAdding(false);
+  };
+  return (
+    <footer className="flex shrink-0 items-center gap-3 border-t border-border p-3 pe-9">
+      {/* One line that gives way to Answer N, so the button never moves. */}
+      <p className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
+        <Kbd>J</Kbd>
+        <Kbd>K</Kbd> move · <Kbd>1</Kbd>–<Kbd>9</Kbd> choose · <Kbd>N</Kbd> defer
+      </p>
+      <Tooltip>
+        <TooltipTrigger render={<span className="inline-flex" />}>
+          <Button
+            size="sm"
+            variant={canAct && toAdd > 0 ? "default" : "contrast-outline"}
+            disabled={!canAct || toAdd === 0 || adding}
+            onClick={() => void addDrafted()}
+          >
+            Answer {toAdd}
+          </Button>
+        </TooltipTrigger>
+        <TooltipPopup side="top" className="max-w-72">
+          {toAdd === 0
+            ? `Choose an option or add a note to a question in ${threadTitle} first.`
+            : `Queue every drafted answer in ${threadTitle} to go with your next message there. Questions you are discussing are left out.`}
+        </TooltipPopup>
+      </Tooltip>
+    </footer>
+  );
+}
+
+/** The thread on screen, whose composer an answer lands in without leaving it. */
+function useRouteThreadKey(): string | null {
+  return useRouterState({
+    select: (state) => {
+      const ref = resolveThreadRouteRef(state.matches.at(-1)?.params ?? {});
+      return ref === null ? null : scopedThreadKey(ref);
+    },
+  });
+}

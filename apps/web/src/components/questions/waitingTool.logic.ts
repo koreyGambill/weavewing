@@ -1,0 +1,176 @@
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedThreadRef,
+  TrackedAnswerWaitingRow,
+  WaitingItemSummary,
+} from "@weave/contracts";
+
+export const WAITING_TABS = ["questions", "answers", "tasks"] as const;
+export type WaitingTab = (typeof WAITING_TABS)[number];
+
+/** The few shell fields the Waiting tool reads, so streaming fields never reach it. */
+export interface WaitingToolSource {
+  readonly environmentId: EnvironmentId;
+  readonly id: ScopedThreadRef["threadId"];
+  readonly projectId: ProjectId;
+  readonly title: string;
+  /** ISO time of the thread's last change. */
+  readonly updatedAt: string;
+  readonly archivedAt: unknown;
+  /** A run is going or queued, so the thread is not stopped on what waits. */
+  readonly running: boolean;
+  readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
+  readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+}
+
+export interface WaitingToolRow {
+  /** Unique across threads and tabs. */
+  readonly key: string;
+  readonly tab: WaitingTab;
+  readonly thread: ScopedThreadRef;
+  readonly threadKey: string;
+  readonly threadTitle: string;
+  readonly projectId: ProjectId;
+  /** The per-thread label, such as Q3, T2 or A1. */
+  readonly ref: string;
+  /** The owning store's id: question id, list item id or ask id. */
+  readonly itemKey: string;
+  readonly title: string;
+  /** Question only: its thread has stopped with this question open, so nothing moves until you act. */
+  readonly blocksThread: boolean;
+}
+
+export interface WaitingToolLists {
+  readonly questions: ReadonlyArray<WaitingToolRow>;
+  /** Questions you set aside; listed apart so they can be reopened, never counted. */
+  readonly deferred: ReadonlyArray<WaitingToolRow>;
+  readonly answers: ReadonlyArray<WaitingToolRow>;
+  readonly tasks: ReadonlyArray<WaitingToolRow>;
+}
+
+export const NO_WAITING_ROWS: WaitingToolLists = {
+  questions: [],
+  deferred: [],
+  answers: [],
+  tasks: [],
+};
+
+const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
+
+/**
+ * Everything waiting on the user across the unarchived threads of environments with waiting
+ * cards on: open questions with the ones that stop a thread first, unread tracked answers, and
+ * open tasks. Each tab lists the most recently changed threads first and keeps each thread's
+ * own order.
+ */
+export function waitingToolLists(
+  threads: ReadonlyArray<WaitingToolSource>,
+  enabledEnvironmentIds: ReadonlyArray<EnvironmentId>,
+): WaitingToolLists {
+  const sorted = threads
+    .filter(
+      (thread) =>
+        thread.archivedAt === null && enabledEnvironmentIds.includes(thread.environmentId),
+    )
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const questions: WaitingToolRow[] = [];
+  const deferred: WaitingToolRow[] = [];
+  const answers: WaitingToolRow[] = [];
+  const tasks: WaitingToolRow[] = [];
+  for (const thread of sorted) {
+    const ref = { environmentId: thread.environmentId, threadId: thread.id };
+    const threadKey = `${thread.environmentId}:${thread.id}`;
+    const row = (
+      tab: WaitingTab,
+      item: { readonly ref: string; readonly key: string; readonly title: string },
+      blocksThread = false,
+    ): WaitingToolRow => ({
+      key: `${threadKey}:${tab}:${item.key}`,
+      tab,
+      thread: ref,
+      threadKey,
+      threadTitle: thread.title,
+      projectId: thread.projectId,
+      ref: item.ref,
+      itemKey: item.key,
+      title: item.title,
+      blocksThread,
+    });
+    for (const item of thread.waiting ?? []) {
+      if (item.kind === "question" && waitsOnUser(item))
+        questions.push(row("questions", item, !thread.running));
+      else if (item.kind === "question" && item.state === "deferred")
+        deferred.push(row("questions", item));
+      else if (item.kind === "task" && waitsOnUser(item)) tasks.push(row("tasks", item));
+    }
+    for (const answer of thread.waitingAnswers ?? []) {
+      if (answer.state === "answered")
+        answers.push(row("answers", { ref: answer.ref, key: answer.ref, title: answer.title }));
+    }
+  }
+  return {
+    questions: questions.toSorted((a, b) => Number(b.blocksThread) - Number(a.blocksThread)),
+    deferred,
+    answers,
+    tasks,
+  };
+}
+
+/** Only the rows of one thread, or every row when `threadKey` is null. */
+export function filterWaitingLists(
+  lists: WaitingToolLists,
+  threadKey: string | null,
+): WaitingToolLists {
+  if (threadKey === null) return lists;
+  const only = (rows: ReadonlyArray<WaitingToolRow>) =>
+    rows.filter((row) => row.threadKey === threadKey);
+  return {
+    questions: only(lists.questions),
+    deferred: only(lists.deferred),
+    answers: only(lists.answers),
+    tasks: only(lists.tasks),
+  };
+}
+
+/** The threads the filter offers: each thread with a row, in list order. */
+export function waitingFilterThreads(
+  lists: WaitingToolLists,
+): ReadonlyArray<{ readonly key: string; readonly title: string; readonly ref: ScopedThreadRef }> {
+  const threads = new Map<string, { key: string; title: string; ref: ScopedThreadRef }>();
+  for (const row of [...lists.questions, ...lists.answers, ...lists.tasks, ...lists.deferred])
+    if (!threads.has(row.threadKey))
+      threads.set(row.threadKey, { key: row.threadKey, title: row.threadTitle, ref: row.thread });
+  return [...threads.values()];
+}
+
+/**
+ * The rail badge: questions and tasks waiting on you, not answers to read, which never stop an
+ * agent. `blocking` is set while a question stops a thread.
+ */
+export function waitingBadge(lists: WaitingToolLists): {
+  readonly count: number;
+  readonly blocking: boolean;
+} {
+  return {
+    count: lists.questions.length + lists.tasks.length,
+    blocking: lists.questions.some((row) => row.blocksThread),
+  };
+}
+
+const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
+  a.key === b.key &&
+  a.ref === b.ref &&
+  a.title === b.title &&
+  a.threadTitle === b.threadTitle &&
+  a.projectId === b.projectId &&
+  a.blocksThread === b.blocksThread;
+
+const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
+  a.length === b.length && a.every((row, index) => sameRow(row, b[index]!));
+
+export const sameWaitingLists = (a: WaitingToolLists, b: WaitingToolLists) =>
+  sameRows(a.questions, b.questions) &&
+  sameRows(a.deferred, b.deferred) &&
+  sameRows(a.answers, b.answers) &&
+  sameRows(a.tasks, b.tasks);

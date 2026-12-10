@@ -145,7 +145,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   questions: threadView(
     "questions",
-    "Every question the agent asked in this thread: read each one in full, choose an answer or add a note, and queue your answers. Agents ask them with question_ask; you answer here.",
+    "What waits on you in every thread and project: questions to decide, tracked answers to read and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here.",
     QuestionsCount,
   ),
   "thread-record": threadView(

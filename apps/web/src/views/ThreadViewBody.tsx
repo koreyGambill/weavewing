@@ -9,7 +9,7 @@ import {
   ThreadInspect,
   ThreadLinks,
 } from "../components/ThreadToolViews";
-import { GatedThreadQuestionsPanel } from "../components/questions/ThreadQuestionsPanel";
+import { WaitingTool } from "../components/questions/WaitingTool";
 import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -36,7 +36,16 @@ export function ThreadViewBody({
   const { threadRef, draft } = target;
   return (
     <section aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-      {threadRef ? (
+      {view === "questions" ? (
+        <WaitingTool
+          threadRef={threadRef}
+          active={false}
+          // Escape closes the side panel that hosts the view; a tile closes from its own control.
+          onClose={() => {
+            if (host === "panel") useToolSidebarStore.getState().dispatch({ type: "close" });
+          }}
+        />
+      ) : threadRef ? (
         <ThreadViewContent view={view} threadRef={threadRef} slots={slots} host={host} />
       ) : view === "details" && draft ? (
         <ViewSection id="details:inspect" title="Context and usage">
@@ -70,23 +79,7 @@ function ThreadViewContent({
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
     case "questions":
-      return (
-        <GatedThreadQuestionsPanel
-          threadRef={threadRef}
-          active={false}
-          // Escape closes the side panel that hosts the view; a tile closes from its own control.
-          onClose={() => {
-            if (host === "panel") useToolSidebarStore.getState().dispatch({ type: "close" });
-          }}
-          disabledFallback={
-            <Empty size="compact">
-              <EmptyDescription>
-                Turn on agent questions for this environment in Settings to review them here.
-              </EmptyDescription>
-            </Empty>
-          }
-        />
-      );
+      return null;
     case "thread-record":
       return (
         <ThreadRecordView
