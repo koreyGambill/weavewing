@@ -26,7 +26,8 @@ const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
-const QUESTION_ASK_TOOL_NAME = "question_ask";
+// Both tools ask thread questions, so clients place each question's card at the call.
+const QUESTION_ASKING_TOOL_NAMES: ReadonlySet<string> = new Set(["question_ask", "design_ask"]);
 // The server prefix: "weave", the display name, or a pre-rename "t3-code" form stored activity still carries.
 const WEAVE_TOOL_PREFIX =
   "(?:(?:(?:Run|Running)\\s+)?(?:mcp[-_]{1,2})?(?:weavewing|weave(?:[-_ ]direct)?|t3[-_ ]?code(?:[-_ ]direct)?)(?:\\s*·\\s*|__|[-_.:/ ]))?";
@@ -326,7 +327,7 @@ export function compactDynamicToolOutput(
     }
     const questionIds =
       data.questionIds ??
-      (resolveWeaveMcpToolId(toolName) === QUESTION_ASK_TOOL_NAME ? data.ids : undefined);
+      (resolveWeaveMcpToolId(toolName) === "question_ask" ? data.ids : undefined);
     if (
       Array.isArray(questionIds) &&
       questionIds.length > 0 &&
@@ -450,12 +451,15 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
-/** The question ids a `question_ask` call created; empty when it failed or is another tool. */
+/**
+ * The question ids a `question_ask` or `design_ask` call created; empty when it failed or is
+ * another tool.
+ */
 export function questionIdsFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): ReadonlyArray<string> {
-  if (resolveWeaveMcpToolId(item.toolName) !== QUESTION_ASK_TOOL_NAME) return [];
+  if (!QUESTION_ASKING_TOOL_NAMES.has(resolveWeaveMcpToolId(item.toolName) ?? "")) return [];
   const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? [] : (output?.questionIds ?? []);
 }

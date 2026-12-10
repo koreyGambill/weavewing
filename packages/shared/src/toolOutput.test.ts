@@ -51,6 +51,14 @@ describe("compactDynamicToolOutput", () => {
     ).toEqual(["Q3", "Q4"]);
     expect(compactDynamicToolOutput(output, "some_other_tool")).toBeUndefined();
     expect(questionIdsFromToolItem({ toolName: "send_to_user", output: compact })).toEqual([]);
+    // design_ask names its questions in the field itself.
+    const designed = compactDynamicToolOutput(
+      { structuredContent: { group: "G1", questionIds: ["Q5", "Q6"] } },
+      "mcp__weave__design_ask",
+    );
+    expect(
+      questionIdsFromToolItem({ toolName: "mcp__weave__design_ask", output: designed }),
+    ).toEqual(["Q5", "Q6"]);
     expect(
       compactDynamicToolOutput({ ids: ["Q1", "not a question"] }, "question_ask"),
     ).toBeUndefined();
