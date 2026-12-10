@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, RetiredKey, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { threadQuestionTitle, type ListItem, type ThreadQuestion } from "./threadWorkspace.ts";
+import {
+  threadQuestionTitle,
+  type ListItem,
+  type ThreadDesignGroup,
+  type ThreadQuestion,
+} from "./threadWorkspace.ts";
 import type { TrackedAnswerWaitingRow } from "./trackedAnswers.ts";
 
 /** What waits on the user: an agent's question or a task only the user can do. */
@@ -47,6 +52,8 @@ export const WaitingItemSummary = Schema.Struct({
    * counts; a client that shows the group as one item collapses its rows itself.
    */
   group: Schema.optional(TrimmedNonEmptyString),
+  /** Question only: its design group's title, which names the group where it shows as one item. */
+  groupTitle: Schema.optional(TrimmedNonEmptyString),
 });
 export type WaitingItemSummary = typeof WaitingItemSummary.Type;
 
@@ -205,7 +212,8 @@ const sameItem = (a: WaitingItemSummary, b: WaitingItemSummary) =>
   a.deferred === b.deferred &&
   a.userChangedAt === b.userChangedAt &&
   a.since === b.since &&
-  a.group === b.group;
+  a.group === b.group &&
+  a.groupTitle === b.groupTitle;
 
 export const sameWaitingItems = (
   a: ReadonlyArray<WaitingItemSummary>,
@@ -235,8 +243,12 @@ export const sameWaitingAnswers = (
  */
 export const questionWaitingItems = (workspace: {
   readonly questions: ReadonlyArray<ThreadQuestion>;
+  readonly designGroups?: ReadonlyArray<ThreadDesignGroup> | undefined;
 }): ReadonlyArray<WaitingItemSummary> =>
   workspace.questions.flatMap((question): ReadonlyArray<WaitingItemSummary> => {
+    const groupTitle = question.design
+      ? workspace.designGroups?.find((group) => group.id === question.design?.groupId)?.title
+      : undefined;
     const common = {
       kind: "question" as const,
       ref: question.id,
@@ -245,6 +257,7 @@ export const questionWaitingItems = (workspace: {
       since: question.createdAt,
       ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
       ...(question.design ? { group: question.design.groupId } : {}),
+      ...(groupTitle === undefined ? {} : { groupTitle }),
     };
     if (question.state === "open" || question.state === "deferred")
       return [

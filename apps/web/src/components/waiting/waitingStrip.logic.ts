@@ -77,8 +77,8 @@ export const hasLiveQuestions = (
     : counts.liveQuestions > 0;
 
 /**
- * A waiting item as lists show it. A design group's choices show as one item, named by the group,
- * that keeps its choices in `members` and stands where the first of them stood.
+ * A waiting item as lists show it. A design group's choices show as one item, named and titled by
+ * the group, that keeps its choices in `members` and stands where the first of them stood.
  */
 export interface WaitingDisplayItem extends WaitingItemSummary {
   readonly members?: ReadonlyArray<WaitingItemSummary>;
@@ -103,7 +103,7 @@ export function collapseWaitingGroups(
     const choices = members.get(item.group) ?? [item];
     const lead =
       choices.find((choice) => choice.state === "open" && choice.sent !== true) ?? choices[0]!;
-    return [{ ...lead, ref: item.group, members: choices }];
+    return [{ ...lead, ref: item.group, title: item.groupTitle ?? lead.title, members: choices }];
   });
 }
 

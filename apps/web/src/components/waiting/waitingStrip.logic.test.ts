@@ -146,6 +146,24 @@ describe("groupWaitingItems", () => {
       ["Q2", "Q2", undefined],
     ]);
   });
+
+  it("titles a design group's item with the group's title, or its lead choice's before servers sent one", () => {
+    const choice = (ref: string, groupTitle?: string): WaitingItemSummary => ({
+      ...item("question", ref),
+      title: `How should ${ref} sit?`,
+      group: ref === "Q3" ? "G2" : "G1",
+      ...(groupTitle === undefined ? {} : { groupTitle }),
+    });
+    const [questions] = groupWaitingItems([
+      choice("Q1", "Settings page layout"),
+      choice("Q2", "Settings page layout"),
+      choice("Q3"),
+    ]);
+    expect(questions!.items.map((entry) => [entry.ref, entry.title])).toEqual([
+      ["G1", "Settings page layout"],
+      ["G2", "How should Q3 sit?"],
+    ]);
+  });
 });
 
 describe("waitingChipLabel", () => {

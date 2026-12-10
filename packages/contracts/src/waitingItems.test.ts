@@ -204,6 +204,26 @@ describe("questionWaitingItems", () => {
       },
     ]);
   });
+
+  it("names each choice's design group and its title", () => {
+    const design = (groupId: string) => ({ design: { groupId, options: [] } });
+    const rows = questionWaitingItems({
+      questions: [question("Q1", design("G1")), question("Q2", design("G2")), question("Q3")],
+      designGroups: [
+        {
+          id: "G1",
+          title: "Settings page layout",
+          summary: "",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(rows.map((row) => [row.ref, row.group, row.groupTitle])).toEqual([
+      ["Q1", "G1", "Settings page layout"],
+      ["Q2", "G2", undefined],
+      ["Q3", undefined, undefined],
+    ]);
+  });
 });
 
 describe("taskWaitingItems", () => {
@@ -313,9 +333,9 @@ describe("design groups in Waiting", () => {
 
   it("lets older clients decode a grouped row as a plain question row", () => {
     const decodeBeforeGroups = Schema.decodeUnknownSync(
-      WaitingItemSummary.mapFields(({ group: _group, ...fields }) => fields),
+      WaitingItemSummary.mapFields(({ group: _group, groupTitle: _title, ...fields }) => fields),
     );
     const row = { kind: "question", ref: "Q1", key: "Q1", title: "Tabs?", state: "open" };
-    expect(decodeBeforeGroups({ ...row, group: "G1" })).toEqual(row);
+    expect(decodeBeforeGroups({ ...row, group: "G1", groupTitle: "Settings layout" })).toEqual(row);
   });
 });
