@@ -5,11 +5,13 @@ import {
   AuthStandardClientScopes,
   GroupId,
   GroupMembershipId,
+  ThreadId,
   WS_METHODS,
   type AuthEnvironmentScope,
   type Group,
   type GroupCommand,
   type GroupDispatchInput,
+  type GroupMembership,
   type GroupProjection,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
@@ -17,6 +19,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { Atom } from "effect/reactivity";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -43,6 +46,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
+import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -51,6 +55,20 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+// The page's Needs you reads the Waiting tool's rows; a writable atom stands in for them.
+const waitingRows = vi.hoisted(() => ({
+  atom: null as unknown as Atom.Writable<WaitingToolLists>,
+}));
+vi.mock(import("../questions/waitingToolState"), async (original) => {
+  const [actual, { NO_WAITING_ROWS }] = await Promise.all([
+    original(),
+    import("../questions/waitingTool.logic"),
+  ]);
+  const { Atom: Atoms } = await import("effect/reactivity");
+  waitingRows.atom = Atoms.make<WaitingToolLists>(NO_WAITING_ROWS).pipe(Atoms.keepAlive);
+  return { ...actual, waitingToolListsAtom: waitingRows.atom };
 });
 
 vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
@@ -65,6 +83,8 @@ const setup = Effect.fnUntraced(function* (
     scopes?: readonly AuthEnvironmentScope[];
     enabled?: boolean;
     defer?: boolean;
+    /** Adds a related initiative sharing the helper and a member thread no shell holds. */
+    wider?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -97,7 +117,7 @@ const setup = Effect.fnUntraced(function* (
     createdAt: timestamp,
     updatedAt: timestamp,
   });
-  const initial: GroupProjection = {
+  const initial: { sequence: number; groups: Group[]; memberships: GroupMembership[] } = {
     sequence: 1,
     groups: [
       {
@@ -114,17 +134,33 @@ const setup = Effect.fnUntraced(function* (
       },
       { ...group(otherId, "Other goal"), order: 1 },
     ],
-    memberships: [lead, helper].map((thread, order) => ({
-      id: GroupMembershipId.make(randomUUID()),
-      groupId: initiativeId,
-      order,
-      thread: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
-      relation: "member",
-      addedBy: { kind: "user" },
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    })),
+    memberships: [lead.id, helper.id, ...(options.wider ? [ThreadId.make("gone")] : [])].map(
+      (threadId, order) => ({
+        id: GroupMembershipId.make(randomUUID()),
+        groupId: initiativeId,
+        order,
+        thread: { environmentId: ENVIRONMENT_ID, threadId },
+        relation: "member" as const,
+        addedBy: { kind: "user" as const },
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    ),
   };
+  if (options.wider) {
+    const relatedId = GroupId.make(randomUUID());
+    initial.groups.push({
+      ...group(relatedId, "Related work"),
+      kind: "initiative",
+      parentId: null,
+      status: "active",
+    });
+    initial.memberships.push({
+      ...initial.memberships[1]!,
+      id: GroupMembershipId.make(randomUUID()),
+      groupId: relatedId,
+    });
+  }
   const live = yield* SubscriptionRef.make<GroupProjection | null>(options.defer ? null : initial);
   const subscribe = vi.fn(() =>
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
@@ -358,7 +394,18 @@ it.effect(
         await expect.element(reopen, { timeout: 3500 }).toBeVisible();
         await reopen.click();
         await expect.element(status, { timeout: 3500 }).toHaveTextContent("Active");
-        await page.getByRole("button", { name: "Edit initiative" }).click();
+        const objective = page.getByRole("textbox", { name: "Objective" });
+        await expect.element(objective).toHaveAttribute("maxlength", "2000");
+        await objective.fill("Verify the full route.");
+        await userEvent.tab();
+        const saved = page.getByRole("button", { name: "Edit objective" });
+        await expect.element(saved).toHaveTextContent("Verify the full route.");
+        await saved.click();
+        await objective.fill("Discarded draft");
+        await userEvent.keyboard("{Escape}");
+        await expect.element(saved).toHaveTextContent("Verify the full route.");
+        await page.getByRole("button", { name: "Initiative actions" }).click();
+        await page.getByRole("menuitem", { name: "Edit initiative" }).click();
         const dialog = page.getByRole("dialog", { name: "Edit initiative" });
         const name = dialog.getByLabelText("Name");
         await expect.element(name).toBeVisible();
@@ -367,7 +414,6 @@ it.effect(
             dialog.element().getBoundingClientRect().left,
         ).toBeGreaterThanOrEqual(16);
         await name.fill("Navigation follow-up");
-        await dialog.getByLabelText("Objective").fill("Verify the full route.");
         const lead = dialog.getByRole("combobox", { name: "Lead thread" });
         await expect.element(lead, { timeout: 3500 }).toBeVisible();
         await lead.click();
@@ -376,6 +422,13 @@ it.effect(
         await expect
           .element(page.getByRole("heading", { name: "Navigation follow-up" }))
           .toBeVisible();
+        expect(fixture.commands.filter((command) => command.type === "group.set-notes")).toEqual([
+          {
+            type: "group.set-notes",
+            groupId: fixture.initiativeId,
+            notes: "Verify the full route.",
+          },
+        ]);
         expect(fixture.commands).toContainEqual({
           type: "group.set-lead",
           groupId: fixture.initiativeId,
@@ -412,8 +465,12 @@ it.effect("renders read-only initiative history with the shared UTC preference a
         .toBeVisible();
       await expect.element(page.getByRole("button", { name: "Add goal" })).not.toBeInTheDocument();
       await expect
-        .element(page.getByRole("button", { name: "Edit initiative" }))
+        .element(page.getByRole("button", { name: "Initiative actions" }))
         .not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole("textbox", { name: "Objective" }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByText("No objective yet.")).toBeVisible();
       await expect
         .element(page.getByRole("combobox", { name: "Initiative status" }))
         .not.toBeInTheDocument();
@@ -489,6 +546,87 @@ it.effect(
           "group.add-tracker-link",
           "group.remove-tracker-link",
         ]);
+      });
+    }),
+);
+
+function waitOnQuestions(fixture: { helper: { id: ThreadId } }): Disposable {
+  const question = (threadId: ThreadId, title: string) => ({
+    key: `${threadId}:q`,
+    tab: "questions" as const,
+    thread: { environmentId: ENVIRONMENT_ID, threadId },
+    threadKey: `${ENVIRONMENT_ID}:${threadId}`,
+    threadTitle: `Thread ${threadId}`,
+    projectId: PROJECT_ID,
+    ref: "Q1",
+    itemKey: "q",
+    title,
+    since: null,
+    blocksThread: true,
+  });
+  appAtomRegistry.set(waitingRows.atom, {
+    ...NO_WAITING_ROWS,
+    questions: [
+      question(fixture.helper.id, "Ship the narrow layout?"),
+      question(ThreadId.make("stranger"), "A question from elsewhere"),
+    ],
+  });
+  return { [Symbol.dispose]: () => appAtomRegistry.set(waitingRows.atom, NO_WAITING_ROWS) };
+}
+
+it.effect("shows threads, the lead, questions waiting on you and related initiatives", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ wider: true });
+    using _questions = waitOnQuestions(fixture);
+    yield* Effect.promise(async () => {
+      await using app = await openApp(fixture.pageUrl);
+      const threads = page.getByRole("region", { name: "Threads" });
+      await expect.element(threads.getByRole("link", { name: "Helper thread" })).toBeVisible();
+      await expect.element(threads.getByText("lead", { exact: true })).toBeVisible();
+      await expect
+        .element(threads.getByRole("link", { name: "Open thread" }))
+        .not.toBeInTheDocument();
+      await threads.getByRole("button", { name: "Show 1 settled" }).click();
+      await expect.element(threads.getByRole("link", { name: "Open thread" })).toBeVisible();
+
+      const lead = page.getByRole("region", { name: "Lead" });
+      await expect.element(lead.getByRole("link", { name: /Lead thread/ })).toBeVisible();
+      const related = page.getByRole("region", { name: "Related" });
+      await expect.element(related.getByRole("link", { name: "Related work" })).toBeVisible();
+      await expect.element(related.getByText("shares 1 thread")).toBeVisible();
+
+      const needsYou = page.getByRole("region", { name: "Needs you" });
+      await expect.element(needsYou.getByText("Ship the narrow layout?")).toBeVisible();
+      await expect.element(needsYou.getByText("A question from elsewhere")).not.toBeInTheDocument();
+      await needsYou.getByRole("button", { name: /Ship the narrow layout\?/ }).click();
+      await expect
+        .poll(() => app.appRouter.state.location.pathname)
+        .toBe(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
+    });
+  }),
+);
+
+it.effect(
+  "lays the initiative out in two columns when wide and one reading column when narrow",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ wider: true });
+      using _questions = waitOnQuestions(fixture);
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(fixture.pageUrl);
+        await expect
+          .element(
+            page.getByRole("region", { name: "Needs you" }).getByText("Ship the narrow layout?"),
+          )
+          .toBeVisible();
+        const box = (name: string) =>
+          page.getByRole("region", { name }).element().getBoundingClientRect();
+        expect(box("Lead").left).toBeGreaterThan(box("Objective").right - 1);
+        expect(box("Lead").top).toBeLessThan(box("Needs you").top);
+        await page.viewport(700, 900);
+        await expect.poll(() => Math.abs(box("Lead").left - box("Objective").left)).toBeLessThan(1);
+        expect(box("Objective").bottom).toBeLessThanOrEqual(box("Needs you").top + 1);
+        expect(box("Needs you").bottom).toBeLessThanOrEqual(box("Threads").top + 1);
       });
     }),
 );
