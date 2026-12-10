@@ -188,11 +188,13 @@ it("asks before a wider scope applies, and confirms with the scope the user acce
   });
 });
 
-it("saves the user's own wording and condition, leaving out a cleared condition", async () => {
+it("saves the user's own wording and condition without invisible characters, leaving out a cleared condition", async () => {
   await render();
   await press("Correct D-3");
-  await type("Your wording for D-3", "Use pnpm everywhere");
-  await type("Your condition for D-3", "  ");
+  await type("Your wording for D-3", "\u200b ");
+  expect(button("Save and confirm").disabled).toBe(true);
+  await type("Your wording for D-3", "Use pnpm\u200b everywhere");
+  await type("Your condition for D-3", " \u200b ");
   await press("Save and confirm");
   expect(harness.calls).toEqual([
     {

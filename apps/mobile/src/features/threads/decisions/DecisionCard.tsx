@@ -23,6 +23,7 @@ import {
   type DecisionExpiry,
   type DecisionScopeOption,
   type ScopedThreadRef,
+  withoutInvisibleCharacters,
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -186,6 +187,9 @@ function AwaitingDecisionCard(props: {
   const [correction, setCorrection] = useState<string | null>(null);
   const [conditionDraft, setConditionDraft] = useState(decision.condition ?? "");
   const [busy, setBusy] = useState(false);
+  // The server refuses invisible characters, so strip them the way web does before sending.
+  const wording = withoutInvisibleCharacters(correction ?? "").trim();
+  const condition = withoutInvisibleCharacters(conditionDraft).trim();
   const optionFor = (key: string) => options.find(({ scope }) => decisionScopeKey(scope) === key);
   const chosen = optionFor(scopeKey) ?? options[0]!;
   const narrowing = decisionNarrowWarning(chosen.scope, replaces);
@@ -378,15 +382,15 @@ function AwaitingDecisionCard(props: {
           <Button
             label="Save and confirm"
             tone="primary"
-            disabled={busy || correction.trim() === ""}
+            disabled={busy || wording === ""}
             onPress={() =>
               void run("Could not correct decision", () =>
                 correct({
                   environmentId,
                   input: {
                     id: decision.id,
-                    text: correction.trim(),
-                    ...(conditionDraft.trim() === "" ? {} : { condition: conditionDraft.trim() }),
+                    text: wording,
+                    ...(condition === "" ? {} : { condition }),
                     ...choice,
                   },
                 }),
