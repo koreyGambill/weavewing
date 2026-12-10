@@ -6383,6 +6383,17 @@ describe("OrchestratorMcpService wakes", () => {
     }),
   );
 
+  it.effect("watches only a thread the caller can read", () =>
+    Effect.gen(function* () {
+      const when = { type: "thread_finished", threadId: ThreadId.make("thread:unknown") } as const;
+      const { result, inputs } = yield* run([], (mcp) =>
+        mcp.setWake(scope, { prompt: "Check back", when }).pipe(Effect.flip),
+      );
+      assert.equal(Exit.isSuccess(result) && result.value.code, "thread_not_found");
+      assert.deepEqual(inputs, []);
+    }),
+  );
+
   it.effect("refuses to delete another thread's wake through delete_scheduled_task", () =>
     Effect.gen(function* () {
       const wake = stored("wake:elsewhere", { threadId: ThreadId.make("thread:other") });

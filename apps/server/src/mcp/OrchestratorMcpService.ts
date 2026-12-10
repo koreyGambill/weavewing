@@ -3156,6 +3156,10 @@ const make = Effect.gen(function* () {
       if (schedule === undefined) {
         return yield* failure("invalid_request", "Pass exactly one of `at` or `when`.");
       }
+      // The wake reports the thread's run status, so it may watch only a thread the caller can read.
+      if (input.when?.type === "thread_finished") {
+        yield* loadTargetThread(scope, ThreadId.make(input.when.threadId));
+      }
       const commandId =
         input.clientRequestId === undefined
           ? undefined
