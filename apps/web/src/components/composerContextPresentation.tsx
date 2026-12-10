@@ -1,4 +1,3 @@
-import { threadQuestionChipText } from "@weave/client-runtime/state/thread-questions";
 import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@weave/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
@@ -41,6 +40,7 @@ import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTermin
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { WaitingItemChip } from "./waiting/WaitingItemChip";
 import { PageAnswerChip } from "./chat/PageAnswerChip";
+import { QuestionAnswerChip } from "./questions/QuestionAnswerChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -438,20 +438,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       kind: "artifact-answer",
       canRender: (entry) => entry.kind === "artifact-answer",
       render: (entry) =>
-        entry.kind === "artifact-answer" ? (
-          <Tooltip>
-            <TooltipTrigger render={<span />}>
-              {threadQuestionChipText(entry.record) ?? entry.record.label}
-            </TooltipTrigger>
-            <TooltipPopup>
-              {[entry.record.question, entry.record.choice, entry.record.note]
-                .filter(Boolean)
-                .join("\n")}
-            </TooltipPopup>
-          </Tooltip>
-        ) : (
-          <></>
-        ),
+        entry.kind === "artifact-answer" ? <QuestionAnswerChip record={entry.record} /> : <></>,
     },
 
     {

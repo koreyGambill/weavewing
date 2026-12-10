@@ -7,7 +7,9 @@ import {
   sectionThreadQuestions,
   sentAnswerChosenOptionIds,
   syncComposerQuestionAnswers,
-  threadQuestionChipText,
+  composerQuestionAnswer,
+  composerQuestionAnswersForSend,
+  threadQuestionChipLabel,
   threadQuestionAnswerRecord,
   threadQuestionCounts,
   threadQuestionDiscussRecord,
@@ -441,22 +443,122 @@ describe("thread questions", () => {
     expect(threadQuestionStatus(after, "discuss")).toBe("comment-in-composer");
   });
 
-  it("shows the answer or the start of the note on a question's chip", () => {
-    const drafted = question("Q5", "open", {
-      prompt: "Request timeout for src/client.ts?",
-      answer: draft(["b"], "keep it\n short"),
+  it("labels an answer chip with its question's live picks by number and a note glyph", () => {
+    const options = ["Lint", "Type check", "Unit tests", "Migration dry run"].map((label, i) => ({
+      id: `o${i}`,
+      label,
+      description: "",
+    }));
+    const asked = (answer: ReturnType<typeof draft>) =>
+      question("Q1", "open", { prompt: "Which checks should block a merge?", options, answer });
+    // The record was staged with an older draft; the label follows the question, not the copy.
+    const record = threadQuestionAnswerRecord("t1", asked(draft(["o0"])))!;
+    const label = (live: ThreadQuestion) =>
+      threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, [live]));
+    expect(label(asked(draft(["o3", "o0", "o2"], "Keep e2e advisory", 3)))).toEqual({
+      text: "Q1 · Which checks should block a… · picked 1, 3, 4",
+      note: true,
     });
-    const answer = threadQuestionAnswerRecord("t1", drafted)!;
-    expect(threadQuestionChipText(answer)).toBe("Q5 · Request timeout for src/client.ts? · Beta");
-    expect(threadQuestionChipText({ ...answer, choice: "" })).toBe(
-      "Q5 · Request timeout for src/client.ts? · keep it short",
-    );
-    const discuss = threadQuestionDiscussRecord("t1", {
-      ...drafted,
-      answer: draft([], "x".repeat(70)),
-    })!;
-    expect(threadQuestionChipText(discuss)).toBe(`Q5 · discuss · ${"x".repeat(60)}…`);
-    expect(threadQuestionChipText({ ...answer, artifactId: "artifact-1" })).toBeNull();
+    expect(label(asked(draft(["o1"], " ", 3)))).toEqual({
+      text: "Q1 · Which checks should block a… · picked 2",
+      note: false,
+    });
+    expect(label(asked(draft([], "Only a note", 3)))).toEqual({
+      text: "Q1 · Which checks should block a… · note only",
+      note: false,
+    });
+    expect(label(asked(draft([], "", 3)))).toEqual({
+      text: "Q1 · Which checks should block a… · no answer yet",
+      note: false,
+    });
+    expect(
+      label(question("Q1", "answered", { prompt: "Which checks should block a merge?" })),
+    ).toEqual({ text: "Q1 · Which checks should block a… · no longer waiting", note: false });
+  });
+
+  it("labels a sent answer by what its message carries and a discussion as discuss", () => {
+    const sent = question("Q2", "open", {
+      prompt: "Retry policy?",
+      answer: draft(["b"], "why", 2),
+      sentInMessageId: sentIn,
+    });
+    const record = {
+      ...threadQuestionAnswerRecord("t1", { ...sent, sentInMessageId: undefined })!,
+    };
+    expect(threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, [sent]))).toEqual({
+      text: "Q2 · Retry policy? · picked 2",
+      note: true,
+    });
+    const discuss = threadQuestionDiscussRecord(
+      "t1",
+      question("Q3", "open", {
+        prompt: "Should the CSV export run on a schedule?",
+        answer: draft([], "double storage"),
+      }),
+    )!;
+    expect(threadQuestionChipLabel(discuss, null)).toEqual({
+      text: "Q3 · Should the CSV export run… · discuss",
+      note: true,
+    });
+    expect(threadQuestionChipLabel({ ...record, artifactId: "artifact-1" }, null)).toBeNull();
+  });
+
+  it("knows a chip's question only in its own thread once the questions are loaded", () => {
+    const drafted = question("Q1", "open", { answer: draft(["a"]) });
+    const record = threadQuestionAnswerRecord("t1", drafted)!;
+    expect(composerQuestionAnswer("t1", record, null)).toEqual({ status: "unknown" });
+    expect(composerQuestionAnswer("t2", record, [drafted])).toEqual({ status: "unknown" });
+    expect(composerQuestionAnswer("t1", record, [])).toEqual({ status: "closed", question: null });
+    expect(composerQuestionAnswer("t1", record, [drafted])?.status).toBe("draft");
+    // The agent withdrawing a question leaves it answerable; the user dismissing it closes it.
+    const withdrawn = question("Q1", "withdrawn", { answer: draft(["a"]) });
+    expect(composerQuestionAnswer("t1", record, [withdrawn])?.status).toBe("draft");
+    const dismissed = { ...withdrawn, userChangedAt: "2026-09-04T12:05:00.000Z" };
+    expect(composerQuestionAnswer("t1", record, [dismissed])?.status).toBe("closed");
+    expect(
+      composerQuestionAnswer("t1", record, [question("Q1", "replaced", { replacedBy: "Q2" })])
+        ?.status,
+    ).toBe("closed");
+  });
+
+  it("sends each answer chip as its question's current draft in the Answer button's shape", () => {
+    const staged = question("Q1", "open", { answer: draft(["a"], "first", 1) });
+    const record = threadQuestionAnswerRecord("t1", staged)!;
+    const edited = question("Q1", "open", { answer: draft(["b"], "second", 5) });
+    expect(
+      composerQuestionAnswersForSend("t1", [record], { revision: 5, questions: [edited] }),
+    ).toEqual({ records: [threadQuestionAnswerRecord("t1", edited)], closed: [] });
+    expect(threadQuestionAnswerRecord("t1", edited)).toMatchObject({
+      choice: "Beta",
+      note: "second",
+      answerRevision: 5,
+    });
+  });
+
+  it("keeps a closed, sent or emptied question's chip out of the message", () => {
+    const record = threadQuestionAnswerRecord(
+      "t1",
+      question("Q1", "open", { answer: draft(["a"]) }),
+    )!;
+    const other = { ...record, contextId: "other" as typeof record.contextId, questionId: "Q9" };
+    for (const now of [
+      question("Q1", "answered", { answer: draft(["a"], "", 2) }),
+      question("Q1", "replaced", { replacedBy: "Q2" }),
+      question("Q1", "open", { answer: draft(["a"], "", 2), sentInMessageId: sentIn }),
+      question("Q1", "open", { answer: draft([], " ", 2) }),
+    ])
+      expect(
+        composerQuestionAnswersForSend("t1", [record, other], { revision: 2, questions: [now] }),
+      ).toEqual({ records: [other], closed: ["Q1"] });
+    // Without the questions, or with an older snapshot, the chip goes as staged.
+    expect(composerQuestionAnswersForSend("t1", [record], null)).toEqual({
+      records: [record],
+      closed: [],
+    });
+    expect(composerQuestionAnswersForSend("t1", [record], { revision: 0, questions: [] })).toEqual({
+      records: [record],
+      closed: [],
+    });
   });
 
   it("pairs a question's pasted images with the markers in its note", () => {

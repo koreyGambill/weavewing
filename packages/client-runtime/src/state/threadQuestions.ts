@@ -159,6 +159,9 @@ export function threadQuestionsInComposer(
 /** Joins the chosen option labels in an answer record's `choice`. */
 const CHOICE_SEPARATOR = ", ";
 
+const answerContextId = (threadId: string, questionId: string) =>
+  toComposerContextId(`answer_${threadId}:${questionId}`);
+
 /**
  * The composer record that carries a question's draft, or null without a draft. Its context id
  * is fixed per question, so a changed draft replaces the chip instead of adding another.
@@ -176,7 +179,7 @@ export function threadQuestionAnswerRecord(
   return {
     version: 1,
     kind: "artifact-answer",
-    contextId: toComposerContextId(`answer_${threadId}:${question.id}`),
+    contextId: answerContextId(threadId, question.id),
     label: sanitizeComposerContextLabel(title, "artifact-answer"),
     artifactId: THREAD_QUESTIONS_ARTIFACT_ID,
     questionId: question.id,
@@ -305,23 +308,99 @@ export function withoutComposerQuestionAnswer(
   return records.filter((entry) => !(isQuestionRecord(entry) && entry.questionId === questionId));
 }
 
-const CHIP_ANSWER_MAX = 60;
+/**
+ * Where an answer chip's question stands, which the chip shows and Send carries instead of the
+ * record's copy: `draft` waits with a saved draft, `sent` already went in a message, `empty` holds
+ * nothing, `closed` no longer waits, and `unknown` means only the copy is known (questions not
+ * loaded, or a chip from another thread). Null for a record answering no thread question.
+ */
+export type ComposerQuestionAnswer =
+  | { readonly status: "draft" | "sent" | "empty"; readonly question: ThreadQuestion }
+  | { readonly status: "closed"; readonly question: ThreadQuestion | null }
+  | { readonly status: "unknown" };
+
+export function composerQuestionAnswer(
+  threadId: string,
+  record: ArtifactAnswerContextRecord,
+  questions: ReadonlyArray<ThreadQuestion> | null,
+): ComposerQuestionAnswer | null {
+  if (!isQuestionAnswer(record)) return null;
+  if (questions === null || record.contextId !== answerContextId(threadId, record.questionId))
+    return { status: "unknown" };
+  const question = questions.find((entry) => entry.id === record.questionId) ?? null;
+  if (question === null || !threadQuestionAnswerable(question))
+    return { status: "closed", question };
+  if (question.sentInMessageId !== undefined) return { status: "sent", question };
+  return { status: threadQuestionHasDraft(question) ? "draft" : "empty", question };
+}
+
+const CHIP_TITLE_MAX = 28;
+
+/** A question's title cut to fit a chip, at a word where one is near. */
+function chipTitle(prompt: string): string {
+  const title = prompt.replace(/\s+/g, " ").trim();
+  if (title.length <= CHIP_TITLE_MAX) return title;
+  const cut = title.slice(0, CHIP_TITLE_MAX);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > CHIP_TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
 
 /**
- * A question record's chip as one line: id, short title and the chosen answer or the start of the
- * note, or, for a discussion, id and the start of the note. Null for any other record.
+ * A question chip's label: id, short title and what it carries, such as `Q1 · Merge checks ·
+ * picked 1, 3`. Options are named by their number, so the label stays short; `note` says to show
+ * the note glyph beside it, where the text does not already say there is only a note.
  */
-export function threadQuestionChipText(record: ArtifactAnswerContextRecord): string | null {
+export function threadQuestionChipLabel(
+  record: ArtifactAnswerContextRecord,
+  answer: ComposerQuestionAnswer | null,
+): { readonly text: string; readonly note: boolean } | null {
   if (!isQuestionRecord(record)) return null;
-  const cut = (text: string) =>
-    text.length > CHIP_ANSWER_MAX ? `${text.slice(0, CHIP_ANSWER_MAX)}…` : text;
-  const note = record.note.replace(/\s+/g, " ").trim();
-  if (isQuestionComment(record)) return `${record.questionId} · discuss · ${cut(note)}`;
-  const answer = record.choice || note;
-  const title = threadQuestionTitle(record.question);
-  return answer
-    ? `${record.questionId} · ${title} · ${cut(answer)}`
-    : `${record.questionId} · ${title}`;
+  const head = `${record.questionId} · ${chipTitle(record.question)}`;
+  const hasNote = (notes: string) => notes.trim() !== "";
+  if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
+  if (answer === null || answer.status === "unknown")
+    return { text: head, note: hasNote(record.note) };
+  if (answer.status === "closed") return { text: `${head} · no longer waiting`, note: false };
+  const { question } = answer;
+  const [chosen, notes] =
+    answer.status === "sent"
+      ? [sentAnswerChosenOptionIds(question, record), record.note]
+      : [question.answer?.chosenOptionIds ?? [], question.answer?.notes ?? ""];
+  const picks = question.options.flatMap((option, index) =>
+    chosen.includes(option.id) ? [index + 1] : [],
+  );
+  if (picks.length > 0)
+    return { text: `${head} · picked ${picks.join(", ")}`, note: hasNote(notes) };
+  return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };
+}
+
+/**
+ * A composer's question answers as Send carries them, each rebuilt from its saved draft in the
+ * Answer button's shape. `closed` names the chips that must not go: their question no longer
+ * waits, already went, or holds nothing. Other records, and chips `workspace` cannot speak for, pass.
+ */
+export function composerQuestionAnswersForSend(
+  threadId: string,
+  records: ReadonlyArray<ArtifactAnswerContextRecord>,
+  workspace: {
+    readonly revision: number;
+    readonly questions: ReadonlyArray<ThreadQuestion>;
+  } | null,
+): { readonly records: ArtifactAnswerContextRecord[]; readonly closed: string[] } {
+  const closed: string[] = [];
+  const next = records.flatMap((record) => {
+    const answer = composerQuestionAnswer(threadId, record, workspace?.questions ?? null);
+    if (answer === null || answer.status === "unknown") return [record];
+    if (workspace !== null && workspace.revision < record.answerRevision) return [record];
+    const fresh =
+      answer.status === "draft" ? threadQuestionAnswerRecord(threadId, answer.question) : null;
+    if (fresh === null) {
+      closed.push(record.questionId);
+      return [];
+    }
+    return [fresh];
+  });
+  return { records: next, closed };
 }
 
 /** `records` without question answers or discussions, or null when it holds none. */

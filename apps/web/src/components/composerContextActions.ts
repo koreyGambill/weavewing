@@ -1,8 +1,10 @@
-import type { EnvironmentId, ProjectId } from "@weave/contracts";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@weave/contracts";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {
   environmentId: EnvironmentId | null;
+  /** The thread whose questions the composer's answer chips read and edit. */
+  threadRef?: ScopedThreadRef | undefined;
   cwd?: string | undefined;
   projectId?: ProjectId | undefined;
   expandImage: (imageId: string) => void;

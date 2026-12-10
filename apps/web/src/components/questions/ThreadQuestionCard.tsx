@@ -4,7 +4,6 @@ import {
   threadQuestionImageMarker,
   threadQuestionImageMarkerNumbers,
   threadQuestionImageNumber,
-  threadQuestionImagesWithoutMarkers,
   threadQuestionStatus,
   withoutThreadQuestionImageMarkers,
 } from "@weave/client-runtime/state/thread-questions";
@@ -27,11 +26,7 @@ import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { memo, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import {
-  threadQuestionDraft,
-  threadQuestionUpdate,
-  useSaveQuestionDraft,
-} from "../../state/threadQuestions";
+import { threadQuestionDraft, threadQuestionUpdate } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { ComposerImageThumbnail } from "../chat/ComposerImageThumbnail";
@@ -66,13 +61,17 @@ import {
   removeQuestionAnswerFromComposer,
   useQuestionsInComposer,
 } from "./questionComposer";
-import { questionDraftWriter, type QuestionDraft } from "./questionDraftWriter";
 import {
   dropQuestionNoteImages,
   holdQuestionNoteImages,
   transferHasImage,
-  useQuestionNoteImages,
 } from "./questionNoteImages";
+import {
+  clearQuestionEditedFromComposer,
+  NOTE_SAVE_DELAY_MS,
+  useQuestionDraftEdits,
+  useQuestionEditedFromComposer,
+} from "./useQuestionDraftEdits";
 import { revealQuestionInChat, threadQuestionElementId } from "./questionReveal";
 import {
   removeWaitingItemDiscuss,
@@ -80,9 +79,6 @@ import {
   useWaitingItemsInComposer,
 } from "../waiting/waitingItemComposer";
 import { openWaitingTile } from "./openThreadQuestions";
-
-const NOTE_SAVE_DELAY_MS = 600;
-const NO_CHOICE: ReadonlyArray<string> = [];
 
 const HELP = {
   defer:
@@ -160,28 +156,31 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   renderOptions,
 }: ThreadQuestionCardProps) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
-  const saveDraft = useSaveQuestionDraft(threadRef, (id, reason) =>
+  const {
+    chosenOptionIds,
+    notes,
+    pendingNotes,
+    heldImages,
+    saveDraft,
+    writer,
+    choose: chooseDraft,
+    changeNotes: changeDraftNotes,
+    flushNote,
+  } = useQuestionDraftEdits(threadRef, question, (id, reason) =>
     toastManager.add({
       type: "error",
       title: `${id}'s draft did not save`,
       description: `${reason} What you typed stays on the card.`,
     }),
   );
-  // Looked up where it is used: a writer held through the render reads as mutable to the
-  // compiler, which then rebuilds every handler on each keystroke.
-  const writer = () => questionDraftWriter(scopedThreadKey(threadRef));
   const update = useAtomCommand(threadQuestionUpdate);
   // The composer holds this question's answer, or a Discuss reference to it, or both.
   const answerInComposer = useQuestionsInComposer(threadRef).get(question.id) === "answer";
   const discussing = useWaitingItemsInComposer(threadRef, "question").has(question.id);
-  // Local until the server returns them, so typing and choosing never wait on a round trip.
-  const [pendingChoice, setPendingChoice] = useState<ReadonlyArray<string> | null>(null);
-  const [pendingNotes, setPendingNotes] = useState<string | null>(null);
+  const editedFromComposer = useQuestionEditedFromComposer(threadRef, question.id);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [descriptionsCollapsed, setDescriptionsCollapsed] = useState(false);
-  const chosenOptionIds = pendingChoice ?? question.answer?.chosenOptionIds ?? NO_CHOICE;
-  const notes = pendingNotes ?? question.answer?.notes ?? "";
   const status = threadQuestionStatus(
     question,
     answerInComposer ? "answer" : discussing ? "discuss" : undefined,
@@ -193,7 +192,6 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const usable = canAct && !busy && editable;
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
   const outcome = closedQuestionOutcome(question);
-  const heldImages = useQuestionNoteImages(threadRef, question.id);
   // An image whose marker left the note, such as a comment the agent took, no longer shows.
   const markedNumbers = threadQuestionImageMarkerNumbers(question.id, notes);
   const noteImages = heldImages.flatMap((image) => {
@@ -203,37 +201,14 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       : [];
   });
 
-  const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
-    void writer()
-      .edit(
-        question.id,
-        {
-          chosenOptionIds: question.answer?.chosenOptionIds ?? [],
-          notes: question.answer?.notes ?? "",
-        },
-        change,
-        saveDraft,
-        delayMs,
-      )
-      .then((saved) => {
-        // A refused write keeps what was typed on the card, so nothing the user wrote is lost.
-        if (!saved) return;
-        // A later edit keeps its own pending value; this write only clears what it carried.
-        setPendingChoice((current) => (current === change.chosenOptionIds ? null : current));
-        setPendingNotes((current) => (current === change.notes ? null : current));
-      });
+  // An edit here supersedes the composer's, so the card stops saying the composer changed it.
   const choose = (next: ReadonlyArray<string>) => {
-    setPendingChoice(next);
-    edit({ chosenOptionIds: next });
+    clearQuestionEditedFromComposer(threadRef, question.id);
+    chooseDraft(next);
   };
   const changeNotes = (next: string, delayMs?: number) => {
-    setPendingNotes(next);
-    edit({ notes: next }, delayMs);
-    dropQuestionNoteImages(
-      threadRef,
-      question.id,
-      threadQuestionImagesWithoutMarkers(question.id, heldImages, next),
-    );
+    clearQuestionEditedFromComposer(threadRef, question.id);
+    changeDraftNotes(next, delayMs);
   };
   const attachImages = async (field: HTMLTextAreaElement, files: ReadonlyArray<File>) => {
     const before = field.value;
@@ -257,7 +232,6 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     if (error !== null) toastManager.add({ type: "error", title: error });
   };
   // Named, so the compiler keeps them stable and a keystroke does not render the note field.
-  const flushNote = () => void writer().flush(question.id, saveDraft);
   const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) =>
     changeNotes(event.target.value, NOTE_SAVE_DELAY_MS);
   const pasteIntoNote = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -414,7 +388,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {actions}
           {replacesLink}
           {carryNoteButton}
-          {closed ? null : <CardAge since={question.createdAt} verb="Asked" />}
+          {closed ? null : editedFromComposer ? (
+            <span role="status" className="text-xs text-muted-foreground">
+              Updated from the composer
+            </span>
+          ) : (
+            <CardAge since={question.createdAt} verb="Asked" />
+          )}
           {statusControl}
           {nextReference}
           {renderOptions === undefined && question.options.some((option) => option.description) ? (
