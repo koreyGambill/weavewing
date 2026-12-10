@@ -399,7 +399,13 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
         actor,
       );
       // A user's first top-level thread in an initiative without a lead becomes its lead.
-      if (parentId === null && event.payload.lineage.sideChat !== true)
+      if (
+        parentId === null &&
+        event.payload.lineage.sideChat !== true &&
+        event.payload.lineage.contextArchive === undefined &&
+        event.payload.lineage.relationshipToParent !== "subagent" &&
+        event.payload.delegatedFrom == null
+      )
         decision.leadIfNone(source.groupId, thread);
     }
   } else {
