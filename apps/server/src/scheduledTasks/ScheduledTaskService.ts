@@ -1654,8 +1654,8 @@ export const layer = Layer.effect(
         const idleCheckin =
           active.schedule.type === "interval" && active.schedule.idleCheckin === true;
         const turnOrigin =
-          reason !== null
-            ? { kind: "wake" as const, detail: reason }
+          reason !== null || active.wake === true
+            ? { kind: "wake" as const, detail: reason ?? active.title }
             : { kind: "scheduled-task" as const, title: active.title };
         const body = webhook?.prompt ?? active.prompt + (eventFire?.prompt ?? "");
         // Only a run that starts its own thread gets the preface: a bound thread is a conversation

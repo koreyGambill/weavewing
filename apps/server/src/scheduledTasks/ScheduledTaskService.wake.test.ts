@@ -226,7 +226,13 @@ it.effect.each([
       ]);
       yield* TestClock.adjust("1 minute");
       yield* f.tick;
-      expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      const sent = yield* Ref.get(f.sends);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.origin).toEqual({
+        kind: "wake",
+        detail:
+          schedule.type === "once" ? input.title : "delegated task step 3 finished (completed)",
+      });
       expect((yield* service.list()).tasks).toEqual([]);
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -787,7 +793,9 @@ it.effect("keeps a fired one-time automation that is not a wake", () =>
       );
       yield* TestClock.adjust("1 minute");
       yield* f.tick;
-      expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      const sent = yield* Ref.get(f.sends);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.origin).toEqual({ kind: "scheduled-task", title: input.title });
       expect((yield* service.list()).tasks).toEqual([
         expect.objectContaining({ nextRunAt: null, lastRunStatus: "succeeded" }),
       ]);

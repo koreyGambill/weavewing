@@ -208,7 +208,7 @@ function senderOriginLabel(
     case "scheduled-task":
       return { label: "Scheduled task", name: origin.title };
     case "wake":
-      return { label: "Wake" };
+      return origin.detail ? { label: "Wake", name: origin.detail } : { label: "Wake" };
     case "system":
       return {
         label: origin.event === "message" ? PRODUCT_NAME : `${PRODUCT_NAME} · ${origin.event}`,
