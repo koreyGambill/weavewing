@@ -1844,6 +1844,76 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
   ),
 );
 
+it.effect("an attachment send from a delegated task names the thread that delegated it", () => {
+  const origins: Array<unknown> = [];
+  const target = ThreadId.make("attachment-target");
+  const attachment = {
+    type: "file" as const,
+    id: "attachment-target-notes",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+  };
+  const elsewhere = {
+    environmentId: EnvironmentId.make("environment:elsewhere"),
+    threadId: ThreadId.make("elsewhere-lead"),
+    title: "Elsewhere lead",
+  };
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const sent = yield* server
+      .callTool({
+        name: "weave_thread_send_attachments",
+        arguments: { threadId: target, attachments: [attachment] },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(sent.isError).toBe(false);
+    expect(origins).toMatchObject([{ kind: "thread", threadId, parent: elsewhere }]);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === threadId
+                  ? { ...McpToolAccessTestkit.liveThreadShell(id), delegatedFrom: elsewhere }
+                  : McpToolAccessTestkit.liveThreadShell(id),
+              ),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed({
+                ...McpToolAccessTestkit.idleThreadProjection(
+                  McpToolAccessTestkit.liveThreadShell(id),
+                ),
+                messages: [{ attachments: [attachment] }],
+              } as never),
+            sendToThread: (input) =>
+              Effect.sync(() => {
+                origins.push(input.origin);
+                return {
+                  run: { id: "run-attachment", status: "queued" },
+                  message: { attachments: [attachment] },
+                } as never;
+              }),
+          }),
+        ),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-mcp-attachment-" })),
+        Layer.provide(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  );
+});
+
 it.effect(
   "weave_thread_list settled:false with an empty statuses list lists open threads and counts hidden settled delegates",
   () => {

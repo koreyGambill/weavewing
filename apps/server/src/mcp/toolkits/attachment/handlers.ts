@@ -14,6 +14,7 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
 import * as Option from "effect/Option";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { senderParent } from "../../../orchestration-v2/senderParent.ts";
 import { newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
@@ -97,7 +98,7 @@ export const layer = McpToolAccess.toLayer(
                 callerThreadId: scope.thread.threadId,
                 targetThreadId: input.threadId ?? scope.thread.threadId,
               });
-            const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
+            const { caller, projection, threads } = yield* readThread(input.threadId, ["messages"]);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
@@ -107,6 +108,24 @@ export const layer = McpToolAccess.toLayer(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),
             );
+            const parent =
+              caller === undefined
+                ? undefined
+                : yield* senderParent({
+                    sender: caller,
+                    environmentId: scope.environmentId,
+                    receiver: {
+                      environmentId: scope.environmentId,
+                      threadId: projection.thread.id,
+                    },
+                    titleOf: (threadId) =>
+                      threads.getThreadShell(threadId).pipe(
+                        Effect.map((shell) =>
+                          shell === null || shell.deletedAt !== null ? null : shell.title,
+                        ),
+                        Effect.mapError(unavailable),
+                      ),
+                  });
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
             const result = yield* ThreadMessageIntake.sendToThread({
@@ -120,6 +139,7 @@ export const layer = McpToolAccess.toLayer(
                       title: caller.title,
                       threadId: caller.id,
                       environmentId: scope.environmentId,
+                      ...(parent === undefined ? {} : { parent }),
                     },
               projectId: projection.thread.projectId,
               threadId: projection.thread.id,
