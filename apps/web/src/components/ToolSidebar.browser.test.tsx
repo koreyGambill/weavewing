@@ -2950,7 +2950,7 @@ it("retries an older channel page, keeps 250 posts contiguous, and marks read af
   expect(screen.getByRole("button", { name: "New posts, back to latest" }).query()).toBeNull();
 });
 
-it("keeps the Feed overflow count inline and opens Feed from Waiting", async () => {
+it("keeps the Feed overflow count inline and opens Feed from the Waiting tool", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),
@@ -2958,7 +2958,7 @@ it("keeps the Feed overflow count inline and opens Feed from Waiting", async () 
   const { stack, screen } = await mountApp([threadWithHistory("overflow-waiting", 1)], 1280);
   await using _app = stack;
   await list.emit([alertChannel]);
-  await act(() => openChannels("waiting"));
+  await act(() => openWaitingView());
   const rail = screen.getByRole("toolbar", { name: "Side panel views" });
   const breakout = rail.element().querySelector("[data-channel-breakout]");
   const available = breakout?.parentElement?.parentElement;

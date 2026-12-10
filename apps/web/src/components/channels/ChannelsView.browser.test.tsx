@@ -9,6 +9,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
@@ -28,12 +29,28 @@ import {
 import { act, render } from "../../../test/render";
 import { openChannels, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
+import type { WaitingThreads } from "../waiting/threadList/waitingThreads.logic";
 
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => {
   const actual = await original();
   // A mock drops the hook's generic signature, which the module type keeps.
   const useCopyToClipboard = vi.fn(actual.useCopyToClipboard) as typeof actual.useCopyToClipboard;
   return { ...actual, useCopyToClipboard };
+});
+
+// A settable waiting list, so a test can put threads in it without seeding server settings.
+vi.mock(import("../waiting/threadList/waitingOnYou"), async (original) => {
+  const [actual, { Atom }, { NO_WAITING_THREADS }] = await Promise.all([
+    original(),
+    import("effect/reactivity"),
+    import("../waiting/threadList/waitingThreads.logic"),
+  ]);
+  return {
+    ...actual,
+    waitingThreadsAtom: Atom.make<WaitingThreads>(NO_WAITING_THREADS).pipe(Atom.keepAlive),
+  };
 });
 
 vi.mock(
@@ -428,4 +445,33 @@ describe("a post's own link", () => {
     expect(mounted.feed.getByRole("button", { name: "Report" }).query()).toBeNull();
     expect(mounted.feed.element().querySelector("a[href]")).toBeNull();
   });
+});
+
+it("leaves waiting threads to the Waiting tool instead of a Feed rail button", async () => {
+  const mounted = await mountFeed([feed], [post(1)]);
+  await using _app = mounted.stack;
+  const writable = waitingThreadsAtom as unknown as Atom.Writable<WaitingThreads>;
+  using _reset = {
+    [Symbol.dispose]: () => appAtomRegistry.set(writable, { waiting: [], onAgent: [] }),
+  };
+  await act(() =>
+    appAtomRegistry.set(writable, {
+      waiting: [
+        {
+          key: `${ENVIRONMENT_ID}:feed-host`,
+          ref: { environmentId: ENVIRONMENT_ID, threadId: "feed-host" as never },
+          title: "Feed host",
+          counts: [{ kind: "question", count: 1 }],
+          items: [],
+          discussing: 0,
+          updatedAtMs: 0,
+        },
+      ],
+      onAgent: [],
+    }),
+  );
+  await expect.element(mounted.feed.getByText("Backup report 1")).toBeVisible();
+  const rail = page.getByRole("toolbar", { name: "Side panel views" });
+  // Only the Waiting tool's own rail entry remains.
+  expect(rail.getByRole("button", { name: "Waiting", exact: true }).elements()).toHaveLength(1);
 });

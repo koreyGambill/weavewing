@@ -33,10 +33,8 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { BellOffIcon, ChevronDownIcon, EllipsisIcon, UserRoundIcon } from "lucide-react";
+import { BellOffIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
-import { WaitingThreadsList } from "../waiting/threadList/WaitingOnYouRow";
-import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
 import ChatMarkdown from "../ChatMarkdown";
 import {
   SideToolEmpty,
@@ -173,22 +171,6 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
 export function ChannelsView() {
   const entries = useAtomValue(channelsAtom);
   const { key, alertEnvironment, notificationId, postId } = useChannelSelection();
-  const threads = useAtomValue(waitingThreadsAtom);
-  if (key === "waiting")
-    return (
-      <section aria-label="Waiting" className="min-h-0 flex-1 overflow-auto">
-        <div className="px-2">
-          <Button size="sm" variant="ghost" onClick={() => openChannels()}>
-            Open Feed
-          </Button>
-        </div>
-        {threads.waiting.length || threads.onAgent.length ? (
-          <WaitingThreadsList threads={threads} />
-        ) : (
-          <SideToolEmpty>No threads are waiting.</SideToolEmpty>
-        )}
-      </section>
-    );
   const entry = alertEnvironment
     ? entries.find(
         (item) => item.channel.kind === "alerts" && item.environmentId === alertEnvironment,
@@ -1018,10 +1000,9 @@ const PostMessage = memo(function PostMessage({
   );
 });
 
-/** Displays the expandable channel shortcuts and the independent waiting list. */
+/** Displays the expandable channel shortcuts. */
 export function ChannelRailEntries({ named }: { named: boolean }) {
   const entries = useAtomValue(channelsAtom);
-  const threads = useAtomValue(waitingThreadsAtom);
   const expanded = useChannelRail((state) => state.expanded);
   const toggle = useChannelRail((state) => state.toggle);
   const { key } = useChannelSelection();
@@ -1053,25 +1034,6 @@ export function ChannelRailEntries({ named }: { named: boolean }) {
               ))
             : null}
         </div>
-      ) : null}
-      {threads.waiting.length > 0 || threads.onAgent.length > 0 ? (
-        <Tooltip disabled={named}>
-          <TooltipTrigger
-            render={
-              <Button
-                size={named ? "sm" : "icon-sm"}
-                variant="ghost-toggle"
-                aria-label="Waiting"
-                aria-pressed={key === "waiting"}
-                onClick={() => openChannels("waiting")}
-              />
-            }
-          >
-            <UserRoundIcon />
-            {named ? <span className="min-w-0 truncate">Waiting</span> : null}
-          </TooltipTrigger>
-          <TooltipPopup side="left">Waiting</TooltipPopup>
-        </Tooltip>
       ) : null}
     </>
   );
