@@ -1,4 +1,5 @@
 import type { EnvironmentId, ScheduledTask, ScheduledTaskRunId } from "@weave/contracts";
+import { listsAsAutomation } from "@weave/client-runtime/automations";
 import { useEffect, useRef, useState } from "react";
 
 import { useEnvironment } from "../../state/environments";
@@ -30,10 +31,12 @@ export function EnvironmentAutomationHistory({
   );
   const [selection, setSelection] = useState<string | null>(initialTaskId ?? null);
   const tasks = inventory.data?.tasks ?? EMPTY_TASKS;
-  const taskId = tasks.find((task) => task.id === selection)?.id;
+  // The live list keeps every row, so its updates still refresh runs; the choices are automations.
+  const automations = tasks.filter(listsAsAutomation);
+  const taskId = automations.find((task) => task.id === selection)?.id;
   const items = [
     ...(canListAll ? [{ value: "", label: "All automations" }] : []),
-    ...tasks
+    ...automations
       .map((task) => ({ value: task.id, label: task.title }))
       .sort((a, b) => a.label.localeCompare(b.label)),
   ];

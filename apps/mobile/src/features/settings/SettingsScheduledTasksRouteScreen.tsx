@@ -52,6 +52,7 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@weave/client-runtime/scheduled-task-webhook";
+import { listsAsAutomation } from "@weave/client-runtime/automations";
 import { scheduleTimeZoneLabel } from "@weave/client-runtime/scheduled-task-time-zone";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
@@ -2503,7 +2504,8 @@ function EnvironmentTasks({
   );
   const [deliveriesTaskId, setDeliveriesTaskId] = useState<ScheduledTask["id"] | null>(null);
   const visibleTasks = tasks.data?.tasks.filter(
-    (task) => projectIds === null || projectIds.includes(task.projectId),
+    (task) =>
+      listsAsAutomation(task) && (projectIds === null || projectIds.includes(task.projectId)),
   );
   const deliveriesTask = visibleTasks?.find(
     (task) => task.id === deliveriesTaskId && task.schedule.type === "webhook",

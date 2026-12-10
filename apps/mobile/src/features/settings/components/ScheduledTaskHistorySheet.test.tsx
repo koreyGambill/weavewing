@@ -278,6 +278,13 @@ it("lists every automation's runs with one environment-wide read and live names"
   expect(container.textContent).toContain("Deleted automation");
 });
 
+it("offers no agent's wake as an automation to filter by", () => {
+  deliverTasks([task(alphaId, "Alpha"), { ...task(betaId, "Wake later"), wake: true }]);
+  render();
+  expect(button("Choose Alpha")).toBeDefined();
+  expect(() => button("Choose Wake later")).toThrow("Missing button");
+});
+
 it("pages older and newer, and starts over when the automation changes", () => {
   render();
   act(() => button("Older").click());

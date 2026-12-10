@@ -4,6 +4,11 @@ import {
   type ScheduledTaskRun,
 } from "@weave/contracts";
 
+/** Whether a task belongs in automation lists. An agent's wake belongs to its thread instead. */
+export function listsAsAutomation(task: { readonly wake?: boolean | undefined }): boolean {
+  return task.wake !== true;
+}
+
 export interface AutomationThreadContext {
   readonly threadId: string;
   readonly projectId: string;

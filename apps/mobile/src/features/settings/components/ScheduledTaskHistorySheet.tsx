@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import { runOutcomeLabel } from "@weave/client-runtime/automations";
+import { listsAsAutomation, runOutcomeLabel } from "@weave/client-runtime/automations";
 import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
@@ -65,7 +65,7 @@ export function ScheduledTaskHistorySheet({
       ? undefined
       : inventory.data === null
         ? selection
-        : tasks.find((task) => task.id === selection)?.id;
+        : tasks.find((task) => task.id === selection && listsAsAutomation(task))?.id;
   const scope = taskId !== undefined ? taskChoiceId(taskId) : canListAll ? ALL : null;
 
   const [page, setPage] = useState<{
@@ -143,6 +143,7 @@ export function ScheduledTaskHistorySheet({
   const choices = [
     ...(canListAll ? [{ id: ALL, title: "All automations" }] : []),
     ...tasks
+      .filter(listsAsAutomation)
       .map((task) => ({ id: taskChoiceId(task.id), title: task.title }))
       .sort((a, b) => a.title.localeCompare(b.title)),
   ];

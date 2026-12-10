@@ -32,6 +32,7 @@ import {
   webhookFilterDraftsChanged,
   type WebhookFilterDraft,
 } from "@weave/client-runtime/scheduled-task-webhook";
+import { listsAsAutomation } from "@weave/client-runtime/automations";
 import { scheduleTimeZoneLabel } from "@weave/client-runtime/scheduled-task-time-zone";
 
 import {
@@ -98,7 +99,7 @@ export function listsScheduledTask(
   environmentId: EnvironmentId,
   task: { readonly projectId: ProjectId; readonly wake?: boolean | undefined },
 ): boolean {
-  return task.wake !== true && matchesScheduledTaskScope(scope, environmentId, task.projectId);
+  return listsAsAutomation(task) && matchesScheduledTaskScope(scope, environmentId, task.projectId);
 }
 
 export function validateScheduledTasksSearch(raw: Record<string, unknown>) {

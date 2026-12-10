@@ -507,6 +507,13 @@ describe("run history", () => {
     );
   });
 
+  it("leaves an agent's wake out of the task list", () => {
+    mocks.capabilities = { automations: true };
+    deliverTask({ ...deliveredTask(), wake: true });
+    renderTaskList();
+    expect(container.textContent).toContain("No scheduled tasks yet.");
+  });
+
   it("closes and forgets the sheet when the environment loses run history", () => {
     mocks.capabilities = { automations: true, automationRunHistory: true };
     renderTaskList();

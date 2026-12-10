@@ -230,9 +230,12 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
 
   await click(screen.getByRole("button", { name: /^Idle check-in/ }));
   await click(screen.getByRole("button", { name: "All runs" }));
-  await expect
-    .element(screen.getByRole("combobox", { name: "Filter runs by automation" }))
-    .toHaveTextContent("Idle check-in");
+  const runsFilter = screen.getByRole("combobox", { name: "Filter runs by automation" });
+  await expect.element(runsFilter).toHaveTextContent("Idle check-in");
+  // An agent's wake is not an automation, so its runs are not a choice here.
+  await click(runsFilter);
+  await expect.element(page.getByRole("option", { name: "Nightly gate" })).toBeVisible();
+  expect(page.getByRole("option", { name: "Wake after landing" }).elements()).toHaveLength(0);
 });
 
 it("offers starters when there are no automations", async () => {
