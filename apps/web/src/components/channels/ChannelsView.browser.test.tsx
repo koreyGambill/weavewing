@@ -770,10 +770,11 @@ describe("a post video's original", () => {
 
   async function failVideo() {
     const mounted = await mountFeed([feed], [post(1, { title: "Clip", body: `![clip](${src})` })]);
+    await using stack = mounted.stack;
     await mounted.feed.getByRole("button", { name: `Load video from ${destination.host}` }).click();
     const original = mounted.feed.getByRole("button", { name: "Open original" });
     await expect.element(original).toBeVisible();
-    return { ...mounted, original };
+    return { ...mounted, stack: stack.move(), original };
   }
 
   it.each([

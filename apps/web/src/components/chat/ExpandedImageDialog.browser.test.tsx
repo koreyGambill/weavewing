@@ -60,6 +60,7 @@ describe("ExpandedImageDialog", () => {
   );
 
   it("links a chat image's original straight to a new tab", async () => {
+    // The dialog never navigates, so it needs no router.
     await using _screen = await render(unloadable, { router: false });
     const original = page.getByRole("link", { name: "Open original" });
     await expect.element(original).toHaveAttribute("href", "https://media.example/chart.png");
@@ -67,6 +68,7 @@ describe("ExpandedImageDialog", () => {
   });
 
   it("asks before an untrusted image's original opens", async () => {
+    // The dialog never navigates, so it needs no router.
     await using _screen = await render(
       <UntrustedMediaContext value>{unloadable}</UntrustedMediaContext>,
       { router: false },
