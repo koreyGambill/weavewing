@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
+import type { ReactNode } from "react";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import {
   DEFAULT_UNIFIED_SETTINGS,
@@ -139,6 +140,9 @@ vi.mock(import("./SettingsScopeContext"), async (original) => {
   return {
     ...(await original()),
     useSettingsScope: scope as never,
+    // The page under test renders without the Settings route's provider, so the editor dialog
+    // supplies its own; it passes the scope mocked above straight through.
+    SettingsScopeProvider: (({ children }: { children: ReactNode }) => children) as never,
   };
 });
 vi.mock(import("../../state/server"), async (original) => {
