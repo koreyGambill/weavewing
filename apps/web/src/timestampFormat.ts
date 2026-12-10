@@ -1,3 +1,4 @@
+import { formatRelativeElapsed, type RelativeTimeParts } from "@weave/client-runtime/relative-time";
 import { type TimestampFormat } from "@weave/contracts/settings";
 
 function getTimestampFormatOptions(
@@ -228,7 +229,6 @@ export function formatUpcomingTimestamp(
   return `${formatNumericDate(date, targetDay.year === today.year, timeZone)} ${time}`;
 }
 
-type RelativeTimeParts = { value: string; suffix: string | null };
 export type RelativeTimeState =
   | { status: "missing" }
   | { status: "invalid" }
@@ -264,17 +264,6 @@ export function msUntilRelativeTimeChange(
   const nextChangeMs = date.getTime() + (Math.floor(elapsedMs / unitMs) + 1) * unitMs;
   // Delays above 2^31-1 fire immediately; cap safely and let callers reschedule.
   return Math.min(nextChangeMs - nowMs, DAY_MS);
-}
-
-export function formatRelativeElapsed(elapsedMs: number): RelativeTimeParts {
-  const seconds = Math.floor(elapsedMs / 1000);
-  if (seconds < 60) return { value: "just now", suffix: null };
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return { value: `${minutes}m`, suffix: "ago" };
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { value: `${hours}h`, suffix: "ago" };
-  const days = Math.floor(hours / 24);
-  return { value: `${days}d`, suffix: "ago" };
 }
 
 export function formatRelativeTime(

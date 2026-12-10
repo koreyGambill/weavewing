@@ -45,21 +45,23 @@ import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems"
 import { composerRowPickerBranchAtom } from "./composerRowPickerBranch";
 import { useAutomationActions, useThreadContext } from "../automations/useAutomations";
 import {
+  resolveThreadWakes,
+  summarizeThreadWakes,
+  type ThreadWake,
+  wakeWaitsOnPhrase,
+} from "@weave/client-runtime/thread-wakes";
+import {
   automationNextPhrase,
   automationRelationLabel,
   type ComposerRowAutomation,
   resolveComposerRowBranchPullRequest,
   resolveComposerRowPullRequestText,
-  type ComposerRowWake,
   resolveThreadAutomations,
-  resolveThreadWakes,
   summarizeComposerRowAutomations,
-  summarizeComposerRowWakes,
-  wakeWaitsOnPhrase,
 } from "./composerRowChips.logic";
 
 const NO_AUTOMATIONS: ReadonlyArray<ComposerRowAutomation> = [];
-const NO_WAKES: ReadonlyArray<ComposerRowWake> = [];
+const NO_WAKES: ReadonlyArray<ThreadWake> = [];
 const NO_PICKER_BRANCH_ATOM = Atom.make<string | null | undefined>(undefined);
 
 /**
@@ -78,7 +80,7 @@ function useThreadAutomations(
   return resolveThreadAutomations({ threadId: threadRef.threadId, startedByTaskId, tasks, thread });
 }
 
-function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<ComposerRowWake> {
+function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<ThreadWake> {
   const tasks = useAtomValue(scheduledTaskSummariesByEnvironmentAtom, (byEnvironment) =>
     threadRef === null ? null : (byEnvironment.get(threadRef.environmentId) ?? null),
   );
@@ -174,7 +176,7 @@ export function ComposerRowWakeChip({
 }: {
   ref: Ref<AutomationListHandle>;
   threadRef: ScopedThreadRef;
-  wakes: ReadonlyArray<ComposerRowWake>;
+  wakes: ReadonlyArray<ThreadWake>;
 }) {
   const rowPlacement = useComposerRowItemPlacement();
   const [open, setOpen] = useState(false);
@@ -182,7 +184,7 @@ export function ComposerRowWakeChip({
   const { timestampFormat } = useEnvironmentSettings(props.threadRef.environmentId);
   const actions = useAutomationActions(props.threadRef.environmentId);
   useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
-  const summary = summarizeComposerRowWakes(props.wakes, nowMs);
+  const summary = summarizeThreadWakes(props.wakes, nowMs);
   if (summary === null) return null;
   return (
     <Menu open={open} onOpenChange={setOpen}>
@@ -287,7 +289,7 @@ export function useComposerRowChipItems(input: {
     if (targetUrl) openPrLink(event, targetUrl);
   };
   const automationSummary = summarizeComposerRowAutomations(automations, nowMs);
-  const wakeSummary = summarizeComposerRowWakes(wakes, nowMs);
+  const wakeSummary = summarizeThreadWakes(wakes, nowMs);
 
   return [
     {

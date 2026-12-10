@@ -17,7 +17,7 @@ import {
 } from "@weave/shared/hostClassification";
 import * as DateTime from "effect/DateTime";
 
-import { formatRelativeElapsed } from "~/timestampFormat";
+import { formatRelativeElapsed } from "@weave/client-runtime/relative-time";
 import { presentClientLabel } from "~/connection/clientMetadata";
 
 /** A server this app knows, with what this app can read and change there. */

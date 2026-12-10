@@ -107,6 +107,14 @@
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
     },
+    "./relative-time": {
+      "types": "./src/relativeTime.ts",
+      "default": "./src/relativeTime.ts"
+    },
+    "./thread-wakes": {
+      "types": "./src/threadWakes.ts",
+      "default": "./src/threadWakes.ts"
+    },
     "./decisions": {
       "types": "./src/decisions.ts",
       "default": "./src/decisions.ts"

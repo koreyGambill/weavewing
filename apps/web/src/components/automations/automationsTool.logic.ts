@@ -8,7 +8,7 @@ import {
   scheduledTaskEventProjectIds,
 } from "@weave/contracts";
 
-import { formatRelativeElapsed } from "../../timestampFormat";
+import { formatRelativeElapsed, untilLabel } from "@weave/client-runtime/relative-time";
 import {
   type AutomationRowModel,
   type AutomationStatusFilter,
@@ -78,13 +78,6 @@ function compareFiring(left: AutomationListRow, right: AutomationListRow): numbe
     compareNextFiring(nextFiring(left.task), nextFiring(right.task)) ||
     left.task.title.localeCompare(right.task.title)
   );
-}
-
-/** "In 13h", or "Now" for a run that is due. */
-function untilLabel(at: number, nowMs: number): string {
-  const ms = at - nowMs;
-  if (ms < 60_000) return "Now";
-  return `In ${formatRelativeElapsed(ms).value}`;
 }
 
 /** The list's Next column: when the rule fires, in words. */

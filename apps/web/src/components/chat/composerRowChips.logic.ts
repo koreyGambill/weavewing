@@ -1,7 +1,6 @@
 import {
   type ScheduledTaskId,
   type ScheduledTaskSummary,
-  scheduledWakeLabel,
   type ThreadId,
   type VcsStatusResult,
 } from "@weave/contracts";
@@ -187,70 +186,4 @@ export function automationRelationLabel(
         ? "Sends here"
         : "Runs on its events";
   return automation.enabled ? relation : `${relation} · paused`;
-}
-
-/** A wake an agent set on this thread: what it waits on, and its time when it has one. */
-export interface ComposerRowWake {
-  readonly id: ScheduledTaskId;
-  readonly title: string;
-  /** The ISO time a timed wake fires at; null for a wake that waits on an event. */
-  readonly at: string | null;
-  /** The event an untimed wake waits on, such as `When task review finishes`. */
-  readonly event: string | null;
-  /** Why the wake could not fire; it stays until cancelled. Null for a pending wake. */
-  readonly failed: string | null;
-}
-
-/** The thread's pending wakes, timed ones soonest first, then those that wait on an event. */
-export function resolveThreadWakes(
-  threadId: ThreadId,
-  tasks: ReadonlyArray<ThreadAutomationSource> | null,
-): ReadonlyArray<ComposerRowWake> {
-  if (tasks === null) return [];
-  return (
-    tasks
-      // A wake with no run ahead either failed, and shows why, or is done and about to go.
-      .filter(
-        (task) =>
-          task.wake === true &&
-          task.threadId === threadId &&
-          (task.nextRunAt !== null || task.wakeError !== undefined),
-      )
-      .map((task) => ({
-        id: task.id,
-        title: task.title,
-        at: task.schedule?.type === "once" ? task.schedule.runAt : null,
-        event: task.schedule === undefined ? null : scheduledWakeLabel(task.schedule),
-        failed: task.nextRunAt === null ? (task.wakeError ?? null) : null,
-      }))
-      .toSorted(
-        (a, b) =>
-          Number(a.failed !== null) - Number(b.failed !== null) ||
-          (a.at === null || b.at === null
-            ? Number(a.at === null) - Number(b.at === null)
-            : Date.parse(a.at) - Date.parse(b.at)),
-      )
-  );
-}
-
-/** What a wake waits on, in words: `in 2h` for a timed one, or its event. */
-export function wakeWaitsOnPhrase(wake: ComposerRowWake, nowMs: number): string {
-  if (wake.failed !== null) return "Failed";
-  if (wake.at !== null) return nextFiringLabel({ kind: "at", at: Date.parse(wake.at) }, nowMs);
-  return wake.event ?? "Waiting";
-}
-
-export function summarizeComposerRowWakes(
-  wakes: ReadonlyArray<ComposerRowWake>,
-  nowMs: number,
-): { readonly count: number; readonly next: string; readonly description: string } | null {
-  const [first] = wakes;
-  if (first === undefined) return null;
-  const next = wakeWaitsOnPhrase(first, nowMs);
-  const list = wakes.map((wake) => `${wake.title} (${wakeWaitsOnPhrase(wake, nowMs)})`);
-  return {
-    count: wakes.length,
-    next: next.charAt(0).toLowerCase() + next.slice(1),
-    description: `${wakes.length === 1 ? "Wake" : `${wakes.length} wakes`}: ${list.join(", ")}`,
-  };
 }

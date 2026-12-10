@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { formatRelativeElapsed } from "@weave/client-runtime/relative-time";
 import {
-  formatRelativeElapsed,
   msUntilRelativeTimeChange,
   relativeTimeElapsedMs,
   type RelativeTimeState,

@@ -6,9 +6,7 @@ import {
   resolveComposerRowBranchPullRequest,
   resolveComposerRowPullRequestText,
   resolveThreadAutomations,
-  resolveThreadWakes,
   summarizeComposerRowAutomations,
-  summarizeComposerRowWakes,
 } from "./composerRowChips.logic";
 
 describe("resolveComposerRowPullRequestText", () => {
@@ -194,69 +192,21 @@ describe("resolveThreadAutomations", () => {
   });
 });
 
-describe("resolveThreadWakes", () => {
-  const NOW = Date.parse("2026-12-09T12:00:00.000Z");
+it("keeps wakes out of the thread's automations", () => {
   const threadId = ThreadId.make("thread-a");
   const thread = { threadId, projectId: "project-a", lineage: [threadId] };
-  const inTwoHours = new Date(NOW + 2 * 3_600_000).toISOString();
+  const runAt = "2026-12-09T14:00:00.000Z";
   const deploy = {
     id: ScheduledTaskId.make("deploy"),
     title: "Check the deploy",
     threadId,
     enabled: true,
     wake: true,
-    schedule: { type: "once" as const, runAt: inTwoHours },
-    nextRunAt: inTwoHours,
+    schedule: { type: "once" as const, runAt },
+    nextRunAt: runAt,
   };
-  const review = {
-    id: ScheduledTaskId.make("review"),
-    title: "Merge after review",
-    threadId,
-    enabled: true,
-    wake: true,
-    schedule: {
-      type: "interval" as const,
-      everyMs: 60_000,
-      wakeWhen: { type: "task_finished" as const, task: "review" },
-    },
-  };
-  const elsewhere = { ...deploy, id: ScheduledTaskId.make("other"), threadId: ThreadId.make("b") };
   const rule = { ...deploy, id: ScheduledTaskId.make("rule"), title: "Reminder", wake: undefined };
-
-  it("lists this thread's wakes, timed ones first, and no automations", () => {
-    const wakes = resolveThreadWakes(threadId, [review, elsewhere, rule, deploy]);
-    expect(wakes.map((wake) => wake.id)).toEqual([deploy.id, review.id]);
-    expect(summarizeComposerRowWakes(wakes, NOW)).toEqual({
-      count: 2,
-      next: "in 2h",
-      description:
-        "2 wakes: Check the deploy (In 2h), Merge after review (When task review finishes)",
-    });
-    expect(resolveThreadWakes(threadId, null)).toEqual([]);
-    expect(summarizeComposerRowWakes([], NOW)).toBeNull();
-  });
-
-  it("lists a wake that failed, last and with its error, and drops one that is done", () => {
-    const failed = {
-      ...deploy,
-      id: ScheduledTaskId.make("failed"),
-      nextRunAt: null,
-      wakeError: "Provider unavailable",
-    };
-    const done = { ...deploy, id: ScheduledTaskId.make("done"), nextRunAt: null };
-    const wakes = resolveThreadWakes(threadId, [failed, done, deploy]);
-    expect(wakes.map((wake) => [wake.id, wake.failed])).toEqual([
-      [deploy.id, null],
-      [failed.id, "Provider unavailable"],
-    ]);
-    expect(summarizeComposerRowWakes(wakes, NOW)?.description).toBe(
-      "2 wakes: Check the deploy (In 2h), Check the deploy (Failed)",
-    );
-  });
-
-  it("keeps wakes out of the thread's automations", () => {
-    expect(
-      resolveThreadAutomations({ threadId, startedByTaskId: null, tasks: [deploy, rule], thread }),
-    ).toEqual([expect.objectContaining({ id: rule.id, relation: "targets" })]);
-  });
+  expect(
+    resolveThreadAutomations({ threadId, startedByTaskId: null, tasks: [deploy, rule], thread }),
+  ).toEqual([expect.objectContaining({ id: rule.id, relation: "targets" })]);
 });
