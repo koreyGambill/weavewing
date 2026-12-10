@@ -5,12 +5,12 @@ import {
   DecisionId,
   DecisionState,
   OrchestratorMcpFailure,
-  decisionScopeLabel,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as Decisions from "../../../decisions/Decisions.ts";
+import { decisionReach } from "../../../decisions/renderDecisions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 
@@ -39,7 +39,7 @@ export const listedDecision = (decision: Decision): ListedDecision => ({
   text: decision.text,
   ...(decision.condition === undefined ? {} : { condition: decision.condition }),
   // A thread-scoped decision listed here is always this thread's own.
-  appliesTo: decision.scope.kind === "thread" ? "this thread" : decisionScopeLabel(decision.scope),
+  appliesTo: decisionReach(decision.scope),
   until: decision.expiry.kind === "date" ? decision.expiry.at : "replaced",
 });
 

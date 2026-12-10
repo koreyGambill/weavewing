@@ -875,7 +875,7 @@ it("answers decision_record as Weave does and lists the case's decisions in forc
       {
         id: "D-7",
         text: "Log failed attempts with logger.warn.",
-        appliesTo: "Project app",
+        appliesTo: "this project",
         until: "replaced",
       },
     ],

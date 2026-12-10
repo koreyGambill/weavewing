@@ -1,4 +1,4 @@
-import { DECISION_INVISIBLE_CHARACTERS, decisionScopeLabel, type Decision } from "@weave/contracts";
+import { DECISION_INVISIBLE_CHARACTERS, type Decision, type DecisionScope } from "@weave/contracts";
 
 /** The most bytes the decisions block adds to a prompt; past it the agent reads decision_list. */
 export const DECISIONS_PROMPT_MAX_BYTES = 2_000;
@@ -18,16 +18,30 @@ const escapeData = (text: string) =>
 const oneLine = (text: string) =>
   text.replaceAll(DECISION_INVISIBLE_CHARACTERS, "").replaceAll(/\s+/g, " ").trim();
 
+/**
+ * Where a decision applies, as the threads it reaches read it. A fixed phrase, never the project
+ * title, which agents can edit; the card shows the title to the user.
+ */
+export function decisionReach(scope: DecisionScope): string {
+  switch (scope.kind) {
+    case "thread":
+      return "this thread";
+    case "project":
+      return "this project";
+    case "everywhere":
+      return "all threads";
+  }
+}
+
 function renderDecision(decision: Decision) {
-  const appliesTo =
-    decision.scope.kind === "thread" ? "this thread" : decisionScopeLabel(decision.scope);
+  const appliesTo = decisionReach(decision.scope);
   const until = decision.expiry.kind === "date" ? oneLine(decision.expiry.at) : "replaced";
   const condition =
     decision.condition === undefined
       ? ""
       : `\n  The user's condition: "${oneLine(decision.condition)}"`;
   return escapeData(
-    `- ${decision.id} (applies to ${oneLine(appliesTo)}, until ${until}): ${oneLine(decision.text)}${condition}`,
+    `- ${decision.id} (applies to ${appliesTo}, until ${until}): ${oneLine(decision.text)}${condition}`,
   );
 }
 
