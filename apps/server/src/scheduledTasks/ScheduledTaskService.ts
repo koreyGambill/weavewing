@@ -2554,7 +2554,7 @@ export const layer = Layer.effect(
           schedule.wakeWhen.threadId === threadId
         ) {
           return yield* taskError(
-            "A wake cannot wait for its own thread to finish, which happens when this turn ends. Set it on another thread, or use `at`.",
+            "A wake condition cannot wait for its own thread to finish, because that happens when this turn ends. Wait on another thread, or set a time instead.",
             { taskId: id },
           );
         }
