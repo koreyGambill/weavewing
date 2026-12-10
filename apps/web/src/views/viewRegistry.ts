@@ -165,6 +165,10 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "Standing instructions and decisions for this thread. Review agent drafts and preview what the agent will receive.",
     ThreadRecordCount,
   ),
+  decisions: threadView(
+    "decisions",
+    "Decisions you confirmed that apply to this thread, grouped by how far they reach, with Withdraw and Undo; their history, including decisions received from other threads; and the exact decisions block a new thread in this project starts with.",
+  ),
   artifacts: threadView(
     "artifacts",
     "Documents and pages agents publish for this thread, with any questions they ask you. Agents write them with artifact_write; you answer here.",

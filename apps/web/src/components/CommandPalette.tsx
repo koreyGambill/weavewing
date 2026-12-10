@@ -2384,6 +2384,22 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (activeThread !== null && canReadThreadRecord) {
+    const definition = viewDefinition("decisions");
+    actionItems.push({
+      kind: "action",
+      value: "action:decisions",
+      title: "Open decisions",
+      searchTerms: ["decisions", "in force", "withdraw", "decision history", "new thread"],
+      icon: <definition.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useThreadContextSidebarStore.getState().show(definition.id, {
+          thread: scopeThreadRef(activeThread.environmentId, activeThread.id),
+        });
+      },
+    });
+  }
+
   if (
     activeThread !== null &&
     activeThreadServerConfig?.environment.capabilities.xwingEnvironments === true

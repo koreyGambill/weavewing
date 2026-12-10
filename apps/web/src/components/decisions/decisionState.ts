@@ -33,3 +33,17 @@ export const decisionsWithdraw = createEnvironmentRpcCommand(connectionAtomRunti
   label: "Withdraw decision",
   tag: WS_METHODS.decisionsWithdraw,
 });
+
+export const decisionsRestore = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Undo withdraw",
+  tag: WS_METHODS.decisionsRestore,
+});
+
+// Other threads confirm and withdraw decisions that reach this one, so the view refreshes.
+export const decisionsOverview = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "decisions:overview",
+  tag: WS_METHODS.decisionsOverview,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshIntervalMs: 5_000,
+});

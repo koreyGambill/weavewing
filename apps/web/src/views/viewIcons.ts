@@ -14,6 +14,7 @@ import {
   ListChecksIcon,
   HourglassIcon,
   WorkflowIcon,
+  ScaleIcon,
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -25,6 +26,7 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   checklist: ListChecksIcon,
   questions: HourglassIcon,
   "thread-record": NotebookPenIcon,
+  decisions: ScaleIcon,
   artifacts: FilesIcon,
   links: LinkIcon,
   details: IdCardIcon,

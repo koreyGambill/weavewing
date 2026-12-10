@@ -2,7 +2,14 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
-const THREAD_VIEW_IDS = ["checklist", "thread-record", "artifacts", "links", "details"] as const;
+const THREAD_VIEW_IDS = [
+  "checklist",
+  "thread-record",
+  "decisions",
+  "artifacts",
+  "links",
+  "details",
+] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
@@ -383,6 +390,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Waiting",
   "thread-record": "Thread record",
+  decisions: "Decisions",
   artifacts: "Artifacts",
   links: "Links",
   details: "Details",
@@ -694,7 +702,7 @@ export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) 
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
   // is stored behind a thread view they recognize; this build reads the real id from selectedView.
-  if (view === "questions" || view === "thread-record")
+  if (view === "questions" || view === "thread-record" || view === "decisions")
     return { view: storedViewId("checklist"), selectedView: view };
   return { view: storedViewId(view, section) };
 }

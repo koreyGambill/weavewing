@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
+import { DecisionsView } from "../components/decisions/DecisionsView";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
 import { ThreadRecordView } from "../components/threadRecord/ThreadRecordView";
 import {
@@ -70,6 +71,13 @@ function ThreadViewContent({
     case "thread-record":
       return (
         <ThreadRecordView
+          key={`${threadRef.environmentId}:${threadRef.threadId}`}
+          threadRef={threadRef}
+        />
+      );
+    case "decisions":
+      return (
+        <DecisionsView
           key={`${threadRef.environmentId}:${threadRef.threadId}`}
           threadRef={threadRef}
         />

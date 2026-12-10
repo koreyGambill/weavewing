@@ -209,14 +209,15 @@ describe("side area", () => {
   });
 
   it("keeps one thread view in the strip without counting Waiting as one", () => {
-    const four = ["checklist", "thread-record", "artifacts", "links"] as const;
-    expect(canHideView("details", four)).toBe(false);
-    expect(canHideView("questions", [...four, "details"])).toBe(true);
+    const others = ["checklist", "thread-record", "decisions", "artifacts", "links"] as const;
+    expect(canHideView("details", others)).toBe(false);
+    expect(canHideView("questions", [...others, "details"])).toBe(true);
   });
   it("lists the thread views, then the views that span threads", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
       "thread-record",
+      "decisions",
       "artifacts",
       "links",
       "details",
