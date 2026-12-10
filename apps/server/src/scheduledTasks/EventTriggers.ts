@@ -293,20 +293,22 @@ export const dueWakesForEvent = Effect.fnUntraced(function* (
   const sql = yield* SqlClient.SqlClient;
   const nowIso = iso(now);
   const due = sql`CASE WHEN next_run_at IS ${nowIso} THEN ${isoAfter(nowIso, 1)} ELSE ${nowIso} END`;
+  // A wake whose send failed is spent; it waits, with its error, to be dismissed.
+  const armable = sql`enabled = 1 AND NOT (wake = 1 AND last_run_status = 'failed')`;
   if (
     event.type === "run.updated" &&
     event.payload.checkpointPending !== true &&
     TERMINAL_RUN.has(event.payload.status)
   ) {
     return yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due}
-        WHERE enabled = 1
+        WHERE ${armable}
           AND json_extract(schedule_json, '$.wakeWhen.type') = 'thread_finished'
           AND json_extract(schedule_json, '$.wakeWhen.threadId') = ${event.payload.threadId}
         RETURNING task_id`;
   }
   if (event.type === "subagent.updated" && TERMINAL_SUBAGENT.has(event.payload.status)) {
     return yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due}
-        WHERE enabled = 1 AND thread_id = ${event.payload.threadId}
+        WHERE ${armable} AND thread_id = ${event.payload.threadId}
           AND json_extract(schedule_json, '$.wakeWhen.type') = 'task_finished'
         RETURNING task_id`;
   }

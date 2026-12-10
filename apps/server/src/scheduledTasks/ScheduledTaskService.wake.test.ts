@@ -342,6 +342,83 @@ it.effect("stops a conditional wake whose send failed and shows its error", () =
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect.each([
+  { wakeWhen: { type: "thread_finished", threadId: "thread:child" }, kind: "run" },
+  { wakeWhen: { type: "task_finished", task: "step 3" }, kind: "subagent" },
+] as const)(
+  "keeps a failed $wakeWhen.type wake spent through its event and a restart",
+  ({ wakeWhen, kind }) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const occurredAt = yield* DateTime.now;
+      const event = (kind === "run"
+        ? {
+            id: EventId.make("child-run:completed"),
+            type: "run.updated",
+            threadId: ThreadId.make("thread:child"),
+            occurredAt,
+            payload: { threadId: ThreadId.make("thread:child"), status: "completed" },
+          }
+        : {
+            id: EventId.make("task-3:completed"),
+            type: "subagent.updated",
+            threadId: ThreadId.make(input.threadId),
+            occurredAt,
+            payload: { threadId: ThreadId.make(input.threadId), status: "completed" },
+          }) as unknown as OrchestrationV2DomainEvent;
+      if (kind === "run") {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('child-run', 'thread:child', 1, 'codex', 'completed', '1970-01-01T00:00:00Z', '{}')`;
+      } else {
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json)
+        VALUES ('task-3', 'thread:main', 'root', 'codex', 'app_owned', 'completed', '1970-01-01T00:00:00Z', '{"title":"step 3"}')`;
+      }
+      const spent = { lastRunStatus: "failed", nextRunAt: null };
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(
+          yield* decode({ ...input, schedule: { type: "interval", everyMs: 60_000, wakeWhen } }),
+          { wake: true },
+        );
+        yield* Ref.set(f.sendFails, true);
+        yield* TestClock.adjust("1 minute");
+        yield* f.tick;
+        expect((yield* service.list()).tasks).toEqual([expect.objectContaining(spent)]);
+        yield* EventTriggers.dueWakesForEvent(event, yield* DateTime.now);
+        expect((yield* service.list()).tasks).toEqual([expect.objectContaining(spent)]);
+      }).pipe(Effect.provide(f.layer));
+      // A restart checks thread and task wakes once, but not one that is spent.
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        expect((yield* service.list()).tasks).toEqual([expect.objectContaining(spent)]);
+      }).pipe(Effect.provide(f.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("keeps a wake that a restart interrupted failed after boot", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    const wakeWhen = { type: "task_finished", task: "step 3" } as const;
+    const id = yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decode({ ...input, schedule: { type: "interval", everyMs: 60_000, wakeWhen } }),
+        { wake: true },
+      );
+      return task.id;
+    }).pipe(Effect.provide(f.layer));
+    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '1970-01-01T00:00:00.000Z' WHERE task_id = ${id}`;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      expect((yield* service.list()).tasks).toEqual([
+        expect.objectContaining({ id, lastRunStatus: "failed", nextRunAt: null }),
+      ]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("refuses a wake under a minute away and a thread's twenty-first pending wake", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

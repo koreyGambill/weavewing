@@ -2216,8 +2216,9 @@ export const layer = Layer.effect(
     // and event tasks resume the fires they had queued.
     yield* Effect.gen(function* () {
       const now = iso(yield* localNow);
+      // A wake whose send failed, or that a restart interrupted above, is spent and stays so.
       yield* sql`UPDATE scheduled_tasks SET next_run_at = ${now}
-        WHERE enabled = 1
+        WHERE enabled = 1 AND NOT (wake = 1 AND last_run_status = 'failed')
           AND json_extract(schedule_json, '$.wakeWhen.type') IN ('thread_finished', 'task_finished')`;
       yield* sql`UPDATE scheduled_tasks SET next_run_at = (
           SELECT MIN(due_at) FROM scheduled_task_event_subjects s
