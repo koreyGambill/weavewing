@@ -190,6 +190,26 @@ and charges the notice to the turn whose prompt carries it. Tool descriptions ar
 tool Claude already loaded keeps its old description, so guidance whose change must reach existing
 threads belongs in the instruction text.
 
+## Tool descriptions and the guide
+
+Agents see a tool's description only when its tool is listed, and Claude Code, Codex and
+Antigravity defer most tools behind a search, so descriptions must stay short. Longer guidance
+lives in the [`guide`](../../apps/server/src/mcp/toolkits/guide/tools.ts) tool, one file per topic
+under [`guide/topics`](../../apps/server/src/guide/topics/), and works the same for every provider.
+
+Agents skip a fetch when the task looks easy, so split text by what it decides:
+
+- The description keeps what an agent needs to decide whether to use the tool, and any rule whose
+  breach is costly, such as a page that cannot send an answer back.
+- The guide holds how to do it well: patterns, layout, worked shapes.
+- A tool whose good use depends on a topic names it in one line of its description. Where the tool
+  can detect a likely miss, its result names the topic too.
+
+`guide` loads up front in Claude Code (`anthropic/alwaysLoad`), because a deferred guide is two
+hops from the task. Its topics still load only on request, so guidance needed on most uses of a
+tool belongs in that tool's description. Measure a description or topic change
+with the `mcp-tool-use` [evals](../../evals/README.md), including a case where the task looks easy.
+
 ## Attachments and stored history
 
 Attachments live outside the project workspace. The
