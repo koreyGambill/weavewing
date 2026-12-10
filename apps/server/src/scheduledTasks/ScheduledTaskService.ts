@@ -459,9 +459,11 @@ function firstRunAt(
  * (`lastRunAt`), so a manual run that began before its time does not use it up.
  */
 function nextRunAfterRun(
-  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt" | "wake">,
   now: DateTime.DateTime,
 ): string | null {
+  // A wake sends once. One whose send failed stays, with its error, instead of retrying.
+  if (task.wake === true) return null;
   const startedAt =
     task.schedule.type === "once" && task.lastRunAt !== null
       ? DateTime.make(task.lastRunAt)
@@ -1886,18 +1888,20 @@ export const layer = Layer.effect(
             ...(consumeWake ? { enabled: false } : {}),
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            // A manual run that starts before a one-time run must not use it up.
-            nextRunAt: consumeWake
-              ? null
-              : scheduleSource.schedule.type === "event"
-                ? yield* settleFire.pipe(
-                    Effect.andThen(EventTriggers.pendingEventRunAt(task.id)),
-                    withSql,
-                  )
-                : nextRunAt(
-                    scheduleSource,
-                    scheduleSource.schedule.type === "once" ? startedAt : completedAt,
-                  ),
+            // A manual run that starts before a one-time run must not use it up. A wake's
+            // send ran, so it is spent either way: a failed one keeps its error, not a retry.
+            nextRunAt:
+              consumeWake || scheduleSource.wake === true
+                ? null
+                : scheduleSource.schedule.type === "event"
+                  ? yield* settleFire.pipe(
+                      Effect.andThen(EventTriggers.pendingEventRunAt(task.id)),
+                      withSql,
+                    )
+                  : nextRunAt(
+                      scheduleSource,
+                      scheduleSource.schedule.type === "once" ? startedAt : completedAt,
+                    ),
             lastRunStatus,
             lastRunError,
             runCount: scheduleSource.runCount + 1,

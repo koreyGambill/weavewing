@@ -314,6 +314,33 @@ it.effect("keeps a wake that failed to fire, with its error, and follows only ke
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("stops a conditional wake whose send failed and shows its error", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const wakeWhen = { type: "git_landed", repoPath: "/repo", ref: "feature" } as const;
+      const { task } = yield* service.upsert(
+        yield* decode({ ...input, schedule: { type: "interval", everyMs: 60_000, wakeWhen } }),
+        { wake: true },
+      );
+      yield* Ref.set(f.landed, true);
+      yield* Ref.set(f.sendFails, true);
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      const failed = { id: task.id, lastRunStatus: "failed", nextRunAt: null, runCount: 1 };
+      expect((yield* service.list()).tasks).toEqual([expect.objectContaining(failed)]);
+      yield* TestClock.adjust("5 minutes");
+      yield* f.tick;
+      expect((yield* service.list()).tasks).toEqual([expect.objectContaining(failed)]);
+      const summaries = Option.getOrThrow(yield* service.subscribeSummaries().pipe(Stream.runHead));
+      expect(summaries.tasks).toEqual([
+        expect.objectContaining({ id: task.id, nextRunAt: null, wakeError: expect.any(String) }),
+      ]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("refuses a wake under a minute away and a thread's twenty-first pending wake", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
