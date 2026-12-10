@@ -19,6 +19,7 @@ import { expect, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -172,6 +173,53 @@ it.effect.each([
       yield* TestClock.adjust("2 minutes");
       yield* f.tick;
       expect(yield* Ref.get(f.sends)).toHaveLength(1);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { type: "once", runAt: "1970-01-01T00:01:00Z" },
+  {
+    type: "interval",
+    everyMs: 60_000,
+    wakeWhen: { type: "task_finished", task: "step 3" },
+  },
+] as const)("deletes a $type wake once it fires and marks it a wake until then", (schedule) =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json)
+      VALUES ('task-3', 'thread:main', 'root', 'codex', 'app_owned', 'completed', '2026-01-01T00:00:00Z', '{"title":"step 3"}')`;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(yield* decode({ ...input, schedule, wake: true }));
+      expect(task.wake).toBe(true);
+      const summaries = yield* service.subscribeSummaries().pipe(Stream.runHead);
+      expect(Option.getOrThrow(summaries).tasks).toEqual([
+        expect.objectContaining({ id: task.id, wake: true }),
+      ]);
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      expect((yield* service.list()).tasks).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("keeps a fired one-time automation that is not a wake", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decode({ ...input, schedule: { type: "once", runAt: "1970-01-01T00:01:00Z" } }),
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      expect((yield* service.list()).tasks).toEqual([
+        expect.objectContaining({ nextRunAt: null, lastRunStatus: "succeeded" }),
+      ]);
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

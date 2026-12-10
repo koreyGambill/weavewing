@@ -37,28 +37,32 @@ const CheckinFields = {
   alwaysRun: Schema.optional(Schema.Boolean).annotate({
     description: "Run even when the check-in state is unchanged.",
   }),
-  wakeWhen: Schema.optional(
-    Schema.Union([
-      Schema.Struct({ type: Schema.Literal("thread_finished"), threadId: ThreadId }),
-      Schema.Struct({ type: Schema.Literal("task_finished"), task: TrimmedNonEmptyString }),
-      Schema.Struct({
-        type: Schema.Literal("git_landed"),
-        repoPath: TrimmedNonEmptyString,
-        ref: TrimmedNonEmptyString,
-        main: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^[^-]/))),
-      }),
-    ]),
-  ).annotate({
-    description:
-      "One-shot wake on thread completion, own delegated task id/title completion, or ref merged into local main (default main). Thread and task wakes fire on the event; git is checked at everyMs and its ref pinned at registration.",
-  }),
 };
+
+/** What a one-shot wake waits for. */
+export const ScheduledTaskWakeWhen = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("thread_finished"), threadId: ThreadId }),
+  Schema.Struct({ type: Schema.Literal("task_finished"), task: TrimmedNonEmptyString }),
+  Schema.Struct({
+    type: Schema.Literal("git_landed"),
+    repoPath: TrimmedNonEmptyString,
+    ref: TrimmedNonEmptyString,
+    main: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^[^-]/))),
+  }),
+]).annotate({
+  description:
+    "Thread completion, own delegated task id/title completion, or ref merged into local main (default main). Thread and task wakes fire on the event; git is checked every minute and its ref pinned at registration.",
+});
+export type ScheduledTaskWakeWhen = typeof ScheduledTaskWakeWhen.Type;
+
+const WakeWhenFields = { wakeWhen: Schema.optional(ScheduledTaskWakeWhen) };
 
 const ScheduledTaskIntervalSchedule = Schema.Struct({
   type: Schema.Literal("interval"),
   everyMs: ScheduledTaskIntervalMs,
   idleCheckin: Schema.optional(Schema.Literal(true)),
   ...CheckinFields,
+  ...WakeWhenFields,
 });
 
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
@@ -94,13 +98,15 @@ function isIsoWithOffset(value: string): boolean {
 }
 
 // Checked by filter, not pattern, to keep the MCP tool schema small.
+export const ScheduledTaskRunAt = TrimmedNonEmptyString.check(
+  Schema.makeFilter(
+    (value) => isIsoWithOffset(value) || "Expected an ISO date and time with an offset.",
+  ),
+);
+
 const ScheduledTaskOnceSchedule = Schema.Struct({
   type: Schema.Literal("once"),
-  runAt: TrimmedNonEmptyString.check(
-    Schema.makeFilter(
-      (value) => isIsoWithOffset(value) || "Expected an ISO date and time with an offset.",
-    ),
-  ),
+  runAt: ScheduledTaskRunAt,
 });
 
 const ScheduledTaskWebhookSignatureFields = {
@@ -299,7 +305,7 @@ export const ScheduledTaskSchedule = Schema.Union([
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 
-const ScheduledTaskUpsertIntervalSchedule = Schema.Struct({
+const ScheduledTaskUpsertIntervalFields = {
   type: Schema.Literal("interval"),
   idleCheckin: Schema.optional(Schema.Literal(true)),
   ...CheckinFields,
@@ -308,6 +314,11 @@ const ScheduledTaskUpsertIntervalSchedule = Schema.Struct({
   ).annotate({
     description: "Min 60000.",
   }),
+};
+
+const ScheduledTaskUpsertIntervalSchedule = Schema.Struct({
+  ...ScheduledTaskUpsertIntervalFields,
+  ...WakeWhenFields,
 });
 
 export const ScheduledTaskUpsertSchedule = Schema.Union([
@@ -319,9 +330,12 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
 
-/** The triggers agents' scheduling tool accepts: every one but the counted turn trigger. */
+/**
+ * The triggers agents' scheduling tool accepts: every one but the counted turn trigger and waits,
+ * which are wakes that agents set with their own tool.
+ */
 export const ScheduledTaskAgentUpsertSchedule = Schema.Union([
-  ScheduledTaskUpsertIntervalSchedule,
+  Schema.Struct(ScheduledTaskUpsertIntervalFields),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
@@ -439,6 +453,11 @@ export const ScheduledTask = Schema.Struct({
     Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
   ),
   grant: Schema.optional(ScheduledTaskGrant),
+  /**
+   * An agent's one-off wake on its own thread, not an automation: it is deleted once it fires and
+   * stays out of automation lists. Absent: an automation.
+   */
+  wake: Schema.optional(Schema.Boolean),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -472,6 +491,7 @@ export const ScheduledTaskSummary = Schema.Struct({
   disabledThreadIds: Schema.optional(
     Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
   ),
+  wake: Schema.optional(Schema.Boolean),
 });
 export type ScheduledTaskSummary = typeof ScheduledTaskSummary.Type;
 
@@ -506,6 +526,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   grant: Schema.optional(Schema.NullOr(ScheduledTaskGrant)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Creates a wake instead of an automation. Ignored when the task already exists. */
+  wake: Schema.optional(Schema.Boolean),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

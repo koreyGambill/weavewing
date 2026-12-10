@@ -250,6 +250,7 @@ interface ScheduledTaskRow {
   readonly run_count: number;
   readonly last_run_ended_at?: string | null;
   readonly turn_count?: number;
+  readonly wake?: number;
   readonly disabled_thread_ids_json?: string;
   readonly agent_json?: string | null;
   readonly grant_json?: string | null;
@@ -307,6 +308,7 @@ function sameSummaries(
         task.enabled === other.enabled &&
         task.nextRunAt === other.nextRunAt &&
         task.turnCount === other.turnCount &&
+        task.wake === other.wake &&
         JSON.stringify(task.schedule) === JSON.stringify(other.schedule) &&
         (task.disabledThreadIds ?? []).join("\n") === (other.disabledThreadIds ?? []).join("\n")
       );
@@ -518,6 +520,7 @@ const decodeRow = Effect.fnUntraced(
         : {}),
       ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
       ...(grant === undefined ? {} : { grant }),
+      ...(row.wake === 1 ? { wake: true } : {}),
       ...(webhook === undefined ? {} : { webhook }),
     });
   },
@@ -799,6 +802,7 @@ export const layer = Layer.effect(
         run_count,
         last_run_ended_at,
         turn_count,
+        wake,
         disabled_thread_ids_json,
         agent_json,
         grant_json,
@@ -843,6 +847,7 @@ export const layer = Layer.effect(
         run_count,
         last_run_ended_at,
         turn_count,
+        wake,
         disabled_thread_ids_json,
         agent_json,
         grant_json,
@@ -927,6 +932,7 @@ export const layer = Layer.effect(
           run_count,
           agent_json,
           grant_json,
+          wake,
           webhook_token,
           webhook_secret
         )
@@ -954,6 +960,7 @@ export const layer = Layer.effect(
           ${task.runCount},
           ${task.agent?.type === "review" ? JSON.stringify(task.agent) : null},
           ${task.grant === undefined ? null : JSON.stringify(task.grant)},
+          ${task.wake === true ? 1 : 0},
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
@@ -1891,6 +1898,10 @@ export const layer = Layer.effect(
               if (counted.length > 0) written = yield* completion;
             }
           }
+          // A wake that can no longer fire is done; nothing of it stays to clear.
+          if (written && completed.wake === true && completed.nextRunAt === null) {
+            yield* sql`DELETE FROM scheduled_tasks WHERE task_id = ${task.id}`;
+          }
           // A row recreated mid-run is not this run's, so report what is stored.
           return { recorded: written ? completed : current, written };
         });
@@ -2208,9 +2219,10 @@ export const layer = Layer.effect(
         readonly schedule_json: string;
         readonly next_run_at: string | null;
         readonly turn_count: number;
+        readonly wake: number;
         readonly disabled_thread_ids_json: string | null;
       }>`
-        SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at, turn_count,
+        SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at, turn_count, wake,
           disabled_thread_ids_json
         FROM scheduled_tasks
         ORDER BY created_at DESC, task_id ASC
@@ -2239,6 +2251,7 @@ export const layer = Layer.effect(
                     ? { turnCount: row.turn_count }
                     : {}),
                   ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
+                  ...(row.wake === 1 ? { wake: true } : {}),
                 };
               }),
             ),
@@ -2537,6 +2550,7 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
         ...(grant === undefined ? {} : { grant }),
+        ...((existingTask === null ? input.wake : existingTask.wake) ? { wake: true } : {}),
       };
       yield* saveTask(
         task,
