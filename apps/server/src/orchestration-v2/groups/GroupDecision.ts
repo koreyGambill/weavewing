@@ -124,6 +124,14 @@ export class GroupDecision {
     );
   }
 
+  /** Makes a member thread the lead of an initiative that has none. */
+  leadIfNone(groupId: GroupId, thread: ScopedThreadRef) {
+    const group = this.groups.get(groupId);
+    if (group?.kind !== "initiative" || group.leadThread !== null) return;
+    if (!this.members(groupId).some((member) => sameThread(member.thread, thread))) return;
+    this.groups.set(groupId, { ...group, leadThread: thread, updatedAt: this.now });
+  }
+
   private removeMember(group: Group, member: GroupMembership) {
     this.memberships.delete(member.id);
     this.placeMembers(group.id);

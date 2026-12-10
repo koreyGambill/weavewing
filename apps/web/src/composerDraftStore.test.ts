@@ -24,6 +24,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
   ComposerContextId,
+  GroupId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1562,6 +1563,21 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(store.getDraftThread(draftId)?.xwingEnvironment).toEqual(xwingEnvironment);
     store.setDraftThreadContext(draftId, { worktreePath: "/repo-worktrees/other" });
     expect(store.getDraftThread(draftId)?.xwingEnvironment).toBeUndefined();
+  });
+
+  it("keeps a draft's group across project edits and drops it for another environment", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const groupSource = { groupId: GroupId.make("00000000-0000-4000-8000-0000000000a1") };
+    store.setDraftThreadContext(draftId, { groupSource });
+    store.setDraftThreadContext(draftId, { branch: "feature" });
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    expect(store.getDraftThread(draftId)?.groupSource).toEqual(groupSource);
+    store.setDraftThreadContext(draftId, { groupSource: null });
+    expect(store.getDraftThread(draftId)?.groupSource).toBeUndefined();
+    store.setDraftThreadContext(draftId, { groupSource });
+    store.setProjectDraftThreadId(remoteProjectRef, draftId, { threadId });
+    expect(store.getDraftThread(draftId)?.groupSource).toBeUndefined();
   });
 
   it("clears stale upload metadata when retargeting a draft to another environment", () => {

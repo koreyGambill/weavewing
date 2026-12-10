@@ -391,12 +391,16 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
               environmentId: source.environmentId,
               threadId: source.parentThreadId,
             };
+      const thread = { environmentId: source.environmentId, threadId: event.threadId };
       decision.addMember(
         source.groupId,
-        { environmentId: source.environmentId, threadId: event.threadId },
+        thread,
         GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
         actor,
       );
+      // A user's first top-level thread in an initiative without a lead becomes its lead.
+      if (parentId === null && event.payload.lineage.sideChat !== true)
+        decision.leadIfNone(source.groupId, thread);
     }
   } else {
     decision.removeThread({ environmentId, threadId: event.threadId });

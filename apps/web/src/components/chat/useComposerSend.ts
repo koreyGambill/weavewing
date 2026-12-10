@@ -1507,6 +1507,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? {
                     createThread: {
                       projectId: activeProject.id,
+                      ...(draftThread?.groupSource ? { groupSource: draftThread.groupSource } : {}),
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,

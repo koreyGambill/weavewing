@@ -212,7 +212,8 @@ function InitiativeContent({
     return project ? [project] : [];
   });
   const lead = all.find((row) => row.lead);
-  const newThread = () => void handleNewThread(initiative.homeProject);
+  const newThread = () =>
+    void handleNewThread(initiative.homeProject, { groupSource: { groupId: initiative.id } });
   const shown = showSettled ? all : rows.active;
 
   return (
@@ -339,7 +340,11 @@ function InitiativeContent({
             >
               {all.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 px-3 py-4 text-center text-sm text-muted-foreground">
-                  <p>No threads yet. Start one here, or add an existing thread from its header.</p>
+                  <p>
+                    {initiative.leadThread
+                      ? "No threads yet. Start one here, or add an existing thread from its header."
+                      : "No threads yet. The first thread you start here becomes the lead."}
+                  </p>
                   <Button size="xs" variant="outline" onClick={newThread}>
                     <PlusIcon />
                     New thread

@@ -6,6 +6,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
+  type GroupThreadSource,
   type ScopedProjectRef,
   type ThreadId,
 } from "@weave/contracts";
@@ -107,6 +108,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** The group the thread joins on its first send; any other new thread leaves the group. */
+      groupSource?: GroupThreadSource;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -127,7 +130,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt,
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
-    const seedPrompt = (draftId: DraftId) => {
+    const seedDraft = (draftId: DraftId) => {
+      setDraftThreadContext(draftId, { groupSource: options?.groupSource ?? null });
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
@@ -310,7 +314,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         draftId: emptyStoredDraftThread.draftId,
         threadId: emptyStoredDraftThread.threadId,
       };
-      seedPrompt(emptyStoredDraftThread.draftId);
+      seedDraft(emptyStoredDraftThread.draftId);
       return Promise.resolve(opened);
     }
 
@@ -336,7 +340,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         interactionMode: latestActiveDraftThread.interactionMode,
         ...pickExplicitWorkspaceOptions(options),
       });
-      seedPrompt(currentRouteTarget.draftId);
+      seedDraft(currentRouteTarget.draftId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -365,7 +369,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           interactionMode: racedDraft.interactionMode,
           ...pickExplicitWorkspaceOptions(options),
         });
-        seedPrompt(racedDraft.draftId);
+        seedDraft(racedDraft.draftId);
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: racedDraft.draftId },
@@ -403,7 +407,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (modelSelectionOverride) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
-      seedPrompt(draftId);
+      seedDraft(draftId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

@@ -1131,3 +1131,44 @@ it.effect(
       assert.deepStrictEqual(yield* progressPosts, ["Trace"]);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("makes the first thread a user starts in a leaderless initiative its lead", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    const groups = yield* Groups.GroupService;
+    yield* groups.dispatch({
+      commandId: CommandId.make("leaderless-initiatives"),
+      commands: [
+        {
+          type: "group.create",
+          groupId: first,
+          name: "Initiative",
+          kind: "initiative",
+          homeProjectId: projectId,
+        },
+        {
+          type: "group.create",
+          groupId: second,
+          name: "Delegated initiative",
+          kind: "initiative",
+          homeProjectId: projectId,
+        },
+        createGroup(third),
+      ],
+    });
+    const lead = Effect.fn("groupTest.lead")(function* (groupId: GroupId) {
+      return (yield* groups.list()).groups.find(({ id }) => id === groupId)?.leadThread ?? null;
+    });
+    yield* createThread(memberThread, projectId, { groupId: first });
+    yield* createThread(thirdThread, projectId, { groupId: first });
+    assert.deepEqual(yield* lead(first), { environmentId, threadId: memberThread });
+
+    const delegated = ThreadId.make("delegated-group-start");
+    yield* createThread(delegated, projectId, { groupId: second, parentThreadId: parentThread });
+    assert.isNull(yield* lead(second));
+
+    yield* createThread(ThreadId.make("plain-group-start"), projectId, { groupId: third });
+    assert.isNull(yield* lead(third));
+  }).pipe(Effect.provide(layer)),
+);

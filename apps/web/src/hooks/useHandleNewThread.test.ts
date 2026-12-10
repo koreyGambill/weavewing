@@ -394,6 +394,22 @@ describe("useNewThreadHandler", () => {
     );
   });
 
+  it("puts a draft opened for a group in it and takes any other new draft out", async () => {
+    testState.reset(null);
+    testState.openEmptyDraft("draft-open");
+    const project = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const groupSource = { groupId: "00000000-0000-4000-8000-0000000000a1" } as never;
+
+    await useNewThreadHandler()(project, { groupSource });
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenLastCalledWith("draft-open", {
+      groupSource,
+    });
+    await useNewThreadHandler()(project);
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenLastCalledWith("draft-open", {
+      groupSource: null,
+    });
+  });
+
   it("opens the draft without waiting on a project file from an offline machine", async () => {
     testState.reset(null, { envMode: null, startFromOrigin: false });
     testState.disconnect("environment-ssh");

@@ -34,6 +34,7 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   ThreadId,
+  GroupThreadSource,
   SnapShotSource,
 } from "@weave/contracts";
 import {
@@ -560,6 +561,7 @@ const PersistedDraftThreadState = Schema.Struct({
   xwingEnvironment: Schema.optionalKey(
     Schema.NullOr(Schema.Struct({ id: Schema.String, label: Schema.String })),
   ),
+  groupSource: Schema.optionalKey(GroupThreadSource),
   checkoutPullRequest: Schema.optionalKey(
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
@@ -677,6 +679,8 @@ export interface DraftSessionState {
    * id; `worktreePath` only mirrors that checkout for display and local terminals.
    */
   xwingEnvironment?: DraftXwingEnvironment | null;
+  /** The group the thread joins when the draft is sent, in the draft's environment. */
+  groupSource?: GroupThreadSource;
   /** Linked to the thread when the draft is sent on this branch. */
   checkoutPullRequest?: DraftCheckoutPullRequest;
   promotedTo?: ScopedThreadRef | null;
@@ -793,6 +797,8 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      /** Null leaves the group; omitted keeps it within the same environment. */
+      groupSource?: GroupThreadSource | null;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -2022,6 +2028,8 @@ function toProjectDraftSession(
   };
 }
 
+const isGroupThreadSource = Schema.is(GroupThreadSource);
+
 function isDraftXwingEnvironment(value: unknown): value is DraftXwingEnvironment {
   return (
     typeof value === "object" &&
@@ -2110,6 +2118,9 @@ function createDraftThreadState(
       options?.envMode ?? (nextWorktreePath ? "worktree" : (existingThread?.envMode ?? "local")),
     startFromOrigin: nextStartFromOrigin,
     ...(nextXwingEnvironment === null ? {} : { xwingEnvironment: nextXwingEnvironment }),
+    ...(existingThread?.groupSource && existingThread.environmentId === projectRef.environmentId
+      ? { groupSource: existingThread.groupSource }
+      : {}),
     ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
     promotedTo: null,
   };
@@ -2130,6 +2141,16 @@ function checkoutPullRequestsEqual(
   right: DraftCheckoutPullRequest | undefined,
 ): boolean {
   return left === right || (left?.url === right?.url && left?.branch === right?.branch);
+}
+
+function groupSourcesEqual(
+  left: GroupThreadSource | undefined,
+  right: GroupThreadSource | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left?.groupId === right?.groupId && left?.parentThreadId === right?.parentThreadId)
+  );
 }
 
 function scopedThreadRefsEqual(
@@ -2163,6 +2184,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.envMode === right.envMode &&
     left.startFromOrigin === right.startFromOrigin &&
     (left.xwingEnvironment?.id ?? null) === (right.xwingEnvironment?.id ?? null) &&
+    groupSourcesEqual(left.groupSource, right.groupSource) &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
@@ -2328,6 +2350,9 @@ function normalizePersistedDraftThreads(
         startFromOrigin,
         ...(isDraftXwingEnvironment(candidateDraftThread.xwingEnvironment)
           ? { xwingEnvironment: candidateDraftThread.xwingEnvironment }
+          : {}),
+        ...(isGroupThreadSource(candidateDraftThread.groupSource)
+          ? { groupSource: candidateDraftThread.groupSource }
           : {}),
         ...(candidateDraftThread.environmentSelection === "manual" ||
         candidateDraftThread.environmentSelection === "auto"
@@ -3136,6 +3161,7 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.xwingEnvironment
       ? { xwingEnvironment: persistedDraftThread.xwingEnvironment }
       : {}),
+    ...(persistedDraftThread.groupSource ? { groupSource: persistedDraftThread.groupSource } : {}),
     ...(persistedDraftThread.environmentSelection
       ? { environmentSelection: persistedDraftThread.environmentSelection }
       : {}),
@@ -3420,6 +3446,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               options.checkoutPullRequest,
               projectChanged,
             );
+            const nextGroupSource =
+              options.groupSource !== undefined
+                ? (options.groupSource ?? undefined)
+                : nextProjectRef.environmentId === existing.environmentId
+                  ? existing.groupSource
+                  : undefined;
             const nextDraftThread: DraftThreadState = {
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
@@ -3445,6 +3477,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 options.envMode ?? (nextWorktreePath ? "worktree" : (existing.envMode ?? "local")),
               startFromOrigin: nextStartFromOrigin,
               ...(nextXwingEnvironment === null ? {} : { xwingEnvironment: nextXwingEnvironment }),
+              ...(nextGroupSource ? { groupSource: nextGroupSource } : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
@@ -3462,6 +3495,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftThread.envMode === existing.envMode &&
               nextDraftThread.startFromOrigin === existing.startFromOrigin &&
               (nextDraftThread.xwingEnvironment ?? null) === (existing.xwingEnvironment ?? null) &&
+              groupSourcesEqual(nextDraftThread.groupSource, existing.groupSource) &&
               checkoutPullRequestsEqual(
                 nextDraftThread.checkoutPullRequest,
                 existing.checkoutPullRequest,

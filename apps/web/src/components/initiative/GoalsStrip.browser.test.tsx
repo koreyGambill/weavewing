@@ -46,6 +46,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
@@ -69,6 +70,22 @@ vi.mock(import("../questions/waitingToolState"), async (original) => {
   const { Atom: Atoms } = await import("effect/reactivity");
   waitingRows.atom = Atoms.make<WaitingToolLists>(NO_WAITING_ROWS).pipe(Atoms.keepAlive);
   return { ...actual, waitingToolListsAtom: waitingRows.atom };
+});
+
+// The page's New thread goes through the shared handler; this records what it asks for.
+const newThread = vi.hoisted(() => vi.fn());
+vi.mock(import("../../hooks/useHandleNewThread"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useNewThreadHandler: () => {
+      const handle = actual.useNewThreadHandler();
+      return (...args: Parameters<typeof handle>) => {
+        newThread(...args);
+        return handle(...args);
+      };
+    },
+  };
 });
 
 vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
@@ -598,6 +615,9 @@ it.effect("shows threads, the lead, questions waiting on you and related initiat
       const needsYou = page.getByRole("region", { name: "Needs you" });
       await expect.element(needsYou.getByText("Ship the narrow layout?")).toBeVisible();
       await expect.element(needsYou.getByText("A question from elsewhere")).not.toBeInTheDocument();
+      using _closePanel = {
+        [Symbol.dispose]: () => useToolSidebarStore.getState().dispatch({ type: "close" }),
+      };
       await needsYou.getByRole("button", { name: /Ship the narrow layout\?/ }).click();
       await expect
         .poll(() => app.appRouter.state.location.pathname)
@@ -629,4 +649,23 @@ it.effect(
         expect(box("Needs you").bottom).toBeLessThanOrEqual(box("Threads").top + 1);
       });
     }),
+);
+
+it.effect("starts New thread from the initiative page in the initiative", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const heading = page.getByRole("heading", { name: "Improve navigation", level: 1 });
+      await expect.element(heading).toBeVisible();
+      await page
+        .elementLocator(heading.element().closest("header")!)
+        .getByRole("button", { name: "New thread", exact: true })
+        .click();
+      expect(newThread).toHaveBeenLastCalledWith(
+        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+        { groupSource: { groupId: fixture.initiativeId } },
+      );
+    });
+  }),
 );
