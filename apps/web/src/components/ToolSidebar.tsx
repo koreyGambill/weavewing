@@ -144,7 +144,6 @@ import {
 } from "./ToolSidebar.logic";
 import { Button } from "./ui/button";
 import { ChannelRailEntries } from "./channels/ChannelsView";
-import { useChannelSelection } from "./channels/channelNavigation";
 import { Input } from "./ui/input";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -547,9 +546,7 @@ function SideArea({
   const view = useUnavailableViews(threadRef).includes(storedView)
     ? INITIAL_SIDE_AREA.view
     : storedView;
-  const waiting = useChannelSelection((selection) => selection.key === "waiting");
-  const registered = viewDefinition(view);
-  const definition = view === "inbox" && waiting ? { ...registered, title: "Waiting" } : registered;
+  const definition = viewDefinition(view);
   // Tiles belong to the thread on screen, so a view moves into that thread's tiles.
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
@@ -1157,7 +1154,6 @@ function toolTileDragProps(
 }
 
 function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
-  const waiting = useChannelSelection((selection) => selection.key === "waiting");
   const expanded = useToolSidebarStore((state) => state.stripExpanded);
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
@@ -1189,14 +1185,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
       item.kind === "break" ? railBreakHeight(item, expanded) : item.id === "inbox" ? "feed" : "",
     )
     .join(",");
-  const pressTool = (view: ViewId) => {
-    if (view === "inbox" && useChannelSelection.getState().key === "waiting") {
-      useChannelSelection.setState({ key: null });
-      dispatch({ type: "show", view });
-      return;
-    }
-    dispatch({ type: "pressStripView", view });
-  };
+  const pressTool = (view: ViewId) => dispatch({ type: "pressStripView", view });
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The OS controls the available rail height.
   useLayoutEffect(() => {
@@ -1256,7 +1245,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                     <Button
                       data-strip-view={entry.id}
                       aria-label={entry.title}
-                      aria-pressed={active === entry.id && (entry.id !== "inbox" || !waiting)}
+                      aria-pressed={active === entry.id}
                       size={expanded ? "sm" : "icon-sm"}
                       variant="ghost-toggle"
                       {...toolTileDragProps(entry, tileOwner, thread)}
@@ -2121,14 +2110,6 @@ function ViewPicker({
                           <MenuRadioItem
                             value={entry.id}
                             closeOnClick
-                            onClick={() => {
-                              if (
-                                entry.id === "inbox" &&
-                                useChannelSelection.getState().key === "waiting"
-                              ) {
-                                useChannelSelection.setState({ key: null });
-                              }
-                            }}
                             aria-description={entry.about}
                           />
                         }
