@@ -942,3 +942,43 @@ describe("HTML file previews", () => {
     );
   });
 });
+
+// The fragment keeps the preview's revision suffix out of the image data.
+const ONE_PIXEL_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=#";
+
+describe("image file previews", () => {
+  function imagePreview(workspaceMutationId: string, url: string, fileRevision: string) {
+    state.assetUrl = { _tag: "Success", url, expiresAt: Number.MAX_SAFE_INTEGER, fileRevision };
+    return filePreview("chart.png", workspaceMutationId);
+  }
+
+  it("keeps an unchanged image's zoom while the thread changes the workspace", async () => {
+    using _settings = setup();
+    await using screen = await render(
+      imagePreview("mutation-1", `${ONE_PIXEL_PNG}minted`, "revision-1"),
+    );
+    await expect.element(screen.getByText("1 × 1")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    await expect.element(screen.getByText("125%")).toBeVisible();
+    const image = screen.container.querySelector("img");
+
+    await screen.rerender(imagePreview("mutation-2", `${ONE_PIXEL_PNG}renewed`, "revision-1"));
+
+    await expect.element(screen.getByText("125%")).toBeVisible();
+    expect(screen.container.querySelector("img"), "the unchanged image was remounted").toBe(image);
+  });
+
+  it("shows the new image when the file itself changes", async () => {
+    using _settings = setup();
+    await using screen = await render(
+      imagePreview("mutation-1", `${ONE_PIXEL_PNG}minted`, "revision-1"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    await expect.element(screen.getByText("125%")).toBeVisible();
+
+    await screen.rerender(imagePreview("mutation-2", `${ONE_PIXEL_PNG}edited`, "revision-2"));
+
+    await expect.element(screen.getByText("100%")).toBeVisible();
+  });
+});
