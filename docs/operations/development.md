@@ -242,6 +242,15 @@ Run `vp i` after editing inside `node_modules`. To bypass memo when a check read
 directories, use `sparkwing run gate -C <pipeline checkout> --no-memo -- --worktree <checkout>`.
 For admitted focused tests, use `xwing app test -- --files <files>` with comma-separated file paths.
 
+A browser test file that reports `(0 test)` or a second React copy (`useMemoCache` of null) after
+`optimized dependencies changed. reloading` usually means an earlier run's dependency scan failed.
+Every Vitest run scans all web browser test files, so one bad import anywhere, even in a file the run
+does not select, logs `Failed to run dependency scan` and leaves a partial dependency cache. Later
+runs reuse that cache without scanning and reload whenever a test reaches a dependency it lacks, until
+the cache is rebuilt. After fixing the import, delete `apps/web/node_modules/.vite` and rerun. A
+cold cache alone is not the cause: a run with that directory deleted scans and pre-bundles every
+dependency before the tests start.
+
 `xwing app run --command suite -- --suite web` runs one full suite as CI
 does (`web`, `server` or `packages`), when someone needs one, and reports every failing file or package.
 `--full` in place of `--suite` runs all three one after another. To run a suite on a clean tree,
