@@ -65,7 +65,7 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
   }
 }
 
-function steps(host: string, located: Located): string[] {
+function steps(host: string, located: Located, failure: ConnectionAttemptError | null): string[] {
   switch (located.cause) {
     case "offline":
       return [`Connect this device to the internet. ${PRODUCT_NAME} reconnects on its own.`];
@@ -81,6 +81,18 @@ function steps(host: string, located: Located): string[] {
         `If it keeps failing, remove ${host} from this device and add it again.`,
       ];
     case "server":
+      if (failure?.reason === "authentication") {
+        return [
+          `Pair this device with ${host} again, using a new pairing link or code from ${PRODUCT_NAME} on ${host}.`,
+          "If pairing again does not help, copy the diagnostics.",
+        ];
+      }
+      if (failure?.reason === "permission") {
+        return [
+          `Pair this device with ${host} again, using a new pairing link or code that grants the access you need.`,
+          "If pairing again does not help, copy the diagnostics.",
+        ];
+      }
       return [
         `Make sure ${PRODUCT_NAME} is running on ${host}.`,
         "Retry. If it keeps failing, copy the diagnostics.",
@@ -143,7 +155,7 @@ export function presentConnectionDiagnosis(
   return {
     headline: headline(host, located, failure),
     hops,
-    steps: steps(host, located),
+    steps: steps(host, located, failure),
     facts,
   };
 }
