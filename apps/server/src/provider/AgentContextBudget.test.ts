@@ -161,7 +161,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
 
 // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
 it.effect(
-  "only request_secret, send_to_user, context_rewind, decision_record and waiting-card tools load up front in Claude Code",
+  "only request_secret, send_to_user, context_rewind, decision_record, guide and waiting-card tools load up front in Claude Code",
   () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
@@ -172,6 +172,7 @@ it.effect(
         ["request_secret", { "anthropic/alwaysLoad": true }],
         ["decision_record", { "anthropic/alwaysLoad": true }],
         ["answer_give", { "anthropic/alwaysLoad": true }],
+        ["guide", { "anthropic/alwaysLoad": true }],
         ["context_rewind", { "anthropic/alwaysLoad": true }],
         ["send_to_user", { "anthropic/alwaysLoad": true }],
         ["question_ask", { "anthropic/alwaysLoad": true }],
