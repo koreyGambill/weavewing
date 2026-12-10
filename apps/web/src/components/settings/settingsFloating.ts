@@ -1,7 +1,7 @@
 import { useMatches } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 
 const SETTINGS_FLOATING_STORAGE_KEY = "weave:settings-floating";
@@ -26,4 +26,16 @@ export function useSettingsFloating() {
     select: (matches) => matches.some((match) => isSettingsPage(match.pathname)),
   });
   return floating && available && settingsOpen;
+}
+
+/** Reads the same state as `useSettingsFloating` from outside React, for an open Settings page. */
+export function isSettingsFloatingNow(): boolean {
+  try {
+    return (
+      getLocalStorageItem(SETTINGS_FLOATING_STORAGE_KEY, Schema.Boolean) === true &&
+      window.matchMedia(SETTINGS_FLOAT_MEDIA_QUERY).matches
+    );
+  } catch {
+    return false;
+  }
 }

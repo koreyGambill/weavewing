@@ -49,6 +49,9 @@ import {
   createChannelNotificationObserver,
 } from "./channels/channelNotifications";
 import { openInbox } from "./inbox/openInbox";
+import { isSettingsFloatingNow } from "./settings/settingsFloating";
+import { useSettingsTile } from "./settings/settingsTile";
+import { closeAppModal, isAppModalPage } from "./sidebar/mainAppLocation";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
   createThreadNotificationGate,
@@ -78,6 +81,19 @@ interface WatchedEnvironment {
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
  * and desktop notifications, and keeps the dock badge in step with the unread ones.
  */
+/**
+ * Opens a notification's target in the side panel, first closing a modal Settings or Usage
+ * page that would cover it. Floating or tiled Settings sits beside the panel and stays open.
+ */
+export function openFromNotification(router: AnyRouter, open: () => void) {
+  const { pathname } = router.state.location;
+  const settingsBeside =
+    pathname !== "/usage" &&
+    (isSettingsFloatingNow() || useSettingsTile.getState().ownerKey !== null);
+  if (isAppModalPage(pathname) && !settingsBeside) void closeAppModal(router);
+  open();
+}
+
 export function startThreadNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
@@ -311,7 +327,7 @@ export function startThreadNotifications(
           children: "Open Feed",
           onClick: () => {
             toastManager.close(toastId);
-            item.open();
+            openFromNotification(router, item.open);
           },
         },
       });
@@ -333,7 +349,7 @@ export function startThreadNotifications(
         notification.close();
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        item.open();
+        openFromNotification(router, item.open);
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
