@@ -218,9 +218,9 @@ for the security model.
 `xwing app test` runs CI's fast checks for your branch's changes: format and lint of the
 changed files, `knip:check` when code or a manifest changes, the generated GraphQL checks, typecheck
 of the affected packages and their dependents, the test files beside the changed files, and the
-test files that import a changed module or sit beside a module that does. A test that imports a
-changed module only through a package entry, such as `@weave/contracts`, runs only when 25 or fewer
-tests import that entry; the summary names the entries it left to CI. It also
+test files that import or mock a changed module (deleted and renamed ones included) or sit beside a
+module that does, directly or through a package entry such as `@weave/contracts`. A changed module
+or entry that would select more than 30 tests is left to CI, and the summary names it. It also
 runs the checks that read other files: the agent context budget when the server is affected, and
 React Compiler coverage for only the changed web and mobile files. It maps
 files to packages with [ci-changes.cjs](../../.github/scripts/ci-changes.cjs), as CI does. It
@@ -242,12 +242,22 @@ Run `vp i` after editing inside `node_modules`. To bypass memo when a check read
 directories, use `sparkwing run gate -C <pipeline checkout> --no-memo -- --worktree <checkout>`.
 For admitted focused tests, use `xwing app test -- --files <files>` with comma-separated file paths.
 
+The scan for importing tests reads import, `require` and `vi.mock` specifiers with a pattern rather
+than resolving modules, so it is best effort. Known limits:
+
+- React Native platform-suffixed modules (`foo.ios.ts`) are not matched to `./foo` imports.
+- A `.js` specifier matches a `.ts` file but not a `.tsx` one.
+- Wildcard and nested conditional `exports` in a package manifest are ignored.
+- A re-export more than one hop from the package entry is not followed.
+- The contracts root entry is over the cap, so its importing tests run only in CI.
+
 A browser test file that reports `(0 test)` or a second React copy (`useMemoCache` of null) after
 `optimized dependencies changed. reloading` usually means an earlier run's dependency scan failed.
 Every Vitest run scans all web browser test files, so one bad import anywhere, even in a file the run
 does not select, logs `Failed to run dependency scan` and leaves a partial dependency cache. Later
 runs reuse that cache without scanning and reload whenever a test reaches a dependency it lacks, until
-the cache is rebuilt. After fixing the import, delete `apps/web/node_modules/.vite` and rerun. A
+the cache is rebuilt. After fixing the import, delete the browser tests' dependency cache,
+`apps/web/node_modules/.vite/vitest`, and rerun. A
 cold cache alone is not the cause: a run with that directory deleted scans and pre-bundles every
 dependency before the tests start.
 

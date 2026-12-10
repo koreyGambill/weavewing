@@ -410,7 +410,7 @@ it("lists the ignored inputs that main's pathspecs list, without entering node_m
   assert.deepStrictEqual(await inFixture(ignoredCheckInputs(project.root)), old);
 });
 
-function launcherFixture() {
+function launcherFixture(committed: Record<string, string> = {}) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave checks & (fixture) ")),
   );
@@ -489,6 +489,7 @@ function launcherFixture() {
       "junction",
     );
   }
+  for (const [file, content] of Object.entries(committed)) write(file, content);
   const git = (...args: Array<string>) =>
     NodeChildProcess.execFileSync("git", args, { cwd: root, stdio: "pipe", env });
   git("init");
@@ -544,6 +545,31 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: lint");
   expect(result.stdout).toContain("fixture stderr: lint");
+});
+
+it("tests the importers of a deleted module and names a module with too many", () => {
+  const hotTests = Object.fromEntries(
+    Array.from({ length: 31 }, (_, index) => [
+      `packages/example/hot/use${index}.test.ts`,
+      'import { hot } from "../src/hot";\n',
+    ]),
+  );
+  using project = launcherFixture({
+    "packages/example/src/gone.ts": "export const gone = 1;\n",
+    "packages/example/far/gone.test.ts": 'import { gone } from "../src/gone.ts";\n',
+    "packages/example/src/hot.ts": "export const hot = 1;\n",
+    ...hotTests,
+  });
+  NodeFS.rmSync(NodePath.join(project.root, "packages/example/src/gone.ts"));
+  project.write("packages/example/src/hot.ts", "export const hot = 2;\n");
+  const result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const test = project.calls().find(({ args }) => args[0] === "test");
+  expect(test?.args).toContain("packages/example/far/gone.test.ts");
+  expect(test?.args).not.toContain("packages/example/hot/use0.test.ts");
+  expect(result.stdout).toContain(
+    "31 tests importing packages/example/src/hot.ts skipped: CI runs them",
+  );
 });
 
 it("lints an Astro component and runs knip when only it changed", () => {

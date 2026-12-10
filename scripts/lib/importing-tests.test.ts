@@ -17,81 +17,108 @@ const WORKSPACE: Record<string, string> = {
   "packages/lib/src/user.ts": 'import { leaf } from "./leaf";\nexport const user = leaf;\n',
   "packages/lib/src/user.test.ts": 'import { user } from "./user.ts";\n',
   "packages/lib/src/direct.test.ts": 'import { leaf } from "./leaf.js";\n',
+  "packages/lib/src/mocked.test.ts": 'vi.mock("./leaf.ts", () => ({ leaf: 2 }));\n',
+  "packages/lib/src/naïve.test.ts": 'import { leaf } from "./leaf";\n',
   "packages/lib/src/leafy.ts": "export const leafy = 2;\n",
   "packages/lib/src/leafy.test.ts": 'import { leafy } from "./leafy";\n',
+  "packages/lib/src/usesGone.test.ts": 'import { gone } from "./gone";\n',
+  "packages/lib/src/widgets/index.ts": "export const widget = 1;\n",
+  "packages/lib/src/widgets/inner.test.ts": 'import { widget } from ".";\n',
+  "packages/lib/src/widgets/explicit.test.ts": 'import { widget } from "./index";\n',
+  "packages/lib/src/widgets/deep/deep.test.ts": 'import { widget } from "..";\n',
+  "packages/lib/src/slash.test.ts": 'import { widget } from "./widgets/";\n',
   "apps/app/package.json": JSON.stringify({ name: "@x/app" }),
   "apps/app/src/entry.test.ts": 'import { leaf } from "@x/lib";\n',
   "apps/app/src/subpath.test.ts": 'import { leaf } from "@x/lib/leaf";\n',
+  "apps/app/src/consumer.ts": 'import { leaf } from "@x/lib";\nexport const consumer = leaf;\n',
+  "apps/app/src/consumer.test.ts": 'import { consumer } from "./consumer";\n',
   "apps/web/package.json": JSON.stringify({ name: "@x/web" }),
   "apps/web/src/store.ts": "export const store = 1;\n",
   "apps/web/src/components/Panel.browser.test.tsx": 'import { store } from "~/store";\n',
 };
 
 const PACKAGES = ["packages/lib", "apps/app", "apps/web"];
+// Hooks export GIT_DIR and GIT_INDEX_FILE, which would point git at another repository.
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+);
 
-function withWorkspace(run: (root: string) => void) {
+function withWorkspace(run: (root: string) => void, init = true) {
   const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "imp-")));
   try {
     for (const [file, text] of Object.entries(WORKSPACE)) {
       NodeFS.mkdirSync(NodePath.dirname(NodePath.join(root, file)), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(root, file), text);
     }
-    NodeChildProcess.execFileSync("git", ["init", "-q"], { cwd: root });
+    if (init) NodeChildProcess.execFileSync("git", ["init", "-q"], { cwd: root, env: gitEnv });
     run(root);
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
 }
 
+const select = (root: string, changed: Array<string>, limit = 10) =>
+  importingTests({ root, packageDirs: PACKAGES, changed, limit });
+
 describe("importingTests", () => {
-  it("selects direct importers, tests beside importers, and entry importers", () =>
+  it("selects importing and mocking tests, tests beside importers, and the same through entries", () =>
     withWorkspace((root) => {
-      const result = importingTests({
-        root,
-        packageDirs: PACKAGES,
-        changed: ["packages/lib/src/leaf.ts"],
-        entryLimit: 5,
-      });
-      expect(result).toEqual({
+      expect(select(root, ["packages/lib/src/leaf.ts"])).toEqual({
         tests: [
+          "apps/app/src/consumer.test.ts",
           "apps/app/src/entry.test.ts",
           "apps/app/src/subpath.test.ts",
           "packages/lib/src/direct.test.ts",
+          "packages/lib/src/mocked.test.ts",
+          "packages/lib/src/naïve.test.ts",
           "packages/lib/src/user.test.ts",
         ],
         skipped: [],
       });
     }));
 
-  it("leaves a package entry with too many importing tests to CI and reports it", () =>
+  it("skips and names each module or entry that selects more tests than the limit", () =>
     withWorkspace((root) => {
-      const result = importingTests({
-        root,
-        packageDirs: PACKAGES,
-        changed: ["packages/lib/src/leaf.ts"],
-        entryLimit: 0,
+      expect(select(root, ["packages/lib/src/leaf.ts"], 1)).toEqual({
+        tests: ["apps/app/src/subpath.test.ts"],
+        skipped: [
+          { module: "packages/lib/src/leaf.ts", tests: 4 },
+          { module: "packages/lib/src/index.ts", specifier: "@x/lib", tests: 2 },
+        ],
       });
-      expect(result.tests).toEqual([
-        "packages/lib/src/direct.test.ts",
-        "packages/lib/src/user.test.ts",
+    }));
+
+  it("finds an index imported as '.', '..', './index' or with a trailing slash", () =>
+    withWorkspace((root) => {
+      expect(select(root, ["packages/lib/src/widgets/index.ts"]).tests).toEqual([
+        "packages/lib/src/slash.test.ts",
+        "packages/lib/src/widgets/deep/deep.test.ts",
+        "packages/lib/src/widgets/explicit.test.ts",
+        "packages/lib/src/widgets/inner.test.ts",
       ]);
-      expect(result.skipped).toEqual(
-        expect.arrayContaining([
-          { specifier: "@x/lib/leaf", tests: 1 },
-          { specifier: "@x/lib", tests: 1 },
-        ]),
-      );
+    }));
+
+  it("selects the importers of a deleted module", () =>
+    withWorkspace((root) => {
+      expect(select(root, ["packages/lib/src/gone.ts"]).tests).toEqual([
+        "packages/lib/src/usesGone.test.ts",
+      ]);
     }));
 
   it("resolves a tsconfig path alias", () =>
     withWorkspace((root) => {
-      expect(
-        importingTests({
-          root,
-          packageDirs: PACKAGES,
-          changed: ["apps/web/src/store.ts"],
-          entryLimit: 5,
-        }).tests,
-      ).toEqual(["apps/web/src/components/Panel.browser.test.tsx"]);
+      expect(select(root, ["apps/web/src/store.ts"]).tests).toEqual([
+        "apps/web/src/components/Panel.browser.test.tsx",
+      ]);
     }));
+
+  it("throws the spawn error when git cannot start", () =>
+    expect(() => select(NodePath.join(NodeOS.tmpdir(), "imp-missing", "root"), ["a.ts"])).toThrow(
+      /ENOENT/,
+    ));
+
+  it("throws git's own error when the scan cannot run", () =>
+    withWorkspace((root) => {
+      expect(() => select(root, ["packages/lib/src/leaf.ts"])).toThrow(/not a git repository/);
+    }, false));
 });

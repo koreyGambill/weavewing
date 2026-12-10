@@ -222,8 +222,9 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   return closest;
 });
 
-// A package entry imported by more tests than this is left to CI: `@weave/contracts` has over 1,000.
-const ENTRY_TEST_LIMIT = 25;
+// A changed module or package entry that would select more tests than this is left to CI.
+// Of the modules changed in 100 recent commits, 95% selected 24 or fewer.
+const IMPORTING_TEST_LIMIT = 30;
 
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
@@ -402,14 +403,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
     }
   }
-  const importers = yield* Effect.sync(() =>
-    importingTests({
-      root,
-      packageDirs: packages.map((pkg) => pkg.dir),
-      changed: code,
-      entryLimit: ENTRY_TEST_LIMIT,
-    }),
-  );
+  // Deleted and renamed modules count: their old importers are the tests most likely to break.
+  const importers = yield* Effect.try({
+    try: () =>
+      importingTests({
+        root,
+        packageDirs: packages.map((pkg) => pkg.dir),
+        changed: files,
+        limit: IMPORTING_TEST_LIMIT,
+      }),
+    catch: (error) => `check:changed: import scan failed: ${String(error)}`,
+  });
   for (const test of importers.tests) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("weave")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
@@ -682,8 +686,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
-  for (const { specifier, tests: count } of importers.skipped) {
-    summary.push(`  ${count} tests importing ${specifier} skipped: CI runs them`);
+  for (const { module, specifier, tests: count } of importers.skipped) {
+    const through = specifier ? ` (${specifier})` : "";
+    summary.push(`  ${count} tests importing ${module}${through} skipped: CI runs them`);
   }
   yield* Console.log(`\n${summary.join("\n")}`);
 
