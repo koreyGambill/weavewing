@@ -110,8 +110,10 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
     // While set, dispatches wait on it, so a test can see the UI mid-save.
     let held: Promise<void> | undefined;
     const holdDispatches = () => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      held = promise;
+      let resolve = () => {};
+      held = new Promise<void>((done) => {
+        resolve = done;
+      });
       return {
         [Symbol.dispose]: () => {
           held = undefined;
