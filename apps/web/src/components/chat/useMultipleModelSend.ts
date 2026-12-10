@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type GroupThreadSource,
   type ModelSelection,
   type RuntimeMode,
   type ThreadId,
@@ -88,6 +89,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
   return async ({
     threadId,
     project,
+    groupSource,
     branch,
     selections,
     targets,
@@ -102,6 +104,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
+    readonly groupSource: GroupThreadSource | undefined;
     readonly branch: string;
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
@@ -189,6 +192,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   bootstrap: {
                     createThread: {
                       projectId: project.id,
+                      ...(groupSource === undefined ? {} : { groupSource }),
                       title,
                       modelSelection: target.selection,
                       runtimeMode,

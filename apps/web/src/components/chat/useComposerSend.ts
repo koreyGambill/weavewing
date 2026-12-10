@@ -1383,6 +1383,7 @@ export function useComposerSend(input: ComposerSendInput) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
         project: activeProject,
+        groupSource: draftThread?.groupSource,
         branch: activeThreadBranch!,
         selections: multipleModelSelections,
         targets: multipleTargets,
