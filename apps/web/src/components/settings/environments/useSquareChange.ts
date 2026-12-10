@@ -210,7 +210,7 @@ export function useSquareChange(): SquareChangeState {
     void run(square, plan);
   };
   const confirm = () => {
-    if (pending === null || pendingSquare === null) return;
+    if (inFlight.current || pending === null || pendingSquare === null) return;
     const plan = pending.plan;
     setPending(null);
     setPendingSquare(null);

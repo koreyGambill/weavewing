@@ -156,7 +156,7 @@ export interface ReachModel {
   readonly manageable: ReadonlySet<string>;
   /** Columns for servers this app is not connected to, known only as a server's link target. */
   readonly unconnected: ReadonlySet<string>;
-  /** Columns for connected servers that are not answering now. */
+  /** Columns for servers saved in this app that are not answering now. */
   readonly offline: ReadonlySet<string>;
   /** The one session behind each device or agent row. */
   readonly deviceSessions: ReadonlyMap<string, AuthClientSession>;
