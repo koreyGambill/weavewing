@@ -206,7 +206,12 @@ function DesignGroupRowControls({
   const inComposer = useQuestionsInComposer(threadRef);
   const saveDraft = useSaveQuestionDraft(threadRef);
   const [busy, setBusy] = useState(false);
-  const keys = (item.members ?? [item]).map((member) => member.key);
+  // The listed rows are capped, so `members` can miss choices the workspace still has.
+  const design = workspace === null ? undefined : threadDesignGroup(workspace, item.ref);
+  const keys =
+    design === undefined
+      ? (item.members ?? [item]).map((member) => member.key)
+      : design.questions.map((question) => question.id);
   const questions = (workspace?.questions ?? []).filter((question) => keys.includes(question.id));
   const toAdd = questions.filter(
     (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),

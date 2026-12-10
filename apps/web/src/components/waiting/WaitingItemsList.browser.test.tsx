@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
   ThreadId,
+  type ThreadQuestion,
   type ThreadWorkspace,
   type WaitingItemSummary,
 } from "@weave/contracts";
@@ -11,6 +12,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { WaitingItemsList } from "./WaitingItemsList";
 import { groupWaitingItems } from "./waitingStrip.logic";
 
@@ -94,4 +96,57 @@ it("keeps only each row's title and answer under 600 px", async () => {
   await expect.element(screen.getByRole("button", { name: /T1.*Rotate/ })).toBeVisible();
   const list = screen.getByRole("group", { name: "Waiting" }).element();
   expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+});
+
+it("answers every drafted choice of a design group, including ones past the listed rows", async () => {
+  const choice = (id: string): ThreadQuestion => ({
+    id,
+    prompt: `How should ${id} sit?`,
+    options: [{ id: "tabs", label: "Tabs", description: "One section at a time." }],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: "2026-12-10T12:00:00.000Z",
+    closedAt: null,
+    answer: { chosenOptionIds: ["tabs"], notes: "", submittedAt: null, draftRevision: 3 },
+    answeredBy: null,
+    replacedBy: null,
+    design: { groupId: "G1", options: [] },
+  });
+  const designed: ThreadWorkspace = {
+    ...workspace,
+    questions: [choice("Q1"), choice("Q2")],
+    designGroups: [
+      { id: "G1", title: "Settings layout", summary: "", createdAt: "2026-12-10T12:00:00.000Z" },
+    ],
+  };
+  // The listed rows were capped after Q1, so Q2 has no row of its own.
+  const listed: ReadonlyArray<WaitingItemSummary> = [
+    {
+      kind: "question",
+      ref: "Q1",
+      key: "Q1",
+      title: "How should Q1 sit?",
+      state: "open",
+      group: "G1",
+    },
+  ];
+  await using screen = await render(
+    <WaitingItemsList
+      threadRef={threadRef}
+      groups={groupWaitingItems(listed)}
+      workspace={designed}
+      unlisted={1}
+      hasQuestions
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Answer G1" }));
+  await vi.waitFor(() =>
+    expect(
+      (useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? []).map(
+        (record) => record.questionId,
+      ),
+    ).toEqual(["Q1", "Q2"]),
+  );
 });
