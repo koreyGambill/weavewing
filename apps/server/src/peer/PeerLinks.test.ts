@@ -976,6 +976,10 @@ it.effect.each([
         readonly lifetime_seconds: number | null;
       }>`SELECT lifetime_seconds FROM peer_environment_links`;
       expect(rows).toEqual([{ lifetime_seconds: stored }]);
+      for (const link of yield* a.links.list) {
+        const shown = Duration.toSeconds(DateTime.distance(link.linkedAt, link.expiresAt));
+        expect(shown).toBeLessThanOrEqual(Duration.toSeconds(Duration.days(30)));
+      }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

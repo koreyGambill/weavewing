@@ -9,13 +9,15 @@ export default Effect.gen(function* () {
 
   // Sessions issued as the ones that now extend on use: a bearer token
   // exchanged from a pairing code, or a peer link that names its environment.
+  // The subject is all a stored row keeps of its origin, so a token issued by
+  // hand with one of these subjects is flagged too.
   yield* sql`
     UPDATE auth_sessions
     SET extends_on_use = 1
     WHERE method = 'bearer-access-token'
       AND proof_key_thumbprint IS NULL
       AND revoked_at IS NULL
-      AND (subject = 'one-time-token' OR subject LIKE 'mcp-peer-link:%')
+      AND (subject = 'one-time-token' OR subject GLOB 'mcp-peer-link:?*')
   `;
 
   // A link's granted lifetime was the span between linking and its expiry.

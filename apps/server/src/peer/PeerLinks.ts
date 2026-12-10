@@ -708,7 +708,9 @@ const make = Effect.gen(function* () {
       urls: origins,
       access: input.access,
       linkedAt: now,
-      expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
+      expiresAt: DateTime.add(now, {
+        seconds: Math.min(issued.expires_in, MAX_LINK_LIFETIME_SECONDS),
+      }),
       lastReachedAt: now,
       lastError: null,
     };

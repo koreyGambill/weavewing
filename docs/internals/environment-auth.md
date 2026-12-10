@@ -107,7 +107,9 @@ the extending update itself refuses a revoked or expired row so a revocation
 always wins. A stolen token that keeps being used stays valid until it is
 removed. Browser cookies, DPoP tokens, CLI-issued tokens, ordinary MCP sign-ins,
 and sessions exchanged from the desktop or startup bootstrap or the reusable dev
-credential keep the fixed lifetime they were issued with. The linking side moves
+credential keep the fixed lifetime they were issued with. Sessions stored before
+this rule were flagged by subject alone, so a token issued by hand with a
+pairing-code or peer-link subject before then also extends. The linking side moves
 a link's stored expiry the same way after each call the peer accepts, so it does
 not call a link expired while the peer still honors it.
 
