@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -386,6 +387,35 @@ it.effect("holds the one-minute floor when a replayed wake moves its time", () =
       expect((yield* service.list()).tasks).toEqual([
         expect.objectContaining({ nextRunAt: "1970-01-01T00:05:00.000Z" }),
       ]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("lets only one of two wakes set at once take a thread's last place", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const wake = (commandId: string) =>
+        Effect.flatMap(
+          decode({
+            ...input,
+            commandId,
+            schedule: { type: "once", runAt: "1970-01-01T00:05:00Z" },
+          }),
+          (decoded) => service.upsert(decoded, { wake: true }),
+        );
+      yield* Effect.forEach(
+        Array.from({ length: 19 }, (_, n) => n),
+        (n) => wake(`held-${n}`),
+      );
+      const results = yield* Effect.forEach(
+        ["racer-a", "racer-b"],
+        (commandId) => Effect.result(wake(commandId)),
+        { concurrency: "unbounded" },
+      );
+      expect(results.filter(Result.isSuccess)).toHaveLength(1);
+      expect((yield* service.list()).tasks).toHaveLength(20);
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

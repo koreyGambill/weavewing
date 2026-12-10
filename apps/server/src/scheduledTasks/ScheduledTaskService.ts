@@ -2624,30 +2624,38 @@ export const layer = Layer.effect(
           );
         }
       }
-      if (task.wake === true && existingTask === null) {
-        const [pending] = yield* sql<{ count: number }>`
-          SELECT COUNT(*) AS count FROM scheduled_tasks
-          WHERE wake = 1 AND thread_id = ${task.threadId}
-            AND (next_run_at IS NOT NULL OR last_run_status = 'running')
-        `.pipe(
-          Effect.mapError((cause) =>
-            taskError("Could not count this thread's wakes.", { taskId: id, cause }),
-          ),
-        );
-        if ((pending?.count ?? 0) >= MAX_PENDING_WAKES_PER_THREAD) {
-          return yield* taskError(
-            `This thread already has ${MAX_PENDING_WAKES_PER_THREAD} pending wakes. Cancel one with cancel_wake first.`,
-            { taskId: id },
-          );
-        }
-      }
-      yield* saveTask(
+      const save = saveTask(
         task,
         input.requireExisting === true,
         scheduleUnchanged ? existingTask.schedule : null,
         webhook,
         detachFromThread,
       );
+      if (task.wake === true && existingTask === null) {
+        // Counted and saved in one transaction, so two wakes set at once cannot both take the
+        // last place.
+        yield* Effect.gen(function* () {
+          const [pending] = yield* sql<{ count: number }>`
+            SELECT COUNT(*) AS count FROM scheduled_tasks
+            WHERE wake = 1 AND thread_id = ${task.threadId}
+              AND (next_run_at IS NOT NULL OR last_run_status = 'running')
+          `;
+          if ((pending?.count ?? 0) >= MAX_PENDING_WAKES_PER_THREAD) {
+            return yield* taskError(
+              `This thread already has ${MAX_PENDING_WAKES_PER_THREAD} pending wakes. Cancel one with cancel_wake first.`,
+              { taskId: id },
+            );
+          }
+          yield* save;
+        }).pipe(
+          sql.withTransaction,
+          Effect.mapError((cause) =>
+            isScheduledTaskError(cause)
+              ? cause
+              : taskError("Could not save the wake.", { taskId: id, cause }),
+          ),
+        );
+      } else yield* save;
       // Events queued under the old trigger or filters are not this trigger's.
       if (!scheduleUnchanged && existingTask?.schedule.type === "event") {
         yield* EventTriggers.clearPendingEvents(id).pipe(
