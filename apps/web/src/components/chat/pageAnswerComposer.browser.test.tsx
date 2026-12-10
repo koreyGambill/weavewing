@@ -96,7 +96,7 @@ function Page(props: { readonly src: string; readonly thread: ReturnType<typeof 
   );
 }
 
-it("stages the clicked choice in the thread's composer, and a second choice replaces it", async () => {
+it("stages each clicked choice in the thread's composer as a chip of its own", async () => {
   setup({ canSend: true });
   using thread = threadFixture("thread-page-stage");
   using picker = pageUrl(PICKER);
@@ -121,10 +121,14 @@ it("stages the clicked choice in the thread's composer, and a second choice repl
   now.mockReturnValue(12_000);
   await frame.getByRole("button", { name: "Meadow" }).click();
   await vi.waitFor(() => expect(reports.statuses).toEqual(["added", "added"]));
-  expect(thread.draft()?.pageAnswers.map((record) => record.text)).toEqual([
+  const answers = thread.draft()?.pageAnswers ?? [];
+  expect(answers.map((record) => record.text)).toEqual([
+    "Palette: Harbor\nNote: warmer greys",
     "Palette: Meadow\nNote: warmer greys",
   ]);
-  expect(thread.draft()?.prompt.split(`page-answer/${contextId}`)).toHaveLength(2);
+  expect(answers[1]?.contextId).not.toBe(contextId);
+  for (const record of answers)
+    expect(thread.draft()?.prompt).toContain(`weave-context://v1/page-answer/${record.contextId}`);
 });
 
 it("refuses a second answer from the same page within a second", async () => {

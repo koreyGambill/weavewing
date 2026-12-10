@@ -261,13 +261,13 @@ it.each(["same", "other-environment"] as const)(
   },
 );
 
-it("imports a page answer only into the thread whose page wrote it, replacing that page's chip", async () => {
+it("imports a page answer only into the thread whose page wrote it, as a chip of its own", async () => {
   const environmentId = EnvironmentId.make("page-answer-env");
   const target = { environmentId, threadId: ThreadId.make("thread-page-own") };
   const store = useComposerDraftStore.getState();
   using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
   const answer = (pageAttachmentId: string, text: string) =>
-    pageAnswerContextRecord({ pageAttachmentId, title: "Palette", text });
+    pageAnswerContextRecord({ answerId: text, pageAttachmentId, title: "Palette", text });
   const ownPage = "thread-page-own-1b9f2c3d-0000-4000-8000-000000000001";
   const staged = answer(ownPage, "Palette: Harbor");
   store.setPageAnswers(target, [staged]);
@@ -299,14 +299,23 @@ it("imports a page answer only into the thread whose page wrote it, replacing th
   );
   const pasted = answer(ownPage, "Palette: Meadow");
   const foreign = answer("thread-page-other-1b9f2c3d-0000-4000-8000-000000000002", "Forged");
-  let rewritten!: ReadonlyMap<string, string>;
+  const pastes: ReadonlyMap<string, string>[] = [];
   await act(() => {
-    rewritten = importer.importContextRecords([pasted, foreign], environmentId, target);
+    pastes.push(importer.importContextRecords([pasted, foreign], environmentId, target));
+    pastes.push(importer.importContextRecords([pasted], environmentId, target));
   });
 
-  expect([...rewritten]).toEqual([[pasted.contextId, pasted.contextId]]);
+  // Each paste is a new chip, so pasting the same answer twice keeps both.
+  const pastedIds = pastes.map((rewritten) => rewritten.get(pasted.contextId));
+  expect(pastes.map((rewritten) => [...rewritten.keys()])).toEqual([
+    [pasted.contextId],
+    [pasted.contextId],
+  ]);
   const draft = store.getComposerDraft(target)!;
-  expect(draft.pageAnswers.map((record) => record.text)).toEqual(["Palette: Meadow"]);
-  // The pasted text carries the link, so the staged chip's link leaves the prompt.
-  expect(draft.prompt).not.toContain(staged.contextId);
+  expect(draft.pageAnswers.map((record) => [record.contextId, record.text])).toEqual([
+    [staged.contextId, "Palette: Harbor"],
+    [pastedIds[0], "Palette: Meadow"],
+    [pastedIds[1], "Palette: Meadow"],
+  ]);
+  expect(new Set(draft.pageAnswers.map((record) => record.contextId)).size).toBe(3);
 });

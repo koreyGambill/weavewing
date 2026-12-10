@@ -107,6 +107,7 @@ it("stashes a page answer with the prompt and restores its chip only into its ow
     },
   };
   const answer = pageAnswerContextRecord({
+    answerId: "answer-stash",
     pageAttachmentId: "thread-page-stash-1b9f2c3d-0000-4000-8000-000000000001",
     title: "Palette",
     text: "Palette: Harbor",

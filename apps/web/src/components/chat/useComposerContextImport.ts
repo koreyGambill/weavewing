@@ -23,6 +23,7 @@ import {
   asKnownContextRecord,
   composerContextImportLookupIds,
   isSameComposerContextPayload,
+  pageAnswerContextRecord,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
@@ -308,8 +309,8 @@ export function useComposerContextImport(input: {
       const record = asKnownContextRecord(candidate);
       if (!record) continue;
       if (record.kind === "page-answer") {
-        // A page answer goes back only to the thread whose page wrote it, where it replaces that
-        // page's chip; the caller drops its link anywhere else, as the server would drop it.
+        // A page answer goes back only to the thread whose page wrote it; the caller drops its
+        // link anywhere else, as the server would drop it.
         if (
           typeof composerDraftTarget === "string" ||
           (sourceEnvironmentId !== null &&
@@ -317,13 +318,14 @@ export function useComposerContextImport(input: {
           !pageAnswerBelongsToThread(record.pageAttachmentId, composerDraftTarget.threadId)
         )
           continue;
+        const imported = pageAnswerContextRecord({ ...record, answerId: randomUUID() });
         const store = useComposerDraftStore.getState();
-        const others = (store.getComposerDraft(composerDraftTarget)?.pageAnswers ?? []).filter(
-          (entry) => entry.contextId !== record.contextId,
+        store.setPageAnswers(
+          composerDraftTarget,
+          [...(store.getComposerDraft(composerDraftTarget)?.pageAnswers ?? []), imported],
+          { appendReference: false },
         );
-        store.setPageAnswers(composerDraftTarget, others);
-        store.setPageAnswers(composerDraftTarget, [...others, record], { appendReference: false });
-        rewritten.set(record.contextId, record.contextId);
+        rewritten.set(record.contextId, imported.contextId);
         continue;
       }
       // A reminted annotation needs its screenshot under the new annotation id.

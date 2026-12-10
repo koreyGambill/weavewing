@@ -207,8 +207,9 @@ them back through the same importer the paste path uses.
 A **page answer** (`page-answer`) is text an `html_render` page handed over through
 `weave.answer(text)` when the user clicked one of its buttons. The record keeps the page's
 `pageAttachmentId`, its one-line `title`, and the `text` (at most 4,000 characters, with control
-and invisible characters stripped), and its context id is derived from the page, so a page's next
-answer replaces its chip. Nothing sends it: it waits in the composer for the user. The agent reads
+and invisible characters stripped). Each answer gets a fresh context id, so every answer is its own
+chip, and a page is heard at most once a second. Nothing sends it: it waits in the composer for
+the user. The agent reads
 it as an entry that says the page wrote the text and the user chose to forward it. A page answer
 belongs to the thread that shows its page: stashing keeps it in the entry, and pasting or
 restoring brings it back only into that thread and drops its link anywhere else. The server drops

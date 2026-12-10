@@ -232,6 +232,7 @@ describe("composerContextRecords", () => {
 
   it("keeps a page answer's title to one visible line", () => {
     const record = pageAnswerContextRecord({
+      answerId: "answer-1",
       pageAttachmentId: "thread-1-page",
       title: "Pick\u200b a\r\ntext:\u{e0041}\n  palette",
       text: "Harbor",

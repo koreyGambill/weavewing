@@ -238,8 +238,9 @@ export function pageAnswerReference(record: PageAnswerContextRecord): ComposerCo
   return { kind: "page-answer", contextId: record.contextId, label: record.label };
 }
 
-/** Keyed by the page, so a page's next answer replaces its last one in the composer. */
+/** Keyed by `answerId`, so each answer a page adds is its own chip. */
 export function pageAnswerContextRecord(input: {
+  readonly answerId: string;
   readonly pageAttachmentId: string;
   readonly title: string;
   readonly text: string;
@@ -248,7 +249,7 @@ export function pageAnswerContextRecord(input: {
   return {
     version: 1,
     kind: "page-answer",
-    contextId: toKindScopedComposerContextId("page-answer", input.pageAttachmentId),
+    contextId: toKindScopedComposerContextId("page-answer", input.answerId),
     label: sanitizeComposerContextLabel(title, "page-answer"),
     pageAttachmentId: input.pageAttachmentId,
     title,

@@ -6,7 +6,12 @@ import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
 import { PageAnswerChip } from "./PageAnswerChip";
 
 const answer = (text: string) =>
-  pageAnswerContextRecord({ pageAttachmentId: "thread-page", title: "Palette", text });
+  pageAnswerContextRecord({
+    answerId: "answer-1",
+    pageAttachmentId: "thread-page",
+    title: "Palette",
+    text,
+  });
 
 it("shows the staged words in the chip, so a swapped answer is visible", async () => {
   await using screen = await render(<PageAnswerChip record={answer("Use Harbor")} />);

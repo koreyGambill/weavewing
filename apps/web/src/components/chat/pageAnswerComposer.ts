@@ -7,6 +7,7 @@ import {
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
+import { randomUUID } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
@@ -19,30 +20,27 @@ export type PageAnswerRequest =
 /** Stages a page answer; resolves to null once it is in the composer, or the reason it is not. */
 export type StagePageAnswer = (request: PageAnswerRequest) => string | null;
 
-/**
- * Puts a page's answer in its thread's composer for the user to send, replacing that page's
- * last answer. Returns whether the composer now holds it.
- */
+/** Adds a page's answer to its thread's composer for the user to send. */
 function addPageAnswerToComposer(
   threadRef: ScopedThreadRef,
   page: { readonly attachmentId: string; readonly title: string },
   text: string,
 ): boolean {
   const record = pageAnswerContextRecord({
+    answerId: randomUUID(),
     pageAttachmentId: page.attachmentId,
     title: page.title,
     text,
   });
   const store = useComposerDraftStore.getState();
-  const others = (store.getComposerDraft(threadRef)?.pageAnswers ?? []).filter(
-    (entry) => entry.contextId !== record.contextId,
-  );
-  store.setPageAnswers(threadRef, [...others, record]);
+  store.setPageAnswers(threadRef, [
+    ...(store.getComposerDraft(threadRef)?.pageAnswers ?? []),
+    record,
+  ]);
   return (
     store
       .getComposerDraft(threadRef)
-      ?.pageAnswers.some((entry) => entry.contextId === record.contextId && entry.text === text) ??
-    false
+      ?.pageAnswers.some((entry) => entry.contextId === record.contextId) ?? false
   );
 }
 
