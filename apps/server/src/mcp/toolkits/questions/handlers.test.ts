@@ -19,6 +19,7 @@ import * as Invocation from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("question-caller");
+const fullAccessThreadId = ThreadId.make("question-caller-full-access");
 const scope: Invocation.McpInvocationScope = {
   environmentId: EnvironmentId.make("question-environment"),
   requestNamespace: "question-session",
@@ -121,7 +122,9 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
               Effect.succeed(
-                McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "approval-required" }),
+                McpToolAccessTestkit.liveThreadShell(id, {
+                  runtimeMode: id === fullAccessThreadId ? "full-access" : "approval-required",
+                }),
               ),
           }),
         ),
@@ -171,6 +174,12 @@ it.effect("asks a design group on the calling thread, with local images only for
     );
     expect(outside.message).toContain("not found");
     expect(designAsks).toHaveLength(2);
+    const fullAccess = {
+      ...scope,
+      thread: { ...scope.thread!, threadId: fullAccessThreadId },
+    };
+    yield* call(design, fullAccess, "design_ask");
+    expect(designAsks[2]).toEqual({ ...design, threadId: fullAccessThreadId, localImages: true });
   }),
 );
 
