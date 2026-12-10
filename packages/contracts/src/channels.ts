@@ -193,6 +193,9 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "invalid-input",
     "storage",
   ]),
+  // Set on rate-limited, so the message can name the channel and its limit.
+  channel: Schema.optionalKey(ChannelName),
+  postsPerHour: Schema.optionalKey(NonNegativeInt),
 }) {
   override get message(): string {
     switch (this.reason) {
@@ -201,7 +204,9 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
       case "channel-limit":
         return "This environment has reached its channel limit.";
       case "rate-limited":
-        return "This author has reached the channel posting rate limit. Try again later.";
+        return this.channel === undefined || this.postsPerHour === undefined
+          ? "This channel has reached its hourly post limit. Try again later."
+          : `${this.channel} takes at most ${this.postsPerHour} posts an hour. Try again later.`;
       case "channel-name-taken":
         return "A channel already uses that name.";
       case "channel-name-reserved":

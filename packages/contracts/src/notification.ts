@@ -138,6 +138,6 @@ export class NotificationRateLimitedError extends Schema.TaggedError<Notificatio
   },
 ) {
   override get message() {
-    return `At most ${this.limit} notifications per hour from one thread or automation. Try again after ${this.retryAt}.`;
+    return `Alerts takes at most ${this.limit} posts an hour. Try again after ${this.retryAt}.`;
   }
 }

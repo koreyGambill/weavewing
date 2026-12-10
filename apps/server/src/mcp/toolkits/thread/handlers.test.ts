@@ -348,11 +348,12 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         source: expect.objectContaining({ kind: "automation" }),
       }),
     );
-    for (let index = 0; index < NotificationService.RATE_LIMIT_PER_HOUR - 3; index++)
+    // Four posts above reached Alerts: three from weave_notify and one outside client's alert.
+    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 4; index++)
       yield* notify({ title: `finding ${index}`, importance: "important" });
     expect(
       JSON.stringify((yield* notify({ title: "one too many", importance: "important" })).content),
-    ).toContain("notifications per hour");
+    ).toContain("Alerts takes at most 20 posts an hour");
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(

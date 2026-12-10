@@ -39,7 +39,7 @@ import * as Stream from "effect/Stream";
 
 import { reviewNotificationDedupeKey } from "../monitoring/reviewNotification.ts";
 
-export const RATE_LIMIT_PER_HOUR = 10;
+export const ALERTS_POSTS_PER_HOUR = 20;
 const WAKE_RETRY = Duration.minutes(1);
 
 /** A raise whose fields a notification cannot hold, refused before anything is written. */
@@ -173,7 +173,7 @@ const slugForChannelName = (name: string) =>
 const MAX_POSTS = 500;
 const MAX_CHANNELS = 100;
 const MAX_UNACKNOWLEDGED = 1000;
-const FEED_POSTS_PER_HOUR = 60;
+const FEED_POSTS_PER_HOUR = 100;
 
 function channelBody(body: string | null) {
   const bytes = new TextEncoder().encode(body ?? "");
@@ -218,7 +218,7 @@ const make = Effect.gen(function* () {
   const channelChanges = yield* PubSub.sliding<ChannelList>(1);
   const mutations = yield* Semaphore.make(1);
   // Raise times per thread or task. A restart forgets them, which only loosens the limit once.
-  const raises = new Map<string, Array<number>>();
+  const postTimes = new Map<string, Array<number>>();
   const failed = (operation: string) => (cause: unknown) =>
     new NotificationError({ operation, cause });
   const raiseFailed = (cause: unknown) => Effect.fail(failed("raise")(cause));
@@ -412,25 +412,24 @@ const make = Effect.gen(function* () {
     return yield* sql<Row>`SELECT * FROM notifications WHERE id = ${victim} AND ${notifies}`;
   });
 
-  const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
-    source: NotificationSource,
-    limit = RATE_LIMIT_PER_HOUR,
-    bucket = ALERTS_ID,
-    identity = sourceKey(source),
+  // Every post to a channel, from any sender, counts toward its hourly limit, so a runaway
+  // script cannot flood the feed.
+  const reservePost = Effect.fn("NotificationService.reservePost")(function* (
+    channelId: string,
+    limit: number,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const key = `${bucket}:${identity}`;
-    const recent = (raises.get(key) ?? []).filter((at) => at > now - HOUR_MS);
+    const recent = (postTimes.get(channelId) ?? []).filter((at) => at > now - HOUR_MS);
     if (recent.length >= limit) {
-      raises.set(key, recent);
+      postTimes.set(channelId, recent);
       return yield* new NotificationRateLimitedError({
         limit,
         retryAt: DateTime.formatIso(DateTime.makeUnsafe(recent[0]! + HOUR_MS)),
       });
     }
-    raises.set(key, [...recent, now]);
-    for (const [other, times] of raises)
-      if (times.every((at) => at <= now - HOUR_MS)) raises.delete(other);
+    postTimes.set(channelId, [...recent, now]);
+    for (const [other, times] of postTimes)
+      if (times.every((at) => at <= now - HOUR_MS)) postTimes.delete(other);
   });
 
   const wakes = yield* FiberHandle.make<void, never>();
@@ -532,7 +531,7 @@ const make = Effect.gen(function* () {
       const [alerts] = yield* sql<{
         posts_per_hour: number;
       }>`SELECT posts_per_hour FROM channels WHERE id = ${ALERTS_ID}`;
-      yield* reserveRaise(input.source, alerts?.posts_per_hour ?? RATE_LIMIT_PER_HOUR);
+      yield* reservePost(ALERTS_ID, alerts?.posts_per_hour ?? ALERTS_POSTS_PER_HOUR);
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
       const displaced = yield* displace(victim, nowIso);
@@ -844,8 +843,8 @@ const make = Effect.gen(function* () {
     name: string,
   ) {
     const slug = slugForChannelName(name);
-    const [row] = yield* sql<Pick<Channel, "id" | "slug"> & { posts_per_hour: number }>`
-      SELECT id, slug, posts_per_hour FROM channels
+    const [row] = yield* sql<Pick<Channel, "id" | "slug" | "name"> & { posts_per_hour: number }>`
+      SELECT id, slug, name, posts_per_hour FROM channels
       WHERE name = ${name} COLLATE NOCASE OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
       ORDER BY (name = ${name} COLLATE NOCASE) DESC, (slug = ${slug}) DESC LIMIT 1`;
     return row;
@@ -917,16 +916,21 @@ const make = Effect.gen(function* () {
           else if (victim === null) {
             return yield* new ChannelError({ reason: "unacknowledged-limit" });
           }
-          yield* reserveRaise(
-            source,
-            existing?.posts_per_hour ?? FEED_POSTS_PER_HOUR,
-            existing?.id ?? channelId,
-            identity,
-          ).pipe(Effect.mapError(() => new ChannelError({ reason: "rate-limited" })));
+          const limit = existing?.posts_per_hour ?? FEED_POSTS_PER_HOUR;
+          yield* reservePost(existing?.id ?? channelId, limit).pipe(
+            Effect.mapError(
+              () =>
+                new ChannelError({
+                  reason: "rate-limited",
+                  channel: existing?.name ?? input.name,
+                  postsPerHour: limit,
+                }),
+            ),
+          );
           const displaced = yield* displace(victim ?? undefined, now);
           if (existing === undefined) {
-            yield* sql`INSERT INTO channels (id, slug, name, unread_dot)
-              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only')`;
+            yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
+              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
           }
           const dedupeKey = isAlert ? `${identity}\n${input.dedupeKey ?? input.title}` : id;
           const [repeat] = isAlert

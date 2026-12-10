@@ -196,46 +196,48 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-it.effect("limits each thread or automation to ten raises an hour and dedupes within a day", () =>
-  Effect.gen(function* () {
-    const service = yield* Service.NotificationService;
-    const task: NotificationSource = {
-      kind: "automation",
-      scheduledTaskId: ScheduledTaskId.make("task"),
-      runId: "run-1",
-    };
-    for (let index = 0; index < Service.RATE_LIMIT_PER_HOUR; index++) {
-      yield* service.raise(raiseInput(agent("noisy"), `finding ${index}`));
-      yield* service.raise(raiseInput({ ...task, runId: `run-${index}` }, "same finding"));
-    }
-    const refused = yield* Effect.flip(service.raise(raiseInput(agent("noisy"), "one more")));
-    assert.strictEqual(refused._tag, "NotificationRateLimitedError");
-    assert.include(refused.message, "1970-01-01T01:00:00.000Z");
-    assert.strictEqual(
-      (yield* Effect.flip(service.raise(raiseInput({ ...task, runId: "other" }, "x"))))._tag,
-      "NotificationRateLimitedError",
-    );
-    assert.strictEqual(
-      (yield* service.raise(raiseInput(agent("quiet"), "fine"))).status,
-      "delivered",
-    );
+it.effect(
+  "limits Alerts to its hourly post limit across every sender and dedupes within a day",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const task: NotificationSource = {
+        kind: "automation",
+        scheduledTaskId: ScheduledTaskId.make("task"),
+        runId: "run-1",
+      };
+      const perSender = Service.ALERTS_POSTS_PER_HOUR / 2;
+      for (let index = 0; index < perSender; index++) {
+        yield* service.raise(raiseInput(agent("noisy"), `finding ${index}`));
+        yield* service.raise(raiseInput({ ...task, runId: `run-${index}` }, "same finding"));
+      }
+      const refused = yield* Effect.flip(service.raise(raiseInput(agent("quiet"), "one more")));
+      assert.strictEqual(refused._tag, "NotificationRateLimitedError");
+      assert.strictEqual(
+        refused.message,
+        "Alerts takes at most 20 posts an hour. Try again after 1970-01-01T01:00:00.000Z.",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(service.raise(raiseInput({ ...task, runId: "other" }, "x"))))._tag,
+        "NotificationRateLimitedError",
+      );
 
-    yield* TestClock.adjust("1 hour");
-    assert.strictEqual(
-      (yield* service.raise(raiseInput(agent("noisy"), "one more"))).status,
-      "delivered",
-    );
-    // Every run of a task dedupes into one notification for a day, then starts a new one.
-    const repeat = yield* service.raise(raiseInput({ ...task, runId: "later" }, "same finding"));
-    assert.strictEqual(repeat.status, "repeat");
-    assert.strictEqual(repeat.notification.repeatCount, Service.RATE_LIMIT_PER_HOUR);
-    assert.deepInclude(repeat.notification.source, { runId: "later" });
-    yield* TestClock.adjust("23 hours");
-    assert.strictEqual(
-      (yield* service.raise(raiseInput({ ...task, runId: "next-day" }, "same finding"))).status,
-      "delivered",
-    );
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+      yield* TestClock.adjust("1 hour");
+      assert.strictEqual(
+        (yield* service.raise(raiseInput(agent("noisy"), "one more"))).status,
+        "delivered",
+      );
+      // Every run of a task dedupes into one notification for a day, then starts a new one.
+      const repeat = yield* service.raise(raiseInput({ ...task, runId: "later" }, "same finding"));
+      assert.strictEqual(repeat.status, "repeat");
+      assert.strictEqual(repeat.notification.repeatCount, perSender);
+      assert.deepInclude(repeat.notification.source, { runId: "later" });
+      yield* TestClock.adjust("23 hours");
+      assert.strictEqual(
+        (yield* service.raise(raiseInput({ ...task, runId: "next-day" }, "same finding"))).status,
+        "delivered",
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
 it.effect("reassessing a historical review keeps it dismissed and read", () =>
@@ -634,7 +636,7 @@ it.effect(
         (channel) => channel.slug === "build-reports",
       );
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
-      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 60 });
+      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 100 });
       assert.strictEqual(created.latestPostAt, null);
       assert.strictEqual(created.readThroughPostId, null);
       assert.strictEqual(created.postsRevision, 0);
@@ -847,24 +849,30 @@ it.effect("projects outside Alerts for legacy clients and withdraws deleted and 
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("limits channel creation and applies per-author feed and alert rate limits", () =>
+it.effect("limits channel creation and every sender's posts per feed and per Alerts hour", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
     const author = { kind: "system", id: "automation" } as const;
     const other = { kind: "system", id: "other automation" } as const;
     const feed = { name: "Feed", title: "Report" };
     const alert = { name: "Alerts", title: "Urgent", importance: "urgent" as const };
-    for (let index = 0; index < 60; index++) yield* service.postChannel(feed, author);
+    for (let index = 0; index < 50; index++) {
+      yield* service.postChannel(feed, author);
+      yield* service.postChannel(feed, other);
+    }
+    const refusedFeed = yield* service.postChannel(feed, other).pipe(Effect.flip);
+    assert.strictEqual(refusedFeed.reason, "rate-limited");
     assert.strictEqual(
-      (yield* service.postChannel(feed, author).pipe(Effect.flip)).reason,
-      "rate-limited",
+      refusedFeed.message,
+      "Feed takes at most 100 posts an hour. Try again later.",
     );
-    for (let index = 0; index < 10; index++) yield* service.postChannel(alert, author);
-    assert.strictEqual(
-      (yield* service.postChannel(alert, author).pipe(Effect.flip)).reason,
-      "rate-limited",
-    );
+    for (let index = 0; index < 19; index++) yield* service.postChannel(alert, author);
     yield* service.postChannel(alert, other);
+    const refusedAlert = yield* service.postChannel(alert, other).pipe(Effect.flip);
+    assert.strictEqual(
+      refusedAlert.message,
+      "Alerts takes at most 20 posts an hour. Try again later.",
+    );
     for (let index = 0; index < 98; index++) {
       yield* service.dispatchChannel({ type: "channel.create", name: `Fixture ${index}` }, author);
     }
@@ -1188,7 +1196,7 @@ it.effect(
         {
           type: "channel.set-settings",
           channelId: alerts.id,
-          settings: { ...alerts.settings, postsPerHour: 3 },
+          settings: { ...alerts.settings, postsPerHour: 5 },
         },
         author,
       );
@@ -1380,64 +1388,68 @@ it.effect("keeps feed deletions and new muted Alerts off the legacy stream", () 
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("applies editable per-channel limits independently for the same sender", () =>
-  Effect.gen(function* () {
-    const service = yield* Service.NotificationService;
-    const author = { kind: "system", id: "one sender" } as const;
-    const [alerts] = yield* service.listChannels();
-    if (!alerts) return yield* Effect.die("Expected Alerts");
-    assert.strictEqual(alerts.settings.postsPerHour, 10);
-    yield* service.dispatchChannel(
-      {
-        type: "channel.set-settings",
-        channelId: alerts.id,
-        settings: {
-          ...alerts.settings,
-          mustAcknowledge: false,
-          notify: "never",
-          raiseBell: false,
-          postsPerHour: 1,
+it.effect(
+  "applies each channel's editable limit to every sender independently of other channels",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const author = { kind: "system", id: "one sender" } as const;
+      const other = { kind: "system", id: "another sender" } as const;
+      const [alerts] = yield* service.listChannels();
+      if (!alerts) return yield* Effect.die("Expected Alerts");
+      assert.strictEqual(alerts.settings.postsPerHour, 20);
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId: alerts.id,
+          settings: {
+            ...alerts.settings,
+            mustAcknowledge: false,
+            notify: "never",
+            raiseBell: false,
+            postsPerHour: 1,
+          },
         },
-      },
-      author,
-    );
-    const first = yield* service.postChannel({ name: "Feed", title: "Feed report" }, author);
-    const feed = (yield* service.listChannels()).find((channel) => channel.id === first.channelId);
-    if (!feed) return yield* Effect.die("Expected the feed");
-    yield* service.dispatchChannel(
-      {
-        type: "channel.set-settings",
-        channelId: feed.id,
-        settings: { ...feed.settings, postsPerHour: 1 },
-      },
-      author,
-    );
-    const input = { name: "Alerts", title: "Script alert", importance: "important" as const };
-    yield* service.postChannel(input, author);
-    assert.strictEqual(
-      (yield* service.postChannel(input, author).pipe(Effect.flip)).reason,
-      "rate-limited",
-    );
-    assert.strictEqual(
-      (yield* service.postChannel({ name: "Feed", title: "Repeat" }, author).pipe(Effect.flip))
-        .reason,
-      "rate-limited",
-    );
-    yield* service.postChannel({ name: "Other feed", title: "First report" }, author);
-    assert.deepStrictEqual((yield* service.listChannels())[0]?.settings, {
-      ...alerts.settings,
-      mustAcknowledge: false,
-      notify: "never",
-      raiseBell: false,
-      postsPerHour: 1,
-    });
-    const legacy = raiseInput(agent("legacy"), "Same author");
-    yield* service.raise(legacy);
-    assert.strictEqual(
-      (yield* service.raise(legacy).pipe(Effect.flip))._tag,
-      "NotificationRateLimitedError",
-    );
-  }).pipe(Effect.provide(testLayer)),
+        author,
+      );
+      const first = yield* service.postChannel({ name: "Feed", title: "Feed report" }, author);
+      const feed = (yield* service.listChannels()).find(
+        (channel) => channel.id === first.channelId,
+      );
+      if (!feed) return yield* Effect.die("Expected the feed");
+      yield* service.dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId: feed.id,
+          settings: { ...feed.settings, postsPerHour: 1 },
+        },
+        author,
+      );
+      const input = { name: "Alerts", title: "Script alert", importance: "important" as const };
+      yield* service.postChannel(input, author);
+      assert.strictEqual(
+        (yield* service.postChannel(input, other).pipe(Effect.flip)).reason,
+        "rate-limited",
+      );
+      assert.strictEqual(
+        (yield* service.postChannel({ name: "Feed", title: "Repeat" }, other).pipe(Effect.flip))
+          .reason,
+        "rate-limited",
+      );
+      yield* service.postChannel({ name: "Other feed", title: "First report" }, author);
+      assert.deepStrictEqual((yield* service.listChannels())[0]?.settings, {
+        ...alerts.settings,
+        mustAcknowledge: false,
+        notify: "never",
+        raiseBell: false,
+        postsPerHour: 1,
+      });
+      assert.strictEqual(
+        (yield* service.raise(raiseInput(agent("legacy"), "Another sender")).pipe(Effect.flip))
+          ._tag,
+        "NotificationRateLimitedError",
+      );
+    }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect("stores owner guidance separately from reports and orders it by channel activity", () =>

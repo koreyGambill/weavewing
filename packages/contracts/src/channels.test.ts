@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
-import { ChannelDispatchInput } from "./channels.ts";
+import { ChannelDispatchInput, ChannelError } from "./channels.ts";
 
 const decode = Schema.decodeUnknownOption(ChannelDispatchInput);
 const create = (guidance: string) => ({
@@ -24,4 +24,26 @@ it("trims bounded guidance and refuses controls even at the edges", () => {
   for (const invalid of ["", " ", "x".repeat(281), "line\n", "\tline", "a\u0000b", "a\u2028b"]) {
     expect(Option.isNone(decode(create(invalid)))).toBe(true);
   }
+});
+
+class OlderChannelError extends Schema.TaggedError<OlderChannelError>()("ChannelError", {
+  reason: Schema.Literals(["rate-limited"]),
+}) {}
+const encodeError = Schema.encodeSync(ChannelError);
+const decodeError = Schema.decodeUnknownSync(ChannelError);
+const encodeOlderError = Schema.encodeSync(OlderChannelError);
+const decodeOlderError = Schema.decodeUnknownSync(OlderChannelError);
+
+it("names the channel and its hourly limit while older error shapes still decode both ways", () => {
+  const limited = new ChannelError({
+    reason: "rate-limited",
+    channel: "Builds",
+    postsPerHour: 100,
+  });
+  expect(limited.message).toBe("Builds takes at most 100 posts an hour. Try again later.");
+  expect(decodeOlderError(encodeError(limited)).reason).toBe("rate-limited");
+  const older = encodeOlderError(new OlderChannelError({ reason: "rate-limited" }));
+  expect(decodeError(older).message).toBe(
+    "This channel has reached its hourly post limit. Try again later.",
+  );
 });

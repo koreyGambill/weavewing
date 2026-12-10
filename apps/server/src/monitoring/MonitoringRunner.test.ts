@@ -623,7 +623,7 @@ it.effect("delivers findings to the agent thread without raising inbox notificat
 
 it.effect("keeps all review findings out of the inbox", () =>
   Effect.gen(function* () {
-    const count = Notifications.RATE_LIMIT_PER_HOUR + 1;
+    const count = Notifications.ALERTS_POSTS_PER_HOUR + 1;
     const indexes = Array.from({ length: count }, (_, index) => index);
     const layer = runnerLayer(
       {},
