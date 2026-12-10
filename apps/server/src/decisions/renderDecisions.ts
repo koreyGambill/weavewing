@@ -54,7 +54,8 @@ const morePointer = (left: number) =>
 
 /**
  * The decisions block, within its byte cap. Decisions that do not fit are left out, and the
- * block then ends by pointing to decision_list when the thread can call it.
+ * block then ends by pointing to decision_list when the thread can call it. Empty when nothing
+ * would show.
  */
 export function renderDecisions(
   decisions: ReadonlyArray<Decision>,
@@ -66,12 +67,13 @@ export function renderDecisions(
   const total = rendered.reduce((sum, line) => sum + bytes(line) + 1, frame);
   if (total <= DECISIONS_PROMPT_MAX_BYTES) return `${heading}${rendered.join("\n")}${closing}`;
   const lines: Array<string> = [];
-  let used = frame + bytes(morePointer(decisions.length));
+  let used = frame + (canList ? bytes(morePointer(decisions.length)) : 0);
   for (const line of rendered) {
     if (used + bytes(line) + 1 > DECISIONS_PROMPT_MAX_BYTES) continue;
     lines.push(line);
     used += bytes(line) + 1;
   }
   if (canList) lines.push(morePointer(decisions.length - lines.length));
+  if (lines.length === 0) return "";
   return `${heading}${lines.join("\n")}${closing}`;
 }

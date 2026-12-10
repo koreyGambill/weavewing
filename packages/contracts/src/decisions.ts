@@ -30,9 +30,6 @@ export const DecisionText = decisionWording;
 /** The user's condition, quoted exactly as they wrote it. */
 export const DecisionCondition = decisionWording;
 
-export const DecisionScopeKind = Schema.Literals(["thread", "project", "everywhere"]);
-export type DecisionScopeKind = typeof DecisionScopeKind.Type;
-
 /** Where a decision applies. `label` is the project name when the scope was chosen. */
 export const DecisionScope = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("thread") }),
@@ -174,7 +171,7 @@ export function decisionScopeLabel(scope: DecisionScope): string {
   }
 }
 
-const scopeReach: Record<DecisionScopeKind, number> = {
+const scopeReach: Record<DecisionScope["kind"], number> = {
   thread: 0,
   project: 1,
   everywhere: 2,

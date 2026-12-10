@@ -485,6 +485,7 @@ it("leaves out a decision too large for the block, keeps the ones after it, and 
   const withoutList = renderDecisions(decisions, { canList: false });
   expect(withoutList).toContain("- D-3 ");
   expect(withoutList).not.toContain("decision_list");
+  expect(renderDecisions([decisions[1]!], { canList: false })).toBe("");
 });
 
 it.effect(
