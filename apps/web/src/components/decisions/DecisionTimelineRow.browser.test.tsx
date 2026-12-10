@@ -71,7 +71,7 @@ const scopes = [
   { scope: projectScope, threadCount: 6 },
 ];
 
-it("shows what an awaiting decision replaces, with that decision's text", async () => {
+it("shows what an awaiting decision replaces, and warns while it would apply more narrowly", async () => {
   server.list = {
     decisions: [decision({ id: "D-4", text: "Snapshots run weekly.", replaces: "D-2" })],
     scopes,
@@ -90,7 +90,16 @@ it("shows what an awaiting decision replaces, with that decision's text", async 
     { router: false },
   );
   await expect.element(screen.getByText("Replaces")).toBeVisible();
-  await expect.element(screen.getByText("D-2: Snapshots run nightly.")).toBeVisible();
+  await expect.element(screen.getByText("D-2 (Project app): Snapshots run nightly.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "This replaces D-2, which applies to Project app. Confirmed for This thread, it stops D-2 everywhere else.",
+    );
+  await screen.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project app/ }).click();
+  await screen.getByRole("button", { name: /^Widen to/ }).click();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
 });
 
 it("withdraws a confirmed decision from its settled line", async () => {

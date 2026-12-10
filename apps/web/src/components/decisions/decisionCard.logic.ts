@@ -1,4 +1,5 @@
 import {
+  type Decision,
   decisionScopeLabel,
   decisionScopeWidens,
   type DecisionExpiry,
@@ -45,6 +46,18 @@ export function decisionWidenWarning(
       ? `${more} more ${more === 1 ? "thread" : "threads"} will receive this`
       : "Other threads will receive this";
   return `${reach} once you confirm it. Widen anyway?`;
+}
+
+/**
+ * The warning shown while the chosen scope reaches less far than the decision it replaces, which
+ * stops applying wherever the new one does not reach; null otherwise.
+ */
+export function decisionNarrowWarning(
+  chosen: DecisionScope,
+  replaced: Decision | undefined,
+): string | null {
+  if (replaced === undefined || !decisionScopeWidens(chosen, replaced.scope)) return null;
+  return `This replaces ${replaced.id}, which applies to ${decisionScopeLabel(replaced.scope)}. Confirmed for ${decisionScopeLabel(chosen)}, it stops ${replaced.id} everywhere else.`;
 }
 
 export const DECISION_EXPIRY_CHOICES = ["replaced", "week", "month", "quarter"] as const;

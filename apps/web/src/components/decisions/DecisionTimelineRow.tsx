@@ -31,6 +31,7 @@ import {
   DECISION_STATE_LABEL,
   decisionExpiryFromChoice,
   decisionExpiryLabel,
+  decisionNarrowWarning,
   decisionScopeKey,
   decisionScopeOptionLabel,
   decisionWidenWarning,
@@ -169,6 +170,7 @@ function AwaitingDecisionCard({
   const chosen = optionFor(scopeKey) ?? options[0]!;
   const pending = pendingKey === null ? undefined : optionFor(pendingKey);
   const warning = pending ? decisionWidenWarning(chosen, pending) : null;
+  const narrowing = decisionNarrowWarning(chosen.scope, replaces);
   const choice = { scope: chosen.scope, expiry };
 
   async function run(action: () => Promise<unknown>) {
@@ -294,8 +296,9 @@ function AwaitingDecisionCard({
           <>
             <dt>Replaces</dt>
             <dd className="break-words">
-              {decision.replaces}
-              {replaces === undefined ? null : `: ${replaces.text}`}
+              {replaces === undefined
+                ? decision.replaces
+                : `${replaces.id} (${decisionScopeLabel(replaces.scope)}): ${replaces.text}`}
             </dd>
           </>
         )}
@@ -304,6 +307,18 @@ function AwaitingDecisionCard({
           <DecisionSource decision={decision} threadRef={threadRef} />
         </dd>
       </DecisionFields>
+      {narrowing === null ? null : (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs"
+        >
+          <TriangleAlertIcon
+            aria-hidden
+            className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+          />
+          <p className="min-w-0 flex-1">{narrowing}</p>
+        </div>
+      )}
       {warning && pending ? (
         <div
           role="alert"
