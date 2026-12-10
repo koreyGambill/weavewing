@@ -124,6 +124,13 @@ describe("layoutWorkmapCanvas", () => {
     ]);
   });
 
+  it("keeps a deeply nested thread wide enough to read", () => {
+    const layout = layoutWorkmapCanvas(model([{ ...ci, threads: [row("deep", { depth: 40 })] }]));
+    expect(layout.threads[0]?.width).toBe(
+      WORKMAP_CANVAS.threadWidth - WORKMAP_CANVAS.maxIndentDepth * WORKMAP_CANVAS.indent,
+    );
+  });
+
   it("keeps earlier lanes in place when a later lane grows", () => {
     const before = layoutWorkmapCanvas(
       model([

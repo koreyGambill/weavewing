@@ -7,6 +7,7 @@ export const WORKMAP_CANVAS = {
   threadX: 152,
   threadWidth: 208,
   indent: 16,
+  maxIndentDepth: 6,
   nodeHeight: 28,
   itemX: 400,
   itemWidth: 232,
@@ -78,12 +79,14 @@ export function layoutWorkmapCanvas(model: WorkmapModel): WorkmapCanvasLayout {
     y += c.lanePadding;
     for (const thread of lane.threads) {
       const rowHeight = Math.max(c.nodeHeight, thread.workItems.length * c.itemPitch - 4);
-      const x = c.threadX + thread.depth * c.indent;
+      // Past this depth a row would have no width left, so deeper rows share one indent.
+      const indent = Math.min(thread.depth, c.maxIndentDepth) * c.indent;
+      const x = c.threadX + indent;
       const node = {
         thread,
         x,
         y: y + (rowHeight - c.nodeHeight) / 2,
-        width: c.threadWidth - thread.depth * c.indent,
+        width: c.threadWidth - indent,
         height: c.nodeHeight,
       };
       threads.push(node);
