@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { scopeProjectRef } from "@weave/client-runtime/environment";
+import type { EnvironmentProject } from "@weave/client-runtime/state/models";
 import {
   type BrowserProfileId,
   EnvironmentId,
@@ -13,7 +14,7 @@ import {
 const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
   readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
   entities: {
-    projects: [] as Array<Record<string, unknown>>,
+    projects: [] as Array<EnvironmentProject>,
     shellProjectId: null as string | null,
   },
   settingsHydration: {
@@ -330,12 +331,16 @@ describe("useBrowserHistoryStore", () => {
   });
 });
 
-const repoProject = {
+const repoProject: EnvironmentProject = {
   environmentId: EnvironmentId.make("env-1"),
   id: ProjectId.make("project-1"),
+  title: "repo",
   workspaceRoot: "/repo",
   repositoryIdentity: null,
-  isScratch: false,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
 describe("thread project resolution", () => {
