@@ -1085,6 +1085,13 @@ const serveWsRoute = (session: {
             method: "bearer-access-token",
             scopes: session.scopes,
           }),
+        getDescriptor: () =>
+          Effect.succeed({
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "ws-route-test-session",
+          }),
       }),
       Layer.mock(SessionStore.SessionStore)({
         cookieName: "ws-route-test",
@@ -1095,14 +1102,32 @@ const serveWsRoute = (session: {
       }),
       Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        scratchRoot: Effect.succeedNone,
         namedProjectsRoot: process.cwd(),
       }),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      }),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({ resolveTargets: () => Effect.succeed([]) }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({
+        resolveAvailable: () => Effect.succeed([]),
+        resolve: () => Effect.succeed([]),
+      }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("ws-route-test"),
+          label: "WebSocket route test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
       Layer.mock(VcsProcess.VcsProcess)({
         run: (input) =>
           Effect.fail(
@@ -1166,18 +1191,44 @@ it.live.each([
     }).pipe(Effect.scoped),
 );
 
+type RawFrame = {
+  readonly _tag: string;
+  readonly requestId?: string;
+  readonly values?: ReadonlyArray<{ readonly type?: string; readonly config?: unknown }>;
+  readonly exit?: { readonly _tag: string; readonly value?: { worktreeProvider?: string } };
+};
+
+// Sends one RPC over a raw socket and resolves with its first reply; rejects if the socket fails first.
+const rawRequest = (socket: WebSocket, id: string, tag: string, payload: unknown) =>
+  Effect.promise(
+    () =>
+      new Promise<RawFrame>((resolve, reject) => {
+        socket.on("message", (data) => {
+          const message = JSON.parse(String(data)) as RawFrame;
+          if (message.requestId === id) resolve(message);
+        });
+        socket.once("error", reject);
+        socket.once("close", (code) => reject(new Error(`Socket closed (${code}) before ${tag}`)));
+        socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
+      }),
+  );
+
 // Raw frames, because the current decoder would read `t3` back as `weave`.
 it.live.each([
   { capabilities: null, worktreeProvider: "t3" },
-  { capabilities: "settingsSecretReferences,automations", worktreeProvider: "t3" },
+  {
+    capabilities:
+      "settingsSecretReferences,scheduledTaskSkippedStatus,peerLinkUnauthorizedStatus,terminalWorkspaceChangedError,scheduledTaskEventSchedule,assistantTextParts,automations",
+    worktreeProvider: "t3",
+  },
   { capabilities: WEAVE_WIRE_LITERALS_CAPABILITY, worktreeProvider: "weave" },
 ])(
-  "saves an old worktree provider name and answers in the names the client declared ($capabilities)",
+  "saves an old worktree provider name and sends config in the names the client declared ($capabilities)",
   ({ capabilities, worktreeProvider }) =>
     Effect.gen(function* () {
       const origin = yield* serveWsRoute({
         subject: "one-time-token",
-        scopes: [AuthSettingsWriteScope],
+        scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
       });
       const declared =
         capabilities === null
@@ -1186,37 +1237,17 @@ it.live.each([
       const socket = yield* openWebSocket(
         `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${declared}`,
       );
-      const exit = yield* Effect.promise(
-        () =>
-          new Promise<{ readonly _tag: string; readonly value?: { worktreeProvider?: string } }>(
-            (resolve) => {
-              socket.on("message", (data) => {
-                const message = JSON.parse(String(data)) as {
-                  readonly _tag: string;
-                  readonly requestId?: string;
-                  readonly exit?: {
-                    readonly _tag: string;
-                    readonly value?: { worktreeProvider?: string };
-                  };
-                };
-                if (message._tag === "Exit" && message.requestId === "1" && message.exit) {
-                  resolve(message.exit);
-                }
-              });
-              socket.send(
-                JSON.stringify({
-                  _tag: "Request",
-                  id: "1",
-                  tag: WS_METHODS.serverUpdateSettings,
-                  payload: { patch: { worktreeProvider: "t3" } },
-                  headers: [],
-                }),
-              );
-            },
-          ),
-      );
-      assert.equal(exit._tag, "Success");
-      assert.equal(exit.value?.worktreeProvider, worktreeProvider);
+      const saved = yield* rawRequest(socket, "1", WS_METHODS.serverUpdateSettings, {
+        patch: { worktreeProvider: "t3" },
+      });
+      assert.equal(saved.exit?._tag, "Success");
+      assert.equal(saved.exit?.value?.worktreeProvider, worktreeProvider);
+
+      const config = yield* rawRequest(socket, "2", WS_METHODS.subscribeServerConfig, {});
+      const snapshot = config.values?.[0];
+      assert.equal(config._tag, "Chunk");
+      assert.equal(snapshot?.type, "snapshot");
+      assert.nestedPropertyVal(snapshot?.config, "settings.worktreeProvider", worktreeProvider);
     }).pipe(Effect.scoped),
 );
 

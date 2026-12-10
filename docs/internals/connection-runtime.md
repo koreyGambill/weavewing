@@ -181,6 +181,13 @@ client reconnecting in a loop. Renaming a wire literal therefore takes three ste
   encoded responses at the socket, so services and stored data keep the new name.
 
 A value with no older equivalent maps to the nearest one the older client already
-shows. [`clientWireCompat.test.ts`](../../apps/server/src/clientWireCompat.test.ts)
-holds the literal sets clients built before the Weave rename accept, and fails when
-a guarded field can send a value outside them.
+shows. Removing a key an older client requires is the same problem: keep it on the
+wire with `RetiredKey` in `baseSchemas.ts`, which always encodes a fixed value and
+ignores it on decode, as `WaitingCounts.qa` and `ScheduledTaskWebhookEndpoint.url` do.
+
+The mappings serve the mobile build shipped before the Weave rename, until a newer
+one replaces it. Clients built after the rename decode both names, so a mapping must
+not change what they receive.
+[`clientWireCompat.test.ts`](../../apps/server/src/clientWireCompat.test.ts) holds the
+values that mobile build accepts for each mapped field, and fails when one can send a
+value outside them.

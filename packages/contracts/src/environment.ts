@@ -41,10 +41,7 @@ export const AUTOMATIONS_CLIENT_CAPABILITY = "automations";
 export const ASSISTANT_TEXT_PARTS_CAPABILITY = "assistantTextParts";
 /** The inbox may hold `bookmark` reminders; others receive them as `status-source` alerts. */
 export const BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY = "bookmarkReminderNotifications";
-/**
- * Values renamed or added with the Weave rename: `weave` where `t3` was, `unknown-weave` processes
- * and `report` alert sources. A client without it receives the older value.
- */
+/** Settings may name the `weave` worktree provider; others receive its pre-rename name `t3`. */
 export const WEAVE_WIRE_LITERALS_CAPABILITY = "weaveWireLiterals";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([

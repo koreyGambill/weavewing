@@ -8,8 +8,8 @@ import * as Effect from "effect/Effect";
 import type { RpcServer } from "effect/rpc";
 
 /**
- * Wire values the connected client declared through `clientCapabilities`. A client built before a
- * value existed decodes responses strictly, so one unknown value fails the whole response.
+ * Wire values the connected client declared through `clientCapabilities`. The mobile app built
+ * before the Weave rename decodes responses strictly, so one unknown value fails the whole response.
  */
 export interface ClientWireCapabilities {
   readonly weaveWireLiterals: boolean;
@@ -30,53 +30,33 @@ type WireObject = Readonly<Record<string, unknown>>;
 const isWireObject = (value: unknown): value is WireObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const rename =
-  (from: string, to: string): Mapper =>
-  (value) =>
-    value === from ? to : value;
-
-/** Applies `map` at `path` in an encoded value; `[]` steps into every array element. */
+/** Applies `map` at `path` in an encoded value, copying only what it changes. */
 const at = (path: ReadonlyArray<string>, map: Mapper): Mapper =>
   path.reduceRight<Mapper>(
-    (inner, key) =>
-      key === "[]"
-        ? (value) => (Array.isArray(value) ? value.map(inner) : value)
-        : (value) =>
-            isWireObject(value) && key in value ? { ...value, [key]: inner(value[key]) } : value,
+    (inner, key) => (value) => {
+      if (!isWireObject(value) || !(key in value)) return value;
+      const next = inner(value[key]);
+      return next === value[key] ? value : { ...value, [key]: next };
+    },
     map,
   );
 
-const pipeAll =
-  (...mappers: ReadonlyArray<Mapper>): Mapper =>
-  (value) =>
-    mappers.reduce((current, map) => map(current), value);
+const worktreeProvider = (path: ReadonlyArray<string>) =>
+  at([...path, "worktreeProvider"], (value) => (value === "weave" ? "t3" : value));
 
-const legacySettings = (path: ReadonlyArray<string>) =>
-  at([...path, "worktreeProvider"], rename("weave", "t3"));
+// The mobile inbox from before bookmark reminders knows no `bookmark` source. `status-source` is its
+// generic kind, and it opens a notification's thread from `threadId`, so the item keeps its link and
+// its place in the unread count.
+const legacyNotificationItem: Mapper = (item) =>
+  isWireObject(item) && isWireObject(item.source) && item.source.kind === "bookmark"
+    ? { ...item, source: { kind: "status-source", sourceId: item.source.bookmarkId } }
+    : item;
 
-const legacyConfig = (path: ReadonlyArray<string>) =>
-  pipeAll(
-    legacySettings([...path, "settings"]),
-    at(
-      [...path, "environment", "capabilities", "serverInstallation", "kind"],
-      rename("weave-launcher", "t3-launcher"),
-    ),
-  );
-
-// Older inboxes know no `report` or `bookmark` source. `status-source` is their generic kind, and
-// they open a notification's thread from its `threadId`, so the item keeps its link and its count.
-const legacyNotificationSource =
-  (client: ClientWireCapabilities): Mapper =>
-  (source) => {
-    if (!isWireObject(source)) return source;
-    if (source.kind === "report" && !client.weaveWireLiterals) {
-      return { kind: "status-source", sourceId: source.authorId };
-    }
-    if (source.kind === "bookmark" && !client.bookmarkReminderNotifications) {
-      return { kind: "status-source", sourceId: source.bookmarkId };
-    }
-    return source;
-  };
+const legacyNotificationItems: Mapper = (items) => {
+  if (!Array.isArray(items)) return items;
+  const next = items.map(legacyNotificationItem);
+  return next.some((item, index) => item !== items[index]) ? next : items;
+};
 
 /**
  * Maps each RPC response a client without a capability cannot decode to the values it knows, by
@@ -85,41 +65,17 @@ const legacyNotificationSource =
 export function legacyResponseMappers(client: ClientWireCapabilities): ReadonlyMap<string, Mapper> {
   const mappers = new Map<string, Mapper>();
   if (!client.weaveWireLiterals) {
-    const unknownProcess = rename("unknown-weave", "unknown-t3");
-    const insightCategory = rename("weave", "t3");
-    mappers.set(
-      WS_METHODS.subscribeServerConfig,
-      pipeAll(legacyConfig(["config"]), legacySettings(["payload", "settings"])),
+    const settings = worktreeProvider(["settings"]);
+    const updatedSettings = worktreeProvider(["payload", "settings"]);
+    const snapshotSettings = worktreeProvider(["config", "settings"]);
+    mappers.set(WS_METHODS.subscribeServerConfig, (event) =>
+      updatedSettings(snapshotSettings(event)),
     );
-    mappers.set(WS_METHODS.serverGetConfig, legacyConfig([]));
-    mappers.set(WS_METHODS.serverUpdateSettings, legacySettings([]));
-    mappers.set(
-      WS_METHODS.subscribeResourceTelemetry,
-      at(["processes", "[]", "category"], unknownProcess),
-    );
-    mappers.set(
-      WS_METHODS.serverGetResourceTelemetryHistory,
-      at(["topProcesses", "[]", "category"], unknownProcess),
-    );
-    mappers.set(
-      WS_METHODS.serverRetryResourceTelemetry,
-      at(["snapshot", "processes", "[]", "category"], unknownProcess),
-    );
-    mappers.set(
-      WS_METHODS.threadInsightsGet,
-      at(["footprints", "[]", "parts", "[]", "category"], insightCategory),
-    );
-    mappers.set(
-      WS_METHODS.threadContextGet,
-      at(["records", "[]", "instructions", "[]", "parts", "[]", "category"], insightCategory),
-    );
-    mappers.set(
-      WS_METHODS.threadDefaultContextGet,
-      at(["items", "[]", "category"], insightCategory),
-    );
+    mappers.set(WS_METHODS.serverGetConfig, settings);
+    mappers.set(WS_METHODS.serverUpdateSettings, worktreeProvider([]));
   }
-  if (!client.weaveWireLiterals || !client.bookmarkReminderNotifications) {
-    const notifications = at(["items", "[]", "source"], legacyNotificationSource(client));
+  if (!client.bookmarkReminderNotifications) {
+    const notifications = at(["items"], legacyNotificationItems);
     mappers.set(WS_METHODS.notificationsSubscribe, notifications);
     mappers.set(WS_METHODS.notificationsUpdate, notifications);
   }
