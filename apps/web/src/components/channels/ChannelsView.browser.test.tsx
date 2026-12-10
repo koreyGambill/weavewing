@@ -330,7 +330,10 @@ describe("a filter that shrinks the posts", () => {
       (id: number) =>
         selected(id)
           ? {}
-          : { acknowledgedAt: "2026-12-01T11:00:00.000Z", acknowledgedBy: "local-user" },
+          : {
+              acknowledgedAt: "2026-12-01T11:00:00.000Z",
+              acknowledgedBy: { kind: "user" as const, id: "local-user" },
+            },
     ],
   ] as const)("shows only the %s posts of a channel with older pages", async (label, fields) => {
     const posts = Array.from({ length: 120 }, (_, index) => post(index + 1, fields(index + 1)));
