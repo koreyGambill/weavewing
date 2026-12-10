@@ -1764,6 +1764,10 @@ it("copies a Feed report and opens its link and source thread", async () => {
   await action("Copy");
   await vi.waitFor(() => expect(clipboard.mock.calls[0]?.[0]).toMatch(/^Backup failed/));
   await action("Open link");
+  const confirmation = page.getByRole("dialog", { name: "example.com" });
+  await expect.element(confirmation).toBeVisible();
+  expect(open).not.toHaveBeenCalled();
+  await confirmation.getByRole("button", { name: "Open" }).click();
   expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
   await action("Open thread");
   await vi.waitFor(() =>
@@ -1946,22 +1950,17 @@ it("renders channel post labels literally and opens only safe web links", async 
   const node = feed.element();
   expect(node.textContent).toContain(channelName);
   expect(node.textContent).toContain(title);
-  const links = [...node.querySelectorAll("article a")];
-  expect(
-    links.map((link) => ({
-      text: link.textContent,
-      href: link.getAttribute("href"),
-      target: link.getAttribute("target"),
-      rel: link.getAttribute("rel"),
-    })),
-  ).toEqual([
-    {
-      text: linkLabel,
-      href: "https://example.com/report",
-      target: "_blank",
-      rel: "noopener noreferrer",
-    },
-  ]);
+  expect(node.querySelectorAll("article a")).toHaveLength(0);
+  expect(node.textContent).toContain("Local target");
+  expect(feed.getByRole("button", { name: "Local target" }).query()).toBeNull();
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
+  await feed.getByRole("button", { name: linkLabel, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "example.com" });
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().textContent).toContain("https://example.com/report");
+  expect(opened).not.toHaveBeenCalled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
   await feed.getByRole("button", { name: "Actions for Unsafe target" }).click();
   await expect.element(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
   expect(page.getByRole("menuitem", { name: "Open link" }).query()).toBeNull();
