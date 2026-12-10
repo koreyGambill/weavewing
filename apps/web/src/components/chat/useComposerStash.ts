@@ -254,7 +254,10 @@ export function useComposerStash(input: {
             contextId,
             kind: reference.kind === "element" ? "preview-annotation" : reference.kind,
           })
-        : reference.source;
+        : // A page answer restores only into its own thread; anywhere else its chip could not resolve.
+          reference.kind === "page-answer"
+          ? ""
+          : reference.source;
     });
     const currentPrompt = promptRef.current;
     const nextPrompt =
@@ -500,6 +503,7 @@ export function useComposerStash(input: {
       ...(replyTo ? [replyTo] : []),
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
+      ...(getComposerDraft(composerDraftTarget)?.pageAnswers ?? []),
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -615,6 +619,7 @@ export function useComposerStash(input: {
       setComposerDraftThreadContexts(stashTarget, []);
       setComposerDraftEnvironmentContexts(stashTarget, []);
       setComposerDraftReplyTo(stashTarget, null);
+      useComposerDraftStore.getState().setPageAnswers(stashTarget, []);
       for (const comment of composerReviewComments) {
         removeComposerDraftReviewComment(stashTarget, comment.id);
       }
