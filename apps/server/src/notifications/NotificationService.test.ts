@@ -1734,3 +1734,22 @@ it.effect("keeps subscriptions when settings omit them and refuses them on Alert
     assert.strictEqual(refused.reason, "invalid-input");
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("narrows a page to one thread past a post whose source does not parse", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    yield* service.postEvent(goalFinished("t1", "About t1"));
+    const broken = yield* service.postChannel(
+      { name: "Progress", title: "Broken source" },
+      { kind: "user", id: "owner" },
+    );
+    yield* sql`UPDATE notifications SET source_json = '{not json'
+      WHERE channel_id = ${broken.channelId} AND channel_sequence = ${broken.id}`;
+    const page = yield* service.pageChannel({ channelId: broken.channelId, threadId: "t1" });
+    assert.deepStrictEqual(
+      page.posts.map((post) => post.title),
+      ["About t1"],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);

@@ -881,9 +881,10 @@ const make = Effect.gen(function* () {
         AND (${postId} IS NULL OR channel_sequence = ${postId})
         AND (${input.unacknowledged !== true} OR (read_at IS NULL AND dismissed_at IS NULL AND ${awake(now)}))
         AND (${input.flagged !== true} OR flagged = 1)
-        AND (${threadId} IS NULL OR thread_id = ${threadId} OR (
-          json_extract(source_json, '$.authorKind') = 'agent'
-          AND json_extract(source_json, '$.authorId') = ${threadId}))
+        AND (${threadId} IS NULL OR thread_id = ${threadId} OR CASE WHEN json_valid(source_json)
+          THEN json_extract(source_json, '$.authorKind') = 'agent'
+            AND json_extract(source_json, '$.authorId') = ${threadId}
+          ELSE 0 END)
         AND ${retained(now)}
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
       const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
