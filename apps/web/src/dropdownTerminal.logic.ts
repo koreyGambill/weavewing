@@ -35,6 +35,39 @@ export function dropdownTerminalTarget(
   };
 }
 
+/** An environment a new drop-down session can open on; `unavailable` says why it cannot. */
+export interface DropdownTerminalEnvironmentChoice {
+  readonly target: DropdownTerminalTarget;
+  readonly unavailable: string | null;
+}
+
+/** This computer's environments first, each group in its connection order. */
+export function orderDropdownTerminalEnvironments<T extends DropdownTerminalEnvironmentChoice>(
+  choices: readonly T[],
+): T[] {
+  return choices.toSorted(
+    (left, right) => Number(left.target.external) - Number(right.target.external),
+  );
+}
+
+/**
+ * Where the new-session shortcut and Enter-to-create open a session: the active session's
+ * environment while it can open a terminal, else the first that can on this computer, else the
+ * first that can anywhere.
+ */
+export function dropdownTerminalNewSessionEnvironment<T extends DropdownTerminalEnvironmentChoice>(
+  choices: readonly T[],
+  activeEnvironmentId: EnvironmentId | null,
+): T | null {
+  const available = choices.filter((choice) => choice.unavailable === null);
+  return (
+    available.find((choice) => choice.target.environmentId === activeEnvironmentId) ??
+    available.find((choice) => !choice.target.external) ??
+    available[0] ??
+    null
+  );
+}
+
 /**
  * Terminal sessions are keyed by a thread id the server does not need to know, so each drop-down
  * tab keeps its terminals and tiles under its own id that no thread can take.

@@ -10,6 +10,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { installFakeEnvironment } from "../../test/fakeEnvironment";
+import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
@@ -50,6 +51,16 @@ vi.mock("../state/environments", async (load) => {
       environments: useSyncExternalStore(fixture.subscribe, () => fixture.environments),
     }),
     usePrimaryEnvironmentId: () => fixture.primary,
+  };
+});
+// Classify as the desktop app does, so environments behind its local backends are on this computer.
+vi.mock("../connection/desktopLocal", async (load) => {
+  const actual = await load<typeof import("../connection/desktopLocal")>();
+  return {
+    ...actual,
+    isEnvironmentOnThisComputer: (
+      target: Parameters<typeof actual.isEnvironmentOnThisComputer>[0],
+    ) => actual.isEnvironmentOnThisComputer(target, true),
   };
 });
 vi.mock("../state/session", async (load) => ({
@@ -174,10 +185,7 @@ function fixtureApp(controls?: React.ReactNode) {
 }
 
 const sessionPicker = () => page.getByRole("button", { name: /^Terminal session:/ });
-const openNewRemoteSessionMenu = async () => {
-  await sessionPicker().click();
-  await page.getByRole("menuitem", { name: "Remote session", exact: true }).click();
-};
+const openNewSessionMenu = () => sessionPicker().click();
 
 it("keeps each session’s machine across disconnects and reopening", async () => {
   using _environment = installFakeEnvironment([]);
@@ -222,7 +230,7 @@ it("keeps each session’s machine across disconnects and reopening", async () =
   await userEvent.keyboard("{Control>}a{/Control}t");
   await expect.poll(() => tabs.elements()).toHaveLength(2);
 
-  await openNewRemoteSessionMenu();
+  await openNewSessionMenu();
   await expect
     .element(page.getByRole("menuitem", { name: /No-folder machine/ }))
     .toHaveAttribute("aria-disabled", "true");
@@ -316,7 +324,9 @@ it("handles an outside click and keeps the toggle, shell and dialogs working", a
   const sessions = page.getByRole("menu", { name: "Terminal sessions" });
   await sessionPicker().click();
   await expect.element(sessions).toBeVisible();
-  await canvas.click();
+  const { width, height } = canvas.element().getBoundingClientRect();
+  // The open menu covers the shell's top-left, so click where it is not.
+  await canvas.click({ position: { x: width - 8, y: height - 8 } });
   await expect.element(sessions).not.toBeInTheDocument();
   await expect.element(terminal).toBeVisible();
   await canvas.click({ button: "right" });
@@ -370,7 +380,7 @@ it("keeps sessions' shells apart and supports switching, renaming and filtered c
 
   await pressMod("j");
   await expect.element(picker).toHaveAccessibleName("Terminal session: This PC | local-lab");
-  await openNewRemoteSessionMenu();
+  await openNewSessionMenu();
   await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
   const generated = useDropdownTerminalStore.getState().tabs[1]!.name;
   expect(generated).toMatch(/^[a-z]+-[a-z]+$/);
@@ -410,7 +420,8 @@ it("keeps sessions' shells apart and supports switching, renaming and filtered c
 
   await picker.click();
   await filter.fill("scratch");
-  await page.getByRole("menuitem", { name: "Create “scratch”", exact: true }).click();
+  await expect.element(page.getByText("Create “scratch” on", { exact: true })).toBeVisible();
+  await page.getByRole("menuitem", { name: "This PC", exact: true }).click();
   await expect.element(picker).toHaveAccessibleName("Terminal session: This PC | scratch");
   await expect.element(input).toHaveFocus();
   await pressMod("n");
@@ -536,7 +547,7 @@ it("applies a theme to the selected session without changing other sessions", as
   await dismissThemeMenu();
 
   await sessionPicker().click();
-  await page.getByRole("menuitem", { name: "New local session", exact: true }).click();
+  await page.getByRole("menuitem", { name: "This PC", exact: true }).click();
   await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
   await openStyle();
   await page.getByRole("menuitemradio", { name: "Iris", exact: true }).click();
@@ -607,36 +618,95 @@ it("keeps the drop-down open after closing the last terminal", async () => {
   await expect.element(terminal.getByRole("textbox", { name: "Terminal input" })).toHaveFocus();
 });
 
-it("creates remote sessions after machine selection and defaults new sessions to local", async () => {
+it("lists every environment to start a session on and opens new ones where the active session runs", async () => {
   using _environment = installFakeEnvironment([]);
   setup();
   await using screen = await render(fixtureApp());
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await pressMod("j");
   const picker = sessionPicker();
-  const openRemote = async () => {
-    await picker.click();
-    await page.getByRole("menuitem", { name: "Remote session" }).click();
-    await expect
-      .element(page.getByRole("menuitem", { name: "Build machine", exact: true }))
-      .toBeVisible();
-  };
-  await openRemote();
-  await userEvent.keyboard("{Escape}{Escape}");
+  await picker.click();
+  await expect.element(page.getByText("New session on", { exact: true })).toBeVisible();
+  const rows = page
+    .getByRole("group", { name: "New session on" })
+    .getByRole("menuitem")
+    .elements()
+    .map((row) => row.textContent);
+  expect(rows[0]).toMatch(/^This PC/);
+  expect(rows.slice(1)).toEqual(["Build machine", "No-folder machine", "Read-only machine"]);
+  await userEvent.keyboard("{Escape}");
   expect(useDropdownTerminalStore.getState().tabs).toHaveLength(1);
-  await openRemote();
+
+  await picker.click();
   await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
   await expect.element(picker).toHaveAccessibleName(/^Terminal session: Build machine/);
-  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(2);
-  await picker.click();
-  await page.getByRole("menuitem", { name: "New local session", exact: true }).click();
-  await expect.element(picker).toHaveAccessibleName(/^Terminal session: This PC/);
-  expect(useDropdownTerminalStore.getState().tabs).toHaveLength(3);
+  await pressMod("n");
+  await expect.poll(() => useDropdownTerminalStore.getState().tabs).toHaveLength(3);
+  expect(useDropdownTerminalStore.getState().tabs.at(-1)!.target?.environmentId).toBe("remote");
 
-  await openRemote();
+  await picker.click();
   await page.getByRole("menuitem", { name: "Add connection", exact: true }).click();
   expect(navigate).toHaveBeenCalledWith({ to: "/settings/connections", hash: "connect-computer" });
   expect(useDropdownTerminalStore.getState().tabs).toHaveLength(3);
+});
+
+it("starts sessions on each of two environments on this computer", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const wsl = EnvironmentId.make("wsl");
+  const pc = fixture.environments[0]!;
+  fixture.permitted.add(wsl);
+  fixture.environments = [
+    pc,
+    {
+      ...pc,
+      environmentId: wsl,
+      label: "WSL",
+      entry: {
+        target: new BearerConnectionTarget({
+          environmentId: wsl,
+          label: "WSL",
+          connectionId: desktopLocalConnectionId("wsl:Ubuntu"),
+        }),
+      },
+    } as EnvironmentPresentation,
+    ...fixture.environments.slice(1),
+  ];
+  await using _screen = await render(fixtureApp());
+  await pressMod("j");
+  const picker = sessionPicker();
+  const tabs = () => useDropdownTerminalStore.getState().tabs;
+
+  await picker.click();
+  await page.getByRole("menuitem", { name: "WSL", exact: true }).click();
+  await expect.element(picker).toHaveAccessibleName(/^Terminal session: WSL/);
+  expect(tabs().at(-1)!.target?.environmentId).toBe(wsl);
+
+  await picker.click();
+  await page.getByRole("menuitem", { name: "This PC", exact: true }).click();
+  await expect.element(picker).toHaveAccessibleName(/^Terminal session: This PC/);
+  expect(tabs().at(-1)!.target?.environmentId).toBe(local);
+
+  await pressMod("2");
+  await expect.element(picker).toHaveAccessibleName(/^Terminal session: WSL/);
+  await picker.click();
+  await page.getByRole("textbox", { name: "Filter sessions" }).fill("deploy");
+  await expect.element(page.getByText("Create “deploy” on", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(picker).toHaveAccessibleName("Terminal session: WSL | deploy");
+  expect(tabs().find(({ name }) => name === "deploy")!.target?.environmentId).toBe(wsl);
+});
+
+it("shows a single new-session row when one environment is connected", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  fixture.environments = fixture.environments.slice(0, 1);
+  await using _screen = await render(fixtureApp());
+  await pressMod("j");
+  await sessionPicker().click();
+  await expect.element(page.getByText("New session on", { exact: true })).not.toBeInTheDocument();
+  await page.getByRole("menuitem", { name: "New session", exact: true }).click();
+  await expect.poll(() => useDropdownTerminalStore.getState().tabs).toHaveLength(2);
 });
 
 it("starts new tabs in the machine home and inherits the source directory for splits", async () => {
@@ -697,7 +767,7 @@ it("starts new tabs in the machine home and inherits the source directory for sp
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.at(-1),
   ).toMatchObject({ launchContext: { inheritCwdFromTerminalId: "project" } });
 
-  await openNewRemoteSessionMenu();
+  await openNewSessionMenu();
   await page.getByRole("menuitem", { name: "Build machine", exact: true }).click();
   const remoteTab = useDropdownTerminalStore.getState().tabs[1]!;
   await expect.poll(() => terminalPaths(remote, remoteTab.id)).toEqual(["/home/remote"]);

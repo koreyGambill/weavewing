@@ -42,9 +42,12 @@ import {
   clampDropdownTerminalHeight,
   DROPDOWN_TERMINAL_DEFAULT_HEIGHT,
   dropdownTerminalRef,
+  dropdownTerminalNewSessionEnvironment,
   dropdownTerminalTabAt,
   dropdownTerminalTarget,
   dropdownTerminalToFocus,
+  type DropdownTerminalEnvironmentChoice,
+  orderDropdownTerminalEnvironments,
 } from "../dropdownTerminal.logic";
 import {
   activeDropdownTerminalTab,
@@ -114,8 +117,9 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
-  MenuItemDetail,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
@@ -357,30 +361,19 @@ function DropdownTerminalThemePicker({
   );
 }
 
-type DropdownTerminalMachine = {
-  target: DropdownTerminalTarget;
-  unavailable: string | null;
-  kind: EnvironmentMachineKind;
-};
+interface DropdownTerminalMachine extends DropdownTerminalEnvironmentChoice {
+  readonly kind: EnvironmentMachineKind;
+}
 
-function DropdownTerminalMachineItems({
-  machines,
-  onChoose,
-}: {
-  machines: readonly DropdownTerminalMachine[];
-  onChoose: (machine: DropdownTerminalTarget) => void;
-}) {
-  return machines.map(({ target, unavailable, kind }) => (
-    <MenuItem
-      key={target.environmentId}
-      disabled={unavailable !== null}
-      onClick={() => onChoose(target)}
-    >
-      <EnvironmentMachineIcon kind={kind} aria-hidden />
-      <span className="min-w-0 wrap-anywhere">{target.label}</span>
-      {unavailable && <MenuItemDetail>{unavailable}</MenuItemDetail>}
-    </MenuItem>
-  ));
+/** A disabled item ignores the pointer, so its reason hangs on a wrapper that still gets hover. */
+function UnavailableReason({ reason, children }: { reason: string | null; children: ReactNode }) {
+  if (reason === null) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<div className="flex flex-col" />}>{children}</TooltipTrigger>
+      <TooltipPopup side="right">{reason}</TooltipPopup>
+    </Tooltip>
+  );
 }
 
 function DropdownTerminalSessionPicker(props: {
@@ -394,6 +387,7 @@ function DropdownTerminalSessionPicker(props: {
   machineKind: (target: DropdownTerminalTarget) => EnvironmentMachineKind;
   keybindings: ResolvedKeybindingsConfig;
   machines: readonly DropdownTerminalMachine[];
+  newSessionMachine: DropdownTerminalMachine | null;
   onAddConnection: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -423,9 +417,6 @@ function DropdownTerminalSessionPicker(props: {
     skipTriggerFocus.current = id !== props.activeTab?.id;
     useDropdownTerminalStore.getState().selectTab(id);
   };
-  const localMachine = props.machines.find(
-    ({ target, unavailable }) => !target.external && unavailable === null,
-  );
   const addSession = (machine: DropdownTerminalTarget) => {
     skipTriggerFocus.current = true;
     useDropdownTerminalStore.getState().addTab(machine, undefined, query);
@@ -433,7 +424,25 @@ function DropdownTerminalSessionPicker(props: {
   };
   if (!props.activeTab) return null;
   const activeTab = props.activeTab;
-  const remoteMachines = props.machines.filter(({ target }) => target.external);
+  const typedName = query.trim();
+  const newSessionKeys = typedName
+    ? "Enter"
+    : shortcutLabelForCommand(props.keybindings, "terminal.dropdownNewSession");
+  const newSessionItem = (machine: DropdownTerminalMachine, label: ReactNode) => (
+    <UnavailableReason key={machine.target.environmentId} reason={machine.unavailable}>
+      <MenuItem
+        disabled={machine.unavailable !== null}
+        aria-description={machine.unavailable ?? undefined}
+        onClick={() => addSession(machine.target)}
+      >
+        <EnvironmentMachineIcon kind={machine.kind} aria-hidden />
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+        {machine === props.newSessionMachine && newSessionKeys && (
+          <MenuShortcut aria-hidden>{newSessionKeys}</MenuShortcut>
+        )}
+      </MenuItem>
+    </UnavailableReason>
+  );
   if (renamingId === activeTab.id)
     return (
       <input
@@ -551,7 +560,8 @@ function DropdownTerminalSessionPicker(props: {
                 ? sessions[0]
                 : sessions.find(({ tab }) => tab.id === activeTab.id);
               if (next) selectSession(next.tab.id);
-            } else if (search && localMachine) addSession(localMachine.target);
+            } else if (search && props.newSessionMachine)
+              addSession(props.newSessionMachine.target);
             setOpen(false);
           }}
         />
@@ -640,33 +650,21 @@ function DropdownTerminalSessionPicker(props: {
           {sessions.length === 0 && <MenuItem disabled>No matching sessions</MenuItem>}
         </MenuRadioGroup>
         <MenuSeparator />
-        <MenuItem
-          disabled={!localMachine}
-          onClick={() => localMachine && addSession(localMachine.target)}
-        >
+        {props.machines.length === 1 ? (
+          newSessionItem(props.machines[0]!, typedName ? `Create “${typedName}”` : "New session")
+        ) : props.machines.length > 1 ? (
+          <MenuGroup>
+            <MenuGroupLabel>
+              {typedName ? `Create “${typedName}” on` : "New session on"}
+            </MenuGroupLabel>
+            {props.machines.map((machine) => newSessionItem(machine, machine.target.label))}
+          </MenuGroup>
+        ) : null}
+        <MenuSeparator />
+        <MenuItem onClick={props.onAddConnection}>
           <Plus />
-          {query.trim() ? `Create “${query.trim()}”` : "New local session"}
-          <MenuShortcut aria-hidden>
-            {shortcutLabelForCommand(props.keybindings, "terminal.dropdownNewSession")}
-          </MenuShortcut>
+          Add connection
         </MenuItem>
-        <MenuSub>
-          <MenuSubTrigger>
-            <Plus />
-            Remote session
-          </MenuSubTrigger>
-          <MenuSubPopup>
-            <DropdownTerminalMachineItems machines={remoteMachines} onChoose={addSession} />
-            {remoteMachines.length === 0 && (
-              <MenuItem disabled>No connected remote computers</MenuItem>
-            )}
-            <MenuSeparator />
-            <MenuItem onClick={props.onAddConnection}>
-              <Plus />
-              Add connection
-            </MenuItem>
-          </MenuSubPopup>
-        </MenuSub>
       </MenuPopup>
     </Menu>
   );
@@ -1159,15 +1157,21 @@ function DropdownTerminalPanel() {
     )?.serverConfig;
     return config ? resolveEnvironmentMachineKind(config) : target.external ? "server" : "desktop";
   };
-  const machineChoices = connected.map((entry) => ({
-    kind: resolveEnvironmentMachineKind(entry.serverConfig),
-    target: dropdownTerminalTarget(entry, primaryEnvironmentId, isElectron),
-    unavailable: !terminalHome(entry)
-      ? "No starting directory"
-      : !allowed.has(entry.environmentId)
-        ? "Terminal permission required"
-        : null,
-  }));
+  const machineChoices: DropdownTerminalMachine[] = orderDropdownTerminalEnvironments(
+    connected.map((entry) => ({
+      kind: resolveEnvironmentMachineKind(entry.serverConfig),
+      target: dropdownTerminalTarget(entry, primaryEnvironmentId, isElectron),
+      unavailable: !terminalHome(entry)
+        ? "No starting directory"
+        : !allowed.has(entry.environmentId)
+          ? "Terminal permission required"
+          : null,
+    })),
+  );
+  const newSessionMachine = dropdownTerminalNewSessionEnvironment(
+    machineChoices,
+    targetEnvironmentId,
+  );
   const panelRef = useRef<HTMLElement>(null);
   const { animation: expansion } = usePanelExpansionMotion(panelRef, expanded, "top left");
   const onSessionShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -1194,10 +1198,8 @@ function DropdownTerminalPanel() {
     if (command === "terminal.dropdownNewSession") {
       event.preventDefault();
       event.stopPropagation();
-      const local = machineChoices.find(
-        ({ target, unavailable }) => !target.external && unavailable === null,
-      );
-      if (local && !event.repeat) useDropdownTerminalStore.getState().addTab(local.target);
+      if (newSessionMachine && !event.repeat)
+        useDropdownTerminalStore.getState().addTab(newSessionMachine.target);
       return true;
     }
     const tab = command === null ? null : dropdownTerminalTabAt(tabs, Number(command.at(-1)));
@@ -1365,6 +1367,7 @@ function DropdownTerminalPanel() {
           machineKind={machineKind}
           keybindings={keybindings}
           machines={machineChoices}
+          newSessionMachine={newSessionMachine}
           onAddConnection={addConnection}
         />
         {target ? (
@@ -1451,17 +1454,18 @@ function DropdownTerminalPanel() {
         <div className="m-auto flex max-h-full flex-col gap-2 overflow-y-auto p-4">
           <h3 className="text-sm font-medium">Choose computer</h3>
           {machineChoices.map(({ target, unavailable, kind }) => (
-            <Button
-              key={target.environmentId}
-              variant="secondary"
-              size="sm"
-              disabled={unavailable !== null}
-              aria-description={unavailable ?? undefined}
-              onClick={() => useDropdownTerminalStore.getState().addTab(target)}
-            >
-              <EnvironmentMachineIcon kind={kind} aria-hidden />
-              {target.label}
-            </Button>
+            <UnavailableReason key={target.environmentId} reason={unavailable}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={unavailable !== null}
+                aria-description={unavailable ?? undefined}
+                onClick={() => useDropdownTerminalStore.getState().addTab(target)}
+              >
+                <EnvironmentMachineIcon kind={kind} aria-hidden />
+                {target.label}
+              </Button>
+            </UnavailableReason>
           ))}
           {machineChoices.length === 0 && (
             <p className="text-sm text-muted-foreground">No connected machines</p>

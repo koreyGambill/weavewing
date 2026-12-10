@@ -7,10 +7,12 @@ import { EnvironmentId, ThreadId } from "@weave/contracts";
 import {
   clampDropdownTerminalHeight,
   dropdownTerminalMoveTargets,
+  dropdownTerminalNewSessionEnvironment,
   dropdownTerminalTabAt,
   dropdownTerminalTarget,
   dropdownTerminalToFocus,
   nextDropdownTerminalSessionName,
+  orderDropdownTerminalEnvironments,
   restoreDropdownTerminalTabs,
 } from "./dropdownTerminal.logic";
 import { desktopLocalConnectionId } from "./connection/desktopLocal";
@@ -204,5 +206,49 @@ describe("drop-down tabs", () => {
     expect(dropdownTerminalTabAt(tabs, 2)?.id).toBe("b");
     expect(dropdownTerminalTabAt(tabs, 4)).toBeNull();
     expect(dropdownTerminalTabAt(tabs, 9)?.id).toBe("c");
+  });
+});
+
+describe("dropdownTerminalNewSessionEnvironment", () => {
+  const choice = (id: string, external: boolean, unavailable: string | null = null) => ({
+    target: { environmentId: EnvironmentId.make(id), label: id, external },
+    unavailable,
+  });
+  const windows = choice("windows", false);
+  const wsl = choice("wsl", false);
+  const server = choice("server", true);
+  const pick = (choices: ReadonlyArray<ReturnType<typeof choice>>, active: string | null) =>
+    dropdownTerminalNewSessionEnvironment(
+      choices,
+      active === null ? null : EnvironmentId.make(active),
+    )?.target.environmentId ?? null;
+
+  it("opens on the active session's environment, even a second one on this computer", () => {
+    expect(pick([windows, wsl, server], "wsl")).toBe("wsl");
+    expect(pick([windows, wsl, server], "server")).toBe("server");
+  });
+
+  it("falls back to this computer, then anywhere, when the active one cannot open a terminal", () => {
+    const wslDown = choice("wsl", false, "No starting directory");
+    expect(pick([server, windows, wslDown], "wsl")).toBe("windows");
+    expect(pick([server, windows], null)).toBe("windows");
+    expect(pick([server, windows], "gone")).toBe("windows");
+    expect(pick([server, choice("windows", false, "Terminal permission required")], null)).toBe(
+      "server",
+    );
+  });
+
+  it("finds nothing when no environment can open a terminal", () => {
+    expect(pick([], null)).toBeNull();
+    expect(pick([choice("wsl", false, "No starting directory")], "wsl")).toBeNull();
+  });
+
+  it("orders this computer's environments first and keeps each group's order", () => {
+    const other = choice("laptop", true);
+    expect(
+      orderDropdownTerminalEnvironments([server, windows, other, wsl]).map(
+        ({ target }) => target.environmentId,
+      ),
+    ).toEqual(["windows", "wsl", "server", "laptop"]);
   });
 });
