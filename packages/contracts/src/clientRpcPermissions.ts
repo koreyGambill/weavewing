@@ -162,11 +162,12 @@ export function clientRpcRequiredScopes(
   if (method === ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff) {
     return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
   }
-  if (
-    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
-    (input as { type?: unknown } | undefined)?.type === "thread.transfer"
-  ) {
-    return [AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
+  if (method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand) {
+    const type = (input as { type?: unknown } | undefined)?.type;
+    if (type === "thread.transfer")
+      return [AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
+    // The server's rule for every dispatch; guarded here so the start page can tell a reader.
+    if (type === "thread.create") return [AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.threadsHandoffToWorktree) {
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];

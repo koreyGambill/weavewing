@@ -628,6 +628,18 @@ it.effect("requires both access management and thread permissions to hand off a 
   }),
 );
 
+it.effect("requires the destination operate grant to create a thread", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    const dispatch = createCommandPermissions(runtime, ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
+    const command = { type: "thread.create" };
+    registry.set(sessions(env), withScopes([AuthOrchestrationReadScope]));
+    expect(registry.get(dispatch.permissionAtom(env, command))).toBe(false);
+    registry.set(sessions(env), withScopes([AuthOrchestrationOperateScope]));
+    expect(registry.get(dispatch.permissionAtom(env, command))).toBe(true);
+  }),
+);
+
 it.effect("requires access management to answer a link request", () =>
   Effect.gen(function* () {
     const registry = yield* setup;
