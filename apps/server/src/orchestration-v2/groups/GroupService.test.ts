@@ -1011,6 +1011,14 @@ it.effect("posts a finished goal and initiative to subscribed channels once, abo
         { type: "membership.add", groupId: first, threadId: parentThread },
         { type: "group.set-lead", groupId: first, threadId: parentThread },
         { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Trace" },
+        {
+          type: "group.create",
+          groupId: second,
+          parentId: first,
+          kind: "goal",
+          name: "Dashboards",
+        },
+        { type: "group.create", groupId: third, parentId: first, kind: "goal", name: "Alerts" },
       ],
     });
     const finish = (commandId: string, groupId: GroupId) =>
@@ -1023,6 +1031,7 @@ it.effect("posts a finished goal and initiative to subscribed channels once, abo
       commandId: CommandId.make("rename-finished-goal"),
       commands: [{ type: "group.rename", groupId: goalId, name: "Trace requests" }],
     });
+    yield* finish("finish-second-goal", second);
     yield* finish("finish-initiative", first);
     const channels = yield* notifications.listChannels();
     const page = (slug: string) =>
@@ -1034,6 +1043,16 @@ it.effect("posts a finished goal and initiative to subscribed channels once, abo
           ),
         );
     assert.deepStrictEqual(yield* page("progress"), [
+      {
+        title: "Dashboards",
+        body: "",
+        event: {
+          kind: "goal-finished",
+          subject: parentThread,
+          threadId: parentThread,
+          groupId: second,
+        },
+      },
       {
         title: "Trace",
         body: "",
@@ -1048,7 +1067,7 @@ it.effect("posts a finished goal and initiative to subscribed channels once, abo
     assert.deepStrictEqual(yield* page("milestones"), [
       {
         title: "Reliability",
-        body: "1 goal finished: Trace requests.",
+        body: "2 goals finished: Trace requests, Dashboards.",
         event: {
           kind: "initiative-done",
           subject: parentThread,

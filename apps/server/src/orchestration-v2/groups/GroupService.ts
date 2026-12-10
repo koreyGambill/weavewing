@@ -122,18 +122,23 @@ function finishedEvents(
     if (group.kind !== "goal" && group.kind !== "initiative") continue;
     const parent = group.parentId === null ? undefined : current.get(group.parentId);
     const threadId = localThread(group) ?? (group.kind === "goal" ? localThread(parent) : null);
-    const goals = after.groups.filter(
-      (child) => child.parentId === group.id && child.kind === "goal" && child.status === "done",
+    const children = after.groups.filter(
+      (child) => child.parentId === group.id && child.kind === "goal",
     );
+    const goals = children.filter((child) => child.status === "done");
+    const count =
+      goals.length === 1
+        ? "1 goal"
+        : goals.length === children.length
+          ? `All ${goals.length} goals`
+          : `${goals.length} goals`;
     events.push({
       kind: group.kind === "goal" ? "goal-finished" : "initiative-done",
       subject: (threadId === null ? undefined : threadTitles.get(threadId)) ?? group.name,
       title: group.name,
       ...(group.kind === "initiative" && goals.length > 0
         ? {
-            body: `${goals.length === 1 ? "1 goal" : `All ${goals.length} goals`} finished: ${goals
-              .map((goal) => goal.name)
-              .join(", ")}.`,
+            body: `${count} finished: ${goals.map((goal) => goal.name).join(", ")}.`,
           }
         : {}),
       threadId,
