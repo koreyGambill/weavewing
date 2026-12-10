@@ -1,5 +1,7 @@
 import {
+  AuthAccessReadScope,
   AuthAccessWriteScope,
+  type AuthEnvironmentScope,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
@@ -226,6 +228,49 @@ it("keeps the throughput summary's host and process measurements behind diagnost
     AuthDiagnosticsReadScope,
   ]);
 });
+
+it.effect.each([
+  { scopes: [AuthDiagnosticsReadScope], missing: AuthAccessReadScope },
+  { scopes: [AuthAccessReadScope], missing: AuthDiagnosticsReadScope },
+])(
+  "refuses connection attempts to a caller without $missing before the handler runs",
+  ({ scopes, missing }) =>
+    Effect.gen(function* () {
+      const tested = [WS_METHODS.serverListConnectionAttempts] as const;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+            !(tested as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const handled: Array<string> = [];
+      const listed = Effect.sync(() => handled.push("list")).pipe(Effect.as({ attempts: [] }));
+      const client = (granted: ReadonlyArray<AuthEnvironmentScope>) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              group.toLayerHandler(WS_METHODS.serverListConnectionAttempts, () => listed),
+              RpcAuthorization.layer(granted),
+            ),
+          ),
+        );
+
+      expect(
+        yield* (yield* client(scopes))
+          [WS_METHODS.serverListConnectionAttempts]({})
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "EnvironmentAuthorizationError", requiredPermission: missing });
+      expect(handled).toEqual([]);
+      const permitted = yield* client([AuthDiagnosticsReadScope, AuthAccessReadScope]);
+      expect(yield* permitted[WS_METHODS.serverListConnectionAttempts]({})).toEqual({
+        attempts: [],
+      });
+      expect(clientRpcRequiredScopes(WS_METHODS.serverListConnectionAttempts, {})).toEqual([
+        AuthDiagnosticsReadScope,
+        AuthAccessReadScope,
+      ]);
+    }),
+);
 
 it("requires source control and thread operation to hand a thread off to a worktree", () => {
   const input = { threadId: "thread-1", branch: "feature/handoff" };

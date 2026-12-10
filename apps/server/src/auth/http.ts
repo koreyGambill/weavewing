@@ -20,7 +20,7 @@ import {
   EnvironmentAuthenticatedPrincipal,
   mcpClientScopes,
 } from "@weave/contracts";
-import type { AuthEnvironmentScope, DpopFailureReason } from "@weave/contracts";
+import type { AuthEnvironmentScope, AuthSessionId, DpopFailureReason } from "@weave/contracts";
 import { parseOAuthScope } from "@weave/shared/oauthScope";
 import { causeErrorTag } from "@weave/shared/observability";
 import * as DateTime from "effect/DateTime";
@@ -37,10 +37,12 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
-import { recordConnectionAttempt } from "./connectionAttempts.ts";
-import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
+import { rejectedCredentialOutcome } from "./connectionAttempts.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { clientAuthInvalidReason, readClientWireCapabilities } from "../clientWireCompat.ts";
+
+const isEnvironmentScopeRequiredError = Schema.is(EnvironmentScopeRequiredError);
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -140,8 +142,7 @@ export function failEnvironmentInvalidRequest(reason: EnvironmentRequestInvalidR
 }
 
 export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope) {
-  return recordScopeRejection(requiredScope).pipe(
-    Effect.andThen(currentEnvironmentTraceId),
+  return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
       Effect.fail(
         new EnvironmentScopeRequiredError({
@@ -154,20 +155,31 @@ export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope
   );
 }
 
-// Optional services keep this helper usable from every handler without widening its requirements;
-// the server always provides both on HTTP routes.
-const recordScopeRejection = Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
-  const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
-  const repository = yield* Effect.serviceOption(ConnectionAttempts.ConnectionAttemptsRepository);
-  if (Option.isNone(request) || Option.isNone(repository)) return;
-  const session = yield* Effect.serviceOption(EnvironmentAuthenticatedPrincipal);
-  yield* recordConnectionAttempt(repository.value, request.value, "http", {
+/** Records a request refused for a missing permission, naming the session that lacked it. */
+export const recordScopeRefusal = Effect.fn("ConnectionAttemptLog.recordScopeRefusal")(function* (
+  requiredPermission: string,
+  sessionId: AuthSessionId,
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+  yield* attemptLog.record(request, {
     outcome: "insufficient_scope",
     status: 403,
-    detail: requiredScope,
-    ...(Option.isSome(session) ? { sessionId: session.value.sessionId } : {}),
+    detail: requiredPermission,
+    sessionId,
   });
 });
+
+// Records an exchange or sign-in refused before any session exists; never reads the credential.
+const recordRejectedExchange =
+  (attemptLog: ConnectionAttemptLog.ConnectionAttemptLog["Service"]) => (error: unknown) =>
+    EnvironmentAuth.isServerAuthCredentialError(error) ||
+    EnvironmentAuth.isServerAuthInvalidRequestError(error) ||
+    EnvironmentAuth.isServerAuthInternalError(error)
+      ? HttpServerRequest.HttpServerRequest.pipe(
+          Effect.flatMap((request) => attemptLog.record(request, rejectedCredentialOutcome(error))),
+        )
+      : Effect.void;
 
 function failEnvironmentOperationForbidden(reason: "current_session_revoke_not_allowed") {
   return currentEnvironmentTraceId.pipe(
@@ -215,6 +227,7 @@ export const authenticateMediaRequest =
       ),
     );
     if (!session.scopes.includes(requiredScope)) {
+      yield* recordScopeRefusal(requiredScope, session.sessionId);
       return yield* failEnvironmentScopeRequired(requiredScope);
     }
     return session;
@@ -276,6 +289,7 @@ export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
     return (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
@@ -295,6 +309,17 @@ export const layerAuthenticatedAuth = Layer.effect(
             ...session,
             scopes: new Set(session.scopes),
           }),
+          // Every authenticated API route passes here, so it is the one place to see its refusals.
+          Effect.tapError((error) =>
+            isEnvironmentScopeRequiredError(error)
+              ? attemptLog.record(request, {
+                  outcome: "insufficient_scope",
+                  status: 403,
+                  detail: error.requiredPermission ?? error.requiredScope,
+                  sessionId: session.sessionId,
+                })
+              : Effect.void,
+          ),
         );
       }).pipe(Effect.catchTags({ EnvironmentAuthInvalidError: appendDpopChallengeOnUnauthorized }));
   }),
@@ -305,6 +330,7 @@ export const layer = HttpApiBuilder.group(
   "auth",
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const recordRejected = recordRejectedExchange(yield* ConnectionAttemptLog.ConnectionAttemptLog);
     const sessions = yield* SessionStore.SessionStore;
 
     return handlers
@@ -383,6 +409,7 @@ export const layer = HttpApiBuilder.group(
             yield* appendCredentialResponseHeaders;
             return result.response;
           },
+          Effect.tapError(recordRejected),
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),
@@ -405,12 +432,14 @@ export const layer = HttpApiBuilder.group(
                 ? undefined
                 : (parseOAuthScope(args.payload.scope)?.filter(Schema.is(AuthGrantScope)) ?? null);
             if (requestedScopes === null || requestedScopes?.length === 0) {
+              yield* recordRejected(new EnvironmentAuth.ServerAuthInvalidScopeError({}));
               return yield* failEnvironmentInvalidRequest("invalid_scope");
             }
             // Not recorded: a replayer also holds the subject token and could sign its own proof.
             // Recording would let anyone write replay state to disk.
             const proof = args.headers.dpop
               ? yield* checkRequestDpopProof({ request }).pipe(
+                  Effect.tapError(recordRejected),
                   Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
                     appendDpopChallengeHeader.pipe(
                       Effect.andThen(
@@ -427,21 +456,23 @@ export const layer = HttpApiBuilder.group(
                 )
               : undefined;
             yield* appendCredentialResponseHeaders;
-            return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
-              args.payload.subject_token,
-              requestedScopes,
-              deriveAuthClientMetadata({
-                request,
-                presented: {
-                  ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
-                  ...(args.payload.client_device_type
-                    ? { deviceType: args.payload.client_device_type }
-                    : {}),
-                  ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
-                },
-              }),
-              proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
-            );
+            return yield* serverAuth
+              .exchangeBootstrapCredentialForAccessToken(
+                args.payload.subject_token,
+                requestedScopes,
+                deriveAuthClientMetadata({
+                  request,
+                  presented: {
+                    ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
+                    ...(args.payload.client_device_type
+                      ? { deviceType: args.payload.client_device_type }
+                      : {}),
+                    ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
+                  },
+                }),
+                proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
+              )
+              .pipe(Effect.tapError(recordRejected));
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(

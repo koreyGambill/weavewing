@@ -25,11 +25,12 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -348,36 +349,151 @@ it.live("answers an expired session's ticket request by what the client declared
   ),
 );
 
-it.effect("records a request refused for a missing scope", () =>
+// The web handler runs on its own runtime, so this test shares one built auth context with it.
+it.live("records refused exchanges and scopes from the real routes without storing a code", () =>
   Effect.gen(function* () {
-    const repository = yield* ConnectionAttempts.ConnectionAttemptsRepository;
-    const request = HttpServerRequest.fromWeb(
-      new Request("http://127.0.0.1/api/auth/pairing-token", { method: "POST" }),
+    const random = yield* SecureRandom.SecureRandom;
+    const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
+      get: () => Effect.succeedNone,
+      set: () => Effect.void,
+      create: () => Effect.void,
+      getOrCreateRandom: () => Effect.die("Not used by these routes."),
+      remove: () => Effect.void,
+    });
+    const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+      Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
     );
-
-    const refused = yield* Effect.flip(
-      AuthHttp.failEnvironmentScopeRequired("access:write").pipe(
-        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+    const auth = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ServerEnvironment.layerIdentity),
+        Layer.provide(layerConfig),
       ),
     );
-
-    expect(refused._tag).toBe("EnvironmentScopeRequiredError");
-    expect((yield* repository.listRecent({})).attempts).toMatchObject([
-      {
-        transport: "http",
+    const serverAuth = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+    const sql = Context.get(auth, SqlClient.SqlClient);
+    const reader = yield* serverAuth.issueSession({ scopes: ["orchestration:read"] });
+    const pairing = yield* serverAuth.issuePairingCredential({ scopes: ["orchestration:read"] });
+    const unknownCode = "unknown-pairing-code-0123456789";
+    const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(Layer.succeedContext(auth)),
+      Layer.provideMerge(
+        HttpPlatform.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(Etag.layerWeak),
+        ),
+      ),
+    );
+    const exchange = (fields: Record<string, string>, headers?: Record<string, string>) =>
+      new Request("http://127.0.0.1/oauth/token", {
         method: "POST",
+        headers: { host: "127.0.0.1", ...headers },
+        body: new URLSearchParams({
+          grant_type: AuthTokenExchangeGrantType,
+          subject_token_type: AuthEnvironmentBootstrapTokenType,
+          requested_token_type: AuthAccessTokenType,
+          ...fields,
+        }),
+      });
+
+    const statuses = yield* Effect.acquireUseRelease(
+      Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+      (environment) =>
+        Effect.promise(async () => [
+          (
+            await environment.handler(
+              postJson(
+                "/api/auth/pairing-token",
+                { scopes: ["orchestration:read"] },
+                { authorization: `Bearer ${reader.token}` },
+              ),
+              requestContext,
+            )
+          ).status,
+          (await environment.handler(exchange({ subject_token: unknownCode }), requestContext))
+            .status,
+          (
+            await environment.handler(
+              postJson("/api/auth/browser-session", { credential: unknownCode }),
+              requestContext,
+            )
+          ).status,
+          (
+            await environment.handler(
+              exchange({ subject_token: pairing.credential, scope: "terminal:operate" }),
+              requestContext,
+            )
+          ).status,
+          (
+            await environment.handler(
+              exchange({ subject_token: pairing.credential }, { dpop: "not-a-proof" }),
+              requestContext,
+            )
+          ).status,
+        ]),
+      (environment) => Effect.promise(() => environment.dispose()),
+    );
+
+    expect(statuses).toEqual([403, 401, 401, 400, 401]);
+    const { attempts } = yield* Context.get(
+      auth,
+      ConnectionAttemptLog.ConnectionAttemptLog,
+    ).listRecent({});
+    expect(
+      attempts.map(({ route, outcome, status, detail, sessionId }) => ({
+        route,
+        outcome,
+        status,
+        detail,
+        sessionId,
+      })),
+    ).toEqual([
+      {
+        route: "/oauth/token",
+        outcome: "invalid_dpop_proof",
+        status: 401,
+        detail: "Invalid DPoP compact JWT.",
+        sessionId: null,
+      },
+      {
+        route: "/oauth/token",
+        outcome: "scope_not_granted",
+        status: 400,
+        detail: null,
+        sessionId: null,
+      },
+      {
+        route: "/api/auth/browser-session",
+        outcome: "unknown_pairing_code",
+        status: 401,
+        detail: "UnknownBootstrapCredentialError",
+        sessionId: null,
+      },
+      {
+        route: "/oauth/token",
+        outcome: "unknown_pairing_code",
+        status: 401,
+        detail: "UnknownBootstrapCredentialError",
+        sessionId: null,
+      },
+      {
         route: "/api/auth/pairing-token",
         outcome: "insufficient_scope",
         status: 403,
         detail: "access:write",
+        sessionId: reader.sessionId,
       },
     ]);
-  }).pipe(
-    Effect.provide(
-      ConnectionAttempts.layer.pipe(
-        Layer.provideMerge(SqlitePersistence.layerMemory),
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    ),
-  ),
+    const tables = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table'
+    `;
+    for (const { name } of tables) {
+      const rows = yield* sql.unsafe(`SELECT * FROM "${name}"`);
+      expect(JSON.stringify(rows)).not.toContain(unknownCode);
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

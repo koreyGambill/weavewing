@@ -57,6 +57,26 @@ it.layer(layer)("ConnectionAttemptsRepository", (it) => {
     }),
   );
 
+  it.effect("prunes attempts older than the retention period", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const repository = yield* ConnectionAttempts.ConnectionAttemptsRepository;
+      yield* sql`DELETE FROM connection_attempts`;
+      const recordAt = (outcome: string, occurredAt: string) =>
+        repository.record({ ...attempt(outcome), occurredAt: DateTime.makeUnsafe(occurredAt) });
+
+      yield* recordAt("expired_session", "2026-10-01T00:00:00.000Z");
+      yield* recordAt("unknown_session", "2026-11-11T00:00:00.000Z");
+      yield* recordAt("connected", "2026-12-10T00:00:00.000Z");
+
+      const { attempts } = yield* repository.listRecent({});
+      assert.deepStrictEqual(
+        attempts.map((row) => row.outcome),
+        ["connected", "unknown_session"],
+      );
+    }),
+  );
+
   it.effect("lists newest first with the label of the attempt's session", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

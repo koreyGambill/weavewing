@@ -34,6 +34,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Socket from "effect/socket/Socket";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
@@ -259,11 +260,7 @@ import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import {
-  type ConnectionAttemptOutcome,
-  recordConnectionAttempt,
-} from "./auth/connectionAttempts.ts";
-import * as ConnectionAttempts from "./persistence/ConnectionAttempts.ts";
+import * as ConnectionAttemptLog from "./auth/ConnectionAttemptLog.ts";
 import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
@@ -1636,7 +1633,7 @@ export const layerWsRpc = (
       const triage = yield* TriageService.TriageService;
       const hostResources = yield* HostResources.HostResources;
       const throughput = yield* Throughput.Throughput;
-      const connectionAttempts = yield* ConnectionAttempts.ConnectionAttemptsRepository;
+      const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
       const workMap = yield* WorkMapService.WorkMapService;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
@@ -2887,7 +2884,7 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
         [WS_METHODS.serverListConnectionAttempts]: (input) =>
-          connectionAttempts.listRecent(input).pipe(Effect.orDie),
+          attemptLog.listRecent(input).pipe(Effect.orDie),
         [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
         [WS_METHODS.throughputSummary]: (input) => throughput.summary(input),
         [WS_METHODS.workMapSnapshot]: (input) => workMap.snapshot(input),
@@ -3847,7 +3844,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
-    const connectionAttempts = yield* ConnectionAttempts.ConnectionAttemptsRepository;
+    const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -3858,10 +3855,10 @@ export const layer = Layer.unwrap(
           const clientProtocol = Option.getOrNull(url)?.searchParams.get(
             ORCHESTRATION_PROTOCOL_QUERY_PARAM,
           );
-          yield* recordConnectionAttempt(connectionAttempts, request, "websocket", {
+          yield* attemptLog.record(request, {
             outcome: "protocol_incompatible",
             status: 426,
-            detail: `client protocol ${clientProtocol?.slice(0, 16) ?? "none"}, server ${ORCHESTRATION_PROTOCOL_VERSION}`,
+            detail: `client protocol ${clientProtocol == null ? "none" : /^\d{1,8}$/.test(clientProtocol) ? clientProtocol : "invalid"}, server ${ORCHESTRATION_PROTOCOL_VERSION}`,
           });
           return HttpServerResponse.jsonUnsafe(
             {
@@ -3983,23 +3980,31 @@ export const layer = Layer.unwrap(
           ),
         );
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
-        const recordUpgrade = (attempt: ConnectionAttemptOutcome) =>
-          recordConnectionAttempt(connectionAttempts, request, "websocket", {
-            ...attempt,
-            sessionId: session.sessionId,
+        const recordSocket = (outcome: string, status: number, detail?: string) =>
+          attemptLog.record(request, { outcome, status, detail, sessionId: session.sessionId });
+        // `upgrade` only prepares the socket; the handshake runs when the RPC server opens its
+        // reader, so that is where the connection succeeds or fails.
+        const observeHandshake = (socket: Socket.Socket) =>
+          Socket.make({
+            reader: socket.reader.pipe(
+              Effect.tap(() => recordSocket("connected", 101)),
+              Effect.tapError((error) => recordSocket("upgrade_failed", 400, error.reason._tag)),
+            ),
+            writer: socket.writer,
           });
-        // The RPC server upgrades the request itself, so the socket's outcome and frame
-        // splitting are observed through the request it reads.
+        // The RPC server upgrades the request itself, so the socket is observed and its frames
+        // split through the request it reads.
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
           Effect.provideService(
             HttpServerRequest.HttpServerRequest,
             Object.create(request, {
               upgrade: {
                 value: request.upgrade.pipe(
-                  Effect.tap(() => recordUpgrade({ outcome: "connected", status: 101 })),
+                  // A request without an upgrade fails here as a parse error, which answers 400.
                   Effect.tapError((error) =>
-                    recordUpgrade({ outcome: "upgrade_failed", status: 400, detail: error._tag }),
+                    recordSocket("upgrade_failed", 400, error.reason._tag),
                   ),
+                  Effect.map(observeHandshake),
                   Effect.map((socket) => (splitFrames ? splitLargeSocketFrames(socket) : socket)),
                 ),
               },

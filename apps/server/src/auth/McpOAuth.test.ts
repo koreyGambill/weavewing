@@ -31,6 +31,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
@@ -48,10 +49,20 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(ServerEnvironment.layerIdentity),
   Layer.provide(layerConfig),
 );
-const makeLayerRoutes = (capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void) =>
+const makeLayerRoutes = (
+  capture: (
+    auth: EnvironmentAuth.EnvironmentAuth["Service"],
+    attemptLog: ConnectionAttemptLog.ConnectionAttemptLog["Service"],
+  ) => void,
+) =>
   Layer.mergeAll(
     Layer.effectDiscard(
-      EnvironmentAuth.EnvironmentAuth.pipe(Effect.tap((auth) => Effect.sync(() => capture(auth)))),
+      Effect.gen(function* () {
+        capture(
+          yield* EnvironmentAuth.EnvironmentAuth,
+          yield* ConnectionAttemptLog.ConnectionAttemptLog,
+        );
+      }),
     ),
     HttpApiBuilder.layer(AuthTestApi).pipe(
       Layer.provide(AuthHttp.layer),
@@ -95,14 +106,20 @@ const form = (body: Record<string, string>) => ({
 type Handler = (request: Request) => Effect.Effect<Response>;
 
 const withRoutes = <A, E>(
-  use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
+  use: (
+    handler: Handler,
+    auth: EnvironmentAuth.EnvironmentAuth["Service"],
+    attemptLog: ConnectionAttemptLog.ConnectionAttemptLog["Service"],
+  ) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const context = Context.make(SecureRandom.SecureRandom, random);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
-    const layerRoutes = makeLayerRoutes((auth) => {
+    let routerAttemptLog: ConnectionAttemptLog.ConnectionAttemptLog["Service"] | undefined;
+    const layerRoutes = makeLayerRoutes((auth, attemptLog) => {
       routerAuth = auth;
+      routerAttemptLog = attemptLog;
     });
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
@@ -110,7 +127,7 @@ const withRoutes = <A, E>(
         Effect.gen(function* () {
           const handler: Handler = (request) => Effect.promise(() => web.handler(request, context));
           yield* handler(at("/.well-known/oauth-authorization-server"));
-          return yield* use(handler, routerAuth!);
+          return yield* use(handler, routerAuth!, routerAttemptLog!);
         }),
       (web) => Effect.promise(() => web.dispose()),
     );
@@ -569,11 +586,17 @@ it.live("signs in Gemini, which registers six user-bound redirect URIs for one c
 );
 
 it.live("rejects a wrong PKCE verifier and spends the code", () =>
-  withRoutes((handler, auth) =>
+  withRoutes((handler, auth, attemptLog) =>
     Effect.gen(function* () {
       const clientId = yield* registeredClientId(handler);
       const pairing = yield* auth.issuePairingCredential();
       const params = authorizeParams(clientId);
+      const refused = yield* decide(handler, params, {
+        _tag: "pairing-code",
+        access: "approval-required",
+        code: "not-a-pairing-code",
+      });
+      expect(refused.status).toBe(400);
       const approved = yield* decide(handler, params, {
         _tag: "pairing-code",
         access: "approval-required",
@@ -597,6 +620,12 @@ it.live("rejects a wrong PKCE verifier and spends the code", () =>
       expect(wrong.status).toBe(400);
       expect(yield* json<unknown>(wrong)).toMatchObject({ error: "invalid_grant" });
       expect((yield* exchange(verifier)).status).toBe(400);
+      const { attempts } = yield* attemptLog.listRecent({});
+      expect(attempts.map(({ route, outcome, status }) => [route, outcome, status])).toEqual([
+        ["/oauth/mcp/token", "mcp_invalid_grant", 400],
+        ["/oauth/mcp/token", "mcp_invalid_grant", 400],
+        ["/oauth/mcp/decision", "mcp_approval_unknown_or_used", 400],
+      ]);
     }),
   ),
 );

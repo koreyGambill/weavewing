@@ -14,6 +14,7 @@ import {
   LOCAL_DEVICE_HOST_ID,
 } from "@weave/contracts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ConnectionAttemptLog from "../auth/ConnectionAttemptLog.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
 
@@ -51,6 +52,9 @@ it.effect("preserves binary input and admission frames through the real socket p
                 scopes: [AuthOrchestrationOperateScope],
               }),
           } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
+        ),
+        Layer.provide(
+          Layer.mock(ConnectionAttemptLog.ConnectionAttemptLog)({ record: () => Effect.void }),
         ),
         Layer.provide(
           Layer.succeed(DeviceService.DeviceService, {

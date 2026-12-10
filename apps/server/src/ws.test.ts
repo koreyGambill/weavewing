@@ -17,6 +17,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -119,7 +120,7 @@ import * as DevelopmentEnvironmentLifecycle from "./developmentEnvironments/Deve
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import * as ConnectionAttempts from "./persistence/ConnectionAttempts.ts";
+import * as ConnectionAttemptLog from "./auth/ConnectionAttemptLog.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
@@ -1055,7 +1056,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
 
 const layerConfigSources = Layer.mergeAll(
   Keybindings.layer,
-  ConnectionAttempts.layer,
+  ConnectionAttemptLog.layer,
   AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
   ServerSettings.layer.pipe(
     Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
@@ -1233,16 +1234,36 @@ const rawRequest = (socket: WebSocket, id: string, tag: string, payload: unknown
       }),
   );
 
-it.live("records a rejected protocol and a connected socket, readable over RPC", () =>
+// Sends a request over a raw TCP socket and resolves with the status line's code.
+const rawHttpStatus = (origin: string, head: string) =>
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const { hostname, port } = new URL(origin);
+        const socket = NodeNet.connect(Number(port), hostname, () => socket.write(head));
+        socket.once("data", (data) => {
+          resolve(Number(String(data).split(" ")[1]));
+          socket.destroy();
+        });
+        socket.once("error", reject);
+      }),
+  );
+
+it.live("records every refused and accepted socket, readable over RPC", () =>
   Effect.gen(function* () {
     const origin = yield* serveWsRoute({
       subject: "one-time-token",
-      scopes: [AuthDiagnosticsReadScope],
+      scopes: [AuthDiagnosticsReadScope, AuthAccessReadScope],
     });
+    const host = new URL(origin).host;
+    const current = `/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+
     const rejectedStatus = yield* Effect.promise(
       () =>
         new Promise<number | undefined>((resolve) => {
-          const socket = new WebSocket(`${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=0`);
+          const socket = new WebSocket(
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${encodeURIComponent("1\u0007; drop")}`,
+          );
           socket.once("unexpected-response", (_request, response) => {
             resolve(response.statusCode);
             socket.terminate();
@@ -1252,28 +1273,45 @@ it.live("records a rejected protocol and a connected socket, readable over RPC",
     );
     assert.equal(rejectedStatus, 426);
 
-    const socket = yield* openWebSocket(
-      `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+    const plainStatus = yield* rawHttpStatus(
+      origin,
+      `GET ${current} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
     );
+    const badKeyStatus = yield* rawHttpStatus(
+      origin,
+      `GET ${current} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: not-a-key\r\n\r\n`,
+    );
+
+    const socket = yield* openWebSocket(`${origin}${current}`);
     const reply = yield* rawRequest(socket, "1", WS_METHODS.serverListConnectionAttempts, {});
 
     const { attempts } = (
       reply.exit as unknown as { readonly value: ServerListConnectionAttemptsResult }
     ).value;
     assert.deepEqual(
-      attempts
-        .filter((attempt) => attempt.route === "/ws")
-        .map(({ transport, outcome, status, sessionId }) => [
-          transport,
-          outcome,
-          status,
-          sessionId,
-        ]),
+      attempts.map(({ transport, route, outcome, status, detail, sessionId }) => [
+        transport,
+        route,
+        outcome,
+        status,
+        detail,
+        sessionId,
+      ]),
       [
-        ["websocket", "connected", 101, "ws-route-test"],
-        ["websocket", "protocol_incompatible", 426, null],
+        ["websocket", "/ws", "connected", 101, null, "ws-route-test"],
+        ["websocket", "/ws", "upgrade_failed", badKeyStatus, "SocketOpenError", "ws-route-test"],
+        ["http", "/ws", "upgrade_failed", plainStatus, "RequestParseError", "ws-route-test"],
+        [
+          "websocket",
+          "/ws",
+          "protocol_incompatible",
+          426,
+          `client protocol invalid, server ${ORCHESTRATION_PROTOCOL_VERSION}`,
+          null,
+        ],
       ],
     );
+    assert.deepEqual([plainStatus, badKeyStatus], [400, 400]);
   }).pipe(Effect.scoped),
 );
 

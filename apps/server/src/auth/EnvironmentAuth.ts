@@ -12,7 +12,7 @@ import {
   type AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
-  type AuthSessionId,
+  AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
   type ServerAuthDescriptor,
@@ -46,8 +46,8 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
-import { recordConnectionAttempt, rejectedCredentialOutcome } from "./connectionAttempts.ts";
-import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
+import { rejectedCredentialOutcome } from "./connectionAttempts.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -300,6 +300,8 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
     dpopFailureReason: Schema.optionalKey(DpopFailureReason),
     /** Set only when an authentic credential's unrevoked session has expired. */
     credentialExpired: Schema.optionalKey(Schema.Literal(true)),
+    /** The session the credential named, once it verified, so a later refusal can be traced to it. */
+    sessionId: Schema.optionalKey(AuthSessionId),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -544,14 +546,36 @@ function toBootstrapExchangeError(
   });
 }
 
-const rejectMcpClientAudience = <S extends { readonly subject: string }>(session: S) =>
+const rejectMcpClientAudience = <
+  S extends { readonly subject: string; readonly sessionId: AuthSessionId },
+>(
+  session: S,
+) =>
   isMcpClientSubject(session.subject)
     ? Effect.fail(
         new ServerAuthInvalidCredentialError({
           diagnostic: "MCP client sessions are only accepted by the MCP endpoint.",
+          sessionId: session.sessionId,
         }),
       ).pipe(Effect.tap(() => Effect.logWarning("Rejected an MCP client session outside /mcp.")))
     : Effect.succeed(session);
+
+// A refusal after the session verified, such as a bad DPoP proof, names that session.
+const attributeToSession =
+  (sessionId: AuthSessionId) =>
+  <A, R>(effect: Effect.Effect<A, ServerAuthInvalidCredentialError | ServerAuthInternalError, R>) =>
+    Effect.mapError(effect, (error) =>
+      error._tag === "ServerAuthInvalidCredentialError" && error.sessionId === undefined
+        ? new ServerAuthInvalidCredentialError({
+            ...(error.diagnostic === undefined ? {} : { diagnostic: error.diagnostic }),
+            ...(error.dpopFailureReason === undefined
+              ? {}
+              : { dpopFailureReason: error.dpopFailureReason }),
+            ...(error.cause === undefined ? {} : { cause: error.cause }),
+            sessionId,
+          })
+        : error,
+    );
 
 const mapSessionVerificationErrors = <A, R>(
   effect: Effect.Effect<A, SessionStore.SessionCredentialError, R>,
@@ -664,17 +688,12 @@ export const make = Effect.gen(function* () {
   const descriptor = yield* policy.getDescriptor();
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
-  const connectionAttempts = yield* ConnectionAttempts.ConnectionAttemptsRepository;
+  const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
   const devAuth = resolveReusableDevAuth(config);
   const recordRejection =
-    (request: HttpServerRequest.HttpServerRequest, transport: "http" | "websocket") =>
+    (request: HttpServerRequest.HttpServerRequest) =>
     (error: ServerAuthCredentialError | ServerAuthInternalError) =>
-      recordConnectionAttempt(
-        connectionAttempts,
-        request,
-        transport,
-        rejectedCredentialOutcome(error),
-      );
+      attemptLog.record(request, rejectedCredentialOutcome(error));
 
   const authenticateToken = (
     token: string,
@@ -746,36 +765,38 @@ export const make = Effect.gen(function* () {
       );
     }
     return authenticateToken(credential.token).pipe(
-      Effect.flatMap((session) => {
-        if (session.proofKeyThumbprint) {
-          if (!dpopToken || dpopToken !== credential.token) {
+      Effect.flatMap((session) =>
+        Effect.suspend(() => {
+          if (session.proofKeyThumbprint) {
+            if (!dpopToken || dpopToken !== credential.token) {
+              return Effect.fail(
+                new ServerAuthInvalidCredentialError({
+                  diagnostic: "DPoP-bound access token requires DPoP authorization.",
+                  dpopFailureReason: "invalid_proof",
+                }),
+              );
+            }
+            return verifyRequestDpopProof({
+              request,
+              expectedThumbprint: session.proofKeyThumbprint,
+              expectedAccessToken: dpopToken,
+            }).pipe(
+              Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+              Effect.provideService(Digest.Digest, digest),
+              Effect.as(session),
+            );
+          }
+          if (dpopToken) {
             return Effect.fail(
               new ServerAuthInvalidCredentialError({
-                diagnostic: "DPoP-bound access token requires DPoP authorization.",
+                diagnostic: "DPoP authorization requires a proof-bound access token.",
                 dpopFailureReason: "invalid_proof",
               }),
             );
           }
-          return verifyRequestDpopProof({
-            request,
-            expectedThumbprint: session.proofKeyThumbprint,
-            expectedAccessToken: dpopToken,
-          }).pipe(
-            Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
-            Effect.provideService(Digest.Digest, digest),
-            Effect.as(session),
-          );
-        }
-        if (dpopToken) {
-          return Effect.fail(
-            new ServerAuthInvalidCredentialError({
-              diagnostic: "DPoP authorization requires a proof-bound access token.",
-              dpopFailureReason: "invalid_proof",
-            }),
-          );
-        }
-        return Effect.succeed(session);
-      }),
+          return Effect.succeed(session);
+        }).pipe(attributeToSession(session.sessionId)),
+      ),
     );
   };
 
@@ -795,7 +816,7 @@ export const make = Effect.gen(function* () {
         // A visitor with no credential is the normal signed-out probe, not a failed attempt.
         (error._tag === "ServerAuthMissingCredentialError"
           ? Effect.void
-          : recordRejection(request, "http")(error)
+          : recordRejection(request)(error)
         ).pipe(
           Effect.as({
             authenticated: false,
@@ -1215,80 +1236,79 @@ export const make = Effect.gen(function* () {
         Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
       );
 
-  const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
-    request,
-  ) =>
-    authenticateRequest(request).pipe(
-      Effect.tapError(recordRejection(request, "http")),
-      Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"),
-    );
-
-  const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] = (
-    request,
-    use,
-  ) =>
-    authenticateWebSocketCredential(request, use).pipe(
-      Effect.tapError(recordRejection(request, "websocket")),
-    );
-
-  const authenticateWebSocketCredential = Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(
-    function* (request: HttpServerRequest.HttpServerRequest, use: AuthWebSocketTicketUse) {
-      const url = requestUrl(request);
-      if (Option.isSome(url)) {
-        const query = yield* decodeWebSocketUpgradeQuery(
-          Object.fromEntries(url.value.searchParams),
-        ).pipe(Effect.orDie);
-        const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
-        if (websocketTicket && websocketTicket.trim().length > 0) {
-          const session = yield* sessions
-            .verifyWebSocketToken(websocketTicket)
-            .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
-          if (session.audience !== undefined && session.audience !== use) {
-            return yield* new ServerAuthInvalidCredentialError({
-              diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
-            });
-          }
-          if (session.proofKeyThumbprint) {
-            // WebSocket clients cannot set headers, so the proof travels in the query.
-            // The proof hashes the ticket; consuming its jti prevents replay after first use.
-            // Only encrypted transport prevents an active interceptor from racing that use.
-            const proof = request.headers.dpop ?? (query.dpop && Redacted.value(query.dpop));
-            if (!proof) {
-              return yield* new ServerAuthInvalidCredentialError({
-                diagnostic: "DPoP-bound WebSocket ticket requires a DPoP proof.",
-                dpopFailureReason: "invalid_proof",
-              });
-            }
-            yield* verifyRequestDpopProof({
-              request,
-              proof,
-              expectedThumbprint: session.proofKeyThumbprint,
-              expectedAccessToken: websocketTicket,
-            }).pipe(
-              Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
-              Effect.provideService(Digest.Digest, digest),
-            );
-          }
-          return {
-            sessionId: session.sessionId,
-            subject: session.subject,
-            method: session.method,
-            scopes: session.scopes,
-            ...(session.proofKeyThumbprint
-              ? { proofKeyThumbprint: session.proofKeyThumbprint }
-              : {}),
-            ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-          };
-        }
-      }
-
+  const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = Effect.fn(
+    "EnvironmentAuth.authenticateHttpRequest",
+  )(
+    function* (request) {
       return yield* authenticateRequest(request);
     },
+    (effect, request) => Effect.tapError(effect, recordRejection(request)),
   );
+
+  const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
+    Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(
+      function* (request: HttpServerRequest.HttpServerRequest, use: AuthWebSocketTicketUse) {
+        const url = requestUrl(request);
+        if (Option.isSome(url)) {
+          const query = yield* decodeWebSocketUpgradeQuery(
+            Object.fromEntries(url.value.searchParams),
+          ).pipe(Effect.orDie);
+          const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
+          if (websocketTicket && websocketTicket.trim().length > 0) {
+            const session = yield* sessions
+              .verifyWebSocketToken(websocketTicket)
+              .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+            if (session.audience !== undefined && session.audience !== use) {
+              return yield* new ServerAuthInvalidCredentialError({
+                diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+                sessionId: session.sessionId,
+              });
+            }
+            if (session.proofKeyThumbprint) {
+              // WebSocket clients cannot set headers, so the proof travels in the query.
+              // The proof hashes the ticket; consuming its jti prevents replay after first use.
+              // Only encrypted transport prevents an active interceptor from racing that use.
+              const proof = request.headers.dpop ?? (query.dpop && Redacted.value(query.dpop));
+              if (!proof) {
+                return yield* new ServerAuthInvalidCredentialError({
+                  diagnostic: "DPoP-bound WebSocket ticket requires a DPoP proof.",
+                  dpopFailureReason: "invalid_proof",
+                  sessionId: session.sessionId,
+                });
+              }
+              yield* verifyRequestDpopProof({
+                request,
+                proof,
+                expectedThumbprint: session.proofKeyThumbprint,
+                expectedAccessToken: websocketTicket,
+              }).pipe(
+                Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+                Effect.provideService(Digest.Digest, digest),
+                attributeToSession(session.sessionId),
+              );
+            }
+            return {
+              sessionId: session.sessionId,
+              subject: session.subject,
+              method: session.method,
+              scopes: session.scopes,
+              ...(session.proofKeyThumbprint
+                ? { proofKeyThumbprint: session.proofKeyThumbprint }
+                : {}),
+              ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+            };
+          }
+        }
+
+        return yield* authenticateRequest(request);
+      },
+      (effect, request) => Effect.tapError(effect, recordRejection(request)),
+    );
 
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) =>
     authenticateMcpClientCredential(request).pipe(
-      Effect.tapError(recordRejection(request, "http")),
+      Effect.tapError(recordRejection(request)),
+      Effect.withSpan("EnvironmentAuth.authenticateMcpClient"),
     );
 
   const authenticateMcpClientCredential = (
@@ -1321,6 +1341,7 @@ export const make = Effect.gen(function* () {
           : Effect.fail(
               new ServerAuthInvalidCredentialError({
                 diagnostic: "Only MCP client sessions are accepted here.",
+                sessionId: session.sessionId,
               }),
             ),
       ),
@@ -1470,7 +1491,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 });
 
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
-  Layer.provideMerge(ConnectionAttempts.layer),
+  Layer.provideMerge(ConnectionAttemptLog.layer),
   Layer.provideMerge(PairingGrantStore.layer),
   Layer.provideMerge(SessionStore.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),

@@ -47,6 +47,7 @@ import {
   failEnvironmentScopeRequired,
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
+  recordScopeRefusal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
@@ -322,6 +323,7 @@ const authenticateRawRouteWithScope =
       ),
     );
     if (!session.scopes.includes(scope)) {
+      yield* recordScopeRefusal(scope, session.sessionId);
       return yield* failEnvironmentScopeRequired(scope);
     }
   });

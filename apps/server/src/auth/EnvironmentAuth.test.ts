@@ -15,8 +15,8 @@ import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
-import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -75,8 +75,8 @@ const makeBearerRequest = (
   >[0];
 
 const listAttempts = Effect.gen(function* () {
-  const repository = yield* ConnectionAttempts.ConnectionAttemptsRepository;
-  return yield* repository.listRecent({});
+  const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+  return yield* attemptLog.listRecent({});
 });
 
 const requestMetadata = {
@@ -1091,7 +1091,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               method: "GET",
               url: "/ws?wsTicket=not-a-ticket",
               cookies: {},
-              headers: { host: "192.168.1.50:3773" },
+              headers: { host: "192.168.1.50:3773", upgrade: "websocket" },
             } as never,
             "rpc",
           ),
@@ -1126,6 +1126,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             transport: "http",
             outcome: "expired_session",
             status: 401,
+            sessionId: issued.sessionId,
+          },
+        ]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("records a refused MCP sign-in with the session it named", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const issued = yield* serverAuth.issueSession();
+
+        yield* Effect.flip(
+          serverAuth.authenticateMcpClient({
+            method: "POST",
+            url: "/mcp",
+            cookies: {},
+            headers: { authorization: `Bearer ${issued.token}` },
+          } as never),
+        );
+
+        expect((yield* listAttempts).attempts).toMatchObject([
+          {
+            transport: "http",
+            route: "/mcp",
+            outcome: "invalid_credential",
+            status: 401,
+            detail: "Only MCP client sessions are accepted here.",
+            sessionId: issued.sessionId,
+          },
+        ]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("names the session when its ticket is used on the wrong route", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const issued = yield* serverAuth.issueSession();
+        const session = yield* sessions.verify(issued.token);
+        const media = yield* serverAuth.issueWebSocketTicket(session, { use: "media" });
+
+        yield* Effect.flip(
+          serverAuth.authenticateWebSocketUpgrade(
+            {
+              method: "GET",
+              url: `/ws?wsTicket=${Redacted.value(media.ticket)}`,
+              cookies: {},
+              headers: { host: "192.168.1.50:3773", upgrade: "websocket" },
+            } as never,
+            "rpc",
+          ),
+        );
+
+        expect((yield* listAttempts).attempts).toMatchObject([
+          {
+            transport: "websocket",
+            outcome: "invalid_credential",
+            detail: "WebSocket ticket was issued for the media route.",
             sessionId: issued.sessionId,
           },
         ]);

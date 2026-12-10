@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,8 +15,13 @@ import {
 
 import { PersistenceDecodeError, PersistenceSqlError } from "./Errors.ts";
 
-/** The log keeps this many newest attempts; each insert prunes the oldest beyond it. */
+/** The log keeps at most this many newest attempts. */
 export const MAX_CONNECTION_ATTEMPT_ROWS = 20_000;
+// Attempts older than this many days are pruned whatever the row count.
+const CONNECTION_ATTEMPT_RETENTION_DAYS = 30;
+// Ids and times both grow, so only the oldest rows can be over either limit. Each insert scans
+// this many of them by key, which keeps pruning ahead of one insert at a time.
+const PRUNE_BATCH_ROWS = 500;
 const DEFAULT_LIST_LIMIT = 200;
 
 export const ConnectionAttemptRecord = ConnectionAttempt.mapFields(
@@ -96,26 +102,32 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const pruneRows = (retainSince: DateTime.Utc) => sql`
+    DELETE FROM connection_attempts
+    WHERE attempt_id IN (
+      SELECT attempt_id FROM connection_attempts ORDER BY attempt_id LIMIT ${PRUNE_BATCH_ROWS}
+    )
+    AND (
+      attempt_id <= (SELECT MAX(attempt_id) FROM connection_attempts) - ${MAX_CONNECTION_ATTEMPT_ROWS}
+      OR occurred_at < ${DateTime.formatIso(retainSince)}
+    )
+  `;
+
   const record: ConnectionAttemptsRepository["Service"]["record"] = Effect.fn(
     "ConnectionAttemptsRepository.record",
-  )(function* (attempt) {
-    yield* insertRow(attempt).pipe(
-      Effect.mapError((cause) =>
-        Schema.isSchemaError(cause)
-          ? PersistenceDecodeError.fromSchemaError("ConnectionAttempt", cause)
-          : new PersistenceSqlError({ operation: "recordConnectionAttempt", cause }),
-      ),
-    );
-    // AUTOINCREMENT ids only grow, so everything this far below the newest is beyond the bound.
-    yield* sql`
-      DELETE FROM connection_attempts
-      WHERE attempt_id <= (SELECT MAX(attempt_id) FROM connection_attempts) - ${MAX_CONNECTION_ATTEMPT_ROWS}
-    `.pipe(
-      Effect.mapError(
-        (cause) => new PersistenceSqlError({ operation: "pruneConnectionAttempts", cause }),
-      ),
-    );
-  });
+  )(
+    function* (attempt) {
+      const retainSince = DateTime.subtract(attempt.occurredAt, {
+        days: CONNECTION_ATTEMPT_RETENTION_DAYS,
+      });
+      yield* sql.withTransaction(Effect.andThen(insertRow(attempt), pruneRows(retainSince)));
+    },
+    Effect.mapError((cause) =>
+      Schema.isSchemaError(cause)
+        ? PersistenceDecodeError.fromSchemaError("ConnectionAttempt", cause)
+        : new PersistenceSqlError({ operation: "recordConnectionAttempt", cause }),
+    ),
+  );
 
   const listRecent: ConnectionAttemptsRepository["Service"]["listRecent"] = (input) =>
     listRows({ limit: input.limit ?? DEFAULT_LIST_LIMIT }).pipe(

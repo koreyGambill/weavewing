@@ -1,3 +1,4 @@
+// @effect-diagnostics globalFetchInEffect:off - the route test calls a real server over HTTP.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
@@ -5,9 +6,20 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@weave/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  SpeechStreamEvent,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  SPEECH_STREAM_PATH,
+} from "@weave/contracts";
+import * as ConnectionAttemptLog from "../auth/ConnectionAttemptLog.ts";
+import type { ConnectionAttemptOutcome } from "../auth/connectionAttempts.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SpeechServiceModule from "./SpeechService.ts";
 import type { SpeechService, SpeechStream } from "./SpeechService.ts";
-import { runSpeechSocket } from "./stream.ts";
+import { runSpeechSocket, speechStreamRouteLayer } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
@@ -166,4 +178,45 @@ it.live("processes pipelined audio before the finish command", () => {
       }
     },
   ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+});
+
+it.live("records a session refused for lacking the operate scope", () => {
+  const recorded: Array<ConnectionAttemptOutcome> = [];
+  const routes = speechStreamRouteLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          authenticateWebSocketUpgrade: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make("speech-reader"),
+              subject: "reader",
+              method: "bearer-access-token",
+              scopes: [AuthOrchestrationReadScope],
+            }),
+        }),
+        Layer.mock(SpeechServiceModule.SpeechService)({}),
+        Layer.mock(ConnectionAttemptLog.ConnectionAttemptLog)({
+          record: (_request, attempt) => Effect.sync(() => void recorded.push(attempt)),
+        }),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
+    const server = yield* HttpServer.HttpServer;
+    const address = server.address as NetAddress.InetAddress;
+    const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+    const response = yield* Effect.promise(() =>
+      fetch(`http://${host}:${address.port}${SPEECH_STREAM_PATH}`),
+    );
+    expect(response.status).toBe(403);
+    expect(recorded).toEqual([
+      {
+        outcome: "insufficient_scope",
+        status: 403,
+        detail: AuthOrchestrationOperateScope,
+        sessionId: "speech-reader",
+      },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });

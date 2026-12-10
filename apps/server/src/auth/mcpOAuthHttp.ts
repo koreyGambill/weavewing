@@ -14,6 +14,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
 
@@ -68,6 +69,7 @@ export const layer = HttpApiBuilder.group(
   "mcpOAuth",
   Effect.fnUntraced(function* (handlers) {
     const oauth = yield* McpOAuth.McpOAuth;
+    const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
     const protectedResource = () =>
       requestUrls.pipe(Effect.map(McpOAuth.protectedResourceMetadata));
 
@@ -159,6 +161,14 @@ export const layer = HttpApiBuilder.group(
           const { decision } = payload;
           if (decision._tag === "deny") return { redirectTo: oauth.deny(resolved) };
           return yield* oauth.approve({ request, authorization: resolved, decision }).pipe(
+            Effect.tapError((error) =>
+              error._tag === "ServerAuthMcpApprovalCodeError"
+                ? attemptLog.record(request, {
+                    outcome: `mcp_approval_${error.reason}`,
+                    status: 400,
+                  })
+                : Effect.void,
+            ),
             Effect.map((redirectTo) => ({ redirectTo })),
             Effect.mapError((error) => new AuthMcpApprovalError({ message: error.message })),
           );
@@ -167,7 +177,13 @@ export const layer = HttpApiBuilder.group(
       .handle("token", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* noStore;
-          return yield* oauth.exchangeCode({ request, urls: yield* requestUrls, token: payload });
+          return yield* oauth
+            .exchangeCode({ request, urls: yield* requestUrls, token: payload })
+            .pipe(
+              Effect.tapError((error) =>
+                attemptLog.record(request, { outcome: `mcp_${error.error}`, status: 400 }),
+              ),
+            );
         }),
       );
   }),

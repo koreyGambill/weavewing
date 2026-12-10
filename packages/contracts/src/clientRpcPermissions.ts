@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthAccessReadScope,
   AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemWriteScope,
@@ -156,6 +157,10 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 
+// Attempts name client addresses and sessions, like the paired-clients list, so reading them
+// needs access read as well as diagnostics read.
+const CONNECTION_ATTEMPTS_READ_SCOPES = [AuthDiagnosticsReadScope, AuthAccessReadScope] as const;
+
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
@@ -171,6 +176,7 @@ export function clientRpcRequiredScopes(
     // rule for every dispatch. Listed so the start page can tell a reader before sending.
     if (type === "thread.create") return [AuthOrchestrationOperateScope];
   }
+  if (method === WS_METHODS.serverListConnectionAttempts) return CONNECTION_ATTEMPTS_READ_SCOPES;
   if (method === WS_METHODS.threadsHandoffToWorktree) {
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   }
