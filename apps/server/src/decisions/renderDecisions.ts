@@ -11,15 +11,19 @@ const bytes = (text: string) => encoder.encode(text).byteLength;
 
 const escapeData = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/** One line per field, so stored text cannot start a line that reads as another decision. */
+const oneLine = (text: string) => text.replaceAll(/\s+/g, " ").trim();
 
 function renderDecision(decision: Decision) {
   const appliesTo =
     decision.scope.kind === "thread" ? "this thread" : decisionScopeLabel(decision.scope);
   const until = decision.expiry.kind === "date" ? decision.expiry.at : "replaced";
   const condition =
-    decision.condition === undefined ? "" : `\n  The user's condition: "${decision.condition}"`;
+    decision.condition === undefined
+      ? ""
+      : `\n  The user's condition: "${oneLine(decision.condition)}"`;
   return escapeData(
-    `- ${decision.id} (applies to ${appliesTo}, until ${until}): ${decision.text}${condition}`,
+    `- ${decision.id} (applies to ${oneLine(appliesTo)}, until ${until}): ${oneLine(decision.text)}${condition}`,
   );
 }
 
@@ -27,24 +31,26 @@ function renderDecision(decision: Decision) {
 export const DECISIONS_NONE_IN_FORCE =
   "<weave_decisions>\nNo decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_decisions>";
 
-/** The decisions block, within its byte cap; a truncated block points to decision_list. */
+const morePointer = (left: number) =>
+  `${left} more ${left === 1 ? "decision is" : "decisions are"} in force; call decision_list to read them all.`;
+
+/**
+ * The decisions block, within its byte cap. Decisions that do not fit are left out, and the
+ * block then ends by pointing to decision_list.
+ */
 export function renderDecisions(decisions: ReadonlyArray<Decision>): string {
   if (decisions.length === 0) return "";
+  const rendered = decisions.map(renderDecision);
+  const frame = bytes(heading) + bytes(closing);
+  const total = rendered.reduce((sum, line) => sum + bytes(line) + 1, frame);
+  if (total <= DECISIONS_PROMPT_MAX_BYTES) return `${heading}${rendered.join("\n")}${closing}`;
   const lines: Array<string> = [];
-  let used = bytes(heading) + bytes(closing);
-  for (const [index, decision] of decisions.entries()) {
-    const line = renderDecision(decision);
-    const rest = decisions.length - index - 1;
-    const reserve = rest === 0 ? 0 : 120;
-    if (used + bytes(line) + 1 + reserve > DECISIONS_PROMPT_MAX_BYTES) {
-      const left = decisions.length - index;
-      lines.push(
-        `${left} more ${left === 1 ? "decision is" : "decisions are"} in force; call decision_list to read them all.`,
-      );
-      break;
-    }
+  let used = frame + bytes(morePointer(decisions.length));
+  for (const line of rendered) {
+    if (used + bytes(line) + 1 > DECISIONS_PROMPT_MAX_BYTES) continue;
     lines.push(line);
     used += bytes(line) + 1;
   }
+  lines.push(morePointer(decisions.length - lines.length));
   return `${heading}${lines.join("\n")}${closing}`;
 }
