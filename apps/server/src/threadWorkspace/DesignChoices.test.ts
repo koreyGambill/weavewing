@@ -192,7 +192,9 @@ it.effect("keeps the mocks of a stored group when interrupted as the write retur
       const designChoices = yield* DesignChoices.DesignChoices;
       const asking = yield* designChoices.ask(input).pipe(Effect.forkChild);
       yield* Deferred.await(written);
-      const interrupting = yield* Fiber.interrupt(asking).pipe(Effect.forkChild);
+      const interrupting = yield* Fiber.interrupt(asking).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(interrupting);
       expect(h.writes).toHaveLength(1);
