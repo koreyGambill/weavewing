@@ -73,11 +73,12 @@ import {
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
+  type GroupId,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
 } from "@weave/contracts";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BellIcon,
@@ -1396,6 +1397,20 @@ function OpenCommandPaletteDialog(props: {
   const writableGroupEnvironments = useAtomValue(writableGroupEnvironmentsAtom);
   const groupProjections = useAtomValue(groupProjectionsAtom);
   const dispatchGroup = useGroupMutation();
+  const setInitiativeStatus = async (
+    environmentId: EnvironmentId,
+    groupId: GroupId,
+    status: "active" | "done",
+  ) => {
+    await dispatchGroup({
+      environmentId,
+      input: {
+        commandId: CommandId.make(randomUUID()),
+        commands: [{ type: "group.set-status", groupId, status }],
+      },
+    });
+  };
+  const initiativeRoute = useMatch({ from: "/_chat/initiatives/$groupId", shouldThrow: false });
   const targetProject =
     currentProject ??
     projects.find((project) => writableGroupEnvironments.has(project.environmentId));
@@ -1488,17 +1503,8 @@ function OpenCommandPaletteDialog(props: {
                     title: `Reopen ${group.name}`,
                     searchTerms: [group.name],
                     icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-                    run: async () => {
-                      await dispatchGroup({
-                        environmentId: group.homeProject.environmentId,
-                        input: {
-                          commandId: CommandId.make(randomUUID()),
-                          commands: [
-                            { type: "group.set-status", groupId: group.id, status: "active" },
-                          ],
-                        },
-                      });
-                    },
+                    run: () =>
+                      setInitiativeStatus(group.homeProject.environmentId, group.id, "active"),
                   },
                 ]
               : []),
@@ -1506,6 +1512,43 @@ function OpenCommandPaletteDialog(props: {
         })),
       });
     }
+  }
+  // The initiative page's initiative, or else the one the active thread belongs to.
+  const pageInitiative = initiativeRoute
+    ? [...groupProjections].flatMap(([environmentId, projection]) => {
+        const pageEnvironmentId = initiativeRoute.search.initiativeEnvironment;
+        if (pageEnvironmentId !== undefined && environmentId !== pageEnvironmentId) return [];
+        const group = projection.groups.find(
+          (candidate) =>
+            candidate.kind === "initiative" && candidate.id === initiativeRoute.params.groupId,
+        );
+        return group ? [{ environmentId, group }] : [];
+      })[0]
+    : undefined;
+  const currentInitiative =
+    pageInitiative ??
+    (activeInitiative && initiativeEnvironmentId
+      ? { environmentId: initiativeEnvironmentId, group: activeInitiative }
+      : undefined);
+  if (
+    initiativesEnabled &&
+    currentInitiative &&
+    writableGroupEnvironments.has(currentInitiative.environmentId)
+  ) {
+    const { environmentId, group } = currentInitiative;
+    const done = group.status === "done";
+    actionItems.push({
+      kind: "action",
+      value: done ? "action:reopen-current-initiative" : "action:mark-initiative-done",
+      title: done ? "Reopen initiative" : "Mark initiative done",
+      searchTerms: [group.name, "initiative", "status", done ? "reopen" : "done"],
+      icon: done ? (
+        <RotateCcwIcon className={ITEM_ICON_CLASS} />
+      ) : (
+        <CheckIcon className={ITEM_ICON_CLASS} />
+      ),
+      run: () => setInitiativeStatus(environmentId, group.id, done ? "active" : "done"),
+    });
   }
   if (activeThread && writableGroupEnvironments.has(activeThread.environmentId)) {
     const projection = groupProjections.get(activeThread.environmentId);

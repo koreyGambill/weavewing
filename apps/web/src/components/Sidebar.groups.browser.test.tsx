@@ -450,6 +450,57 @@ it("manages initiatives from the sidebar and palette", async () => {
   expect(mutations).toHaveBeenCalledTimes(3);
 });
 
+it("marks the current initiative done and reopens it from the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mutations, router, scopes, secondGroupId } = await mountGroupsFixture(stack);
+  await act(() =>
+    router.navigate({
+      to: "/initiatives/$groupId",
+      params: { groupId: secondGroupId },
+      search: { initiativeEnvironment: ENVIRONMENT_ID },
+    }),
+  );
+  const palette = page.getByTestId("command-palette");
+  const markDone = palette.getByRole("option", { name: "Mark initiative done", exact: true });
+  const reopen = palette.getByRole("option", { name: "Reopen initiative", exact: true });
+  await act(() => openCommandPalette());
+  await palette.getByRole("combobox").fill("initiative");
+  await expect.element(reopen).not.toBeInTheDocument();
+  await markDone.click();
+  await expect.element(page.getByRole("button", { name: "Reopen initiative" })).toBeVisible();
+  expect(mutations).toHaveBeenLastCalledWith([
+    { type: "group.set-status", groupId: secondGroupId, status: "done" },
+  ]);
+
+  await act(() => openCommandPalette());
+  await palette.getByRole("combobox").fill("initiative");
+  await expect.element(markDone).not.toBeInTheDocument();
+  await reopen.click();
+  await expect.element(page.getByRole("combobox", { name: "Initiative status" })).toBeVisible();
+  expect(mutations).toHaveBeenLastCalledWith([
+    { type: "group.set-status", groupId: secondGroupId, status: "active" },
+  ]);
+
+  stack.defer(async () => {
+    scopes.push(AuthOrchestrationOperateScope);
+    await executeAtomQuery(appAtomRegistry, environmentSession.sessionStateAtom(ENVIRONMENT_ID), {
+      refresh: true,
+    });
+  });
+  scopes.splice(scopes.indexOf(AuthOrchestrationOperateScope), 1);
+  await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+  await expect
+    .element(page.getByRole("combobox", { name: "Initiative status" }))
+    .not.toBeInTheDocument();
+  await act(() => openCommandPalette());
+  await palette.getByRole("combobox").fill("initiative");
+  await expect
+    .element(palette.getByRole("option", { name: "Initiatives", exact: true }))
+    .toBeVisible();
+  await expect.element(markDone).not.toBeInTheDocument();
+  expect(mutations).toHaveBeenCalledTimes(2);
+});
+
 it("keeps the Project group dialog open when creation fails", async () => {
   await using stack = new AsyncDisposableStack();
   const { mutations } = await mountGroupsFixture(stack);
@@ -601,6 +652,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     "Initiatives",
     "Done initiatives",
     "Open initiative",
+    "Mark initiative done",
     "Add goal",
   ]) {
     await expect
