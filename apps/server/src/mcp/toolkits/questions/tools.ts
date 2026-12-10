@@ -75,7 +75,7 @@ export const QuestionToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Ask the user to choose between options that are easier to judge with a picture: layouts, flows, styles, or approaches and plans shown as small sketches. Give each option a mock. Use it, not a hand-built page or prose; use question_ask when a picture adds nothing. Weave shows the frame; answers arrive like question_ask answers. Mocks are body HTML under html_render's theme rules. Returns the group, question and mock ids.",
+      "Ask the user to choose between options that are easier to judge with a picture: layouts, flows, styles, or approaches and plans shown as small sketches. Give each option a mock. Use it, not a hand-built page or prose; use question_ask when a picture adds nothing. Answers arrive like question_ask answers. For how to draw the mocks, give costs and recommend, read guide topic `design-choices` first. Returns the group, question and mock ids.",
     parameters: Schema.Struct({
       title: ThreadDesignAskInput.fields.title,
       summary: ThreadDesignAskInput.fields.summary,
