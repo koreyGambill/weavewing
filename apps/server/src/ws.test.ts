@@ -23,8 +23,10 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   type AuthEnvironmentScope,
+  type ServerListConnectionAttemptsResult,
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
   AuthSettingsWriteScope,
@@ -117,6 +119,7 @@ import * as DevelopmentEnvironmentLifecycle from "./developmentEnvironments/Deve
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ConnectionAttempts from "./persistence/ConnectionAttempts.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
@@ -1052,6 +1055,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
 
 const layerConfigSources = Layer.mergeAll(
   Keybindings.layer,
+  ConnectionAttempts.layer,
   AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
   ServerSettings.layer.pipe(
     Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
@@ -1228,6 +1232,50 @@ const rawRequest = (socket: WebSocket, id: string, tag: string, payload: unknown
         socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
       }),
   );
+
+it.live("records a rejected protocol and a connected socket, readable over RPC", () =>
+  Effect.gen(function* () {
+    const origin = yield* serveWsRoute({
+      subject: "one-time-token",
+      scopes: [AuthDiagnosticsReadScope],
+    });
+    const rejectedStatus = yield* Effect.promise(
+      () =>
+        new Promise<number | undefined>((resolve) => {
+          const socket = new WebSocket(`${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=0`);
+          socket.once("unexpected-response", (_request, response) => {
+            resolve(response.statusCode);
+            socket.terminate();
+          });
+          socket.once("error", () => resolve(undefined));
+        }),
+    );
+    assert.equal(rejectedStatus, 426);
+
+    const socket = yield* openWebSocket(
+      `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+    );
+    const reply = yield* rawRequest(socket, "1", WS_METHODS.serverListConnectionAttempts, {});
+
+    const { attempts } = (
+      reply.exit as unknown as { readonly value: ServerListConnectionAttemptsResult }
+    ).value;
+    assert.deepEqual(
+      attempts
+        .filter((attempt) => attempt.route === "/ws")
+        .map(({ transport, outcome, status, sessionId }) => [
+          transport,
+          outcome,
+          status,
+          sessionId,
+        ]),
+      [
+        ["websocket", "connected", 101, "ws-route-test"],
+        ["websocket", "protocol_incompatible", 426, null],
+      ],
+    );
+  }).pipe(Effect.scoped),
+);
 
 // Raw frames, because the current decoder would read `t3` back as `weave`.
 it.live.each([

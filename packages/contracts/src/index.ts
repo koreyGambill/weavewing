@@ -96,4 +96,5 @@ export * from "./waitingItems.ts";
 export * from "./messageFollowUp.ts";
 export * from "./calendar.ts";
 export * from "./throughput.ts";
+export * from "./connectionAttempts.ts";
 export * from "./workMap.ts";

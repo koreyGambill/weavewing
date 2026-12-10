@@ -480,6 +480,10 @@ import {
   ResourceTelemetrySnapshot,
 } from "./resourceTelemetry.ts";
 import { ThroughputSummary, ThroughputSummaryInput } from "./throughput.ts";
+import {
+  ServerListConnectionAttemptsInput,
+  ServerListConnectionAttemptsResult,
+} from "./connectionAttempts.ts";
 import { WorkMapEnvironmentSnapshot, WorkMapSnapshotInput } from "./workMap.ts";
 import {
   UsageLimitSourceError,
@@ -800,6 +804,7 @@ export const WS_METHODS = {
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
+  serverListConnectionAttempts: "server.listConnectionAttempts",
   serverGetHostResources: "server.getHostResources",
   throughputSummary: "throughput.summary",
   workMapSnapshot: "workMap.snapshot",
@@ -1240,6 +1245,12 @@ const WsServerLogoutAcpRegistryRpc = Rpc.make(WS_METHODS.serverLogoutAcpRegistry
 const WsServerGetTraceDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetTraceDiagnostics, {
   payload: Schema.Struct({}),
   success: ServerTraceDiagnosticsResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerListConnectionAttemptsRpc = Rpc.make(WS_METHODS.serverListConnectionAttempts, {
+  payload: ServerListConnectionAttemptsInput,
+  success: ServerListConnectionAttemptsResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2964,6 +2975,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLogoutAcpRegistryRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
+  WsServerListConnectionAttemptsRpc,
   WsServerGetHostResourcesRpc,
   WsThroughputSummaryRpc,
   WsWorkMapSnapshotRpc,

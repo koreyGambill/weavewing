@@ -46,6 +46,8 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
+import { recordConnectionAttempt, rejectedCredentialOutcome } from "./connectionAttempts.ts";
+import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -662,7 +664,17 @@ export const make = Effect.gen(function* () {
   const descriptor = yield* policy.getDescriptor();
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const connectionAttempts = yield* ConnectionAttempts.ConnectionAttemptsRepository;
   const devAuth = resolveReusableDevAuth(config);
+  const recordRejection =
+    (request: HttpServerRequest.HttpServerRequest, transport: "http" | "websocket") =>
+    (error: ServerAuthCredentialError | ServerAuthInternalError) =>
+      recordConnectionAttempt(
+        connectionAttempts,
+        request,
+        transport,
+        rejectedCredentialOutcome(error),
+      );
 
   const authenticateToken = (
     token: string,
@@ -779,11 +791,17 @@ export const make = Effect.gen(function* () {
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
           }) satisfies AuthSessionState,
       ),
-      Effect.catchIf(isServerAuthCredentialError, () =>
-        Effect.succeed({
-          authenticated: false,
-          auth: descriptor,
-        } satisfies AuthSessionState),
+      Effect.catchIf(isServerAuthCredentialError, (error) =>
+        // A visitor with no credential is the normal signed-out probe, not a failed attempt.
+        (error._tag === "ServerAuthMissingCredentialError"
+          ? Effect.void
+          : recordRejection(request, "http")(error)
+        ).pipe(
+          Effect.as({
+            authenticated: false,
+            auth: descriptor,
+          } satisfies AuthSessionState),
+        ),
       ),
       Effect.withSpan("EnvironmentAuth.getSessionState"),
     );
@@ -1200,10 +1218,21 @@ export const make = Effect.gen(function* () {
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
     request,
   ) =>
-    authenticateRequest(request).pipe(Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"));
+    authenticateRequest(request).pipe(
+      Effect.tapError(recordRejection(request, "http")),
+      Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"),
+    );
 
-  const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
-    Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {
+  const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] = (
+    request,
+    use,
+  ) =>
+    authenticateWebSocketCredential(request, use).pipe(
+      Effect.tapError(recordRejection(request, "websocket")),
+    );
+
+  const authenticateWebSocketCredential = Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(
+    function* (request: HttpServerRequest.HttpServerRequest, use: AuthWebSocketTicketUse) {
       const url = requestUrl(request);
       if (Option.isSome(url)) {
         const query = yield* decodeWebSocketUpgradeQuery(
@@ -1254,9 +1283,17 @@ export const make = Effect.gen(function* () {
       }
 
       return yield* authenticateRequest(request);
-    });
+    },
+  );
 
-  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
+  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) =>
+    authenticateMcpClientCredential(request).pipe(
+      Effect.tapError(recordRejection(request, "http")),
+    );
+
+  const authenticateMcpClientCredential = (
+    request: HttpServerRequest.HttpServerRequest,
+  ): Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError> => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
@@ -1433,6 +1470,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 });
 
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
+  Layer.provideMerge(ConnectionAttempts.layer),
   Layer.provideMerge(PairingGrantStore.layer),
   Layer.provideMerge(SessionStore.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),

@@ -15,6 +15,7 @@ import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
+import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
@@ -72,6 +73,11 @@ const makeBearerRequest = (
   }) as unknown as Parameters<
     EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
   >[0];
+
+const listAttempts = Effect.gen(function* () {
+  const repository = yield* ConnectionAttempts.ConnectionAttemptsRepository;
+  return yield* repository.listRecent({});
+});
 
 const requestMetadata = {
   deviceType: "desktop" as const,
@@ -1034,6 +1040,106 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect("records a rejected bearer request without storing the token anywhere", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sql = yield* SqlClient.SqlClient;
+        const token = "rejected-bearer-token-value-0123456789";
+        const request = {
+          method: "POST",
+          url: `/api/auth/ws-ticket?leak=${token}`,
+          cookies: {},
+          headers: {
+            authorization: `Bearer ${token}`,
+            "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+          },
+        } as never;
+
+        yield* Effect.flip(serverAuth.authenticateHttpRequest(request));
+
+        const { attempts } = yield* listAttempts;
+        expect(attempts).toMatchObject([
+          {
+            transport: "http",
+            method: "POST",
+            route: "/api/auth/ws-ticket",
+            outcome: "invalid_credential",
+            status: 401,
+            deviceType: "mobile",
+            sessionId: null,
+          },
+        ]);
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table'
+        `;
+        for (const { name } of tables) {
+          const rows = yield* sql.unsafe(`SELECT * FROM "${name}"`);
+          expect(JSON.stringify(rows)).not.toContain(token);
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("records a rejected socket upgrade with its route and reason", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+
+        yield* Effect.flip(
+          serverAuth.authenticateWebSocketUpgrade(
+            {
+              method: "GET",
+              url: "/ws?wsTicket=not-a-ticket",
+              cookies: {},
+              headers: { host: "192.168.1.50:3773" },
+            } as never,
+            "rpc",
+          ),
+        );
+
+        const { attempts } = yield* listAttempts;
+        expect(attempts).toMatchObject([
+          {
+            transport: "websocket",
+            route: "/ws",
+            outcome: "invalid_credential",
+            status: 401,
+            detail: "MalformedWebSocketTokenError",
+          },
+        ]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("records an expired session with the session it belonged to", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const issued = yield* sessions.issue({ ttl: Duration.hours(1) });
+        yield* TestClock.adjust(Duration.hours(2));
+
+        const state = yield* serverAuth.getSessionState(makeBearerRequest(issued.token));
+
+        expect(state.authenticated).toBe(false);
+        const { attempts } = yield* listAttempts;
+        expect(attempts).toMatchObject([
+          {
+            transport: "http",
+            outcome: "expired_session",
+            status: 401,
+            sessionId: issued.sessionId,
+          },
+        ]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("does not record a signed-out session probe", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+
+        yield* serverAuth.getSessionState({ cookies: {}, headers: {} } as never);
+
+        expect((yield* listAttempts).attempts).toEqual([]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
   },
 );

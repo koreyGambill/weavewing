@@ -37,6 +37,8 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
+import { recordConnectionAttempt } from "./connectionAttempts.ts";
+import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { clientAuthInvalidReason, readClientWireCapabilities } from "../clientWireCompat.ts";
 
@@ -138,7 +140,8 @@ export function failEnvironmentInvalidRequest(reason: EnvironmentRequestInvalidR
 }
 
 export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope) {
-  return currentEnvironmentTraceId.pipe(
+  return recordScopeRejection(requiredScope).pipe(
+    Effect.andThen(currentEnvironmentTraceId),
     Effect.flatMap((traceId) =>
       Effect.fail(
         new EnvironmentScopeRequiredError({
@@ -150,6 +153,21 @@ export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope
     ),
   );
 }
+
+// Optional services keep this helper usable from every handler without widening its requirements;
+// the server always provides both on HTTP routes.
+const recordScopeRejection = Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
+  const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
+  const repository = yield* Effect.serviceOption(ConnectionAttempts.ConnectionAttemptsRepository);
+  if (Option.isNone(request) || Option.isNone(repository)) return;
+  const session = yield* Effect.serviceOption(EnvironmentAuthenticatedPrincipal);
+  yield* recordConnectionAttempt(repository.value, request.value, "http", {
+    outcome: "insufficient_scope",
+    status: 403,
+    detail: requiredScope,
+    ...(Option.isSome(session) ? { sessionId: session.value.sessionId } : {}),
+  });
+});
 
 function failEnvironmentOperationForbidden(reason: "current_session_revoke_not_allowed") {
   return currentEnvironmentTraceId.pipe(

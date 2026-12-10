@@ -28,6 +28,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ConnectionAttempts from "../persistence/ConnectionAttempts.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
@@ -342,6 +343,40 @@ it.live("answers an expired session's ticket request by what the client declared
             remove: () => Effect.void,
           }),
         ),
+      ),
+    ),
+  ),
+);
+
+it.effect("records a request refused for a missing scope", () =>
+  Effect.gen(function* () {
+    const repository = yield* ConnectionAttempts.ConnectionAttemptsRepository;
+    const request = HttpServerRequest.fromWeb(
+      new Request("http://127.0.0.1/api/auth/pairing-token", { method: "POST" }),
+    );
+
+    const refused = yield* Effect.flip(
+      AuthHttp.failEnvironmentScopeRequired("access:write").pipe(
+        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      ),
+    );
+
+    expect(refused._tag).toBe("EnvironmentScopeRequiredError");
+    expect((yield* repository.listRecent({})).attempts).toMatchObject([
+      {
+        transport: "http",
+        method: "POST",
+        route: "/api/auth/pairing-token",
+        outcome: "insufficient_scope",
+        status: 403,
+        detail: "access:write",
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      ConnectionAttempts.layer.pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(NodeServices.layer),
       ),
     ),
   ),
