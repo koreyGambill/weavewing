@@ -7,6 +7,7 @@ import {
   type DecisionExpiry,
   type DecisionScopeOption,
   type ScopedThreadRef,
+  withoutInvisibleCharacters,
 } from "@weave/contracts";
 import { ScaleIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
@@ -193,6 +194,10 @@ function AwaitingDecisionCard({
   const warning = pending ? decisionWidenWarning(chosen, pending) : null;
   const narrowing = decisionNarrowWarning(chosen.scope, replaces);
   const choice = { scope: chosen.scope, expiry };
+  // The contract refuses invisible characters; a paste often carries them, so the user's own
+  // wording drops them here rather than failing on save.
+  const wording = withoutInvisibleCharacters(correction ?? "").trim();
+  const condition = withoutInvisibleCharacters(conditionDraft).trim();
 
   async function run(action: () => Promise<unknown>) {
     if (busy) return;
@@ -222,7 +227,7 @@ function AwaitingDecisionCard({
           showLabel
           value={correction}
           maxLength={1_000}
-          disabled={busy || pending !== undefined || correction.trim() === ""}
+          disabled={busy || pending !== undefined || wording === ""}
           placeholder="Write the decision as you want it recorded"
           submitLabel="Save and confirm"
           onChange={setCorrection}
@@ -233,8 +238,8 @@ function AwaitingDecisionCard({
                 environmentId,
                 input: {
                   id: decision.id,
-                  text: correction.trim(),
-                  ...(conditionDraft.trim() === "" ? {} : { condition: conditionDraft.trim() }),
+                  text: wording,
+                  ...(condition === "" ? {} : { condition }),
                   ...choice,
                 },
               }),

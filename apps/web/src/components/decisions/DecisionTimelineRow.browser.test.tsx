@@ -235,3 +235,35 @@ it("reopens Correct with the decision's own condition after a cancelled edit", a
   await screen.getByRole("button", { name: "Correct" }).click();
   await expect.element(field).toHaveValue("only in apps/");
 });
+
+it("drops invisible characters from the user's own wording and condition before saving", async () => {
+  server.sent.length = 0;
+  server.list = {
+    decisions: [decision({ id: "D-10", text: "Use pnpm." })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-10" />,
+    // The card never navigates, so it needs no router.
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByLabelText("Decision", { exact: true }).fill("Use\u200b pnpm\u00ad here.");
+  await screen.getByLabelText("Condition", { exact: true }).fill("\u{1F468}\u200d\u{1F4BB} only");
+  await screen.getByRole("button", { name: "Save and confirm" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "correct",
+        input: {
+          id: "D-10",
+          text: "Use pnpm here.",
+          condition: "\u{1F468}\u{1F4BB} only",
+          scope: { kind: "thread" },
+          expiry: { kind: "replaced" },
+        },
+      },
+    ]);
+});
