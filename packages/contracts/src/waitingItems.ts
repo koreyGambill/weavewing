@@ -42,6 +42,8 @@ export const WaitingItemSummary = Schema.Struct({
   userChangedAt: Schema.optional(IsoDateTime),
   /** When the agent asked it. Absent from older servers. */
   since: Schema.optional(IsoDateTime),
+  /** Question only: its design group, whose choices count as one item. */
+  group: Schema.optional(TrimmedNonEmptyString),
 });
 export type WaitingItemSummary = typeof WaitingItemSummary.Type;
 
@@ -80,14 +82,24 @@ export const isWaitingItemState = (state: WaitingItemState): boolean =>
 const waitingOnUser = (item: WaitingItemSummary): boolean =>
   item.state === "open" && item.sent !== true;
 
+// A design group counts once in each number any of its choices counts in.
 const waitingItemCounts = (items: ReadonlyArray<WaitingItemSummary>): WaitingCounts => {
   const counts = { question: 0, task: 0, discussing: 0, liveQuestions: 0, live: 0 };
+  const counted = new Set<string>();
+  const count = (item: WaitingItemSummary, key: keyof typeof counts) => {
+    if (item.group !== undefined) {
+      const unit = `${key}:${item.group}`;
+      if (counted.has(unit)) return;
+      counted.add(unit);
+    }
+    counts[key] += 1;
+  };
   for (const item of items) {
     if (!isWaitingItemState(item.state)) continue;
-    counts.live += 1;
-    if (waitingOnUser(item)) counts[item.kind] += 1;
-    if (item.state === "discussing") counts.discussing += 1;
-    if (item.kind === "question") counts.liveQuestions += 1;
+    count(item, "live");
+    if (waitingOnUser(item)) count(item, item.kind);
+    if (item.state === "discussing") count(item, "discussing");
+    if (item.kind === "question") count(item, "liveQuestions");
   }
   return counts;
 };
@@ -197,7 +209,8 @@ const sameItem = (a: WaitingItemSummary, b: WaitingItemSummary) =>
   a.sent === b.sent &&
   a.deferred === b.deferred &&
   a.userChangedAt === b.userChangedAt &&
-  a.since === b.since;
+  a.since === b.since &&
+  a.group === b.group;
 
 export const sameWaitingItems = (
   a: ReadonlyArray<WaitingItemSummary>,
@@ -236,6 +249,7 @@ export const questionWaitingItems = (workspace: {
       title: threadQuestionTitle(question.prompt),
       since: question.createdAt,
       ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
+      ...(question.design ? { group: question.design.groupId } : {}),
     };
     if (question.state === "open" || question.state === "deferred")
       return [

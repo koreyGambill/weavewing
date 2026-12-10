@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadQuestion, ThreadWorkspace } from "./threadWorkspace.ts";
+import { ThreadQuestion, ThreadWorkspace, threadDesignGroup } from "./threadWorkspace.ts";
 
 const decodeQuestion = Schema.decodeUnknownSync(ThreadQuestion);
 const decodeWorkspace = Schema.decodeUnknownSync(ThreadWorkspace);
@@ -42,5 +42,84 @@ describe("ThreadQuestion", () => {
     expect(
       decodeQuestion({ ...question, settledFromMessageId: "message-7" }).settledFromMessageId,
     ).toBe("message-7");
+  });
+});
+
+// The schemas as clients built before design groups declare them.
+const OlderQuestion = ThreadQuestion.mapFields(({ design: _design, ...fields }) => fields);
+const decodeOlderWorkspace = Schema.decodeUnknownSync(
+  ThreadWorkspace.mapFields(({ designGroups: _groups, questions: _questions, ...fields }) => ({
+    ...fields,
+    questions: Schema.Array(OlderQuestion),
+  })),
+);
+const encodeWorkspace = Schema.encodeSync(ThreadWorkspace);
+
+describe("design groups", () => {
+  const grouped = {
+    ...question,
+    id: "Q2",
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    options: [
+      { id: "tabs", label: "Tabs", description: "One section at a time." },
+      { id: "scroll", label: "One scroll", description: "Every section on one page." },
+    ],
+    recommendedOptionIds: ["tabs"],
+    design: {
+      groupId: "G1",
+      options: [
+        { optionId: "tabs", cost: "A click", mockAttachmentId: "thread-1-page-html" },
+        { optionId: "scroll", marks: ["current"], futureField: true },
+      ],
+      futureField: "ignored",
+    },
+  };
+  const workspace = {
+    threadId: "thread-1",
+    revision: 2,
+    items: [],
+    artifacts: [],
+    questions: [question, grouped],
+    designGroups: [
+      { id: "G1", title: "Settings layout", summary: "", createdAt: "2026-01-01T00:00:00.000Z" },
+    ],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: null,
+  };
+
+  it("reads a group with its choices in the order they were asked", () => {
+    const decoded = decodeWorkspace(workspace);
+    const found = threadDesignGroup(decoded, "G1");
+    expect(found?.group.title).toBe("Settings layout");
+    expect(found?.questions.map((entry) => entry.id)).toEqual(["Q2"]);
+    expect(found?.questions[0]?.design?.options[1]).toEqual({
+      optionId: "scroll",
+      marks: ["current"],
+    });
+    expect(threadDesignGroup(decoded, "G2")).toBeUndefined();
+  });
+
+  it("lets a client built before design groups open the thread and see plain questions", () => {
+    const decoded = decodeOlderWorkspace(
+      JSON.parse(JSON.stringify(encodeWorkspace(decodeWorkspace(workspace)))),
+    );
+    expect(decoded).not.toHaveProperty("designGroups");
+    expect(decoded.questions[1]).toEqual({
+      id: "Q2",
+      prompt: question.prompt,
+      options: grouped.options,
+      recommendedOptionIds: ["tabs"],
+      multiSelect: false,
+      state: "open",
+      createdAt: question.createdAt,
+      closedAt: null,
+      answer: null,
+      answeredBy: null,
+      replacedBy: null,
+    });
   });
 });

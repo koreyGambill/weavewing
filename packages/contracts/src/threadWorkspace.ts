@@ -117,9 +117,42 @@ export type ThreadQuestionState = typeof ThreadQuestionState.Type;
 /** A question an agent raised without stopping its turn. `id` is server-assigned: Q1, Q2, ... */
 /** A task is work only the user can do, asked as a question with the task answer options. */
 export const ThreadQuestionKind = Schema.Literals(["task"]);
+/**
+ * What a design choice adds to one option. The option's label is its title and its description
+ * says what it is, so a client that knows nothing of design choices still shows a plain question.
+ */
+export const ThreadDesignOption = Schema.Struct({
+  optionId: TrimmedNonEmptyString,
+  cost: Schema.optional(Schema.String),
+  why: Schema.optional(Schema.String),
+  /** Short labels shown on the option, such as "current"; a recommendation is `recommendedOptionIds`. */
+  marks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** A sandboxed HTML page in the question's own thread, published like an `html_render` page. */
+  mockAttachmentId: Schema.optional(TrimmedNonEmptyString),
+});
+export type ThreadDesignOption = typeof ThreadDesignOption.Type;
+/** Marks a question as one choice of a design group; see `ThreadDesignGroup`. */
+export const ThreadQuestionDesign = Schema.Struct({
+  groupId: TrimmedNonEmptyString,
+  options: Schema.Array(ThreadDesignOption),
+});
+export type ThreadQuestionDesign = typeof ThreadQuestionDesign.Type;
+/**
+ * Choices an agent asked together about one design, each an ordinary question that names the
+ * group. `id` is server-assigned: G1, G2, ... per thread, never reused.
+ */
+export const ThreadDesignGroup = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  /** What is being designed and where it fits, in Markdown. */
+  summary: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type ThreadDesignGroup = typeof ThreadDesignGroup.Type;
 export const ThreadQuestion = Schema.Struct({
   ...ArtifactQuestion.fields,
   kind: Schema.optional(ThreadQuestionKind),
+  design: Schema.optional(ThreadQuestionDesign),
   state: ThreadQuestionState,
   createdAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
@@ -160,6 +193,7 @@ export const ThreadWorkspace = Schema.Struct({
   items: Schema.Array(ListItem),
   artifacts: Schema.Array(ThreadArtifact),
   questions: Schema.Array(ThreadQuestion).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  designGroups: Schema.optional(Schema.Array(ThreadDesignGroup)),
   summaryNotes: Schema.String,
   childPreamble: Schema.String,
   updatedAt: Schema.NullOr(IsoDateTime),
@@ -290,6 +324,47 @@ export const ThreadQuestionAskInput = Schema.Struct({
   ).check(Schema.isMinLength(1)),
 });
 export type ThreadQuestionAskInput = typeof ThreadQuestionAskInput.Type;
+const DESIGN_ASK_MAX_CHOICES = 8;
+const DESIGN_ASK_MAX_OPTIONS = 6;
+const DESIGN_ASK_MAX_MOCK_LENGTH = 200_000;
+const DesignText = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+export const ThreadDesignAskInput = Schema.Struct({
+  threadId: ThreadId,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  summary: DesignText(2_000).annotate({
+    description: "What is being designed and where it fits.",
+  }),
+  css: Schema.optional(DesignText(50_000).annotate({ description: "Shared by every mock." })),
+  choices: Schema.Array(
+    Schema.Struct({
+      prompt: ArtifactQuestion.fields.prompt,
+      details: ArtifactQuestion.fields.details,
+      multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
+      options: Schema.Array(
+        Schema.Struct({
+          id: TrimmedNonEmptyString,
+          title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+          what: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+          cost: Schema.optional(DesignText(500)),
+          why: Schema.optional(DesignText(500)),
+          recommended: Schema.optional(Schema.Boolean),
+          marks: Schema.optional(
+            Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(24))).check(
+              Schema.isMaxLength(3),
+            ),
+          ),
+          mock: Schema.optional(
+            Schema.String.check(
+              Schema.isMinLength(1),
+              Schema.isMaxLength(DESIGN_ASK_MAX_MOCK_LENGTH),
+            ).annotate({ description: "Body HTML of this option's mock." }),
+          ),
+        }),
+      ).check(Schema.isMinLength(2), Schema.isMaxLength(DESIGN_ASK_MAX_OPTIONS)),
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(DESIGN_ASK_MAX_CHOICES)),
+});
+export type ThreadDesignAskInput = typeof ThreadDesignAskInput.Type;
 export const ThreadQuestionUpdateInput = Schema.Struct({
   threadId: ThreadId,
   id: TrimmedNonEmptyString,
@@ -343,6 +418,21 @@ export const threadQuestionTitle = (prompt: string): string => {
   const words = prompt.replace(/\s+/g, " ").trim().split(" ");
   const title = words.slice(0, 8).join(" ").slice(0, 80);
   return title.length < prompt.trim().length ? `${title}…` : title;
+};
+/** A design group with its choices, in the order the agent asked them; undefined if unknown. */
+export const threadDesignGroup = (
+  workspace: Pick<ThreadWorkspace, "designGroups" | "questions">,
+  groupId: string,
+):
+  | { readonly group: ThreadDesignGroup; readonly questions: ReadonlyArray<ThreadQuestion> }
+  | undefined => {
+  const group = workspace.designGroups?.find((entry) => entry.id === groupId);
+  return group === undefined
+    ? undefined
+    : {
+        group,
+        questions: workspace.questions.filter((question) => question.design?.groupId === groupId),
+      };
 };
 /** The `artifactId` of an answer record that answers a thread question rather than an artifact. */
 export const THREAD_QUESTIONS_ARTIFACT_ID = "thread-questions";

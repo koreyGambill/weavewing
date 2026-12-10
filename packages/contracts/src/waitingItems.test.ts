@@ -277,3 +277,43 @@ describe("waiting row timestamps", () => {
     expect(decodeOlderAnswer({ ...answer, since })).toEqual(answer);
   });
 });
+
+describe("design groups in Waiting", () => {
+  const choice = (ref: string, state: WaitingItemState, extra: Partial<WaitingItemSummary> = {}) =>
+    item("question", ref, state, { group: "G1", ...extra });
+
+  it("counts a design group's choices as one item in every number", () => {
+    const { waiting, waitingCounts } = waitingMirror([
+      choice("Q1", "open"),
+      choice("Q2", "open"),
+      choice("Q3", "discussing"),
+      item("question", "Q4"),
+      item("question", "Q5", "open", { group: "G2", sent: true }),
+      item("task", "T1"),
+    ]);
+    expect(waiting.map((row) => row.ref)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "T1"]);
+    expect(waitingCounts).toMatchObject({
+      question: 2,
+      task: 1,
+      discussing: 1,
+      liveQuestions: 3,
+      live: 4,
+    });
+  });
+
+  it("stops counting a group once none of its choices waits on the user", () => {
+    const { waitingCounts } = waitingMirror([
+      choice("Q1", "open", { sent: true }),
+      choice("Q2", "deferred"),
+    ]);
+    expect(waitingCounts).toMatchObject({ question: 0, liveQuestions: 1, live: 1 });
+  });
+
+  it("lets older clients decode a grouped row as a plain question row", () => {
+    const decodeBeforeGroups = Schema.decodeUnknownSync(
+      WaitingItemSummary.mapFields(({ group: _group, ...fields }) => fields),
+    );
+    const row = { kind: "question", ref: "Q1", key: "Q1", title: "Tabs?", state: "open" };
+    expect(decodeBeforeGroups({ ...row, group: "G1" })).toEqual(row);
+  });
+});
