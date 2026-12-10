@@ -11,6 +11,7 @@ export function connectionPhaseDotClassName(phase: EnvironmentConnectionPhase): 
     case "reconnecting":
       return "bg-warning";
     case "error":
+    case "session-expired":
       return "bg-destructive";
     default:
       return "bg-muted-foreground/40";

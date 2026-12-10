@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
+  classifyProviderEnvironmentAccess,
   resolveRemoteOperateAccess,
 } from "./ProviderSettingsPanel.logic";
 
@@ -111,4 +112,19 @@ describe("remote operate access", () => {
       }),
     ).toBe("denied");
   });
+});
+
+describe("classifyProviderEnvironmentAccess", () => {
+  it.each(["error", "session-expired"] as const)(
+    "reports a %s environment as a connection failure, not as unavailable",
+    (connectionPhase) => {
+      expect(
+        classifyProviderEnvironmentAccess({
+          connectionPhase,
+          hasServerConfig: true,
+          operateAccess: "granted",
+        }),
+      ).toEqual({ kind: "error" });
+    },
+  );
 });

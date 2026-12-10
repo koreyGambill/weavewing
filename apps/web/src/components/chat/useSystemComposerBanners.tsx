@@ -25,6 +25,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
 import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
+import { environmentUnavailableBanner } from "./environmentUnavailableBanner.logic";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
 import {
   dismissServerUpdateFailure,
@@ -184,18 +185,33 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       unavailableConnection !== null &&
       !suppressUnavailableBanner;
     if (showUnavailableBanner) {
+      const banner = environmentUnavailableBanner(
+        activeEnvironmentUnavailableState.label,
+        unavailableConnection.phase,
+      );
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
-        variant: unavailableConnection.phase === "error" ? "error" : "warning",
+        variant: banner.variant,
         group: "environment",
         icon: <WifiOffIcon />,
-        title: `${activeEnvironmentUnavailableState.label} is ${environmentReconnecting ? "reconnecting" : "offline"}`,
-        description: activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
-        ) : undefined,
+        title: banner.title,
+        description:
+          banner.description ??
+          (activeEnvironment ? (
+            <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+          ) : undefined),
         actions: (
           <>
-            {unavailableConnection.phase !== "connecting" ? (
+            {banner.action === "pair-again" ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                title="Open Environments, where this device can pair again"
+                onClick={() => void navigate({ to: "/settings/connections" })}
+              >
+                Pair again
+              </Button>
+            ) : banner.action !== null ? (
               <Button
                 size="xs"
                 variant="ghost"
@@ -205,7 +221,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                   )
                 }
               >
-                {environmentReconnecting ? "Retry now" : "Reconnect"}
+                {banner.action === "retry" ? "Retry now" : "Reconnect"}
               </Button>
             ) : null}
             {disconnectAction}

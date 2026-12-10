@@ -113,7 +113,7 @@ export function classifyProviderEnvironmentAccess(input: {
   readonly hasServerConfig: boolean;
   readonly operateAccess: ProviderOperateAccess;
 }): ProviderEnvironmentAccess {
-  if (input.connectionPhase === "error") {
+  if (input.connectionPhase === "error" || input.connectionPhase === "session-expired") {
     return { kind: "error" };
   }
   if (input.connectionPhase !== "connected") {
