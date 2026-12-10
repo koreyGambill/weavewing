@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { ThreadId, ThreadWorkspaceError } from "@weave/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -9,7 +11,15 @@ import { ThreadWorkspace, type DesignAskWrite } from "./ThreadWorkspace.ts";
 
 const threadId = ThreadId.make("thread-design");
 
-const harness = (failures: { readonly store?: string; readonly write?: boolean } = {}) => {
+const harness = (
+  failures: {
+    readonly store?: string;
+    readonly write?: boolean;
+    /** The write holds here after it stored the group, as a commit still returning. */
+    readonly written?: Deferred.Deferred<void>;
+    readonly release?: Deferred.Deferred<void>;
+  } = {},
+) => {
   const stored: Array<string> = [];
   const discarded: Array<string> = [];
   const writes: Array<DesignAskWrite> = [];
@@ -29,15 +39,15 @@ const harness = (failures: { readonly store?: string; readonly write?: boolean }
     Layer.provide(
       Layer.mock(ThreadWorkspace)({
         designAsk: (input) =>
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             writes.push(input);
-            return failures.write === true
-              ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Disk full." }))
-              : Effect.succeed({
-                  workspace: undefined as never,
-                  groupId: "G1",
-                  questionIds: ["Q1", "Q2"],
-                });
+            if (failures.write === true)
+              return yield* new ThreadWorkspaceError({ code: "storage", message: "Disk full." });
+            if (failures.written !== undefined && failures.release !== undefined) {
+              yield* Deferred.succeed(failures.written, undefined);
+              yield* Deferred.await(failures.release);
+            }
+            return { workspace: undefined as never, groupId: "G1", questionIds: ["Q1", "Q2"] };
           }),
       }),
     ),
@@ -149,3 +159,44 @@ it.effect("discards earlier mocks and stores nothing when a later mock is refuse
     expect(h.writes).toEqual([]);
   }).pipe(Effect.provide(h.layer));
 });
+
+it.effect("refuses inconsistent options before it publishes any mock", () => {
+  const h = harness();
+  return Effect.gen(function* () {
+    const designChoices = yield* DesignChoices.DesignChoices;
+    const twice = {
+      ...input,
+      choices: [
+        input.choices[0]!,
+        {
+          prompt: "Which one?",
+          options: [
+            { id: "a", title: "A", what: "First.", mock: "<p>A</p>" },
+            { id: "a", title: "A again", what: "Second.", mock: "<p>A again</p>" },
+          ],
+        },
+      ],
+    };
+    const error = yield* designChoices.ask(twice).pipe(Effect.flip);
+    expect(error.message).toContain("must be unique");
+    expect([h.stored, h.writes, h.discarded]).toEqual([[], [], []]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("keeps the mocks of a stored group when interrupted as the write returns", () =>
+  Effect.gen(function* () {
+    const written = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const h = harness({ written, release });
+    yield* Effect.gen(function* () {
+      const designChoices = yield* DesignChoices.DesignChoices;
+      const asking = yield* designChoices.ask(input).pipe(Effect.forkChild);
+      yield* Deferred.await(written);
+      const interrupting = yield* Fiber.interrupt(asking).pipe(Effect.forkChild);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(interrupting);
+      expect(h.writes).toHaveLength(1);
+      expect(h.discarded).toEqual([]);
+    }).pipe(Effect.provide(h.layer));
+  }),
+);

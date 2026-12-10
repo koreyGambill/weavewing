@@ -1,10 +1,10 @@
-import type { ThreadDesignAskInput, ThreadWorkspaceError } from "@weave/contracts";
+import { ThreadWorkspaceError, type ThreadDesignAskInput } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
-import { ThreadWorkspace } from "./ThreadWorkspace.ts";
+import * as ThreadWorkspace from "./ThreadWorkspace.ts";
 
 /** A mock is body HTML; the group's shared stylesheet goes in each mock's head. */
 const mockDocument = (body: string, css: string | undefined) =>
@@ -36,13 +36,20 @@ export class DesignChoices extends Context.Service<
 >()("weave/threadWorkspace/DesignChoices") {}
 
 const make = Effect.gen(function* () {
-  const workspace = yield* ThreadWorkspace;
+  const workspace = yield* ThreadWorkspace.ThreadWorkspace;
   const htmlRender = yield* HtmlRender.HtmlRender;
 
   const ask = Effect.fn("DesignChoices.ask")(function* (
     input: ThreadDesignAskInput & { readonly localImages: boolean },
   ) {
+    for (const choice of input.choices) {
+      const problem = ThreadWorkspace.designChoiceProblem(choice);
+      if (problem !== null)
+        return yield* new ThreadWorkspaceError({ code: "invalid", message: problem });
+    }
     const published: Array<string> = [];
+    let committed = false;
+    // Each page is recorded as it is written, so an interrupt can always discard what exists.
     const store = (mock: string) =>
       htmlRender
         .store({
@@ -50,7 +57,10 @@ const make = Effect.gen(function* () {
           html: mockDocument(mock, input.css),
           localImages: input.localImages,
         })
-        .pipe(Effect.tap((attachmentId) => Effect.sync(() => published.push(attachmentId))));
+        .pipe(
+          Effect.tap((attachmentId) => Effect.sync(() => published.push(attachmentId))),
+          Effect.uninterruptible,
+        );
     return yield* Effect.gen(function* () {
       const choices = yield* Effect.forEach(input.choices, (choice) =>
         Effect.gen(function* () {
@@ -64,14 +74,20 @@ const make = Effect.gen(function* () {
           return { ...choice, options };
         }),
       );
-      const { groupId, questionIds } = yield* workspace.designAsk({
-        threadId: input.threadId,
-        title: input.title,
-        summary: input.summary,
-        choices,
-      });
+      // Once the group is stored its questions name the pages, so they must outlive an interrupt.
+      const { groupId, questionIds } = yield* workspace
+        .designAsk({
+          threadId: input.threadId,
+          title: input.title,
+          summary: input.summary,
+          choices,
+        })
+        .pipe(
+          Effect.tap(() => Effect.sync(() => (committed = true))),
+          Effect.uninterruptible,
+        );
       return { groupId, questionIds, mockAttachmentIds: [...published] };
-    }).pipe(Effect.onError(() => htmlRender.discard(published)));
+    }).pipe(Effect.onError(() => (committed ? Effect.void : htmlRender.discard(published))));
   });
 
   return DesignChoices.of({ ask });

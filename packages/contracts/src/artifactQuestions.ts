@@ -28,7 +28,9 @@ const decodeQuestion = Schema.decodeUnknownSync(ArtifactQuestion);
 
 /** Option ids are unique and recommendations name options, at most one for a single choice. */
 export function artifactQuestionIsConsistent(
-  question: Pick<ArtifactQuestion, "options" | "recommendedOptionIds" | "multiSelect">,
+  question: Pick<ArtifactQuestion, "recommendedOptionIds" | "multiSelect"> & {
+    readonly options: ReadonlyArray<{ readonly id: string }>;
+  },
 ): boolean {
   const options = new Set(question.options.map((option) => option.id));
   return (

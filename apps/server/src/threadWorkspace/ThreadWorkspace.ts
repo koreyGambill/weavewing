@@ -301,6 +301,26 @@ export type DesignAskWrite = Omit<ThreadDesignAskInput, "css" | "choices"> & {
   >;
 };
 
+/** Why a design choice's options cannot be stored, or null when they can. */
+export function designChoiceProblem(choice: {
+  readonly prompt: string;
+  readonly multiSelect?: boolean | undefined;
+  readonly options: ReadonlyArray<{
+    readonly id: string;
+    readonly recommended?: boolean | undefined;
+  }>;
+}): string | null {
+  return artifactQuestionIsConsistent({
+    options: choice.options,
+    recommendedOptionIds: choice.options.flatMap((option) =>
+      option.recommended === true ? [option.id] : [],
+    ),
+    multiSelect: choice.multiSelect ?? false,
+  })
+    ? null
+    : `Option ids of "${threadQuestionTitle(choice.prompt)}" must be unique, with at most one recommended unless multiSelect.`;
+}
+
 /** Who writes the list: the user, or an agent calling from the thread whose turn it is. */
 export type ListCaller =
   | { readonly by: "user" }
@@ -1809,10 +1829,8 @@ const make = Effect.gen(function* () {
           answeredBy: null,
           replacedBy: null,
         };
-        if (!artifactQuestionIsConsistent(question))
-          return yield* invalid(
-            `Option ids of "${threadQuestionTitle(choice.prompt)}" must be unique, with at most one recommended unless multiSelect.`,
-          );
+        const problem = designChoiceProblem(choice);
+        if (problem !== null) return yield* invalid(problem);
         // Mocks are served by id, so a group may show only pages its own thread published.
         if (
           choice.options.some(
