@@ -21,6 +21,8 @@ import { WorkView } from "./WorkView";
 import { WorkmapView } from "./workmap/WorkmapView";
 import type { WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
+import { WaitingTool } from "../components/questions/WaitingTool";
+import { useToolSidebarStore } from "../toolSidebarStore";
 import { CalendarTool } from "../components/CalendarTool";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
@@ -158,11 +160,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
     ChecklistCount,
   ),
-  questions: threadView(
-    "questions",
-    "What waits on you in every thread and project: questions to decide, tracked answers to read and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here.",
-    WaitingCount,
-  ),
   "thread-record": threadView(
     "thread-record",
     "Standing instructions and decisions for this thread. Review agent drafts and preview what the agent will receive.",
@@ -192,6 +189,30 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     minWidthPx: 280,
     PickerCount: ChannelsMark,
     render: () => createElement(ChannelsView),
+  },
+  questions: {
+    id: "questions",
+    title: VIEW_TITLES.questions,
+    icon: VIEW_ICONS.questions,
+    about:
+      "What waits on you in every thread and project: questions to decide, tracked answers to read and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here.",
+    scope: "global",
+    minWidthPx: 280,
+    PickerCount: WaitingCount,
+    // The thread on screen only aims the answer footer.
+    render: ({ target, host }) =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES.questions, flush: true },
+        createElement(WaitingTool, {
+          threadRef: target.threadRef,
+          active: false,
+          // Escape closes the side panel that hosts the view; a tile closes from its own control.
+          onClose: () => {
+            if (host === "panel") useToolSidebarStore.getState().dispatch({ type: "close" });
+          },
+        }),
+      ),
   },
   automations: {
     id: "automations",

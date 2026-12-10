@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
   adoptRetiredRail,
+  canHideView,
   describeLockedThread,
   fitToolRail,
   INITIAL_SIDE_AREA,
@@ -206,15 +207,21 @@ describe("side area", () => {
     expect(hidden).toMatchObject({ open: true, view: "links", hidden: ["links"] });
     expect(run(hidden, { type: "setHidden", view: "links", hidden: false }).hidden).toEqual([]);
   });
+
+  it("keeps one thread view in the strip without counting Waiting as one", () => {
+    const four = ["checklist", "thread-record", "artifacts", "links"] as const;
+    expect(canHideView("details", four)).toBe(false);
+    expect(canHideView("questions", [...four, "details"])).toBe(true);
+  });
   it("lists the thread views, then the views that span threads", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
-      "questions",
       "thread-record",
       "artifacts",
       "links",
       "details",
       "inbox",
+      "questions",
       "automations",
       "calendar",
       "throughput",
@@ -339,6 +346,25 @@ describe("side area", () => {
     expect(run(pinned, { type: "routeChanged", context: elsewhere }).open).toBe(true);
   });
 
+  it("keeps Waiting open on arrival without locking it to the thread it was opened for", () => {
+    const waiting = (arriving: boolean, route: typeof threadA) =>
+      run(INITIAL_SIDE_AREA, {
+        type: "show",
+        view: "questions",
+        thread: threadB,
+        arriving,
+        context: { route, selected: threadA },
+      });
+    expect(waiting(false, threadA)).toMatchObject({ open: true, locked: null, arrival: null });
+    const opened = waiting(true, threadA);
+    expect(opened).toMatchObject({ open: true, arrival: threadB, locked: null });
+    const intoSideChat = run(opened, {
+      type: "routeChanged",
+      context: { route: threadB, selected: threadA },
+    });
+    expect(intoSideChat).toMatchObject({ open: true, view: "questions", locked: null });
+  });
+
   it("toggles thread views on the last one shown, skipping global views", () => {
     const toggle = { type: "toggleThreadViews", collapsedSections: [] } as const;
     expect(run(INITIAL_SIDE_AREA, toggle)).toMatchObject({ open: true, view: "details" });
@@ -347,6 +373,9 @@ describe("side area", () => {
     const usage = run(links, { type: "show", view: "usage" });
     expect(usage.threadView).toBe("links");
     expect(run(usage, toggle)).toMatchObject({ open: true, view: "links" });
+    const waiting = run(links, { type: "show", view: "questions" });
+    expect(waiting.threadView).toBe("links");
+    expect(run(waiting, toggle)).toMatchObject({ open: true, view: "links" });
     expect(run(links, { type: "close" }, toggle)).toMatchObject({ open: true, view: "links" });
   });
 
@@ -589,6 +618,7 @@ it.each([
 });
 
 it("offers lock controls for thread views, and for Work on Activity or under a lock", () => {
+  expect(viewFollowsThread("questions", "work-map:activity", threadA)).toBe(false);
   expect(viewFollowsThread("links", "work-map:map", null)).toBe(true);
   expect(viewFollowsThread("work-map", "work-map:map", null)).toBe(false);
   expect(viewFollowsThread("work-map", "work-map:pull-requests", null)).toBe(false);
@@ -709,8 +739,8 @@ describe("tool groups", () => {
     const restored = restoreToolGroups(undefined, ["calendar", "inbox", "checklist", "usage"]);
     expect(toolOrderOf(restored)).toEqual(expect.arrayContaining(["questions", "automations"]));
     const groups = defaultToolGroups();
-    expect(groups[1]!.tools).toContain("questions");
-    expect(groups[2]!.tools).toContain("automations");
+    expect(groups[1]!.tools).not.toContain("questions");
+    expect(groups[2]!.tools.slice(0, 2)).toEqual(["questions", "automations"]);
   });
 
   it("steps tools and groups by one place without drag", () => {

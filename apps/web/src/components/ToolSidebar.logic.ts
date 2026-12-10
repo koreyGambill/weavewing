@@ -2,18 +2,12 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
-const THREAD_VIEW_IDS = [
-  "checklist",
-  "questions",
-  "thread-record",
-  "artifacts",
-  "links",
-  "details",
-] as const;
+const THREAD_VIEW_IDS = ["checklist", "thread-record", "artifacts", "links", "details"] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
   "inbox",
+  "questions",
   "automations",
   "calendar",
   "throughput",
@@ -414,6 +408,11 @@ function isThreadViewId(id: string): id is ThreadViewId {
 
 export function isGlobalViewId(id: ViewId): id is GlobalViewId {
   return GLOBAL_VIEW_IDS.some((entry) => entry === id);
+}
+
+/** Global views other than Work never show one thread, so a thread can't lock them. */
+function spansThreads(view: ViewId): boolean {
+  return isGlobalViewId(view) && view !== "work-map";
 }
 
 export type ViewLayout = "compact" | "full";
@@ -845,12 +844,15 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
       if (action.arriving && !sameThread(context?.route ?? null, thread)) {
         return { ...opened, arrival: thread };
       }
+      if (spansThreads(action.view)) return { ...opened, arrival: null };
       return { ...opened, locked: targetFor(thread, context?.selected ?? null), arrival: null };
     }
     case "routeChanged": {
       const { arrival } = state;
       if (arrival !== null && sameThread(arrival, action.context.route)) {
-        return { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };
+        return spansThreads(state.view)
+          ? { ...state, arrival: null }
+          : { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };
       }
       const left = { ...state, arrival: null };
       return state.pinned || state.floating

@@ -963,6 +963,23 @@ it("lists bookmark to-dos in Checklist All and keeps plain bookmarks in the thre
     .toBeVisible();
 });
 
+it("files Waiting under Everywhere in the view picker, not This thread", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("picker-groups", 1)], 390);
+  await using _app = stack;
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" }));
+  await userEvent.click(screen.getByRole("button", { name: /^View: Waiting/ }));
+  const thread = page.getByRole("group", { name: "This thread" });
+  await expect.element(thread.getByRole("menuitemradio", { name: /^Checklist/ })).toBeVisible();
+  expect(thread.getByRole("menuitemradio", { name: /^Waiting/ }).query()).toBeNull();
+  await expect
+    .element(
+      page
+        .getByRole("group", { name: "Everywhere" })
+        .getByRole("menuitemradio", { name: /^Waiting/ }),
+    )
+    .toBeVisible();
+});
+
 it("hides any view, opens a hidden view explicitly, and restores it by keyboard", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("picker-visibility", 1)], 390);
   await using _app = stack;
@@ -1071,7 +1088,7 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
     expect(useToolSidebarStore.getState().toolGroups[1]!.tools.slice(0, 2)).toEqual([
-      "questions",
+      "thread-record",
       "checklist",
     ]);
   });
@@ -1167,7 +1184,7 @@ it("keeps groups in order in the More menu, with each label and break", async ()
     return label ? [`# ${label.textContent}`] : [];
   });
   // The cut falls inside Plans, so the menu repeats its label over Work.
-  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Waiting"]);
+  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Thread record"]);
   expect(rows.filter((row) => row === "|")).toHaveLength(1);
 });
 

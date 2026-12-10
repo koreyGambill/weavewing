@@ -9,10 +9,8 @@ import {
   ThreadInspect,
   ThreadLinks,
 } from "../components/ThreadToolViews";
-import { WaitingTool } from "../components/questions/WaitingTool";
 import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
-import { useToolSidebarStore } from "../toolSidebarStore";
 import { ViewSection, ViewSectionGroup } from "./ViewSection";
 import type { ViewSlots, ViewTarget } from "./viewRegistry";
 
@@ -36,16 +34,7 @@ export function ThreadViewBody({
   const { threadRef, draft } = target;
   return (
     <section aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-      {view === "questions" ? (
-        <WaitingTool
-          threadRef={threadRef}
-          active={false}
-          // Escape closes the side panel that hosts the view; a tile closes from its own control.
-          onClose={() => {
-            if (host === "panel") useToolSidebarStore.getState().dispatch({ type: "close" });
-          }}
-        />
-      ) : threadRef ? (
+      {threadRef ? (
         <ThreadViewContent view={view} threadRef={threadRef} slots={slots} host={host} />
       ) : view === "details" && draft ? (
         <ViewSection id="details:inspect" title="Context and usage">
@@ -78,8 +67,6 @@ function ThreadViewContent({
   switch (view) {
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
-    case "questions":
-      return null;
     case "thread-record":
       return (
         <ThreadRecordView
