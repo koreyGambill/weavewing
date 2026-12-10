@@ -25,7 +25,7 @@ import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
 import { ThreadRecordCount } from "../components/threadRecord/ThreadRecordCount";
-import { ArtifactsCount, ChecklistCount, LinksCount, QuestionsCount } from "./threadViewCounts";
+import { ArtifactsCount, ChecklistCount, LinksCount, WaitingCount } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
 import { viewSupportsHost } from "./viewPage.logic";
 
@@ -146,7 +146,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   questions: threadView(
     "questions",
     "What waits on you in every thread and project: questions to decide, tracked answers to read and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here.",
-    QuestionsCount,
+    WaitingCount,
   ),
   "thread-record": threadView(
     "thread-record",

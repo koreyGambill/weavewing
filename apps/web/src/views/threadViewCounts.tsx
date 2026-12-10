@@ -4,6 +4,8 @@ import { useThreadShell } from "../state/entities";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
 import { ViewCount, type ViewCountProps } from "./ViewCount";
+import { waitingToolListsAtom } from "../components/questions/waitingToolState";
+import { waitingBadge } from "../components/questions/waitingTool.logic";
 
 /** The agent's open checklist items and your open follow-up flags. */
 export function ChecklistCount({ target, mark }: ViewCountProps) {
@@ -18,15 +20,17 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
   return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
 }
 
-/** Questions the agent asked in this thread that still wait on you. */
-export function QuestionsCount({ target, mark }: ViewCountProps) {
-  const shell = useThreadShell(target.threadRef);
-  const cards = useAtomValue(waitingCardsEnvironmentIdsAtom);
-  const count =
-    target.threadRef && cards.includes(target.threadRef.environmentId)
-      ? (shell?.waitingCounts?.question ?? 0)
-      : 0;
-  return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
+/**
+ * Questions and tasks waiting on you in every thread; answers to read are left out, since they
+ * hold up no agent. Amber while a question stops a thread.
+ */
+export function WaitingCount({ mark }: ViewCountProps) {
+  const { count, blocking } = waitingBadge(useAtomValue(waitingToolListsAtom));
+  return count === 0 ? null : (
+    <ViewCount mark={mark} warning={blocking}>
+      {count}
+    </ViewCount>
+  );
 }
 
 /** Questions agents asked in this thread's artifacts that still wait for an answer. */
