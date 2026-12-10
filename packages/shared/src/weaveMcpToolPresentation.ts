@@ -435,6 +435,7 @@ const WEAVE_MCP_TOOLS: Readonly<Record<string, WeaveMcpToolDefinition>> = {
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   question_ask: tool(["Ask", "Asking", "Asked", "questions"], "thread-question-ask"),
+  design_ask: tool(["Ask", "Asking", "Asked", "design choices"], "thread-question-ask"),
   question_list: tool(["List", "Listing", "Listed", "questions"], "thread-question-list"),
   question_update: tool(["Update", "Updating", "Updated", "a question"], "thread-question-update"),
 };

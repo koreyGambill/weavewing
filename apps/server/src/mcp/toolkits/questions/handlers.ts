@@ -7,6 +7,9 @@ import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { loadCaller } from "../../threadAccess.ts";
+import * as DesignChoices from "../../../threadWorkspace/DesignChoices.ts";
+import { htmlRenderFailure } from "../html/handlers.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import { type ListedQuestion, QuestionToolkit } from "./tools.ts";
 
@@ -58,6 +61,21 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
         .questionAsk({ threadId, questions })
         .pipe(Effect.mapError(failure));
       return { ids: result.questions.slice(-questions.length).map((question) => question.id) };
+    }),
+  ),
+  design_ask: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThreadId;
+      const { limits } = yield* loadCaller();
+      const designChoices = yield* DesignChoices.DesignChoices;
+      const { groupId, questionIds } = yield* designChoices
+        .ask({ ...input, threadId, localImages: limits.runtimeMode === "full-access" })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "ThreadWorkspaceError" ? failure(error) : htmlRenderFailure(error),
+          ),
+        );
+      return { group: groupId, questionIds };
     }),
   ),
   question_list: McpToolAccess.readsAsCaller(({ all }) =>

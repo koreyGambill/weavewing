@@ -31,6 +31,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as DesignChoices from "../threadWorkspace/DesignChoices.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -1503,7 +1504,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerReviewToolkit,
-  layerQuestionToolkit,
+  layerQuestionToolkit.pipe(Layer.provide(DesignChoices.layer), Layer.provide(HtmlRender.layer)),
   layerThreadRecordToolkit,
   layerDecisionToolkit,
   layerAnswerToolkit,

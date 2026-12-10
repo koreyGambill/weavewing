@@ -57,6 +57,7 @@ import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as DesignChoices from "../threadWorkspace/DesignChoices.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -2033,7 +2034,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             }),
           ),
           McpHttpServer.layerToolSearch,
-          McpHttpServer.layerQuestionToolkit.pipe(Layer.provide(ThreadWorkspace.layerTest)),
+          McpHttpServer.layerQuestionToolkit.pipe(
+            Layer.provide(ThreadWorkspace.layerTest),
+            Layer.provide(Layer.mock(DesignChoices.DesignChoices)({})),
+          ),
           McpHttpServer.layerContextRewindToolkit,
           McpHttpServer.layerContextRewindTurnToolkit,
         ),
@@ -2149,6 +2153,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const asking = yield* session("askingToken", false);
       expect(yield* asking.listed).toEqual([
         "delegate_task",
+        "design_ask",
         "preview_open",
         "question_ask",
         "question_list",

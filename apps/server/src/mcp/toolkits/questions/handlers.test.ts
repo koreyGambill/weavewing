@@ -11,9 +11,12 @@ import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as DesignChoices from "../../../threadWorkspace/DesignChoices.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("question-caller");
 const scope: Invocation.McpInvocationScope = {
@@ -61,11 +64,12 @@ const question = (id: string, changes: Partial<ThreadQuestion>): ThreadQuestion 
 const draft = { chosenOptionIds: ["a"], notes: "Unsent draft", submittedAt: null };
 
 const requested: Array<unknown> = [];
-const call = (args: Record<string, unknown>, invocation = scope) =>
+const designAsks: Array<unknown> = [];
+const call = (args: Record<string, unknown>, invocation = scope, name = "question_list") =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     return yield* server
-      .callTool({ name: "question_list", arguments: args })
+      .callTool({ name, arguments: args })
       .pipe(
         Effect.provideService(Invocation.McpInvocationContext, invocation),
         Effect.provideService(McpSchema.McpServerClient, client),
@@ -98,10 +102,69 @@ const call = (args: Record<string, unknown>, invocation = scope) =>
               }),
           }),
         ),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+        Layer.provide(
+          Layer.mock(DesignChoices.DesignChoices)({
+            ask: (input) =>
+              Effect.suspend(() => {
+                designAsks.push(input);
+                return input.title === "Too big"
+                  ? Effect.fail(new HtmlRender.HtmlRenderPageTooLargeError({ sizeBytes: 1 }))
+                  : Effect.succeed({ groupId: "G1", questionIds: ["Q3", "Q4"] });
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "approval-required" }),
+              ),
+          }),
+        ),
       ),
     ),
   );
+
+const design = {
+  title: "Settings layout",
+  summary: "The settings page groups its sections.",
+  css: ".card{padding:8px}",
+  choices: [
+    {
+      prompt: "How should sections sit?",
+      options: [
+        {
+          id: "tabs",
+          title: "Tabs",
+          what: "One section at a time.",
+          recommended: true,
+          mock: "<p>Tabs</p>",
+        },
+        {
+          id: "scroll",
+          title: "One scroll",
+          what: "Every section on one page.",
+          marks: ["current"],
+        },
+      ],
+    },
+  ],
+};
+
+it.effect("asks a design group on the calling thread, with local images only for full access", () =>
+  Effect.gen(function* () {
+    const result = yield* call(design, scope, "design_ask");
+    expect(result.structuredContent).toEqual({ group: "G1", questionIds: ["Q3", "Q4"] });
+    expect(designAsks).toEqual([{ ...design, threadId, localImages: false }]);
+    const tooBig = yield* call({ ...design, title: "Too big" }, scope, "design_ask");
+    expect(tooBig.isError).toBe(true);
+    const outside = yield* call(design, { ...scope, thread: undefined }, "design_ask").pipe(
+      Effect.flip,
+    );
+    expect(outside.message).toContain("not found");
+    expect(designAsks).toHaveLength(2);
+  }),
+);
 
 it.effect("lists the calling thread's questions without the user's unsent drafts", () =>
   Effect.gen(function* () {

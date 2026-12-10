@@ -1,5 +1,6 @@
 import {
   OrchestratorMcpFailure,
+  ThreadDesignAskInput,
   ThreadQuestionAskInput,
   ThreadQuestionKind,
   ThreadQuestionListInput,
@@ -10,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as DesignChoices from "../../../threadWorkspace/DesignChoices.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 
@@ -63,6 +65,29 @@ export const QuestionToolkit = Toolkit.make(
     .annotate(Tool.Destructive, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
     // A deferred tool goes unused when its decision can wait, so Claude gets these up front.
+    .annotate(Tool.Meta, { "anthropic/alwaysLoad": true }),
+  Tool.make("design_ask", {
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [
+      DesignChoices.DesignChoices,
+      ThreadManagement.ThreadManagementService,
+      McpInvocationContext.McpInvocationContext,
+    ],
+    description:
+      "Ask the user a design decision, such as layouts, flows or visual styles, as choices with a mock per option. Use it, not a hand-built page or prose, when options differ in how something looks or works. Weave shows the frame; the user picks per choice and the answers arrive like question_ask answers. Mocks are body HTML under html_render's theme rules. Returns question ids.",
+    parameters: Schema.Struct({
+      title: ThreadDesignAskInput.fields.title,
+      summary: ThreadDesignAskInput.fields.summary,
+      css: ThreadDesignAskInput.fields.css,
+      choices: ThreadDesignAskInput.fields.choices,
+    }),
+    success: Schema.Struct({ group: Schema.String, questionIds: Schema.Array(Schema.String) }),
+  })
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+    // Without it up front, an agent builds its own page for a design decision.
     .annotate(Tool.Meta, { "anthropic/alwaysLoad": true }),
   Tool.make("question_list", {
     ...common,

@@ -2852,6 +2852,7 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__artifact_list",
   "mcp__weave__send_to_user",
   "mcp__weave__question_ask",
+  "mcp__weave__design_ask",
   "mcp__weave__question_list",
   "mcp__weave__question_update",
 ];

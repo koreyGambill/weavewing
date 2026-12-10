@@ -16,7 +16,7 @@ const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderViewportHeightError",
 ]);
 
-const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
+export const htmlRenderFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
     code:
       error._tag === "HtmlRenderLocalImagesDeniedError"
@@ -62,7 +62,7 @@ const handlers = {
       const source = yield* pageSource(input);
       const { png, ...preview } = yield* htmlRender
         .preview({ ...source, width: input.width, appearance: input.appearance })
-        .pipe(Effect.mapError(toFailure));
+        .pipe(Effect.mapError(htmlRenderFailure));
       return {
         ...preview,
         screenshot: {
@@ -82,7 +82,7 @@ const handlers = {
       const source = yield* pageSource(input);
       const reference = yield* htmlRender
         .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
-        .pipe(Effect.mapError(toFailure));
+        .pipe(Effect.mapError(htmlRenderFailure));
       return {
         htmlRender: reference,
         message:
