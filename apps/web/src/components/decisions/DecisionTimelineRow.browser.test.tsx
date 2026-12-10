@@ -205,3 +205,22 @@ it("corrects the condition with the wording, so a cleared one is not kept", asyn
       },
     ]);
 });
+
+it("reopens Correct with the decision's own condition after a cancelled edit", async () => {
+  server.list = {
+    decisions: [decision({ id: "D-9", text: "Use pnpm.", condition: "only in apps/" })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-9" />,
+    // The card never navigates, so it needs no router.
+    { router: false },
+  );
+  const field = screen.getByRole("textbox", { name: "Your condition for D-9" });
+  await screen.getByRole("button", { name: "Correct" }).click();
+  await field.fill("everywhere");
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await screen.getByRole("button", { name: "Correct" }).click();
+  await expect.element(field).toHaveValue("only in apps/");
+});

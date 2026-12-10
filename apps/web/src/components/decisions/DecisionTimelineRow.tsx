@@ -379,7 +379,10 @@ function AwaitingDecisionCard({
           <HelpButton
             help="Rewrite it in your own words; your wording takes effect when you save."
             disabled={!canCorrect || busy || pending !== undefined}
-            onClick={() => setCorrection(decision.text)}
+            onClick={() => {
+              setCorrection(decision.text);
+              setConditionDraft(decision.condition ?? "");
+            }}
           >
             Correct
           </HelpButton>
