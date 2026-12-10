@@ -368,7 +368,7 @@ describe("post body links", () => {
 describe("a post's own link", () => {
   const linked = post(1, {
     title: "Login report",
-    link: "https://evil.test/login" as ChannelPost["link"],
+    link: "https://evil.test/login",
     linkLabel: "https://github.com/login",
   });
 
@@ -418,7 +418,7 @@ describe("a post's own link", () => {
       [
         post(1, {
           title: "Tracker",
-          link: "ftp://files.test/report" as ChannelPost["link"],
+          link: "ftp://files.test/report",
           linkLabel: "Report",
         }),
       ],
