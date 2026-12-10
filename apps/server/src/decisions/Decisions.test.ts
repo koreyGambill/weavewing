@@ -271,6 +271,12 @@ it.effect(
         }>`SELECT payload_json FROM decisions WHERE number = ${Number(id.slice(2))}`.pipe(
           Effect.map(([row]) => row?.payload_json),
         );
+      const refusedUnchanged = (id: string, reason: string) =>
+        Effect.gen(function* () {
+          const before = yield* payloadOf(id);
+          expect(yield* restoreRefusal(decisions.restore({ id }))).toEqual(["restore", reason]);
+          expect(yield* payloadOf(id)).toBe(before);
+        });
       const confirmThenWithdraw = (input: DecisionCreateInput) =>
         Effect.gen(function* () {
           const { id } = yield* decisions.create(input);
@@ -284,19 +290,11 @@ it.effect(
         expiry: { kind: "date", at },
       });
       yield* TestClock.adjust("2 hours");
-      const before = yield* payloadOf(dated.id);
-      expect(yield* restoreRefusal(decisions.restore({ id: dated.id }))).toEqual([
-        "restore",
-        "expired",
-      ]);
-      expect(yield* payloadOf(dated.id)).toBe(before);
+      yield* refusedUnchanged(dated.id, "expired");
 
       const orphan = yield* confirmThenWithdraw(proposal(doomed));
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${doomed}`;
-      expect(yield* restoreRefusal(decisions.restore({ id: orphan.id }))).toEqual([
-        "restore",
-        "source_deleted",
-      ]);
+      yield* refusedUnchanged(orphan.id, "source_deleted");
 
       const projectless = yield* confirmThenWithdraw(proposal(inDeletedProject));
       yield* sql`
@@ -305,22 +303,97 @@ it.effect(
         VALUES ('deleted-project', 'Gone', '/gone', '[]', '2026-01-01T00:00:00Z',
           '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')
       `;
-      expect(yield* restoreRefusal(decisions.restore({ id: projectless.id }))).toEqual([
-        "restore",
-        "source_deleted",
-      ]);
+      yield* refusedUnchanged(projectless.id, "source_deleted");
 
       const first = yield* decisions.create(proposal(threadId));
       yield* decisions.confirm({ id: first.id });
       const replacement = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
       yield* decisions.withdraw({ id: first.id });
       yield* decisions.confirm({ id: replacement.id });
-      expect(yield* restoreRefusal(decisions.restore({ id: first.id }))).toEqual([
-        "restore",
-        "replaced",
-      ]);
+      yield* refusedUnchanged(first.id, "replaced");
+      yield* refusedUnchanged(replacement.id, "not_withdrawn");
       expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([replacement.id]);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("marks a withdrawn decision replaced once its replacement is confirmed", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-withdrawn-replaced");
+    yield* createThread(threadId);
+    const first = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id: first.id });
+    const second = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
+    yield* decisions.withdraw({ id: first.id });
+    yield* decisions.confirm({ id: second.id });
+
+    const states = (yield* decisions.history({ threadId })).decisions.map(
+      ({ id, state, replacedBy }) => [id, state, replacedBy],
+    );
+    expect(states).toEqual([
+      [second.id, "confirmed", undefined],
+      [first.id, "replaced", second.id],
+    ]);
+    yield* decisions.withdraw({ id: second.id });
+    expect(yield* restoreRefusal(decisions.restore({ id: first.id }))).toEqual([
+      "restore",
+      "replaced",
+    ]);
+    expect(yield* decisions.restore({ id: second.id })).toMatchObject({ state: "confirmed" });
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([second.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps only the newest of a replacement chain restorable", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-replacement-chain");
+    yield* createThread(threadId);
+    const first = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id: first.id });
+    const second = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
+    yield* decisions.withdraw({ id: first.id });
+    yield* decisions.confirm({ id: second.id });
+    const third = yield* decisions.create({ ...proposal(threadId), replaces: second.id });
+    yield* decisions.confirm({ id: third.id });
+
+    for (const id of [first.id, second.id])
+      expect(yield* restoreRefusal(decisions.restore({ id }))).toEqual(["restore", "replaced"]);
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([third.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("retires what a restored replacement replaces", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("decision-restore-retires");
+    yield* createThread(threadId);
+    const first = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id: first.id });
+    const second = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
+    yield* decisions.confirm({ id: second.id });
+    yield* decisions.withdraw({ id: second.id });
+    // Rows written before a withdrawn predecessor counted as replaced can hold both in force.
+    const [row] = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM decisions WHERE number = ${Number(first.id.slice(2))}
+    `;
+    const stored = { ...JSON.parse(row!.payload_json), state: "confirmed" };
+    delete stored.replacedBy;
+    yield* sql`
+      UPDATE decisions SET state = 'confirmed', payload_json = ${JSON.stringify(stored)}
+      WHERE number = ${Number(first.id.slice(2))}
+    `;
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([first.id]);
+
+    yield* decisions.restore({ id: second.id });
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([second.id]);
+    expect((yield* decisions.history({ threadId })).decisions[1]).toMatchObject({
+      id: first.id,
+      state: "replaced",
+      replacedBy: second.id,
+    });
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("hands a thread a restored decision again on its next turn", () =>
