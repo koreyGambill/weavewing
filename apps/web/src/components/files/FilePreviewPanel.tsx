@@ -314,7 +314,9 @@ export function WorkspaceBrowserPreview(props: {
   ) {
     setSettledMutationId(props.workspaceMutationId);
   }
-  const fileRevision = pdf && assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
+  // A reported file revision keeps an unchanged page loaded, with its scroll, while the
+  // thread's other commands land; only workspace-scoped URLs, which lack one, follow mutations.
+  const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
   const revision = fileRevision ?? (pdf ? props.workspaceMutationId : settledMutationId);
   const revisionSuffix =
     revision === null

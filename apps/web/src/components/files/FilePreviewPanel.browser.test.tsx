@@ -829,3 +829,90 @@ describe("missing linked files", () => {
     });
   });
 });
+
+// The sandboxed frame has an opaque origin, so the page reports its own load and scroll.
+const SCROLL_PROBE_PAGE = `<!doctype html><body style="margin:0"><div style="height:6000px">Mock</div><script>
+const loadId = Math.random().toString(36).slice(2);
+addEventListener("message", (event) => {
+  if (event.data?.scrollTo !== undefined) scrollTo(0, event.data.scrollTo);
+  event.source.postMessage({ probe: true, loadId, scrollY: Math.round(scrollY) }, "*");
+});
+</script>`;
+
+function htmlPageUrl(variant = "") {
+  return `data:text/html,${encodeURIComponent(SCROLL_PROBE_PAGE + variant)}`;
+}
+
+function htmlPreview(
+  workspaceMutationId: string,
+  url: string,
+  fileRevision: string,
+  waiting = false,
+) {
+  state.assetUrl = {
+    _tag: "Success",
+    url,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+    fileRevision,
+    ...(waiting ? { waiting: true } : {}),
+  };
+  return filePreview("/home/reader/mock.html", workspaceMutationId);
+}
+
+async function probeFrame(frame: HTMLIFrameElement, message: object = {}) {
+  let reply: { loadId: string; scrollY: number } | undefined;
+  const onMessage = (event: MessageEvent) => {
+    if (event.source === frame.contentWindow && event.data?.probe === true) reply = event.data;
+  };
+  window.addEventListener("message", onMessage);
+  try {
+    return await vi.waitFor(() => {
+      if (reply !== undefined) return reply;
+      frame.contentWindow?.postMessage(message, "*");
+      throw new Error("The HTML page has not answered");
+    });
+  } finally {
+    window.removeEventListener("message", onMessage);
+  }
+}
+
+describe("HTML file previews", () => {
+  it("keeps an unchanged page loaded and scrolled while the thread changes the workspace", async () => {
+    using _settings = setup();
+    const opened = htmlPageUrl();
+    await using screen = await render(htmlPreview("mutation-1", opened, "revision-1"));
+    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+    const frame = screen.container.querySelector("iframe")!;
+    const loaded = await probeFrame(frame, { scrollTo: 1500 });
+    expect((await probeFrame(frame)).scrollY).toBe(1500);
+
+    // An agent finishes a command elsewhere: the URL is re-minted for the same file revision.
+    await screen.rerender(htmlPreview("mutation-2", opened, "revision-1", true));
+    await screen.rerender(htmlPreview("mutation-2", htmlPageUrl(" "), "revision-1"));
+    await screen.rerender(htmlPreview("mutation-3", htmlPageUrl("  "), "revision-1"));
+
+    expect(screen.container.querySelector("iframe"), "the unchanged page was remounted").toBe(
+      frame,
+    );
+    expect(frame.getAttribute("src")?.startsWith(opened)).toBe(true);
+    expect(await probeFrame(frame), "the unchanged page reloaded").toEqual({
+      ...loaded,
+      scrollY: 1500,
+    });
+  });
+
+  it("loads the new page when the file itself changes", async () => {
+    using _settings = setup();
+    await using screen = await render(htmlPreview("mutation-1", htmlPageUrl(), "revision-1"));
+    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+
+    const edited = htmlPageUrl("<p>Edited</p>");
+    await screen.rerender(htmlPreview("mutation-2", edited, "revision-2"));
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("iframe")?.getAttribute("src")?.startsWith(edited),
+      ).toBe(true),
+    );
+  });
+});
