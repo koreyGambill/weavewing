@@ -1251,7 +1251,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const boringSidebarEnabled = groupBy === "project";
   const [threadOrder, setThreadOrder] = useLocalStorage(
     THREAD_ORDER_KEY,
-    "recency",
+    "fixed",
     SidebarThreadOrder,
   );
   // Fixed order holds project folders where the user dragged them, not where activity puts them.

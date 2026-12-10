@@ -35,7 +35,7 @@ export function useSidebarThreadGrouping(input: {
   const update = useAtomSet(updateMobilePreferencesAtom);
   const preferences = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null;
   const groupBy = preferences?.sidebarGroupBy ?? "named";
-  const order = preferences?.sidebarThreadOrder ?? "recency";
+  const order = preferences?.sidebarThreadOrder ?? "fixed";
   const collapsed = preferences?.sidebarCollapsedSections;
   const namedOrder = preferences?.sidebarNamedOrder;
   const localGroups = preferences?.sidebarNamedGroups;
