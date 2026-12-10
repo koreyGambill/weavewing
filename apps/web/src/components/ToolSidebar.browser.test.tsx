@@ -1380,7 +1380,14 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    for (const view of ["checklist", "questions", "thread-record", "artifacts", "links"] as const) {
+    for (const view of [
+      "checklist",
+      "questions",
+      "thread-record",
+      "decisions",
+      "artifacts",
+      "links",
+    ] as const) {
       panel.dispatch({ type: "setHidden", view, hidden: true });
     }
     openInbox();
