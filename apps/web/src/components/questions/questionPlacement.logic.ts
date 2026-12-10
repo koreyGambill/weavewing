@@ -1,18 +1,22 @@
 import { isWaitingItemState, type WaitingItemSummary } from "@weave/contracts";
 
 import type { TimelineEntry } from "../../session-logic";
+import { collapseWaitingGroups } from "../waiting/waitingStrip.logic";
 
 const HANDOFF_ITEM_PREFIX = "thread-handoff:";
 
 type QuestionsEntry = Extract<TimelineEntry, { readonly kind: "thread-questions" }>;
 
-/** Ids of questions still waiting (open, deferred, or discussing), excluding dismissed/closed ones. */
+/**
+ * Ids of questions still waiting (open, deferred, or discussing), excluding dismissed/closed ones.
+ * A design group gives one id, the choice its Waiting item opens, since its card shows them all.
+ */
 export function waitingQuestionIds(
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,
 ): ReadonlyArray<string> {
-  return (waiting ?? []).flatMap((item) =>
-    item.kind === "question" && isWaitingItemState(item.state) ? [item.key] : [],
-  );
+  return collapseWaitingGroups(
+    (waiting ?? []).filter((item) => item.kind === "question" && isWaitingItemState(item.state)),
+  ).map((item) => item.key);
 }
 
 function isHandoffEntry(entry: TimelineEntry): boolean {

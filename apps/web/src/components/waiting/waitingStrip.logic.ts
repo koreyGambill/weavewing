@@ -76,16 +76,50 @@ export const hasLiveQuestions = (
     ? (rows ?? []).some((row) => row.kind === "question" && isWaitingItemState(row.state))
     : counts.liveQuestions > 0;
 
-/** The thread's still-waiting items by kind, in the strip's order; empty kinds are left out. */
+/**
+ * A waiting item as lists show it. A design group's choices show as one item, named by the group,
+ * that keeps its choices in `members` and stands where the first of them stood.
+ */
+export interface WaitingDisplayItem extends WaitingItemSummary {
+  readonly members?: ReadonlyArray<WaitingItemSummary>;
+}
+
+/**
+ * `items` with each design group's choices folded into one item. Its key is the choice to open
+ * first, the first waiting on the user, and its state is that choice's.
+ */
+export function collapseWaitingGroups(
+  items: ReadonlyArray<WaitingItemSummary>,
+): ReadonlyArray<WaitingDisplayItem> {
+  const members = new Map<string, WaitingItemSummary[]>();
+  for (const item of items)
+    if (item.group !== undefined)
+      members.set(item.group, [...(members.get(item.group) ?? []), item]);
+  const shown = new Set<string>();
+  return items.flatMap((item): ReadonlyArray<WaitingDisplayItem> => {
+    if (item.group === undefined) return [item];
+    if (shown.has(item.group)) return [];
+    shown.add(item.group);
+    const choices = members.get(item.group) ?? [item];
+    const lead =
+      choices.find((choice) => choice.state === "open" && choice.sent !== true) ?? choices[0]!;
+    return [{ ...lead, ref: item.group, members: choices }];
+  });
+}
+
+/**
+ * The thread's still-waiting items by kind, in the strip's order, each design group as one item;
+ * empty kinds are left out.
+ */
 export function groupWaitingItems(
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,
 ): ReadonlyArray<{
   readonly kind: WaitingItemKind;
-  readonly items: ReadonlyArray<WaitingItemSummary>;
+  readonly items: ReadonlyArray<WaitingDisplayItem>;
 }> {
   const live = (waiting ?? []).filter((item) => isWaitingItemState(item.state));
   return WAITING_KINDS.flatMap((kind) => {
-    const items = live.filter((item) => item.kind === kind);
+    const items = collapseWaitingGroups(live.filter((item) => item.kind === kind));
     return items.length === 0 ? [] : [{ kind, items }];
   });
 }

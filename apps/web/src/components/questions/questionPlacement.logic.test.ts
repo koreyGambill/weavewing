@@ -61,6 +61,17 @@ describe("waitingQuestionIds", () => {
     ).toEqual(["Q1", "Q2", "Q3"]);
     expect(waitingQuestionIds(undefined)).toEqual([]);
   });
+
+  it("gives a design group one id, its first choice waiting on the user, so it gets one card", () => {
+    expect(
+      waitingQuestionIds([
+        { ...waitingItem("question", "Q1", "discussing"), group: "G1" },
+        { ...waitingItem("question", "Q2", "open"), group: "G1" },
+        waitingItem("question", "Q3", "open"),
+        { ...waitingItem("question", "Q4", "open"), group: "G1" },
+      ]),
+    ).toEqual(["Q2", "Q3"]);
+  });
 });
 
 describe("withUnplacedQuestionCards", () => {

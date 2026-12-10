@@ -131,6 +131,21 @@ describe("groupWaitingItems", () => {
       ["task", ["T1"]],
     ]);
   });
+
+  it("shows a design group as one item where its first choice stood, opening a choice waiting on the user", () => {
+    const [questions] = groupWaitingItems([
+      { ...item("question", "Q1", "discussing"), group: "G1" },
+      item("question", "Q2"),
+      { ...item("question", "Q3"), group: "G1" },
+      { ...item("question", "Q4", "deferred"), group: "G1" },
+    ]);
+    expect(
+      questions!.items.map((entry) => [entry.ref, entry.key, entry.members?.map((m) => m.key)]),
+    ).toEqual([
+      ["G1", "Q3", ["Q1", "Q3", "Q4"]],
+      ["Q2", "Q2", undefined],
+    ]);
+  });
 });
 
 describe("waitingChipLabel", () => {

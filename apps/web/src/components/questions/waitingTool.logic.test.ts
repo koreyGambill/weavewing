@@ -114,6 +114,29 @@ describe("waitingToolLists", () => {
     ]);
   });
 
+  it("lists a design group as one row, badged once, that opens its first choice waiting on you", () => {
+    const grouped = waitingToolLists(
+      [
+        thread("design", 1, {
+          waiting: [
+            item("question", "Q1", "open", { sent: true, group: "G1" }),
+            item("question", "Q2", "open", { group: "G1" }),
+            item("question", "Q3", "open", { group: "G1" }),
+            item("question", "Q4"),
+          ],
+        }),
+      ],
+      [ENV],
+    );
+    expect(
+      grouped.questions.map((row) => [row.ref, row.itemKey, row.group, row.key.split(":").at(-1)]),
+    ).toEqual([
+      ["G1", "q2", "G1", "G1"],
+      ["Q4", "q4", undefined, "q4"],
+    ]);
+    expect(waitingBadge(grouped).count).toBe(2);
+  });
+
   it("badges questions and tasks but not answers, flagging a stopped thread", () => {
     expect(waitingBadge(lists)).toEqual({ count: 4, blocking: true });
     expect(waitingBadge(filterWaitingLists(lists, "env-a:newer"))).toEqual({

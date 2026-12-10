@@ -45,6 +45,30 @@ const ids = (entries: ReadonlyArray<{ readonly ref: { readonly threadId: string 
   entries.map((entry) => entry.ref.threadId);
 
 describe("selectWaitingThreads", () => {
+  it("names a design group once, so the row's '+N more' counts only what it leaves out", () => {
+    const choice = (ref: string) => ({ ...row("question", ref), group: "G1" });
+    const [entry] = selectWaitingThreads(
+      [
+        thread("design", 1, counts({ question: 3, task: 1, live: 7 }), {
+          waiting: [
+            choice("Q1"),
+            choice("Q2"),
+            choice("Q3"),
+            choice("Q4"),
+            row("question", "Q5"),
+            row("question", "Q6"),
+            row("task", "T1"),
+          ],
+        }),
+      ],
+      [ENV],
+    ).waiting;
+    expect(entry!.items.map((item) => item.ref)).toEqual(["G1", "Q5", "Q6"]);
+    // The row says "+{total - named} more": the one task it does not name.
+    const total = entry!.counts.reduce((sum, { count }) => sum + count, 0);
+    expect(total - entry!.items.length).toBe(1);
+  });
+
   it("counts threads from exact counts, newest change first, whatever the listed rows say", () => {
     const result = selectWaitingThreads(
       [

@@ -6,6 +6,8 @@ import type {
   WaitingItemSummary,
 } from "@weave/contracts";
 
+import { collapseWaitingGroups } from "../waiting/waitingStrip.logic";
+
 export const WAITING_TABS = ["questions", "answers", "tasks"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];
 
@@ -39,6 +41,8 @@ export interface WaitingToolRow {
   readonly title: string;
   /** When it started waiting: asked, or answered for an answer. Null from older servers. */
   readonly since: string | null;
+  /** Question only: its design group, which the row stands for whole; `itemKey` is the choice to open. */
+  readonly group?: string;
   /** Question only: its thread has stopped with this question open, so nothing moves until you act. */
   readonly blocksThread: boolean;
 }
@@ -90,10 +94,11 @@ export function waitingToolLists(
         readonly key: string;
         readonly title: string;
         readonly since?: string | undefined;
+        readonly group?: string | undefined;
       },
       blocksThread = false,
     ): WaitingToolRow => ({
-      key: `${threadKey}:${tab}:${item.key}`,
+      key: `${threadKey}:${tab}:${item.group === undefined ? item.key : `group:${item.group}`}`,
       tab,
       thread: ref,
       threadKey,
@@ -103,15 +108,20 @@ export function waitingToolLists(
       itemKey: item.key,
       title: item.title,
       since: item.since ?? null,
+      ...(item.group === undefined ? {} : { group: item.group }),
       blocksThread,
     });
-    for (const item of thread.waiting ?? []) {
-      if (item.kind === "question" && waitsOnUser(item))
-        questions.push(row("questions", item, !thread.running));
-      else if (item.kind === "question" && item.state === "deferred")
-        deferred.push(row("questions", item));
-      else if (item.kind === "task" && waitsOnUser(item)) tasks.push(row("tasks", item));
-    }
+    const waiting = thread.waiting ?? [];
+    for (const item of collapseWaitingGroups(
+      waiting.filter((item) => item.kind === "question" && waitsOnUser(item)),
+    ))
+      questions.push(row("questions", item, !thread.running));
+    for (const item of collapseWaitingGroups(
+      waiting.filter((item) => item.kind === "question" && item.state === "deferred"),
+    ))
+      deferred.push(row("questions", item));
+    for (const item of waiting)
+      if (item.kind === "task" && waitsOnUser(item)) tasks.push(row("tasks", item));
     for (const answer of thread.waitingAnswers ?? []) {
       if (answer.state === "answered")
         answers.push(
@@ -178,6 +188,7 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.ref === b.ref &&
   a.title === b.title &&
   a.since === b.since &&
+  a.group === b.group &&
   a.threadTitle === b.threadTitle &&
   a.projectId === b.projectId &&
   a.blocksThread === b.blocksThread;

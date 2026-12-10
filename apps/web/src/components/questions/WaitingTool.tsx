@@ -6,7 +6,12 @@ import {
   threadQuestionReplaced,
   withQuestionsRefreshRequest,
 } from "@weave/client-runtime/state/thread-questions";
-import type { ScopedThreadRef, ThreadQuestion, ThreadQuestionSentNote } from "@weave/contracts";
+import {
+  threadDesignGroup,
+  type ScopedThreadRef,
+  type ThreadQuestion,
+  type ThreadQuestionSentNote,
+} from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -45,6 +50,7 @@ import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionC
 import { questionDraftWriter } from "./questionDraftWriter";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
+import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
 import { useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
@@ -472,6 +478,30 @@ function WaitingRowDetail({
   );
   switch (row.tab) {
     case "questions": {
+      const queued = (title: string) => {
+        // The composer that holds it is that thread's, so show it there.
+        if (!onScreen) {
+          openInThread(row, () => {});
+          toastManager.add({
+            type: "success",
+            title: `${title} in ${row.threadTitle}'s composer`,
+            description: "It goes with your next message there.",
+          });
+        }
+      };
+      const design = row.group === undefined ? undefined : threadDesignGroup(workspace, row.group);
+      if (design !== undefined && design.questions.length > 0)
+        return frame(
+          <DesignGroupCard
+            threadRef={row.thread}
+            workspace={workspace}
+            group={design.group}
+            questions={design.questions}
+            sentNotes={sentNotes}
+            onQueued={() => queued(`${design.group.id}'s answers are`)}
+            actions={openButton(() => revealQuestionInChat(key, row.itemKey))}
+          />,
+        );
       const question = workspace.questions.find((entry) => entry.id === row.itemKey);
       if (question === undefined)
         return frame(<p className="text-xs text-muted-foreground">This question has closed.</p>);
@@ -482,17 +512,7 @@ function WaitingRowDetail({
           allQuestions={workspace.questions}
           sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
           detailKeys={detailKeys}
-          onQueued={() => {
-            // The composer that holds it is that thread's, so show it there.
-            if (!onScreen) {
-              openInThread(row, () => {});
-              toastManager.add({
-                type: "success",
-                title: `${question.id}'s answer is in ${row.threadTitle}'s composer`,
-                description: "It goes with your next message there.",
-              });
-            }
-          }}
+          onQueued={() => queued(`${question.id}'s answer is`)}
           actions={openButton(() => revealQuestionInChat(key, question.id))}
         />,
       );

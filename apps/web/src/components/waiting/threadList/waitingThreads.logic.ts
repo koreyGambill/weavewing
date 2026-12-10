@@ -6,7 +6,7 @@ import type {
   WaitingItemSummary,
 } from "@weave/contracts";
 
-import { waitingStripSummary } from "../waitingStrip.logic";
+import { collapseWaitingGroups, waitingStripSummary } from "../waitingStrip.logic";
 
 /** The few shell fields the list reads, so streaming fields never reach it. */
 export interface WaitingThreadSource {
@@ -43,11 +43,13 @@ export interface WaitingThreadItem {
 /** The most waiting items a thread entry names; its counts still cover every one. */
 const WAITING_THREAD_ITEMS_SHOWN = 3;
 
+// A design group is one item, as the counts count it, so "+N more" stays right.
 const itemsWaitingOnUser = (
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,
 ): ReadonlyArray<WaitingThreadItem> =>
-  (waiting ?? [])
-    .filter((item) => item.state === "open" && item.sent !== true)
+  collapseWaitingGroups(
+    (waiting ?? []).filter((item) => item.state === "open" && item.sent !== true),
+  )
     .slice(0, WAITING_THREAD_ITEMS_SHOWN)
     .map(({ kind, ref, key, title }) => ({ kind, ref, key, title }));
 

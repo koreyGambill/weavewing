@@ -4,12 +4,13 @@ import {
   threadQuestionHasDraft,
   threadQuestionStatus,
 } from "@weave/client-runtime/state/thread-questions";
-import type {
-  ScopedThreadRef,
-  ThreadWorkspace,
-  TrackedAnswerWaitingRow,
-  WaitingItemKind,
-  WaitingItemSummary,
+import {
+  threadDesignGroup,
+  type ScopedThreadRef,
+  type ThreadWorkspace,
+  type TrackedAnswerWaitingRow,
+  type WaitingItemKind,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import { useState } from "react";
 import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
@@ -21,6 +22,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
 import {
+  addDraftedAnswersToComposer,
   addQuestionAnswersToComposer,
   removeQuestionAnswerFromComposer,
   useQuestionsInComposer,
@@ -34,7 +36,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { removeWaitingItemDiscuss, useWaitingItemsInComposer } from "./waitingItemComposer";
 import { WAITING_KIND_ICON } from "./waitingKindIcon";
-import { WAITING_KIND_HEADING } from "./waitingStrip.logic";
+import { WAITING_KIND_HEADING, type WaitingDisplayItem } from "./waitingStrip.logic";
 
 /**
  * Moves focus from a row the user just settled to the next row's title, or the previous one's,
@@ -70,7 +72,7 @@ export function WaitingItemsList({
   readonly threadRef: ScopedThreadRef;
   readonly groups: ReadonlyArray<{
     readonly kind: WaitingItemKind;
-    readonly items: ReadonlyArray<WaitingItemSummary>;
+    readonly items: ReadonlyArray<WaitingDisplayItem>;
   }>;
   readonly workspace: ThreadWorkspace | null;
   /** Items still waiting that the capped rows leave out. */
@@ -136,10 +138,15 @@ function WaitingItemRow({
   workspace,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly item: WaitingItemSummary;
+  readonly item: WaitingDisplayItem;
   readonly workspace: ThreadWorkspace | null;
 }) {
   const Icon = WAITING_KIND_ICON[item.kind];
+  // A design group's row is named by the group, once the workspace says what it is.
+  const title =
+    item.members !== undefined && workspace !== null
+      ? (threadDesignGroup(workspace, item.ref)?.group.title ?? item.title)
+      : item.title;
   const threadKey = scopedThreadKey(threadRef);
   const show = () => {
     if (item.kind === "question")
@@ -160,7 +167,7 @@ function WaitingItemRow({
       <button
         type="button"
         onClick={show}
-        aria-label={`${item.ref}: ${item.title}`}
+        aria-label={`${item.ref}: ${title}`}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span
@@ -171,9 +178,11 @@ function WaitingItemRow({
         >
           {item.ref}
         </span>
-        <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
       </button>
-      {item.kind === "question" ? (
+      {item.members !== undefined ? (
+        <DesignGroupRowControls threadRef={threadRef} item={item} workspace={workspace} />
+      ) : item.kind === "question" ? (
         <QuestionRowControls threadRef={threadRef} item={item} workspace={workspace} />
       ) : (
         <TaskRowControls threadRef={threadRef} item={item} workspace={workspace} />
@@ -183,6 +192,60 @@ function WaitingItemRow({
 }
 
 const badgeSlot = "hidden shrink-0 @[600px]:inline-flex";
+
+/** A design group's one-click answer: every drafted choice of the group into the composer. */
+function DesignGroupRowControls({
+  threadRef,
+  item,
+  workspace,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly item: WaitingDisplayItem;
+  readonly workspace: ThreadWorkspace | null;
+}) {
+  const inComposer = useQuestionsInComposer(threadRef);
+  const saveDraft = useSaveQuestionDraft(threadRef);
+  const [busy, setBusy] = useState(false);
+  const keys = (item.members ?? [item]).map((member) => member.key);
+  const questions = (workspace?.questions ?? []).filter((question) => keys.includes(question.id));
+  const toAdd = questions.filter(
+    (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
+  ).length;
+  const queued = keys.filter((key) => inComposer.get(key) === "answer");
+  const cancel = toAdd === 0 && queued.length > 0;
+  const answer = async () => {
+    setBusy(true);
+    await addDraftedAnswersToComposer({
+      threadRef,
+      workspace,
+      writer: questionDraftWriter(scopedThreadKey(threadRef)),
+      saveDraft,
+      only: new Set(keys),
+    });
+    setBusy(false);
+  };
+  return (
+    <HelpButton
+      help={
+        cancel
+          ? "Take this design's answers out of the composer."
+          : toAdd > 0
+            ? "Put your drafted picks for this design in the composer. They go with your next message."
+            : "Pick an option or write a note on the card first."
+      }
+      variant={toAdd > 0 && !busy ? "default" : "contrast-outline"}
+      disabled={busy || (toAdd === 0 && !cancel)}
+      aria-label={`${cancel ? "Cancel the answers to" : "Answer"} ${item.ref}`}
+      onClick={() =>
+        cancel
+          ? queued.forEach((key) => removeQuestionAnswerFromComposer(threadRef, key))
+          : void answer()
+      }
+    >
+      {cancel ? "Cancel" : "Answer"}
+    </HelpButton>
+  );
+}
 
 function QuestionRowControls({
   threadRef,
