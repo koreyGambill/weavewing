@@ -42,6 +42,7 @@ export const DecisionState = Schema.Literals([
   "replaced",
   "expired",
   "discarded",
+  "withdrawn",
 ]);
 export type DecisionState = typeof DecisionState.Type;
 
@@ -116,13 +117,9 @@ export type DecisionCorrectInput = typeof DecisionCorrectInput.Type;
 export const DecisionDiscardInput = Schema.Struct({ id: DecisionId });
 export type DecisionDiscardInput = typeof DecisionDiscardInput.Type;
 
-/** Confirm a new decision in place of a confirmed one, which then reads as replaced. */
-export const DecisionReplaceInput = Schema.Struct({
-  id: DecisionId,
-  text: DecisionText,
-  ...DecisionChoice,
-});
-export type DecisionReplaceInput = typeof DecisionReplaceInput.Type;
+/** Take a confirmed decision out of force; it reads as withdrawn. */
+export const DecisionWithdrawInput = Schema.Struct({ id: DecisionId });
+export type DecisionWithdrawInput = typeof DecisionWithdrawInput.Type;
 
 export class DecisionError extends Schema.TaggedError<DecisionError>()("DecisionError", {
   code: Schema.Literals(["not_found", "state", "scope", "expiry", "storage"]),
@@ -133,7 +130,7 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
       case "not_found":
         return "The thread or decision is unavailable.";
       case "state":
-        return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, and a new decision can replace only one in force for its thread.";
+        return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, only a confirmed one can be withdrawn, and a new decision can replace only one in force for its thread.";
       case "scope":
         return "That scope is unavailable to this thread. A group scope needs the thread to belong to exactly one group.";
       case "expiry":

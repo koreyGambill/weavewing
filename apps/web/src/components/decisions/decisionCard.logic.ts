@@ -13,6 +13,7 @@ export const DECISION_STATE_LABEL: Record<DecisionState, string> = {
   replaced: "Replaced",
   expired: "Expired",
   discarded: "Discarded",
+  withdrawn: "Withdrawn",
 };
 
 /** A scope's key in the Applies to menu. */

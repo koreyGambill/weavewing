@@ -41,6 +41,7 @@ import {
   decisionsCorrect,
   decisionsDiscard,
   decisionsList,
+  decisionsWithdraw,
 } from "./decisionState";
 
 const decisionElementId = (id: string) => `decision-${id}`;
@@ -72,7 +73,11 @@ export function DecisionTimelineRow({
             onChanged={query.refresh}
           />
         ) : (
-          <SettledDecisionLine decision={decision} threadRef={threadRef} />
+          <SettledDecisionLine
+            decision={decision}
+            threadRef={threadRef}
+            onChanged={query.refresh}
+          />
         )
       ) : (
         <p
@@ -360,14 +365,52 @@ function AwaitingDecisionCard({
   );
 }
 
-function SettledDecisionLine({
+/** Takes a confirmed decision out of force, for the threads it reaches from their next turn. */
+function WithdrawDecisionButton({
   decision,
   threadRef,
+  onChanged,
 }: {
   readonly decision: Decision;
   readonly threadRef: ScopedThreadRef;
+  readonly onChanged: () => void;
+}) {
+  const { environmentId } = threadRef;
+  const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
+  const withdraw = useAtomCommand(decisionsWithdraw);
+  const [busy, setBusy] = useState(false);
+  if (decision.state !== "confirmed" || !canWithdraw) return null;
+  return (
+    <HelpButton
+      help="Stop applying it; threads it reaches drop it from their next turn."
+      variant="ghost-muted"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void withdraw({ environmentId, input: { id: decision.id } }).then(() => {
+          setBusy(false);
+          onChanged();
+        });
+      }}
+    >
+      Withdraw
+    </HelpButton>
+  );
+}
+
+function SettledDecisionLine({
+  decision,
+  threadRef,
+  onChanged,
+}: {
+  readonly decision: Decision;
+  readonly threadRef: ScopedThreadRef;
+  readonly onChanged: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const withdrawButton = (
+    <WithdrawDecisionButton decision={decision} threadRef={threadRef} onChanged={onChanged} />
+  );
   const label = `${decision.id}: ${DECISION_STATE_LABEL[decision.state]} decision`;
   const outcome =
     decision.state === "confirmed"
@@ -384,7 +427,9 @@ function SettledDecisionLine({
         title={decision.text}
         outcome={outcome}
         onExpand={() => setExpanded(true)}
-      />
+      >
+        {withdrawButton}
+      </ThreadCardClosedLine>
     );
   }
   return (
@@ -422,6 +467,7 @@ function SettledDecisionLine({
           <DecisionSource decision={decision} threadRef={threadRef} />
         </dd>
       </DecisionFields>
+      {withdrawButton}
     </ThreadCard>
   );
 }

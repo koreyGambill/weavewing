@@ -9,10 +9,10 @@ import {
   type DecisionId,
   type DecisionList,
   type DecisionListInput,
-  type DecisionReplaceInput,
   type DecisionScope,
   type DecisionScopeKind,
   type DecisionScopeOption,
+  type DecisionWithdrawInput,
   type GroupId,
   type ProjectId,
   type ProviderThreadId,
@@ -35,10 +35,10 @@ export class Decisions extends Context.Service<
     readonly confirm: (input: DecisionConfirmInput) => Effect.Effect<Decision, DecisionError>;
     readonly correct: (input: DecisionCorrectInput) => Effect.Effect<Decision, DecisionError>;
     readonly discard: (input: DecisionDiscardInput) => Effect.Effect<Decision, DecisionError>;
-    readonly replace: (input: DecisionReplaceInput) => Effect.Effect<Decision, DecisionError>;
+    readonly withdraw: (input: DecisionWithdrawInput) => Effect.Effect<Decision, DecisionError>;
     /** The decisions a thread recorded, in every state, and the scopes the user can give them. */
     readonly list: (input: DecisionListInput) => Effect.Effect<DecisionList, DecisionError>;
-    /** Confirmed, unexpired decisions whose scope reaches the thread. */
+    /** Confirmed, unexpired decisions whose scope reaches the thread, from threads not deleted. */
     readonly inForce: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Decision>, DecisionError>;
     /**
      * The decisions block for a provider conversation, and whether it is due: never delivered,
@@ -272,6 +272,8 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<Row>`
       SELECT number, payload_json FROM decisions
       WHERE state = 'confirmed' AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
+        AND source_thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
         AND (
           (scope_kind = 'thread' AND source_thread_id = ${threadId})
           OR (scope_kind = 'group' AND scope_target IN (
@@ -317,31 +319,12 @@ const make = Effect.gen(function* () {
     confirm: Effect.fn("Decisions.confirm")((input) => settle(input, "confirmed")),
     correct: Effect.fn("Decisions.correct")((input) => settle(input, "confirmed")),
     discard: Effect.fn("Decisions.discard")((input) => settle(input, "discarded")),
-    replace: Effect.fn("Decisions.replace")(
+    withdraw: Effect.fn("Decisions.withdraw")(
       function* (input) {
         const { nowMs, now } = yield* clock;
-        const previous = yield* load(input.id, nowMs);
-        if (previous.state !== "confirmed" && previous.state !== "expired")
-          return yield* failure("state");
-        const scope =
-          input.scope === undefined
-            ? previous.scope
-            : yield* allowedScope(previous.source.threadId, input.scope);
-        const expiry = input.expiry ?? { kind: "replaced" as const };
-        yield* requireFutureExpiry(expiry, nowMs);
-        const next = yield* insert(
-          {
-            text: input.text,
-            scope,
-            expiry,
-            source: previous.source,
-            state: "confirmed",
-            replaces: previous.id,
-          },
-          now,
-        );
-        yield* retireReplaced(next, nowMs, now);
-        return next;
+        const current = yield* load(input.id, nowMs);
+        if (current.state !== "confirmed") return yield* failure("state");
+        return yield* write({ ...current, state: "withdrawn", updatedAt: now });
       },
       (effect) => transaction(effect),
     ),

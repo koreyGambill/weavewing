@@ -91,7 +91,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.decisionsConfirm,
       WS_METHODS.decisionsCorrect,
       WS_METHODS.decisionsDiscard,
-      WS_METHODS.decisionsReplace,
+      WS_METHODS.decisionsWithdraw,
     ]) {
       expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);

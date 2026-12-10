@@ -44,6 +44,7 @@ vi.mock(import("./decisionState"), async () => {
     decisionsConfirm: command("confirm") as never,
     decisionsCorrect: command("correct") as never,
     decisionsDiscard: command("discard") as never,
+    decisionsWithdraw: command("withdraw") as never,
   };
 });
 
@@ -89,4 +90,21 @@ it("shows what an awaiting decision replaces, with that decision's text", async 
   );
   await expect.element(screen.getByText("Replaces")).toBeVisible();
   await expect.element(screen.getByText("D-2: Snapshots run nightly.")).toBeVisible();
+});
+
+it("withdraws a confirmed decision from its settled line", async () => {
+  server.sent.length = 0;
+  server.list = {
+    decisions: [
+      decision({ id: "D-5", text: "Benchmarks run on the shared runner.", state: "confirmed" }),
+    ],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-5" />,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "Withdraw" }).click();
+  await expect.poll(() => server.sent).toEqual([{ command: "withdraw", input: { id: "D-5" } }]);
 });

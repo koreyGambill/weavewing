@@ -28,3 +28,8 @@ export const decisionsDiscard = createEnvironmentRpcCommand(connectionAtomRuntim
   label: "Discard decision",
   tag: WS_METHODS.decisionsDiscard,
 });
+
+export const decisionsWithdraw = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Withdraw decision",
+  tag: WS_METHODS.decisionsWithdraw,
+});

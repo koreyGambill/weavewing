@@ -93,7 +93,7 @@ import {
   DecisionError,
   DecisionList,
   DecisionListInput,
-  DecisionReplaceInput,
+  DecisionWithdrawInput,
 } from "./decisions.ts";
 import {
   ThreadWorkspace,
@@ -641,7 +641,7 @@ export const WS_METHODS = {
   decisionsConfirm: "decisions.confirm",
   decisionsCorrect: "decisions.correct",
   decisionsDiscard: "decisions.discard",
-  decisionsReplace: "decisions.replace",
+  decisionsWithdraw: "decisions.withdraw",
   threadWorkspaceGet: "threadWorkspace.get",
   threadTrackMessage: "threadWorkspace.trackMessage",
   threadUpdateAsk: "threadWorkspace.updateAsk",
@@ -1855,8 +1855,8 @@ const WsDecisionsDiscardRpc = Rpc.make(WS_METHODS.decisionsDiscard, {
   error: DecisionError,
 });
 
-const WsDecisionsReplaceRpc = Rpc.make(WS_METHODS.decisionsReplace, {
-  payload: DecisionReplaceInput,
+const WsDecisionsWithdrawRpc = Rpc.make(WS_METHODS.decisionsWithdraw, {
+  payload: DecisionWithdrawInput,
   success: Decision,
   error: DecisionError,
 });
@@ -3058,7 +3058,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDecisionsConfirmRpc,
   WsDecisionsCorrectRpc,
   WsDecisionsDiscardRpc,
-  WsDecisionsReplaceRpc,
+  WsDecisionsWithdrawRpc,
   WsThreadNotesSaveRpc,
   WsThreadNotesSettingsRpc,
   WsThreadNotesUpdateSettingsRpc,

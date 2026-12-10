@@ -121,14 +121,11 @@ it.effect("marks the replaced decision once its replacement is confirmed", () =>
     yield* decisions.confirm({ id: proposed.id });
     expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([proposed.id]);
 
-    const third = yield* decisions.replace({ id: proposed.id, text: "Snapshots run weekly." });
     const { decisions: all } = yield* decisions.list({ threadId });
     expect(all.map(({ id, state, replacedBy }) => [id, state, replacedBy])).toEqual([
       [first.id, "replaced", proposed.id],
-      [proposed.id, "replaced", third.id],
-      [third.id, "confirmed", undefined],
+      [proposed.id, "confirmed", undefined],
     ]);
-    expect(third.replaces).toBe(proposed.id);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -167,6 +164,37 @@ it.effect("replaces only a decision in force for the recording thread, and lists
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("takes a decision out of force when the user withdraws it or deletes its thread", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const source = ThreadId.make("decision-withdraw-source");
+    const sibling = ThreadId.make("decision-withdraw-sibling");
+    yield* createThread(source);
+    yield* createThread(sibling);
+    const projectScope = (yield* decisions.list({ threadId: source })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!.scope;
+    const confirmProject = Effect.gen(function* () {
+      const recorded = yield* decisions.create(proposal(source));
+      return yield* decisions.confirm({ id: recorded.id, scope: projectScope });
+    });
+
+    const first = yield* confirmProject;
+    expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([first.id]);
+    expect(yield* decisions.withdraw({ id: first.id })).toMatchObject({ state: "withdrawn" });
+    expect(yield* decisions.inForce(sibling)).toEqual([]);
+    expect(yield* Effect.flip(decisions.withdraw({ id: first.id }))).toMatchObject({
+      code: "state",
+    });
+
+    const second = yield* confirmProject;
+    expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([second.id]);
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${source}`;
+    expect(yield* decisions.inForce(sibling)).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("rejects settling a decision twice, unknown scopes and past expiry dates", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
@@ -189,7 +217,7 @@ it.effect("rejects settling a decision twice, unknown scopes and past expiry dat
       ({ scope }) => scope.kind === "group",
     )!.scope;
     expect(yield* code(decisions.confirm({ id: recorded.id, scope: otherGroup }))).toBe("scope");
-    expect(yield* code(decisions.replace({ id: recorded.id, text: "Too early." }))).toBe("state");
+    expect(yield* code(decisions.withdraw({ id: recorded.id }))).toBe("state");
     yield* decisions.discard({ id: recorded.id });
     expect(yield* code(decisions.confirm({ id: recorded.id }))).toBe("state");
     expect(yield* code(decisions.confirm({ id: "D-99" }))).toBe("not_found");
@@ -268,11 +296,13 @@ it.effect(
       expect((yield* deliver).due).toBe(false);
 
       const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
-      yield* decisions.replace({
-        id: "D-1",
+      yield* decisions.withdraw({ id: "D-1" });
+      const weekly = yield* decisions.create({
+        ...proposal(threadId),
         text: "Snapshots run weekly.",
         expiry: { kind: "date", at },
       });
+      yield* decisions.confirm({ id: weekly.id });
       const changed = yield* deliver;
       expect(changed.due).toBe(true);
       expect(changed.text).toContain("D-2");
