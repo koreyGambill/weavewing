@@ -20,7 +20,7 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   canSettleDelegates: new Set<string>(),
-  shells: [] as unknown[],
+  lineage: { parentThreadId: null, relationshipToParent: null } as Record<string, unknown>,
   settledDelegates: [] as unknown[],
   effects: [] as string[],
   completed: deferred<void>(),
@@ -64,7 +64,6 @@ vi.mock("../state/delegateSettlement", () => ({
   },
 }));
 vi.mock("../state/entities", () => ({
-  readThreadShells: () => state.shells,
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readThreadShell: () => ({
@@ -76,6 +75,7 @@ vi.mock("../state/entities", () => ({
     worktreePath: null,
     runtime: null,
     latestRun: null,
+    lineage: state.lineage,
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
@@ -177,7 +177,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.canSettleDelegates = new Set();
-  state.shells = [];
+  state.lineage = { parentThreadId: null, relationshipToParent: null };
   state.settledDelegates = [];
   state.effects = [];
   state.completed = deferred<void>();
@@ -215,22 +215,17 @@ describe("thread menu permissions", () => {
 });
 
 describe("settle finished delegates", () => {
-  const openDelegate = {
-    environmentId: "secondary",
-    id: "delegate",
-    projectId: "project",
-    lineage: { parentThreadId: "thread", relationshipToParent: "subagent", rootThreadId: "thread" },
-    forkedFrom: { type: "node", nodeId: "node" },
-    settledOverride: null,
-    pinnedAt: null,
-    archivedAt: null,
-  };
   const offered = () => state.show.mock.calls[0]![0].some((item) => item.id === "settle-delegates");
+  const closeMenu = () =>
+    state.show.mockImplementation(async () => {
+      state.completed.resolve();
+      return null;
+    });
 
-  it("settles the delegates below the thread when one is open and dispatch is allowed", async () => {
+  // Shells leave out finished, idle subagents, so the thread shows none below it.
+  it("settles below a lead thread whose finished delegates are absent from the shells", async () => {
     state.granted.add("secondary");
     state.canSettleDelegates.add("secondary");
-    state.shells = [openDelegate];
     state.show.mockResolvedValue("settle-delegates");
     createMenu().openMenu(position);
     await state.completed.promise;
@@ -240,24 +235,17 @@ describe("settle finished delegates", () => {
 
   it("is not offered without dispatch permission", async () => {
     state.granted.add("secondary");
-    state.shells = [openDelegate];
-    state.show.mockImplementation(async () => {
-      state.completed.resolve();
-      return null;
-    });
+    closeMenu();
     createMenu().openMenu(position);
     await state.completed.promise;
     expect(offered()).toBe(false);
   });
 
-  it("is not offered when every delegate below is settled", async () => {
+  it("is not offered on a subagent thread", async () => {
     state.granted.add("secondary");
     state.canSettleDelegates.add("secondary");
-    state.shells = [{ ...openDelegate, settledOverride: "settled" }];
-    state.show.mockImplementation(async () => {
-      state.completed.resolve();
-      return null;
-    });
+    state.lineage = { parentThreadId: "lead", relationshipToParent: "subagent" };
+    closeMenu();
     createMenu().openMenu(position);
     await state.completed.promise;
     expect(offered()).toBe(false);

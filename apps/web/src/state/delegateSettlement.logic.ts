@@ -1,75 +1,33 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import type { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
+import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
 
-type DelegateShell = Pick<
-  EnvironmentThreadShell,
-  | "environmentId"
-  | "id"
-  | "projectId"
-  | "lineage"
-  | "forkedFrom"
-  | "settledOverride"
-  | "pinnedAt"
-  | "archivedAt"
->;
+import type { SettleDelegatesTarget } from "./delegateSettlement";
 
 /**
- * A delegate the server may still settle. The server also requires a delivered, successful result,
- * which the shell does not carry, so this only decides whether the action is worth offering.
+ * Whether a thread can have delegates to settle. Shells omit finished, idle subagents, so this
+ * cannot ask whether any delegate is still open; the server settles nothing when none is.
  */
-function isOpenDelegate(shell: DelegateShell): boolean {
-  return (
-    shell.lineage.relationshipToParent === "subagent" &&
-    shell.forkedFrom?.type === "node" &&
-    shell.settledOverride === null &&
-    shell.pinnedAt === null &&
-    shell.archivedAt === null
-  );
-}
-
-/** Whether any delegate below `threadId`, at any depth, is still open. */
-export function hasOpenDelegateBelow(
-  shells: ReadonlyArray<DelegateShell>,
-  target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
-): boolean {
-  const children = new Map<ThreadId, DelegateShell[]>();
-  for (const shell of shells) {
-    const parentId = shell.lineage.parentThreadId;
-    if (
-      shell.environmentId !== target.environmentId ||
-      shell.lineage.relationshipToParent !== "subagent" ||
-      parentId === null
-    )
-      continue;
-    children.set(parentId, [...(children.get(parentId) ?? []), shell]);
-  }
-  const visited = new Set<ThreadId>([target.threadId]);
-  const parents = [target.threadId];
-  for (const parentId of parents) {
-    for (const child of children.get(parentId) ?? []) {
-      if (isOpenDelegate(child)) return true;
-      if (visited.has(child.id)) continue;
-      visited.add(child.id);
-      parents.push(child.id);
-    }
-  }
-  return false;
+export function canHaveDelegates(thread: Pick<EnvironmentThreadShell, "lineage">): boolean {
+  return thread.lineage.relationshipToParent !== "subagent";
 }
 
 /**
- * An open delegate in the project, to name the project in a project-wide settle,
- * or null when nothing there is left to settle.
+ * One target per project the caller may settle in, named by any listed thread there, since a
+ * project-wide settle needs only the project.
  */
-export function openDelegateInProject(
-  shells: ReadonlyArray<DelegateShell>,
-  project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
-): ThreadId | null {
-  return (
-    shells.find(
+export function projectSettleTargets(
+  projects: ReadonlyArray<ScopedProjectRef>,
+  shells: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id" | "projectId">>,
+  canSettle: (environmentId: EnvironmentId) => boolean,
+): ReadonlyArray<SettleDelegatesTarget> {
+  return projects.flatMap((project) => {
+    if (!canSettle(project.environmentId)) return [];
+    const thread = shells.find(
       (shell) =>
-        shell.environmentId === project.environmentId &&
-        shell.projectId === project.projectId &&
-        isOpenDelegate(shell),
-    )?.id ?? null
-  );
+        shell.environmentId === project.environmentId && shell.projectId === project.projectId,
+    );
+    return thread === undefined
+      ? []
+      : [{ environmentId: project.environmentId, threadId: thread.id }];
+  });
 }

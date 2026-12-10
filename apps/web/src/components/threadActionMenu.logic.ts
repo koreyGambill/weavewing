@@ -83,7 +83,7 @@ export function buildDraftActionMenuItems(options: {
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   readonly canHandoffThread?: boolean;
-  /** Set when a delegate below the thread is still open and this connection may settle it. */
+  /** Set when the thread can have delegates and this connection may settle them. */
   readonly canSettleDelegates?: boolean;
   readonly canFind?: boolean;
   readonly canOpenChanges?: boolean;

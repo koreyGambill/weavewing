@@ -164,7 +164,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
-import { hasOpenDelegateBelow, openDelegateInProject } from "../state/delegateSettlement.logic";
+import { canHaveDelegates, projectSettleTargets } from "../state/delegateSettlement.logic";
 import {
   readThreadShell,
   readThreadShells,
@@ -1773,12 +1773,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (group: SidebarProjectSnapshot, position: { x: number; y: number }) => {
       const api = readLocalApi();
       if (!api) return;
-      const shells = readThreadShells();
-      const delegateTargets = group.memberProjectRefs.flatMap((project) => {
-        if (!readCanSettleDelegates(project.environmentId)) return [];
-        const threadId = openDelegateInProject(shells, project);
-        return threadId === null ? [] : [{ environmentId: project.environmentId, threadId }];
-      });
+      const delegateTargets = projectSettleTargets(
+        group.memberProjectRefs,
+        readThreadShells(),
+        readCanSettleDelegates,
+      );
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -3925,8 +3924,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canHandoffThread:
                   thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
                 canSettleDelegates:
-                  readCanSettleDelegates(threadRef.environmentId) &&
-                  hasOpenDelegateBelow(readThreadShells(), threadRef),
+                  readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
                 canOperate: readEnvironmentScope(
                   threadRef.environmentId,
                   AuthOrchestrationOperateScope,

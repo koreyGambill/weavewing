@@ -1,77 +1,49 @@
-import { EnvironmentId, NodeId, ProjectId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { hasOpenDelegateBelow, openDelegateInProject } from "./delegateSettlement.logic";
+import { canHaveDelegates, projectSettleTargets } from "./delegateSettlement.logic";
 
 const here = EnvironmentId.make("here");
 const there = EnvironmentId.make("there");
 const project = ProjectId.make("project");
+const lead = { environmentId: here, id: ThreadId.make("lead"), projectId: project };
 
-function delegate(id: string, parent: string, overrides: Record<string, unknown> = {}) {
-  return {
-    environmentId: here,
-    id: ThreadId.make(id),
-    projectId: project,
-    lineage: {
-      parentThreadId: ThreadId.make(parent),
-      relationshipToParent: "subagent" as const,
-      rootThreadId: ThreadId.make("lead"),
-    },
-    forkedFrom: { type: "node" as const, nodeId: NodeId.make("node") },
-    settledOverride: null,
-    pinnedAt: null,
-    archivedAt: null,
-    ...overrides,
-  } as Parameters<typeof hasOpenDelegateBelow>[0][number];
-}
-
-const lead = { environmentId: here, threadId: ThreadId.make("lead") };
-
-describe("hasOpenDelegateBelow", () => {
-  it("finds an open delegate below a settled one", () => {
+describe("canHaveDelegates", () => {
+  it("is true for a lead and false for a subagent", () => {
     expect(
-      hasOpenDelegateBelow(
-        [
-          delegate("child", "lead", { settledOverride: "settled" }),
-          delegate("grandchild", "child"),
-        ],
-        lead,
-      ),
+      canHaveDelegates({
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: lead.id },
+      }),
     ).toBe(true);
-  });
-
-  it.each([
-    ["settled", { settledOverride: "settled" }],
-    ["reopened", { settledOverride: "active" }],
-    ["pinned", { pinnedAt: "2026-12-09T00:00:00.000Z" }],
-    ["archived", { archivedAt: "2026-12-09T00:00:00.000Z" }],
-    ["provider-native", { forkedFrom: null }],
-    ["in another environment", { environmentId: there }],
-  ])("ignores a delegate that is %s", (_label, overrides) => {
-    expect(hasOpenDelegateBelow([delegate("child", "lead", overrides)], lead)).toBe(false);
-  });
-
-  it("ignores delegates of other threads", () => {
-    expect(hasOpenDelegateBelow([delegate("child", "other")], lead)).toBe(false);
+    expect(
+      canHaveDelegates({
+        lineage: {
+          parentThreadId: lead.id,
+          relationshipToParent: "subagent",
+          rootThreadId: lead.id,
+        },
+      }),
+    ).toBe(false);
   });
 });
 
-describe("openDelegateInProject", () => {
-  it("names an open delegate in the project", () => {
+describe("projectSettleTargets", () => {
+  it("names each permitted project by any thread in it, with no delegate listed", () => {
     expect(
-      openDelegateInProject(
-        [delegate("settled", "lead", { settledOverride: "settled" }), delegate("open", "lead")],
-        { environmentId: here, projectId: project },
+      projectSettleTargets(
+        [
+          { environmentId: here, projectId: project },
+          { environmentId: there, projectId: project },
+        ],
+        [lead, { ...lead, environmentId: there, id: ThreadId.make("far") }],
+        (environmentId) => environmentId === here,
       ),
-    ).toBe("open");
+    ).toEqual([{ environmentId: here, threadId: lead.id }]);
   });
 
-  it("returns null when the project has no open delegate", () => {
+  it("skips a project with no listed thread", () => {
     expect(
-      openDelegateInProject([delegate("open", "lead")], {
-        environmentId: there,
-        projectId: project,
-      }),
-    ).toBeNull();
+      projectSettleTargets([{ environmentId: there, projectId: project }], [lead], () => true),
+    ).toEqual([]);
   });
 });

@@ -34,11 +34,10 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
-  readThreadShells,
   useProjects,
 } from "../state/entities";
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
-import { hasOpenDelegateBelow } from "../state/delegateSettlement.logic";
+import { canHaveDelegates } from "../state/delegateSettlement.logic";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -158,8 +157,7 @@ export function useThreadActionMenu(input: {
         canHandoffThread:
           thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
         canSettleDelegates:
-          readCanSettleDelegates(threadRef.environmentId) &&
-          hasOpenDelegateBelow(readThreadShells(), threadRef),
+          readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
         canChangeFolder: true,
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
