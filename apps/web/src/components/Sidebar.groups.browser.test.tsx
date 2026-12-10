@@ -403,7 +403,7 @@ it("moves grouped threads between groups and onto Pinned", async () => {
 
 it("manages initiatives from the sidebar and palette", async () => {
   await using stack = new AsyncDisposableStack();
-  const { mutations } = await mountGroupsFixture(stack);
+  const { mutations, router } = await mountGroupsFixture(stack);
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("New initiative");
@@ -422,6 +422,13 @@ it("manages initiatives from the sidebar and palette", async () => {
       homeProjectId: PROJECT_ID,
     }),
   ]);
+
+  await act(() => openCommandPalette());
+  await palette.getByRole("combobox").fill("Initiatives");
+  await palette.getByRole("option", { name: "Initiatives", exact: true }).click();
+  await palette.getByRole("option", { name: "Airfield", exact: true }).click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/initiatives\//));
+  expect(router.state.location.search).toMatchObject({ initiativeEnvironment: ENVIRONMENT_ID });
 
   const airfield = page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" });
   await expect
@@ -589,7 +596,13 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("initiative");
-  for (const name of ["New initiative", "Done initiatives", "Open initiative", "Add goal"]) {
+  for (const name of [
+    "New initiative",
+    "Initiatives",
+    "Done initiatives",
+    "Open initiative",
+    "Add goal",
+  ]) {
     await expect
       .element(palette.getByRole("option", { name, exact: true }))
       .not.toBeInTheDocument();

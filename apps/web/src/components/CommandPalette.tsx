@@ -1418,6 +1418,39 @@ function OpenCommandPaletteDialog(props: {
     }
   }
   if (initiativesEnabled) {
+    const open = [...groupProjections.values()].flatMap((projection) =>
+      projection.groups.filter((group) => group.kind === "initiative" && group.status !== "done"),
+    );
+    if (open.length > 0) {
+      actionItems.push({
+        kind: "submenu",
+        value: "action:open-initiatives",
+        title: "Initiatives",
+        searchTerms: ["initiative", "open", "objective"],
+        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+        addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
+        groups: [
+          {
+            value: "initiatives",
+            label: "Initiatives",
+            items: open.map((group) => ({
+              kind: "action" as const,
+              value: `action:open-initiative-page:${group.id}`,
+              title: group.name,
+              searchTerms: [group.name],
+              icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                await navigate({
+                  to: "/initiatives/$groupId",
+                  params: { groupId: group.id },
+                  search: { initiativeEnvironment: group.homeProject.environmentId },
+                });
+              },
+            })),
+          },
+        ],
+      });
+    }
     const done = [...groupProjections.values()].flatMap((projection) =>
       projection.groups.filter((group) => group.kind === "initiative" && group.status === "done"),
     );
