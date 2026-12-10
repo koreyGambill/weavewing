@@ -6,7 +6,7 @@ import {
 } from "@weave/client-runtime/state/waiting-item-references";
 import type { MessageId } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
-import { use, useState, type ReactNode, type Ref } from "react";
+import { use, useId, useState, type ReactNode, type Ref } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
@@ -15,6 +15,7 @@ import { formatFullTimestamp } from "~/timestampFormat";
 import { revealItemReference } from "../chat/questionReferenceReveal";
 import { TimelineRowCtx, type TimelineRowSharedState } from "../chat/timelineRowContext";
 import { Button } from "../ui/button";
+import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -262,6 +263,7 @@ export function ThreadCard({
  */
 export function CardReasonForm({
   label,
+  showLabel = false,
   value,
   maxLength,
   disabled,
@@ -275,6 +277,8 @@ export function CardReasonForm({
 }: {
   /** The field's accessible name, such as "Why T2 was dismissed". */
   readonly label: string;
+  /** Shows `label` above the field, for a form with more than one field. */
+  readonly showLabel?: boolean;
   readonly value: string;
   readonly maxLength?: number;
   readonly disabled: boolean;
@@ -287,6 +291,29 @@ export function CardReasonForm({
   /** More fields, between the main field and the buttons. */
   readonly children?: ReactNode;
 }) {
+  const fieldId = useId();
+  const field = (
+    <Textarea
+      size="sm"
+      {...(showLabel ? { id: fieldId } : { "aria-label": label })}
+      placeholder={placeholder}
+      value={value}
+      {...(maxLength === undefined ? {} : { maxLength })}
+      autoFocus
+      onChange={(event) => onChange(event.target.value)}
+      onKeyDown={(event) => {
+        if (
+          !submitOnEnter ||
+          event.key !== "Enter" ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing
+        )
+          return;
+        event.preventDefault();
+        event.currentTarget.form?.requestSubmit();
+      }}
+    />
+  );
   return (
     <form
       className="space-y-1.5"
@@ -302,26 +329,14 @@ export function CardReasonForm({
         }
       }}
     >
-      <Textarea
-        size="sm"
-        aria-label={label}
-        placeholder={placeholder}
-        value={value}
-        {...(maxLength === undefined ? {} : { maxLength })}
-        autoFocus
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (
-            !submitOnEnter ||
-            event.key !== "Enter" ||
-            event.shiftKey ||
-            event.nativeEvent.isComposing
-          )
-            return;
-          event.preventDefault();
-          event.currentTarget.form?.requestSubmit();
-        }}
-      />
+      {showLabel ? (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={fieldId}>{label}</Label>
+          {field}
+        </div>
+      ) : (
+        field
+      )}
       {children}
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" type="button" onClick={onCancel}>

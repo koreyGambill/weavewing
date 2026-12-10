@@ -189,7 +189,10 @@ it("corrects the condition with the wording, so a cleared one is not kept", asyn
     { router: false },
   );
   await screen.getByRole("button", { name: "Correct" }).click();
-  await screen.getByRole("textbox", { name: "Your condition for D-8" }).clear();
+  await expect
+    .element(screen.getByLabelText("Decision", { exact: true }))
+    .toHaveValue("Move the snapshot suite to nightly.");
+  await screen.getByLabelText("Condition", { exact: true }).clear();
   await screen.getByRole("button", { name: "Save and confirm" }).click();
   await expect
     .poll(() => server.sent)
@@ -217,7 +220,7 @@ it("reopens Correct with the decision's own condition after a cancelled edit", a
     // The card never navigates, so it needs no router.
     { router: false },
   );
-  const field = screen.getByRole("textbox", { name: "Your condition for D-9" });
+  const field = screen.getByLabelText("Condition", { exact: true });
   await screen.getByRole("button", { name: "Correct" }).click();
   await field.fill("everywhere");
   await screen.getByRole("button", { name: "Cancel" }).click();

@@ -9,7 +9,7 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { ScaleIcon, TriangleAlertIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -24,6 +24,7 @@ import {
 } from "../questions/ThreadCardShell";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import {
@@ -168,6 +169,7 @@ function AwaitingDecisionCard({
   const [correction, setCorrection] = useState<string | null>(null);
   const [conditionDraft, setConditionDraft] = useState(decision.condition ?? "");
   const [busy, setBusy] = useState(false);
+  const conditionFieldId = useId();
   const optionFor = (key: string) => options.find(({ scope }) => decisionScopeKey(scope) === key);
   const chosen = optionFor(scopeKey) ?? options[0]!;
   const pending = pendingKey === null ? undefined : optionFor(pendingKey);
@@ -199,7 +201,8 @@ function AwaitingDecisionCard({
         <p className="text-sm leading-relaxed break-words">{decision.text}</p>
       ) : (
         <CardReasonForm
-          label={`Your wording for ${decision.id}`}
+          label="Decision"
+          showLabel
           value={correction}
           maxLength={1_000}
           disabled={busy || pending !== undefined || correction.trim() === ""}
@@ -221,14 +224,17 @@ function AwaitingDecisionCard({
             )
           }
         >
-          <Textarea
-            size="sm"
-            aria-label={`Your condition for ${decision.id}`}
-            placeholder="Condition, if any"
-            value={conditionDraft}
-            maxLength={1_000}
-            onChange={(event) => setConditionDraft(event.target.value)}
-          />
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={conditionFieldId}>Condition</Label>
+            <Textarea
+              id={conditionFieldId}
+              size="sm"
+              placeholder="If any"
+              value={conditionDraft}
+              maxLength={1_000}
+              onChange={(event) => setConditionDraft(event.target.value)}
+            />
+          </div>
         </CardReasonForm>
       )}
       {decision.condition === undefined || correction !== null ? null : (
