@@ -663,6 +663,26 @@ it("turns Only this thread off when no thread sits beside the Feed", async () =>
   expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined();
 });
 
+it("marks a channel read from a thread view that shows none of its posts", async () => {
+  const mounted = await mountFeed([feed], [post(1, { title: "Unrelated report" })]);
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
+  await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
+  await mounted.feed.getByRole("button", { name: "Actions", exact: true }).click();
+  const markAllRead = page.getByRole("menuitem", { name: "Mark all read" });
+  await expect.element(markAllRead).toBeEnabled();
+  await markAllRead.click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.mark-read",
+      channelId: feed.id,
+      postId: 1,
+    }),
+  );
+});
+
 it("edits a channel's event subscriptions and saves them with its settings", async () => {
   const subscribed: Channel = {
     ...feed,

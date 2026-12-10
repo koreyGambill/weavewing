@@ -495,7 +495,7 @@ function ChannelFeed({
                   <MenuPopup>
                     {canWrite ? (
                       <MenuItem
-                        disabled={filter === "all" && !latestId}
+                        disabled={!narrowed && !latestId}
                         onClick={() => void markAllRead()}
                       >
                         Mark all read
@@ -520,10 +520,7 @@ function ChannelFeed({
           overflowActions={
             <>
               {canWrite ? (
-                <MenuItem
-                  disabled={filter === "all" && !latestId}
-                  onClick={() => void markAllRead()}
-                >
+                <MenuItem disabled={!narrowed && !latestId} onClick={() => void markAllRead()}>
                   Mark all read
                 </MenuItem>
               ) : null}
