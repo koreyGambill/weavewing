@@ -756,6 +756,19 @@ function pendingHistoryLoad() {
   return { promise, finish };
 }
 
+/**
+ * The opening scroll reaches the end before the list finishes loading, and until it loads the
+ * list keeps its rows hidden and ignores history gestures.
+ */
+async function waitForHistoryListLoaded(viewport: HTMLElement) {
+  await vi.waitFor(() => {
+    expect(viewport.scrollTop).toBeGreaterThan(600);
+    expect(
+      viewport.querySelector("[data-timeline-row-id]")?.checkVisibility({ opacityProperty: true }),
+    ).toBe(true);
+  });
+}
+
 function historyWheelUp(viewport: HTMLElement) {
   viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
 }
@@ -772,7 +785,7 @@ describe("MessagesTimeline messages", () => {
     onLoadEarlier.mockReturnValueOnce(load.promise);
     await using screen = await renderElement(timeline());
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    await waitForHistoryListLoaded(viewport);
     expect(onLoadEarlier).toHaveBeenCalledTimes(0);
 
     await act(() => {
@@ -811,7 +824,7 @@ describe("MessagesTimeline messages", () => {
     await using _screen = await renderElement(timeline());
     const list = props.listRef.current!;
     const viewport = list.getScrollableNode()!;
-    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    await waitForHistoryListLoaded(viewport);
 
     await act(async () => {
       await list.scrollToIndex({ index: 0, animated: true });
@@ -830,7 +843,7 @@ describe("MessagesTimeline messages", () => {
     onLoadEarlier.mockReturnValueOnce(interrupted.promise).mockReturnValueOnce(retry.promise);
     await using screen = await renderElement(timeline());
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    await waitForHistoryListLoaded(viewport);
     await act(() => {
       setHistoryScrollTop(viewport, 100);
       historyWheelUp(viewport);
@@ -876,7 +889,7 @@ describe("MessagesTimeline messages", () => {
       onLoadEarlier.mockReturnValueOnce(load.promise);
       await using screen = await renderElement(timeline());
       const viewport = props.listRef.current!.getScrollableNode()!;
-      await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+      await waitForHistoryListLoaded(viewport);
       await act(() => {
         setHistoryScrollTop(viewport, 0);
         historyWheelUp(viewport);
