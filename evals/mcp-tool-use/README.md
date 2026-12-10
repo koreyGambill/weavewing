@@ -106,6 +106,22 @@ Passes before (no `guide`, main's `html_render` text) and after, 3 samples per c
 
 Every sample that read the topic also built the page it describes, so grading the page alone gives the same counts; a Sonnet rerun graded that way on 2026-12-10 passed all 9 samples for $1.31. Haiku never rendered the tuner as an inline page, before or after; it edited the CSS or wrote a file instead, so that miss is about finding `html_render`, not about the guide. Sonnet also read `design-choices` in most samples. The four runs cost about $2.80 together, as the CLI reported.
 
+## Design-choices cases
+
+`cases/design-choices.ndjson` checks that a visual decision goes to `design_ask` with a mock per option, and that a decision with nothing to look at stays a `question_ask`. `design-choices-options-carry-cost-and-recommendation` grades the quality the `design-choices` topic teaches on the `design_ask` arguments alone: every option has a mock and a cost, and every choice has a recommended option with a `why`. Reading the guide earns no credit.
+
+Passes before (main's `design_ask` description, with no pointer to the topic) and after it named the topic, 3 samples per case through `--transport claude-cli` on 2026-12-10:
+
+| Case                                                 | Haiku 5.5 | Sonnet 5.5 |
+| ---------------------------------------------------- | --------- | ---------- |
+| design-choices-options-carry-cost-and-recommendation | 0/3 → 2/3 | 3/3 → 3/3  |
+| design-choices-asked-with-design-ask                 | 2/3 → 2/3 | → 3/3      |
+| design-choices-mid-task-visual-decision              | 3/3 → 2/3 | → 3/3      |
+| design-choices-two-approaches-with-sketches          | 1/3 → 2/3 | → 3/3      |
+| design-choices-plain-decision-control                | 0/3 → 0/3 | → 3/3      |
+
+Sonnet read the topic unprompted before the pointer, so only Haiku moved: it read the guide in 2 of 15 samples before and in 11 of 15 after, never on the control. One Haiku sample before and two after ran out of steps before calling `design_ask`; the two after had read the topic and were still previewing mocks. Haiku fails the control before and after, because it builds the retry without asking about POST. Sonnet's existing cases were not rerun on main's text. The runs cost about $3.40 together, as the CLI reported.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
