@@ -467,7 +467,9 @@ text. Editable files also offer Find and Replace with **Ctrl+Alt+F** or
 
 Choose **Open in Vim** from the editor menu to open the file in a new terminal
 tab on its environment. The terminal uses your shell's `vim` command, including
-aliases such as `vim=nvim`.
+aliases such as `vim=nvim`. The menu offers Vim when the environment's terminal
+shell is a Bourne-compatible shell or fish on macOS and Linux, or PowerShell or
+cmd on Windows; with any other shell it explains why Vim is unavailable.
 
 ## HTML and PDF files in the file viewer
 
