@@ -191,6 +191,7 @@ it("asks before a wider scope applies, and confirms with the scope the user acce
 it("saves the user's own wording and condition without invisible characters, leaving out a cleared condition", async () => {
   await render();
   await press("Correct D-3");
+  expect(container.textContent).toContain("Condition");
   await type("Your wording for D-3", "\u200b ");
   expect(button("Save and confirm").disabled).toBe(true);
   await type("Your wording for D-3", "Use pnpm\u200b everywhere");
@@ -218,6 +219,7 @@ it("offers each action only where the connection holds its permission", async ()
 
   harness.data = list({ ...awaiting, state: "confirmed" });
   await render();
+  expect(container.textContent).toContain("Your condition: “only in this repo”");
   expect(() => button("Withdraw D-3")).toThrow("Missing button");
 
   harness.allowed = new Set(["withdraw"]);

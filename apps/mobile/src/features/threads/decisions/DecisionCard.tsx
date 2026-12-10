@@ -264,7 +264,8 @@ function AwaitingDecisionCard(props: {
           )}
         </>
       ) : (
-        <View className="gap-2">
+        <View className="gap-1.5">
+          <Text className="font-sans text-xs text-foreground-muted">Decision</Text>
           <TextInput
             accessibilityLabel={`Your wording for ${decision.id}`}
             placeholder="Write the decision as you want it recorded"
@@ -275,6 +276,7 @@ function AwaitingDecisionCard(props: {
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={setCorrection}
           />
+          <Text className="pt-1 font-sans text-xs text-foreground-muted">Condition</Text>
           <TextInput
             accessibilityLabel={`Your condition for ${decision.id}`}
             placeholder="Condition, if any"
@@ -432,7 +434,7 @@ function SettledDecisionRow(props: {
       <View className="flex-row items-center gap-2">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${decision.id}: ${DECISION_STATE_LABEL[decision.state]} decision. ${decision.text}. ${outcome}`}
+          accessibilityLabel={`${decision.id}: ${DECISION_STATE_LABEL[decision.state]} decision. ${decision.text}.${decision.condition === undefined ? "" : ` Your condition: ${decision.condition}.`} ${outcome}`}
           accessibilityHint={expanded ? "Shows one line" : "Shows the whole decision"}
           accessibilityState={{ expanded }}
           onPress={() => setExpanded((current) => !current)}
@@ -445,6 +447,14 @@ function SettledDecisionRow(props: {
             <Text className="font-weave-bold text-foreground-muted">{decision.id} </Text>
             {decision.text}
           </Text>
+          {decision.condition === undefined ? null : (
+            <Text
+              numberOfLines={expanded ? undefined : 1}
+              className="font-sans text-xs text-foreground-muted"
+            >
+              {`Your condition: “${decision.condition}”`}
+            </Text>
+          )}
           <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
             {outcome}
           </Text>
@@ -468,9 +478,6 @@ function SettledDecisionRow(props: {
       </View>
       {expanded ? (
         <View className="gap-1.5">
-          {decision.condition === undefined ? null : (
-            <ConditionQuote condition={decision.condition} />
-          )}
           <Text className="font-sans text-xs text-foreground-muted">
             From <DecisionSource decision={decision} />
             {decision.replaces === undefined ? "" : ` · Replaces ${decision.replaces}`}
