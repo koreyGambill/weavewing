@@ -21,3 +21,13 @@ it("opens Waiting as a tile on the thread's first question", () => {
   );
   expect(groups.some((group) => group.activeTabId === "questions")).toBe(true);
 });
+
+it("clears a thread filter that would hide the thread an indicator opens", () => {
+  const ref = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-b"));
+  useWaitingToolStore.setState({ threadKey: "env-1:thread-a" });
+  openWaitingTile(ref);
+  expect(useWaitingToolStore.getState().threadKey).toBeNull();
+  useWaitingToolStore.setState({ threadKey: scopedThreadKey(ref) });
+  openWaitingTile(ref);
+  expect(useWaitingToolStore.getState().threadKey).toBe(scopedThreadKey(ref));
+});

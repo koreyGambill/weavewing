@@ -57,7 +57,15 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
   focusThreadKey: null,
 }));
 
-/** Lands the Waiting tool on a thread's first question, as an indicator for that thread asks. */
+/**
+ * Lands the Waiting tool on a thread's first question, as an indicator for that thread asks. A
+ * filter on another thread would hide that question, so it shows every thread instead.
+ */
 export function focusWaitingThread(threadKey: string) {
-  useWaitingToolStore.setState({ tab: "questions", openKey: null, focusThreadKey: threadKey });
+  useWaitingToolStore.setState((state) => ({
+    tab: "questions",
+    threadKey: state.threadKey === threadKey ? threadKey : null,
+    openKey: null,
+    focusThreadKey: threadKey,
+  }));
 }
