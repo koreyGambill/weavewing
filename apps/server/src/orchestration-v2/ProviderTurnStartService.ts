@@ -1227,14 +1227,14 @@ export const layer: Layer.Layer<
                   THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item",
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
-      // Decisions ride with the question tools, whose decision_list the block points to.
       const decisionDelivery =
-        decisions === undefined || !available.questions
+        decisions === undefined
           ? undefined
           : yield* decisions
               .promptDelivery({
                 ...recordDeliveryKey(providerThread),
                 threadId: projection.thread.id,
+                canList: available.questions,
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       // Preflight, the occupancy estimate and delivery name overlapping items; each row is read once.

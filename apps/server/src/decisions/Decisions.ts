@@ -43,7 +43,11 @@ export class Decisions extends Context.Service<
      * a compaction since, or a different set in force than the one delivered.
      */
     readonly promptDelivery: (
-      key: PromptDeliveryKey & { readonly threadId: ThreadId },
+      key: PromptDeliveryKey & {
+        readonly threadId: ThreadId;
+        /** The thread's session can call decision_list, which a truncated block points to. */
+        readonly canList: boolean;
+      },
     ) => Effect.Effect<
       {
         readonly text: string;
@@ -323,6 +327,7 @@ const make = Effect.gen(function* () {
       threadId,
       providerThreadId,
       nativeThreadId,
+      canList,
     }) {
       const decisions = yield* inForce(threadId);
       const fingerprint = decisions.map(({ id, updatedAt }) => `${id}@${updatedAt}`).join(";");
@@ -346,7 +351,7 @@ const make = Effect.gen(function* () {
       const latest = row?.latest ?? 0;
       const text =
         fingerprint !== ""
-          ? renderDecisions(decisions)
+          ? renderDecisions(decisions, { canList })
           : delivered !== null && delivered !== ""
             ? DECISIONS_NONE_IN_FORCE
             : "";

@@ -36,9 +36,12 @@ const morePointer = (left: number) =>
 
 /**
  * The decisions block, within its byte cap. Decisions that do not fit are left out, and the
- * block then ends by pointing to decision_list.
+ * block then ends by pointing to decision_list when the thread can call it.
  */
-export function renderDecisions(decisions: ReadonlyArray<Decision>): string {
+export function renderDecisions(
+  decisions: ReadonlyArray<Decision>,
+  { canList }: { readonly canList: boolean },
+): string {
   if (decisions.length === 0) return "";
   const rendered = decisions.map(renderDecision);
   const frame = bytes(heading) + bytes(closing);
@@ -51,6 +54,6 @@ export function renderDecisions(decisions: ReadonlyArray<Decision>): string {
     lines.push(line);
     used += bytes(line) + 1;
   }
-  lines.push(morePointer(decisions.length - lines.length));
+  if (canList) lines.push(morePointer(decisions.length - lines.length));
   return `${heading}${lines.join("\n")}${closing}`;
 }

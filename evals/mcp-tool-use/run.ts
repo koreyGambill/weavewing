@@ -1579,7 +1579,7 @@ export const buildMessages = (sample: Sample) => {
           owedAnswers: testCase.setup.owedAnswers,
         })
       : "",
-    renderDecisions(testCase.setup.decisions ?? []),
+    renderDecisions(testCase.setup.decisions ?? [], { canList: true }),
   ]
     .filter((part) => part !== "")
     .join("\n\n");

@@ -1269,6 +1269,9 @@ function makeLocalCommandHarness(input: {
     () => Effect.void,
   );
   const compactThread = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
+  const decisionDelivery = vi.fn<Decisions.Decisions["Service"]["promptDelivery"]>(() =>
+    Effect.succeed({ ...input.decisions!, compactionOrdinal: 3 }),
+  );
   const sideChatThread = {
     ...providerThread,
     nativeThreadRef: {
@@ -1500,7 +1503,7 @@ function makeLocalCommandHarness(input: {
         input.decisions === undefined
           ? Layer.empty
           : Layer.mock(Decisions.Decisions)({
-              promptDelivery: () => Effect.succeed({ ...input.decisions!, compactionOrdinal: 3 }),
+              promptDelivery: decisionDelivery,
               notePromptDelivery: noteDecisionDelivery,
             }),
         input.discovery === undefined
@@ -1629,6 +1632,7 @@ function makeLocalCommandHarness(input: {
     notePromptDelivery,
     noteDecisionDelivery,
     noteGuidanceDelivery,
+    decisionDelivery,
     forkThread,
     interruptTurn,
     tryHandlePromptCommand,
@@ -2607,32 +2611,49 @@ const decisionsBlock =
   "<weave_decisions>\n- D-1 (applies to this thread, until replaced): Ship it.\n</weave_decisions>";
 
 // The harness prompts a new native conversation, which gets the decisions in force even when the
-// previous conversation already had them.
+// previous conversation already had them. A session without decision_list, such as a delegated
+// child's, still gets them.
 effectIt.effect.each([
-  { name: "in force", text: decisionsBlock, fingerprint: "D-1@2026-12-09T00:00:00.000Z" },
-  { name: "none in force", text: "", fingerprint: "" },
-])("gives a new conversation the confirmed decisions in force ($name)", ({ text, fingerprint }) =>
-  Effect.gen(function* () {
-    const decisions = { text, due: false, fingerprint };
-    const harness = makeLocalCommandHarness({
-      text: "Continue the release.",
-      threadRecord: "",
-      questionTools: true,
-      decisions,
-    });
-    yield* harness.start;
-    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
-    if (text === "") {
-      expect(prompt).toBe("Continue the release.");
-      expect(harness.noteDecisionDelivery).not.toHaveBeenCalled();
-    } else {
-      expect(prompt).toBe(withInlineContext(text, "Continue the release."));
-      expect(harness.noteDecisionDelivery).toHaveBeenCalledWith(expect.anything(), {
-        ...decisions,
-        compactionOrdinal: 3,
+  {
+    name: "in force",
+    text: decisionsBlock,
+    fingerprint: "D-1@2026-12-09T00:00:00.000Z",
+    questionTools: true,
+  },
+  {
+    name: "in force, without the question tools",
+    text: decisionsBlock,
+    fingerprint: "D-1@2026-12-09T00:00:00.000Z",
+    questionTools: false,
+  },
+  { name: "none in force", text: "", fingerprint: "", questionTools: true },
+])(
+  "gives a new conversation the confirmed decisions in force ($name)",
+  ({ text, fingerprint, questionTools }) =>
+    Effect.gen(function* () {
+      const decisions = { text, due: false, fingerprint };
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        threadRecord: "",
+        questionTools,
+        decisions,
       });
-    }
-  }),
+      yield* harness.start;
+      expect(harness.decisionDelivery).toHaveBeenCalledWith(
+        expect.objectContaining({ canList: questionTools }),
+      );
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+      if (text === "") {
+        expect(prompt).toBe("Continue the release.");
+        expect(harness.noteDecisionDelivery).not.toHaveBeenCalled();
+      } else {
+        expect(prompt).toBe(withInlineContext(text, "Continue the release."));
+        expect(harness.noteDecisionDelivery).toHaveBeenCalledWith(expect.anything(), {
+          ...decisions,
+          compactionOrdinal: 3,
+        });
+      }
+    }),
 );
 
 effectIt.effect(
