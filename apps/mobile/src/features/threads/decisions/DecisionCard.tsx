@@ -73,6 +73,8 @@ export function DecisionCard(props: {
     cardsOn && canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
   if (!cardsOn) return props.renderToolRow();
+  // Without the read scope the list never arrives, so show nothing rather than a lasting Loading.
+  if (!canRead) return null;
   const decision = query.data?.decisions.find((entry) => entry.id === decisionId);
   if (decision === undefined || query.data === null) {
     return (
@@ -391,7 +393,7 @@ function AwaitingDecisionCard(props: {
           <Button
             label="Save and confirm"
             tone="primary"
-            disabled={busy || wording === ""}
+            disabled={!canCorrect || busy || wording === ""}
             onPress={() =>
               void run("Could not correct decision", () =>
                 correct({
@@ -474,6 +476,7 @@ function SettledDecisionRow(props: {
             accessibilityHint="Stop applying it; threads it reaches drop it from their next turn."
             disabled={busy}
             onPress={() => {
+              if (busy) return;
               setBusy(true);
               void withdraw({ environmentId, input: { id: decision.id } }).then((result) => {
                 setBusy(false);

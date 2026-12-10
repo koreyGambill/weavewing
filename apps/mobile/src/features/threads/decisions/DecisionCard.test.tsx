@@ -107,7 +107,9 @@ vi.mock("../../../state/query", () => ({
 vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => harness.waitingCards,
 }));
-vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../../state/session", () => ({
+  useEnvironmentScope: () => harness.allowed.has("read"),
+}));
 vi.mock("../../../state/use-atom-command", () => ({
   useAtomCommand: (command: { name: string }) => async (value: { input: unknown }) => {
     harness.calls.push({ name: command.name, input: value.input });
@@ -173,7 +175,7 @@ const type = (label: string, value: string) =>
   });
 
 beforeEach(() => {
-  harness.allowed = new Set(["confirm", "correct", "discard", "withdraw"]);
+  harness.allowed = new Set(["read", "confirm", "correct", "discard", "withdraw"]);
   harness.data = list(awaiting);
   harness.waitingCards = true;
   harness.queried = [];
@@ -214,6 +216,11 @@ it("saves the user's own wording and condition without invisible characters, lea
   expect(button("Save and confirm").disabled).toBe(true);
   await type("Your wording for D-3", "Use pnpm\u200b everywhere");
   await type("Your condition for D-3", " \u200b ");
+  harness.allowed.delete("correct");
+  await render();
+  expect(button("Save and confirm").disabled).toBe(true);
+  harness.allowed.add("correct");
+  await render();
   await press("Save and confirm");
   expect(harness.calls).toEqual([
     {
@@ -229,7 +236,11 @@ it("saves the user's own wording and condition without invisible characters, lea
 });
 
 it("offers each action only where the connection holds its permission", async () => {
-  harness.allowed = new Set(["discard"]);
+  harness.allowed = new Set();
+  await render();
+  expect(container.textContent).toBe("");
+
+  harness.allowed = new Set(["read", "discard"]);
   await render();
   expect(button("Confirm D-3").disabled).toBe(true);
   expect(button("Correct D-3").disabled).toBe(true);
@@ -240,7 +251,7 @@ it("offers each action only where the connection holds its permission", async ()
   expect(container.textContent).toContain("Your condition: “only in this repo”");
   expect(() => button("Withdraw D-3")).toThrow("Missing button");
 
-  harness.allowed = new Set(["withdraw"]);
+  harness.allowed = new Set(["read", "withdraw"]);
   await render();
   await press("Withdraw D-3");
   expect(harness.calls).toEqual([{ name: "withdraw", input: { id: "D-3" } }]);
