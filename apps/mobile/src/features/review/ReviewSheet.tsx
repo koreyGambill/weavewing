@@ -610,6 +610,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
           {showConnectionNotice ? (
             <View className="flex-1" style={{ paddingTop: topContentInset }}>
               <EnvironmentConnectionNotice
+                environmentId={environmentId}
                 environmentLabel={environment.presentation?.entry.target.label ?? "Environment"}
                 connection={
                   environment.presentation?.connection ?? {

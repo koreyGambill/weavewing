@@ -6,7 +6,8 @@ import {
   type EnvironmentConnectionPresentation,
 } from "@weave/client-runtime/connection";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useNavigation } from "@react-navigation/native";
+import type { EnvironmentId } from "@weave/contracts";
+import { usePairAgain } from "./usePairAgain";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -61,11 +62,13 @@ function noticeDetail(
 
 export function EnvironmentConnectionNotice(props: {
   readonly environmentLabel: string;
+  /** Lets "Pair again" add a new address to this saved environment. */
+  readonly environmentId?: EnvironmentId | null;
   readonly connection: EnvironmentConnectionPresentation;
   readonly resourceName: string;
   readonly onRetry: () => void;
 }) {
-  const navigation = useNavigation();
+  const pairAgain = usePairAgain(props.environmentId);
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
 
@@ -95,11 +98,7 @@ export function EnvironmentConnectionNotice(props: {
 
         {props.connection.phase === "session-expired" ? (
           <View className="mt-1">
-            <Button
-              label="Pair again"
-              tone="secondary"
-              onPress={() => navigation.navigate("ConnectionsNew")}
-            />
+            <Button label="Pair again" tone="secondary" onPress={pairAgain} />
           </View>
         ) : props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">

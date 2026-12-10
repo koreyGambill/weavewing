@@ -5,7 +5,6 @@ import { hasSavedBearerRoute, hostFreezeNotice } from "@weave/client-runtime/con
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -25,6 +24,7 @@ import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./Connection
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { environmentStatusText } from "./environmentStatusText";
+import { usePairAgain } from "./usePairAgain";
 
 function connectionStatusLabel(environment: ConnectedEnvironmentSummary): string | null {
   if (!environment.isEnabled && environment.connectionState !== "unsupported") {
@@ -50,7 +50,7 @@ export function ConnectionEnvironmentRow(props: {
     updates: { readonly label: string; readonly displayUrl: string },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
-  const navigation = useNavigation();
+  const pairAgain = usePairAgain(props.environment.environmentId);
   const [label, setLabel] = useState(props.environment.environmentLabel);
   const [url, setUrl] = useState(props.environment.displayUrl);
   const serverConfig = useAtomValue(
@@ -168,12 +168,7 @@ export function ConnectionEnvironmentRow(props: {
         </Pressable>
 
         {sessionExpired ? (
-          <Button
-            label="Pair again"
-            tone="secondary"
-            size="compact"
-            onPress={() => navigation.navigate("ConnectionsNew")}
-          />
+          <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
         ) : null}
         <ThemedSwitch
           accessibilityLabel={`Enable ${props.environment.environmentLabel}`}
