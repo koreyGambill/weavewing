@@ -42,6 +42,7 @@ function deriveEmptyState(
     (catalogState.connectionState === "available" ||
       catalogState.connectionState === "offline" ||
       catalogState.connectionState === "error" ||
+      catalogState.connectionState === "session-expired" ||
       catalogState.connectionState === "unsupported") &&
     !catalogState.hasLoadedShellSnapshot
   ) {
@@ -49,7 +50,9 @@ function deriveEmptyState(
       title:
         catalogState.connectionState === "unsupported"
           ? "Client not supported"
-          : "Environment unavailable",
+          : catalogState.connectionState === "session-expired"
+            ? "Session expired"
+            : "Environment unavailable",
       detail:
         catalogState.connectionError ??
         "The saved environment is offline. Check the URL or start the environment, then retry.",

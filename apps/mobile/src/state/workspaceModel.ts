@@ -54,6 +54,9 @@ function overallConnectionState(
   if (environments.some((environment) => environment.connectionState === "unsupported")) {
     return "unsupported";
   }
+  if (environments.some((environment) => environment.connectionState === "session-expired")) {
+    return "session-expired";
+  }
   if (environments.some((environment) => environment.connectionState === "error")) {
     return "error";
   }

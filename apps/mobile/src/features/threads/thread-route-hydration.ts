@@ -25,12 +25,14 @@ export function threadRouteIsHydrating(input: {
   if (!input.localCacheRead) {
     return true;
   }
-  // Only a first attempt is worth waiting out; a reconnecting environment has already failed.
+  // Only a first attempt is worth waiting out; a reconnecting or blocked environment has failed.
   if (
     input.connectionState === "available" ||
     input.connectionState === "offline" ||
     input.connectionState === "reconnecting" ||
-    input.connectionState === "error"
+    input.connectionState === "error" ||
+    input.connectionState === "session-expired" ||
+    input.connectionState === "unsupported"
   ) {
     return false;
   }

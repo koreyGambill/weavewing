@@ -96,6 +96,17 @@ describe("home empty state", () => {
       1,
       { title: "No threads yet", loading: false, showsAddEnvironment: true },
     ],
+    [
+      "names an expired session instead of an unavailable environment",
+      workspaceState({
+        hasLoadedShellSnapshot: false,
+        hasReadyEnvironment: false,
+        connectionState: "session-expired",
+        connectionError: "This device's session expired. Pair this device again.",
+      }),
+      0,
+      { title: "Session expired", loading: false, showsAddEnvironment: true },
+    ],
   ] as const)("%s", (_name, state, projectCount, expected) => {
     const { title, loading, showsAddEnvironment } = deriveHomeEmptyState(state, projectCount);
     expect({ title, loading, showsAddEnvironment }).toEqual(expected);

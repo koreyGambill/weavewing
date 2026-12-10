@@ -72,6 +72,21 @@ describe("mobile workspace projection", () => {
     expect(state.hasReadyEnvironment).toBe(false);
   });
 
+  it("reports an expired session rather than an idle environment", () => {
+    const state = projectWorkspaceState({
+      isReady: true,
+      networkStatus: "online",
+      environments: [
+        projectWorkspaceEnvironment(ENVIRONMENT_ID, environment("session-expired")),
+        projectWorkspaceEnvironment(EnvironmentId.make("environment-2"), environment("error")),
+      ],
+      shellSummary: EMPTY_SHELL_SUMMARY,
+      hasSyncingConnectedEnvironment: false,
+    });
+
+    expect(state.connectionState).toBe("session-expired");
+  });
+
   it("waits for shell cache initialization and synchronization, but not completed reads", () => {
     expect(isEnvironmentShellPending(EMPTY_SHELL_STATE)).toBe(true);
     expect(isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, status: "synchronizing" })).toBe(true);

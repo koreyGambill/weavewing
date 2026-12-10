@@ -36,6 +36,12 @@ describe("threadRouteIsHydrating", () => {
     expect(threadRouteIsHydrating(offline)).toBe(false);
     expect(threadRouteIsHydrating({ ...offline, connectionState: "reconnecting" })).toBe(false);
     expect(threadRouteIsHydrating({ ...offline, connectionState: "connecting" })).toBe(true);
+    // A blocked environment never finishes synchronizing the shell it cached.
+    for (const connectionState of ["session-expired", "unsupported"] as const) {
+      expect(
+        threadRouteIsHydrating({ ...offline, connectionState, shellStatus: "synchronizing" }),
+      ).toBe(false);
+    }
     expect(
       threadRouteIsHydrating({ ...offline, localCacheRead: false, environmentRegistered: false }),
     ).toBe(false);
