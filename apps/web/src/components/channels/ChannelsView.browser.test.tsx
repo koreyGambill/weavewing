@@ -620,12 +620,6 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   const subject = article.getByRole("button", { name: "Performance lead" });
   await expect.element(subject).toBeVisible();
   expect(article.getByText("reporter").query()).toBeNull();
-  // The thread opens inside the app: no external open and no link confirmation.
-  using opened = vi.spyOn(window, "open").mockReturnValue(null);
-  expect(subject.element().closest("a[href]")).toBeNull();
-  await subject.click();
-  expect(opened).not.toHaveBeenCalled();
-  expect(page.getByRole("dialog").query()).toBeNull();
 
   await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
@@ -641,6 +635,31 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await vi.waitFor(() => expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined());
   await expect.element(chip).not.toBeInTheDocument();
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
+});
+
+it("opens an event post's thread inside the app, never outside", async () => {
+  const goal = post(1, {
+    title: "Benchmark baseline recorded",
+    event: {
+      kind: "goal-finished",
+      subject: "Performance lead",
+      threadId: "performance-lead",
+      groupId: null,
+    },
+  });
+  const mounted = await mountFeed([feed], [goal]);
+  await using _app = mounted.stack;
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
+  const subject = mounted.feed.getByRole("button", { name: "Performance lead" });
+  await expect.element(subject).toBeVisible();
+  expect(subject.element().closest("a[href]")).toBeNull();
+  expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/feed-host`);
+  await subject.click();
+  await vi.waitFor(() =>
+    expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/performance-lead`),
+  );
+  expect(opened).not.toHaveBeenCalled();
+  expect(page.getByRole("dialog").query()).toBeNull();
 });
 
 it("turns Only this thread off when no thread sits beside the Feed", async () => {

@@ -1831,3 +1831,26 @@ it.effect("creates Progress on a later goal when the channel list was full at th
     );
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("holds event posts to each subscribed channel's own hourly limit", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    yield* service.dispatchChannel(
+      {
+        type: "channel.create",
+        name: "Slow",
+        settings: {
+          ...eventSettings,
+          postsPerHour: 2,
+          subscriptions: [{ event: "goal-finished" }],
+        },
+      },
+      { kind: "user", id: "owner" },
+    );
+    for (const thread of ["t1", "t2", "t3"]) yield* service.postEvent(goalFinished(thread));
+    const unread = Object.fromEntries(
+      (yield* service.listChannels()).map((item) => [item.slug, item.unreadCount]),
+    );
+    assert.deepInclude(unread, { slow: 2, progress: 3 });
+  }).pipe(Effect.provide(testLayer)),
+);

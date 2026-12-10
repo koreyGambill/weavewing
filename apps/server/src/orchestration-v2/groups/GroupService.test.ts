@@ -1078,3 +1078,56 @@ it.effect("posts a finished goal and initiative to subscribed channels once, abo
     ]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "finishes a goal when its channel post fails, and posts once for a replayed command",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createThread(parentThread);
+      yield* (yield* OrchestrationEffectWorkerV2).drain();
+      const groups = yield* Groups.GroupService;
+      const notifications = yield* Notifications.NotificationService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* groups.dispatch({
+        commandId: CommandId.make("setup-posting-goals"),
+        commands: [
+          {
+            type: "group.create",
+            groupId: first,
+            kind: "initiative",
+            homeProjectId: projectId,
+            name: "Reliability",
+          },
+          { type: "membership.add", groupId: first, threadId: parentThread },
+          { type: "group.set-lead", groupId: first, threadId: parentThread },
+          { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Trace" },
+          { type: "group.create", groupId: second, parentId: first, kind: "goal", name: "Alerts" },
+        ],
+      });
+      const finish = (commandId: string, groupId: GroupId) =>
+        groups.dispatch({
+          commandId: CommandId.make(commandId),
+          commands: [{ type: "group.set-status", groupId, status: "done" }],
+        });
+      const progressPosts = Effect.gen(function* () {
+        const progress = (yield* notifications.listChannels()).find(
+          (channel) => channel.slug === "progress",
+        )!;
+        return (yield* notifications.pageChannel({ channelId: progress.id })).posts.map(
+          (post) => post.title,
+        );
+      });
+
+      yield* finish("finish-trace", goalId);
+      yield* finish("finish-trace", goalId);
+      assert.deepStrictEqual(yield* progressPosts, ["Trace"]);
+
+      yield* sql`ALTER TABLE notifications RENAME TO notifications_unavailable`;
+      yield* finish("finish-alerts", second);
+      yield* sql`ALTER TABLE notifications_unavailable RENAME TO notifications`;
+      const alerts = (yield* groups.list()).groups.find((group) => group.id === second);
+      assert.equal(alerts?.status, "done");
+      assert.deepStrictEqual(yield* progressPosts, ["Trace"]);
+    }).pipe(Effect.provide(layer)),
+);
