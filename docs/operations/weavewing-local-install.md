@@ -114,8 +114,11 @@ on the same database. Automatic rollback restores the app, not a database snapsh
   `native/resource-monitor` matches `HEAD`. After an upstream merge changes it,
   the check fails with "git exited 1"; refresh the helpers from a matching
   nightly.
-- "linked-environment check did not pass … Link deadline expired" is a warning,
-  not a failure.
+- "linked-environment check did not pass" is a warning, not a failure. Each
+  direction in the receipt's `links` names its reason: the peer was unreachable,
+  or it refused the saved credential because the link expired or was revoked. A
+  direction with no saved link before activation records `not-linked` and does
+  not warn.
 
 ## Mac build without publishing
 

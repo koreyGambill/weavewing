@@ -176,11 +176,27 @@ it.each(["refused", "tool-error", "malformed"])(
       status: "warning",
       descriptor: true,
       mcp: false,
-      error: "Authenticated read-only MCP check failed with the existing peer credential",
+      error:
+        failure === "refused"
+          ? "Peer refused the existing credential; the link expired or was revoked"
+          : "Authenticated read-only MCP check failed with the existing peer credential",
     });
     expect(JSON.stringify(result)).not.toContain("existing-peer-token");
   },
 );
+
+it("reports a direction the source never linked as not-linked without probing", async () => {
+  using fixture = linkFixture("windows", "mac");
+  const before = await captureLocalLinks(fixture.userdata);
+  using fetch = vi.spyOn(globalThis, "fetch");
+  expect(await checkLocalLink(fixture.userdata, before, "wsl", 10, true)).toMatchObject({
+    sourceEnvironmentId: "windows",
+    targetEnvironmentId: "wsl",
+    status: "not-linked",
+    error: "",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it.each(["identity", "link"])("warns when the original %s was replaced", async (failure) => {
   using fixture = linkFixture();

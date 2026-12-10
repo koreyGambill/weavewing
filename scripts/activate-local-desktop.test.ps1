@@ -96,6 +96,23 @@ else {
     @{ wslToWindows = @{ status = 'passed' }; windowsToWsl = @{ status = 'warning'; error = 'Starting' } }
   } { $clock.now } { param($seconds) $clock.now = $clock.now.AddSeconds($seconds) }
   Assert ($result.status -eq 'warning' -and $result.windowsToWsl.error -eq 'Starting') 'Link deadline lost its directional warning'
+  $clock.authentications = 0
+  $result = Wait-LocalUpdateLinks 5 {
+    param($remaining, $authenticate)
+    if ($authenticate) { $clock.authentications++ }
+    @{ wslToWindows = @{ status = 'passed' }; windowsToWsl = @{ status = 'not-linked' } }
+  } { $clock.now } { param($seconds) $clock.now = $clock.now.AddSeconds($seconds) }
+  Assert ($result.status -eq 'passed' -and $clock.authentications -eq 1) 'A direction with no saved link failed the check'
+  Assert ((Get-LocalUpdateLinkBudget 0.14 $false) -eq 0.07 -and (Get-LocalUpdateLinkBudget 19.3 $false) -eq 9.65 -and (Get-LocalUpdateLinkBudget 30 $false) -eq 10 -and (Get-LocalUpdateLinkBudget 3 $true) -eq 1.5) 'Link probe budget was rounded or unbounded'
+  $clock.shortest = 5.0
+  $result = Wait-LocalUpdateLinks 5 {
+    param($remaining, $authenticate)
+    $clock.shortest = [Math]::Min($clock.shortest, $remaining)
+    $clock.now = $clock.now.AddSeconds(0.3)
+    $reason = $(if ($remaining -lt 1) { 'check-links exceeded 0s; captured helper stopped.' } else { 'Existing peer URLs did not answer' })
+    @{ wslToWindows = @{ status = 'passed' }; windowsToWsl = @{ status = 'warning'; error = $reason } }
+  } { $clock.now } { param($seconds) $clock.now = $clock.now.AddSeconds($seconds) }
+  Assert ($result.windowsToWsl.error -eq 'Existing peer URLs did not answer' -and $clock.shortest -ge 2) "Link retry started with $($clock.shortest)s left and lost the real warning"
   $result = Wait-LocalUpdateLinks 1 { throw 'Probe startup failed' } { $clock.now } { param($seconds) $clock.now = $clock.now.AddSeconds($seconds) }
   Assert ($result.status -eq 'warning' -and $result.error -eq 'Probe startup failed') 'Link exception escaped as an activation failure'
 

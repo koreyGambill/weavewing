@@ -682,6 +682,8 @@ export async function stopLocalRuntime(home: string, digest: string, environment
   return { stopped: true, pid: current.pid, forced };
 }
 
+class PeerCredentialRefused extends Error {}
+
 async function checkMcpResponds(endpoint: string, authorization: string, deadline: number) {
   const requestSignal = () => {
     if (Date.now() >= deadline) throw new Error("MCP health deadline expired");
@@ -701,6 +703,8 @@ async function checkMcpResponds(endpoint: string, authorization: string, deadlin
       redirect: "error",
       signal: requestSignal(),
     });
+    if (response.status === 401 || response.status === 403)
+      throw new PeerCredentialRefused(`MCP returned HTTP ${response.status}`);
     if (!response.ok) throw new Error(`MCP returned HTTP ${response.status}`);
     const session = response.headers.get("mcp-session-id");
     if (session) headers["mcp-session-id"] = session;
@@ -792,7 +796,10 @@ export async function captureLocalLinks(userdata: string): Promise<LinkSnapshot>
   }
 }
 
-/** Probes a saved peer with its existing credential and returns a warning for any failure. */
+/**
+ * Probes a saved peer with its existing credential and returns a warning for any failure.
+ * A peer the source had no link to before activation reports `not-linked`, which is not a failure.
+ */
 export async function checkLocalLink(
   userdata: string,
   before: LinkSnapshot,
@@ -809,6 +816,8 @@ export async function checkLocalLink(
     url: "",
     error: "",
   };
+  if (!before.links.some((item) => item.environmentId === targetId))
+    return { ...result, status: "not-linked" };
   const deadline = Date.now() + seconds * 1000;
   try {
     const current = await captureLocalLinks(userdata);
@@ -882,11 +891,13 @@ export async function checkLocalLink(
     result.status = "passed";
   } catch (error) {
     // Peer responses can contain private data; retain only our own failure categories.
-    result.error = result.descriptor
-      ? "Authenticated read-only MCP check failed with the existing peer credential"
-      : error instanceof Error
+    result.error = !result.descriptor
+      ? error instanceof Error
         ? error.message
-        : "Peer identity check failed";
+        : "Peer identity check failed"
+      : error instanceof PeerCredentialRefused
+        ? "Peer refused the existing credential; the link expired or was revoked"
+        : "Authenticated read-only MCP check failed with the existing peer credential";
   }
   return result;
 }

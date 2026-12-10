@@ -13,25 +13,38 @@ function Read-LocalUpdateLauncher($path) {
   return $variables
 }
 
-function Wait-LocalUpdateLinks([double]$Seconds, [scriptblock]$Read, [scriptblock]$Now = { [DateTime]::UtcNow }, [scriptblock]$Delay = { param($seconds) Start-Sleep -Seconds $seconds }) {
+# Each direction runs in turn, so it gets half the time left. The bound is a double because Windows PowerShell
+# resolves [Math]::Min(10, 0.07) to the integer overload and returns 0.
+function Get-LocalUpdateLinkBudget([double]$Remaining, [bool]$Authenticate) {
+  if ($Authenticate) { return $Remaining / 2 }
+  return [Math]::Min(10.0, $Remaining / 2)
+}
+
+function Test-LocalUpdateLinksPassed($result) {
+  return @($result.wslToWindows, $result.windowsToWsl | Where-Object { $_.status -notin @('passed', 'not-linked') }).Count -eq 0
+}
+
+function Wait-LocalUpdateLinks([double]$Seconds, [scriptblock]$Read, [scriptblock]$Now = { [DateTime]::UtcNow }, [scriptblock]$Delay = { param($seconds) Start-Sleep -Milliseconds ($seconds * 1000) }) {
   $deadline = (& $Now).AddSeconds($Seconds)
   $last = @{ status = 'warning'; error = 'Link deadline expired before probing' }
   while ((& $Now) -lt $deadline) {
     try {
       $last = & $Read ($deadline - (& $Now)).TotalSeconds $false
-      $last.status = $(if ($last.wslToWindows.status -eq 'passed' -and $last.windowsToWsl.status -eq 'passed') { 'passed' } else { 'warning' })
+      $last.status = $(if (Test-LocalUpdateLinksPassed $last) { 'passed' } else { 'warning' })
       if ($last.status -eq 'passed') {
         $remaining = ($deadline - (& $Now)).TotalSeconds
         if ($remaining -le 0) { return @{ status = 'warning'; error = 'Link deadline expired before authenticated checks'; descriptors = $last } }
         try {
           $last = & $Read $remaining $true
-          $last.status = $(if ($last.wslToWindows.status -eq 'passed' -and $last.windowsToWsl.status -eq 'passed') { 'passed' } else { 'warning' })
+          $last.status = $(if (Test-LocalUpdateLinksPassed $last) { 'passed' } else { 'warning' })
         } catch { $last = @{ status = 'warning'; error = $_.Exception.Message } }
         return $last
       }
     } catch { $last = @{ status = 'warning'; error = $_.Exception.Message } }
-    $remaining = ($deadline - (& $Now)).TotalSeconds
-    if ($remaining -gt 0) { & $Delay ([Math]::Min(2, $remaining)) }
+    # A retry waits 2s and then needs about 2s for wsl.exe and Electron to launch, so one that would start with
+    # less keeps the last real answer instead of timing out on a sliver of the deadline.
+    if (($deadline - (& $Now)).TotalSeconds -lt 4) { return $last }
+    & $Delay 2
   }
   return $last
 }
@@ -605,7 +618,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       if ($config.linkBaseline) {
         $details.links = Wait-LocalUpdateLinks ([Math]::Min(20, $config.healthSeconds)) {
           param($remaining, $authenticate)
-          $budget = $(if ($authenticate) { $remaining / 2 } else { [Math]::Min(10, $remaining / 2) })
+          $budget = Get-LocalUpdateLinkBudget $remaining $authenticate
           $arguments = @($budget.ToString([Globalization.CultureInfo]::InvariantCulture), $(if ($authenticate) { 'authenticate' } else { 'descriptor-only' }))
           $wsl = try { Probe-Update 'check-links' $arguments $budget } catch { @{ status = 'warning'; error = $_.Exception.Message } }
           $windows = try { Windows-UpdateWorker 'check-links-windows' $arguments $budget } catch { @{ status = 'warning'; error = $_.Exception.Message } }
