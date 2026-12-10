@@ -46,6 +46,19 @@ const ToolSettingsView = lazy(async () => ({
 const ShortcutReference = lazy(async () => ({
   default: (await import("../components/sidebar/ShortcutReferenceDialog")).ShortcutReference,
 }));
+// A view's code loads on first open; say so rather than show an empty pane meanwhile.
+const lazyView = (view: ComponentType) =>
+  createElement(
+    Suspense,
+    {
+      fallback: createElement(
+        "p",
+        { role: "status", className: "p-3 text-xs text-muted-foreground" },
+        "Loading…",
+      ),
+    },
+    createElement(view),
+  );
 /** A draft that has no thread yet; Inspect previews its starting context. */
 export interface ViewDraft {
   readonly draftId: DraftId;
@@ -254,7 +267,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     hosts: ["panel", "tile"],
     minWidthPx: 0,
-    render: () => createElement(Suspense, { fallback: null }, createElement(UsageTool)),
+    render: () => lazyView(UsageTool),
   },
   "tool-settings": {
     id: "tool-settings",
@@ -264,7 +277,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     hosts: ["panel", "tile"],
     minWidthPx: 0,
-    render: () => createElement(Suspense, { fallback: null }, createElement(ToolSettingsView)),
+    render: () => lazyView(ToolSettingsView),
   },
   "shortcut-reference": {
     id: "shortcut-reference",
@@ -274,7 +287,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     hosts: ["panel", "tile"],
     minWidthPx: 0,
-    render: () => createElement(Suspense, { fallback: null }, createElement(ShortcutReference)),
+    render: () => lazyView(ShortcutReference),
   },
 };
 
