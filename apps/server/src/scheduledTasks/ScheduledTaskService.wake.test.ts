@@ -113,8 +113,10 @@ const fixture = Effect.gen(function* () {
     Layer.mock(SecretRequests.SecretRequests)({}),
     Layer.mock(GitVcsDriver.GitVcsDriver)({
       execute: (request) =>
-        // `missing` never resolves; `deleted` resolves when a wake is set and is gone when checked.
-        request.args.includes("missing^{commit}")
+        // `missing` never resolves, nor does `main` in `/trunk`; `deleted` resolves when a wake is
+        // set and is gone when checked.
+        request.args.includes("missing^{commit}") ||
+        (request.cwd === "/trunk" && request.args.includes("refs/heads/main^{commit}"))
           ? Effect.fail(new Error("fatal: Needed a single revision") as never)
           : request.args[0] === "merge-base" && request.args.includes("deleted")
             ? Effect.succeed({
@@ -529,6 +531,30 @@ it.effect(
         expect((yield* service.list()).tasks).toEqual([expect.objectContaining(failed)]);
       }).pipe(Effect.provide(f.layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("refuses a git wake with no main in a repository that has no main branch", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const refused = yield* service
+        .upsert(
+          yield* decode({
+            ...input,
+            schedule: {
+              type: "interval",
+              everyMs: 60_000,
+              wakeWhen: { type: "git_landed", repoPath: "/trunk", ref: "feature" },
+            },
+          }),
+          { wake: true },
+        )
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("Could not resolve wake condition");
+      expect((yield* service.list()).tasks).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("refuses any wake condition that waits for its own thread to finish", () =>
