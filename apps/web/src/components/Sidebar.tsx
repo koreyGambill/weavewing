@@ -164,7 +164,8 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
-import { canHaveDelegates, projectSettleTargets } from "../state/delegateSettlement.logic";
+import { projectSettleTargets } from "../state/delegateSettlement.logic";
+import { canHaveDelegates } from "@weave/client-runtime/state/threadSettled";
 import {
   readThreadShell,
   readThreadShells,

@@ -37,7 +37,7 @@ import {
   useProjects,
 } from "../state/entities";
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
-import { canHaveDelegates } from "../state/delegateSettlement.logic";
+import { canHaveDelegates } from "@weave/client-runtime/state/threadSettled";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";

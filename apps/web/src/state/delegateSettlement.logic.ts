@@ -4,14 +4,6 @@ import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
 import type { SettleDelegatesTarget } from "./delegateSettlement";
 
 /**
- * Whether a thread can have delegates to settle. Shells omit finished, idle subagents, so this
- * cannot ask whether any delegate is still open; the server settles nothing when none is.
- */
-export function canHaveDelegates(thread: Pick<EnvironmentThreadShell, "lineage">): boolean {
-  return thread.lineage.relationshipToParent !== "subagent";
-}
-
-/**
  * One target per project the caller may settle in, named by any listed thread there, since a
  * project-wide settle needs only the project.
  */
