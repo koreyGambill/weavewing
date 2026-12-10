@@ -39,6 +39,7 @@ import {
 } from "./auth.ts";
 import {
   ExecutionEnvironmentDescriptor,
+  LEGACY_ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "./environment.ts";
@@ -86,11 +87,16 @@ const OptionalBearerHeaders = Schema.Struct({
   dpop: Schema.optionalKey(Schema.String),
 });
 
-const OrchestrationProtocolHeaders = Schema.Struct({
-  authorization: Schema.optionalKey(Schema.String),
-  dpop: Schema.optionalKey(Schema.String),
-  [ORCHESTRATION_PROTOCOL_HEADER]: Schema.Literal(ORCHESTRATION_PROTOCOL_VERSION_TEXT),
-});
+const OrchestrationProtocolHeaders = Schema.Union([
+  Schema.Struct({
+    ...OptionalBearerHeaders.fields,
+    [ORCHESTRATION_PROTOCOL_HEADER]: Schema.Literal(ORCHESTRATION_PROTOCOL_VERSION_TEXT),
+  }),
+  Schema.Struct({
+    ...OptionalBearerHeaders.fields,
+    [LEGACY_ORCHESTRATION_PROTOCOL_HEADER]: Schema.Literal(ORCHESTRATION_PROTOCOL_VERSION_TEXT),
+  }),
+]);
 
 const OptionalDpopProofHeaders = Schema.Struct({
   dpop: Schema.optionalKey(Schema.String),

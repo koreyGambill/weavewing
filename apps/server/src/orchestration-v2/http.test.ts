@@ -6,6 +6,7 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   EventId,
+  LEGACY_ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
@@ -392,5 +393,20 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }
+
+    // Clients built before the Weave rename send the protocol header under its old name.
+    const status = (headers: Record<string, string>) =>
+      Effect.promise(async () => {
+        const response = await handler(
+          new Request("http://localhost/api/orchestration/shell", { headers }),
+        );
+        return response.status;
+      });
+    expect(
+      yield* status({
+        [LEGACY_ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+      }),
+    ).toBe(200);
+    expect(yield* status({})).toBe(400);
   }),
 );

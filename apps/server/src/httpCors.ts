@@ -1,4 +1,7 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@weave/contracts";
+import {
+  LEGACY_ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@weave/contracts";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [
@@ -8,6 +11,7 @@ export const browserApiCorsAllowedHeaders = [
   "content-type",
   "dpop",
   ORCHESTRATION_PROTOCOL_HEADER,
+  LEGACY_ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
