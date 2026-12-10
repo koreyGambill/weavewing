@@ -103,11 +103,16 @@ it("shows what an awaiting decision replaces, and warns while it would apply mor
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
 });
 
-it("withdraws a confirmed decision from its settled line", async () => {
+it("quotes a confirmed decision's condition on its settled line and withdraws it", async () => {
   server.sent.length = 0;
   server.list = {
     decisions: [
-      decision({ id: "D-5", text: "Benchmarks run on the shared runner.", state: "confirmed" }),
+      decision({
+        id: "D-5",
+        text: "Benchmarks run on the shared runner.",
+        condition: "while the runner is idle",
+        state: "confirmed",
+      }),
     ],
     scopes,
     replaced: [],
@@ -117,6 +122,9 @@ it("withdraws a confirmed decision from its settled line", async () => {
     // The card never navigates, so it needs no router.
     { router: false },
   );
+  await expect
+    .element(screen.getByRole("blockquote"))
+    .toHaveTextContent("Your condition: while the runner is idle");
   await screen.getByRole("button", { name: "Withdraw" }).click();
   await expect.poll(() => server.sent).toEqual([{ command: "withdraw", input: { id: "D-5" } }]);
 });

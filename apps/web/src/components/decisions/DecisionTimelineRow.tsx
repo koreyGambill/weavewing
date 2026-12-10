@@ -11,6 +11,7 @@ import {
 import { ScaleIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -126,6 +127,22 @@ function DecisionSource({
   );
 }
 
+function DecisionCondition({
+  condition,
+  className,
+}: {
+  readonly condition: string;
+  readonly className?: string;
+}) {
+  return (
+    <blockquote
+      className={cn("border-l-2 border-border pl-2 text-xs text-muted-foreground", className)}
+    >
+      Your condition: <q className="text-foreground">{condition}</q>
+    </blockquote>
+  );
+}
+
 function DecisionFields({ children }: { children: ReactNode }) {
   return (
     <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 text-xs [&>dt]:text-muted-foreground [&>dd]:min-w-0">
@@ -238,9 +255,7 @@ function AwaitingDecisionCard({
         </CardReasonForm>
       )}
       {decision.condition === undefined || correction !== null ? null : (
-        <blockquote className="border-l-2 border-border pl-2 text-xs text-muted-foreground">
-          Your condition: <q className="text-foreground">{decision.condition}</q>
-        </blockquote>
+        <DecisionCondition condition={decision.condition} />
       )}
       <DecisionFields>
         <dt>Applies to</dt>
@@ -469,6 +484,11 @@ function SettledDecisionLine({
         title={decision.text}
         outcome={outcome}
         onExpand={() => setExpanded(true)}
+        detail={
+          decision.state === "confirmed" && decision.condition !== undefined ? (
+            <DecisionCondition condition={decision.condition} className="mt-1 break-words" />
+          ) : undefined
+        }
       >
         {withdrawButton}
       </ThreadCardClosedLine>
@@ -489,9 +509,7 @@ function SettledDecisionLine({
     >
       <p className="text-sm leading-relaxed break-words">{decision.text}</p>
       {decision.condition === undefined ? null : (
-        <blockquote className="border-l-2 border-border pl-2 text-xs text-muted-foreground">
-          Your condition: <q className="text-foreground">{decision.condition}</q>
-        </blockquote>
+        <DecisionCondition condition={decision.condition} />
       )}
       <DecisionFields>
         <dt>Applies to</dt>
