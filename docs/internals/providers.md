@@ -196,6 +196,9 @@ Agents see a tool's description only when its tool is listed, and Claude Code, C
 Antigravity defer most tools behind a search, so descriptions must stay short. Longer guidance
 lives in the [`guide`](../../apps/server/src/mcp/toolkits/guide/tools.ts) tool, one file per topic
 under [`guide/topics`](../../apps/server/src/guide/topics/), and works the same for every provider.
+Settings turns each topic off with `disabledGuideTopics`. `guide` then refuses the topic, and it
+leaves the tool list once every topic is off. Tool descriptions are fixed when the server
+registers them, so a description that names a turned-off topic keeps naming it.
 
 Agents skip a fetch when the task looks easy, so split text by what it decides:
 
