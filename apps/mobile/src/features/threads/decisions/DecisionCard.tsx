@@ -41,6 +41,7 @@ import {
 } from "../../../state/decisions";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
+import { useWaitingCardsEnabled } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
@@ -55,17 +56,23 @@ function settled(title: string, result: AtomCommandResult<unknown, unknown>): bo
   return false;
 }
 
-/** The card of the decision one `decision_record` call wrote, where the agent recorded it. */
+/**
+ * The card of the decision one `decision_record` call wrote, where the agent recorded it. While
+ * waiting cards are off it shows the call's own tool row and reads nothing, as web does.
+ */
 export function DecisionCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly decisionId: string;
+  readonly renderToolRow: () => ReactNode;
 }) {
   const { threadRef, decisionId } = props;
   const { environmentId, threadId } = threadRef;
+  const cardsOn = useWaitingCardsEnabled(environmentId) === true;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
-    canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
+    cardsOn && canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
+  if (!cardsOn) return props.renderToolRow();
   const decision = query.data?.decisions.find((entry) => entry.id === decisionId);
   if (decision === undefined || query.data === null) {
     return (

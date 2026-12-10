@@ -20,6 +20,8 @@ const harness = vi.hoisted(() => {
       withdraw: command("withdraw"),
     },
     allowed: new Set<string>(),
+    waitingCards: true as boolean | null,
+    queried: [] as unknown[],
     data: null as unknown,
     calls: [] as Array<{ name: string; input: unknown }>,
     confirmDialogs: [] as Array<{ message?: string; onConfirm: () => void }>,
@@ -97,7 +99,13 @@ vi.mock("../../../state/decisions", () => ({
   decisionsWithdraw: harness.commands.withdraw,
 }));
 vi.mock("../../../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: harness.data, error: null, refresh: () => {} }),
+  useEnvironmentQuery: (atom: unknown) => {
+    harness.queried.push(atom);
+    return { data: atom === null ? null : harness.data, error: null, refresh: () => {} };
+  },
+}));
+vi.mock("../../../state/thread-questions", () => ({
+  useWaitingCardsEnabled: () => harness.waitingCards,
 }));
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../../state/use-atom-command", () => ({
@@ -141,7 +149,15 @@ const list = (decision: Decision): DecisionList => ({
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const render = () =>
-  act(async () => root.render(<DecisionCard threadRef={threadRef} decisionId="D-3" />));
+  act(async () =>
+    root.render(
+      <DecisionCard
+        threadRef={threadRef}
+        decisionId="D-3"
+        renderToolRow={() => <p>decision_record tool row</p>}
+      />,
+    ),
+  );
 const button = (label: string) => {
   const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   if (found === null) throw new Error(`Missing button ${label}`);
@@ -159,6 +175,8 @@ const type = (label: string, value: string) =>
 beforeEach(() => {
   harness.allowed = new Set(["confirm", "correct", "discard", "withdraw"]);
   harness.data = list(awaiting);
+  harness.waitingCards = true;
+  harness.queried = [];
   harness.calls = [];
   harness.confirmDialogs = [];
   container = document.createElement("div");
@@ -226,4 +244,11 @@ it("offers each action only where the connection holds its permission", async ()
   await render();
   await press("Withdraw D-3");
   expect(harness.calls).toEqual([{ name: "withdraw", input: { id: "D-3" } }]);
+});
+
+it("shows the raw tool row and reads no decisions while waiting cards are off", async () => {
+  harness.waitingCards = false;
+  await render();
+  expect(container.textContent).toBe("decision_record tool row");
+  expect(harness.queried.every((atom) => atom === null)).toBe(true);
 });

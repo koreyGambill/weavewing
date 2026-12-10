@@ -1795,6 +1795,8 @@ function renderFeedEntry(
     | "workspaceRoot"
   > & {
     readonly formatMessageTime: (input: string) => string;
+    /** Render a `decision_record` call as its tool row, as when waiting cards are off. */
+    readonly decisionToolRow?: boolean;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly inlineSideChats?: ReadonlyMap<MessageId, ReadonlyArray<EnvironmentThreadShell>>;
@@ -2004,11 +2006,12 @@ function renderFeedEntry(
   }
 
   const decisionId = entry.type === "activity-group" ? decisionIdOfActivityGroup(entry) : undefined;
-  if (decisionId !== undefined) {
+  if (decisionId !== undefined && props.decisionToolRow !== true) {
     return (
       <DecisionCard
         threadRef={scopeThreadRef(props.environmentId, props.threadId)}
         decisionId={decisionId}
+        renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
       />
     );
   }
