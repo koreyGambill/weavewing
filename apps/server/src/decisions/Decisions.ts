@@ -60,6 +60,8 @@ export class Decisions extends Context.Service<
       key: PromptDeliveryKey,
       delivered: { readonly fingerprint: string; readonly compactionOrdinal: number },
     ) => Effect.Effect<void, DecisionError>;
+    /** A completed compact command clears what this native conversation was given. */
+    readonly resetPromptDelivery: (key: PromptDeliveryKey) => Effect.Effect<void, DecisionError>;
   }
 >()("weave/decisions/Decisions") {}
 
@@ -402,6 +404,15 @@ const make = Effect.gen(function* () {
         ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
           compaction_ordinal = MAX(compaction_ordinal, excluded.compaction_ordinal),
           fingerprint = excluded.fingerprint
+      `.pipe(Effect.mapError(storage));
+    }),
+    resetPromptDelivery: Effect.fn("Decisions.resetPromptDelivery")(function* ({
+      providerThreadId,
+      nativeThreadId,
+    }) {
+      yield* sql`
+        DELETE FROM decision_prompt_deliveries
+        WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
       `.pipe(Effect.mapError(storage));
     }),
   });

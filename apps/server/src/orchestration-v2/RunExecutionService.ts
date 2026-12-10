@@ -45,6 +45,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import * as Decisions from "../decisions/Decisions.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -724,6 +725,7 @@ export const layer: Layer.Layer<
     const threadRecord = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
     );
+    const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1245,25 +1247,30 @@ export const layer: Layer.Layer<
           }
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
-          if (
-            compact &&
-            terminal.driver === "cursor" &&
-            terminal.status === "completed" &&
-            threadRecord !== undefined
-          ) {
+          if (compact && terminal.driver === "cursor" && terminal.status === "completed") {
             // The next queued prompt can start as soon as the completed run commits.
-            yield* threadRecord
-              .resetPromptDelivery({
-                providerThreadId: providerThread.id,
-                nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? "",
-              })
-              .pipe(
+            const deliveryKey = {
+              providerThreadId: providerThread.id,
+              nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? "",
+            };
+            if (threadRecord !== undefined) {
+              yield* threadRecord.resetPromptDelivery(deliveryKey).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Failed to reset the Cursor thread record after compaction", {
                     cause,
                   }),
                 ),
               );
+            }
+            if (decisions !== undefined) {
+              yield* decisions.resetPromptDelivery(deliveryKey).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to reset the Cursor decisions after compaction", {
+                    cause,
+                  }),
+                ),
+              );
+            }
           }
           const writeTerminal = (settledTerminal: ProviderTerminalEvent) =>
             writeFinalRunEvents({

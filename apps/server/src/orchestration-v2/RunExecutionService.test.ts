@@ -43,12 +43,14 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
+import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import * as Decisions from "../decisions/Decisions.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3186,7 +3188,7 @@ it.effect.each([
 );
 
 it.effect.each(["completed", "cancelled"] as const)(
-  "invalidates the Cursor record receipt only when /compact is completed (%s)",
+  "invalidates the Cursor record and decisions receipts only when /compact is completed (%s)",
   (status) =>
     Effect.gen(function* () {
       const key = "cursor-record-compaction";
@@ -3197,6 +3199,15 @@ it.effect.each(["completed", "cancelled"] as const)(
       const read = { ...receiptKey, threadId: ids.threadId, replayCompactions: false };
       const accepted = yield* Deferred.make<void>();
       yield* record.notePromptDelivery(receiptKey, 0);
+      const decisions = yield* Decisions.Decisions;
+      yield* decisions.notePromptDelivery(receiptKey, {
+        fingerprint: "D-1@0",
+        compactionOrdinal: 0,
+      });
+      const decisionReceipts = Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ count: number }>`SELECT count(*) AS count FROM decision_prompt_deliveries`,
+      ).pipe(Effect.map(([row]) => row?.count));
       const completed = yield* captureRootRunTermination({
         key,
         driver: cursor,
@@ -3219,7 +3230,14 @@ it.effect.each(["completed", "cancelled"] as const)(
         (yield* record.promptDeliveryState(read)).covered,
         status === "completed" ? null : 0,
       );
-    }).pipe(Effect.provide(ThreadRecord.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)))),
+      assert.strictEqual(yield* decisionReceipts, status === "completed" ? 0 : 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(ThreadRecord.layer, Decisions.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        ),
+      ),
+    ),
 );
 
 it.effect("records a finished run as failed when its ownership check cannot be read", () =>
