@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -176,22 +177,36 @@ export const DecisionNewThreadPreview = Schema.Struct({
 export type DecisionNewThreadPreview = typeof DecisionNewThreadPreview.Type;
 
 /**
- * What applies to a thread and why: the decisions in force for it, its history newest first,
- * the reach of each scope, the threads received decisions came from, and what a new thread in
- * its project would start with.
+ * What applies to a thread now: the decisions in force for it, the decisions it recorded that
+ * await the user, the reach of each scope, the threads its received decisions came from, and
+ * what a new thread in its project would start with.
  */
 export const DecisionOverview = Schema.Struct({
   inForce: Schema.Array(Decision),
-  /**
-   * Every decision the thread recorded, in every state, and every decision from another thread
-   * that reached it at some point: in force, expired, withdrawn or replaced.
-   */
-  history: Schema.Array(Decision),
+  awaiting: Schema.Array(DecisionId),
   scopes: Schema.Array(DecisionScopeOption),
   sources: Schema.Array(DecisionSourceThread),
   newThread: DecisionNewThreadPreview,
 });
 export type DecisionOverview = typeof DecisionOverview.Type;
+
+/** A page of a thread's decision history, older than `before` when given. */
+export const DecisionHistoryInput = Schema.Struct({
+  threadId: ThreadId,
+  before: Schema.optionalKey(PositiveInt),
+});
+export type DecisionHistoryInput = typeof DecisionHistoryInput.Type;
+
+/**
+ * Newest first: every decision the thread recorded, in every state, and every decision from
+ * another thread that reached it at some point. `next` reads the page after this one.
+ */
+export const DecisionHistoryPage = Schema.Struct({
+  decisions: Schema.Array(Decision),
+  sources: Schema.Array(DecisionSourceThread),
+  next: Schema.NullOr(PositiveInt),
+});
+export type DecisionHistoryPage = typeof DecisionHistoryPage.Type;
 
 /** Why a withdrawn decision cannot go back in force. */
 export const DecisionRestoreRefusal = Schema.Literals([

@@ -167,7 +167,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   decisions: threadView(
     "decisions",
-    "Decisions you confirmed that apply to this thread, grouped by how far they reach, with Withdraw and Undo; their history, including decisions received from other threads; and the exact decisions block a new thread in this project starts with.",
+    "Decisions you confirmed that apply to this thread, grouped by how far they reach, with Withdraw and Undo; their history, including decisions received from other threads; and what a new thread started now in this project receives.",
   ),
   artifacts: threadView(
     "artifacts",

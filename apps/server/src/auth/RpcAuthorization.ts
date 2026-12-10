@@ -50,6 +50,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.threadRecordPreview]: AuthOrchestrationReadScope,
   [WS_METHODS.decisionsList]: AuthOrchestrationReadScope,
   [WS_METHODS.decisionsOverview]: AuthOrchestrationReadScope,
+  [WS_METHODS.decisionsHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.threadNotesSettings]: AuthOrchestrationReadScope,
   [WS_METHODS.threadWorkspaceGet]: AuthOrchestrationReadScope,
   [WS_METHODS.threadAsksRead]: AuthOrchestrationReadScope,

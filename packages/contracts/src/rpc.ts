@@ -93,6 +93,8 @@ import {
   DecisionError,
   DecisionList,
   DecisionListInput,
+  DecisionHistoryInput,
+  DecisionHistoryPage,
   DecisionOverview,
   DecisionOverviewInput,
   DecisionRestoreInput,
@@ -647,6 +649,7 @@ export const WS_METHODS = {
   decisionsWithdraw: "decisions.withdraw",
   decisionsRestore: "decisions.restore",
   decisionsOverview: "decisions.overview",
+  decisionsHistory: "decisions.history",
   threadWorkspaceGet: "threadWorkspace.get",
   threadTrackMessage: "threadWorkspace.trackMessage",
   threadUpdateAsk: "threadWorkspace.updateAsk",
@@ -1877,6 +1880,12 @@ const WsDecisionsOverviewRpc = Rpc.make(WS_METHODS.decisionsOverview, {
   success: DecisionOverview,
   error: DecisionError,
 });
+
+const WsDecisionsHistoryRpc = Rpc.make(WS_METHODS.decisionsHistory, {
+  payload: DecisionHistoryInput,
+  success: DecisionHistoryPage,
+  error: DecisionError,
+});
 const WsThreadNotesSaveRpc = Rpc.make(WS_METHODS.threadNotesSave, {
   payload: ThreadNotesSaveInput,
   success: ThreadNote,
@@ -3078,6 +3087,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDecisionsWithdrawRpc,
   WsDecisionsRestoreRpc,
   WsDecisionsOverviewRpc,
+  WsDecisionsHistoryRpc,
   WsThreadNotesSaveRpc,
   WsThreadNotesSettingsRpc,
   WsThreadNotesUpdateSettingsRpc,

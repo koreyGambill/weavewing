@@ -372,7 +372,7 @@ it.effect("leaves one consistent state when a restore races a second withdraw", 
 );
 
 it.effect(
-  "shows a thread what applies, what it recorded or received, and what a new thread would get",
+  "shows a thread what applies now and what a new thread would get, from its own clock",
   () =>
     Effect.gen(function* () {
       const decisions = yield* Decisions.Decisions;
@@ -407,13 +407,7 @@ it.effect(
         own.id,
         fromElsewhere.id,
       ]);
-      expect(overview.history.map(({ id, state }) => [id, state])).toEqual([
-        [withdrawn.id, "withdrawn"],
-        [fromElsewhere.id, "confirmed"],
-        [awaitingHere.id, "awaiting"],
-        [own.id, "confirmed"],
-        [fromSibling.id, "confirmed"],
-      ]);
+      expect(overview.awaiting).toEqual([awaitingHere.id]);
       expect(overview.sources).toEqual(
         expect.arrayContaining([
           { threadId: sibling, title: "Thread", archived: true },
@@ -422,6 +416,16 @@ it.effect(
       );
       expect(overview.sources).toHaveLength(2);
       expect(overview.scopes.map(({ threadCount }) => threadCount)).toEqual([1, 1, 2]);
+
+      const history = yield* decisions.history({ threadId: here });
+      expect(history.decisions.map(({ id, state }) => [id, state])).toEqual([
+        [withdrawn.id, "withdrawn"],
+        [fromElsewhere.id, "confirmed"],
+        [awaitingHere.id, "awaiting"],
+        [own.id, "confirmed"],
+        [fromSibling.id, "confirmed"],
+      ]);
+      expect(history.next).toBeNull();
 
       yield* createThread(fresh);
       const firstTurn = yield* decisions.promptDelivery({
@@ -437,10 +441,43 @@ it.effect(
         shown: [fromSibling.id, fromElsewhere.id],
       });
       expect(overview.newThread.estimatedTokens).toBeGreaterThan(0);
-      expect(
-        yield* Effect.flip(decisions.overview({ threadId: ThreadId.make("missing") })),
-      ).toMatchObject({ code: "not_found" });
+      for (const read of [
+        decisions.overview({ threadId: ThreadId.make("missing") }),
+        decisions.history({ threadId: ThreadId.make("missing") }),
+      ])
+        expect(yield* Effect.flip(read)).toMatchObject({ code: "not_found" });
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("pages history newest first and names only the sources a page returns", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const here = ThreadId.make("history-here");
+    const other = ThreadId.make("history-other");
+    yield* createThread(here);
+    yield* createThread(other);
+    const everywhere = (yield* decisions.list({ threadId: other })).scopes[2]!.scope;
+    const received = yield* decisions.create(proposal(other));
+    yield* decisions.confirm({ id: received.id, scope: everywhere });
+    for (let index = 0; index < 55; index += 1) yield* decisions.create(proposal(here));
+
+    const first = yield* decisions.history({ threadId: here });
+    expect(first.decisions).toHaveLength(50);
+    expect(first.decisions[0]?.id).toBe("D-56");
+    expect(first.sources).toEqual([]);
+    expect(first.next).toBe(7);
+    const second = yield* decisions.history({ threadId: here, before: first.next! });
+    expect(second.decisions.map(({ id }) => id)).toEqual([
+      "D-6",
+      "D-5",
+      "D-4",
+      "D-3",
+      "D-2",
+      received.id,
+    ]);
+    expect(second.sources).toEqual([{ threadId: other, title: "Thread", archived: false }]);
+    expect(second.next).toBeNull();
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("rejects settling a decision twice, unknown scopes and past expiry dates", () =>

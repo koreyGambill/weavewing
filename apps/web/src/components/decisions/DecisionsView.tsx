@@ -1,5 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationReadScope,
@@ -14,7 +15,7 @@ import { CheckCircle2Icon, ChevronDownIcon, ChevronRightIcon, Undo2Icon } from "
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -32,11 +33,18 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { MenuItem } from "../ui/menu";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { decisionsOverview, decisionsRestore, decisionsWithdraw } from "./decisionState";
+import {
+  decisionsHistory,
+  decisionsOverview,
+  decisionsRestore,
+  decisionsWithdraw,
+} from "./decisionState";
 import {
   type DecisionReachGroup,
   type DecisionsViewTab,
+  type LocalDecisionChange,
   formatDecisionExactTime,
   formatDecisionTime,
   formatDecisionUntil,
@@ -45,21 +53,32 @@ import {
   inForceSummary,
   newThreadLeftOut,
   newThreadSize,
+  reconcileInForce,
   withdrawHelp,
   withdrawnNote,
 } from "./decisionsView.logic";
 
-/** A row this view keeps in place until it reopens, whatever the server lists meanwhile. */
-interface KeptRow {
-  readonly decision: Decision;
-  readonly withdrawn: boolean;
+const READ_ONLY_HELP = "This connection can’t change decisions.";
+
+/** A change made here, with the source thread a received row named when it was made. */
+interface ViewChange extends LocalDecisionChange {
+  readonly source: DecisionSourceThread | undefined;
 }
 
-const READ_ONLY_HELP = "This connection can’t change decisions.";
+function failureToast(title: string, result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag === "Success") return;
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description: formatEnvironmentQueryError(result.cause),
+    }),
+  );
+}
 
 /**
  * A thread's decisions in three views: what applies from its next turn, grouped by reach; its
- * history, newest first; and the exact decisions block a new thread in its project starts with.
+ * history, newest first; and the decisions block a new thread in its project would start with.
  */
 export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
@@ -72,7 +91,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     canRead ? decisionsOverview({ environmentId, input: { threadId } }) : null,
   );
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
-  const [kept, setKept] = useState<Readonly<Record<string, KeptRow>>>({});
+  const [changes, setChanges] = useState<Readonly<Record<string, ViewChange>>>({});
   const [expanded, setExpanded] = useState<ReadonlyArray<string>>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const copy = useSideToolCopy();
@@ -81,10 +100,15 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   async function withdrawDecision(decision: Decision) {
     if (busy !== null || !canWithdraw) return;
     setBusy(decision.id);
+    const source = overview?.sources.find(({ threadId: id }) => id === decision.source.threadId);
     const result = await withdraw({ environmentId, input: { id: decision.id } });
     setBusy(null);
+    failureToast(`Could not withdraw ${decision.id}`, result);
     if (result._tag === "Success")
-      setKept((rows) => ({ ...rows, [decision.id]: { decision, withdrawn: true } }));
+      setChanges((current) => ({
+        ...current,
+        [decision.id]: { decision: result.value, withdrawn: true, at: Date.now(), source },
+      }));
     query.refresh();
   }
 
@@ -93,22 +117,27 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     setBusy(decision.id);
     const result = await restore({ environmentId, input: { id: decision.id } });
     setBusy(null);
+    failureToast(`Could not put ${decision.id} back in force`, result);
     if (result._tag === "Success") {
-      setKept((rows) => ({ ...rows, [decision.id]: { decision, withdrawn: false } }));
+      const source = changes[decision.id]?.source;
+      setChanges((current) => ({
+        ...current,
+        [decision.id]: { decision: result.value, withdrawn: false, at: Date.now(), source },
+      }));
       setExpanded((ids) => ids.filter((id) => id !== decision.id));
     }
     query.refresh();
   }
 
-  const groups = overview
-    ? groupByReach(
-        overview,
-        Object.values(kept).map(({ decision }) => decision),
-      )
-    : [];
-  const inForceCount = groups
-    .flatMap(({ decisions }) => decisions)
-    .filter(({ id }) => kept[id]?.withdrawn !== true).length;
+  const reconciled = overview
+    ? reconcileInForce(overview.inForce, query.dataUpdatedAt, changes)
+    : { rows: [], withdrawn: new Set<string>() };
+  const groups = overview ? groupByReach(reconciled.rows, overview.scopes) : [];
+  const applying = reconciled.rows.filter(({ id }) => !reconciled.withdrawn.has(id));
+  const sources = [
+    ...(overview?.sources ?? []),
+    ...Object.values(changes).flatMap(({ source }) => (source ? [source] : [])),
+  ];
   const previewText = overview?.newThread.text ?? "";
   const copyPreview = () => {
     if (previewText !== "") void copy.copy(previewText, "preview");
@@ -128,8 +157,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             value={tab}
             onChange={(value) => setTab(value as DecisionsViewTab)}
             tabs={[
-              { value: "in-force", label: "In force", count: inForceCount },
-              { value: "history", label: "History", count: overview?.history.length ?? 0 },
+              { value: "in-force", label: "In force", count: applying.length },
+              { value: "history", label: "History" },
               { value: "new-thread", label: "New thread" },
             ]}
           />
@@ -156,23 +185,38 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
       />
       {!canRead ? (
         <SideToolEmpty>This connection can’t read decisions.</SideToolEmpty>
-      ) : query.error ? (
-        <SideToolEmpty>
-          {query.error}{" "}
-          <Button size="xs" variant="ghost" onClick={query.refresh}>
-            Retry
-          </Button>
-        </SideToolEmpty>
       ) : !overview ? (
-        <SideToolEmpty>Loading decisions…</SideToolEmpty>
+        query.error ? (
+          <SideToolEmpty>
+            {query.error}{" "}
+            <Button size="xs" variant="ghost" onClick={query.refresh}>
+              Retry
+            </Button>
+          </SideToolEmpty>
+        ) : (
+          <SideToolEmpty>Loading decisions…</SideToolEmpty>
+        )
       ) : (
         <>
+          {query.error ? (
+            <p
+              role="status"
+              className="flex items-center gap-2 border-b px-2.5 py-1 text-xs text-muted-foreground"
+            >
+              <span className="min-w-0 flex-1">Couldn’t refresh: {query.error}</span>
+              <Button size="xs" variant="ghost" onClick={query.refresh}>
+                Retry
+              </Button>
+            </p>
+          ) : null}
           <Tabs.Panel value="in-force">
             <InForce
               overview={overview}
               threadRef={threadRef}
               groups={groups}
-              kept={kept}
+              applying={applying}
+              withdrawn={reconciled.withdrawn}
+              sources={sources}
               expanded={expanded}
               busy={busy}
               canWithdraw={canWithdraw}
@@ -187,10 +231,10 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
-            <History overview={overview} threadRef={threadRef} />
+            <History threadRef={threadRef} />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">
-            <NewThread overview={overview} threadRef={threadRef} />
+            <NewThread overview={overview} />
           </Tabs.Panel>
         </>
       )}
@@ -202,7 +246,9 @@ function InForce({
   overview,
   threadRef,
   groups,
-  kept,
+  applying,
+  withdrawn,
+  sources,
   expanded,
   busy,
   canWithdraw,
@@ -214,7 +260,9 @@ function InForce({
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
   readonly groups: ReadonlyArray<DecisionReachGroup>;
-  readonly kept: Readonly<Record<string, KeptRow>>;
+  readonly applying: ReadonlyArray<Decision>;
+  readonly withdrawn: ReadonlySet<string>;
+  readonly sources: ReadonlyArray<DecisionSourceThread>;
   readonly expanded: ReadonlyArray<string>;
   readonly busy: string | null;
   readonly canWithdraw: boolean;
@@ -230,10 +278,7 @@ function InForce({
         this thread’s project.
       </SideToolEmpty>
     );
-  const applying = groups
-    .flatMap(({ decisions }) => decisions)
-    .filter(({ id }) => kept[id]?.withdrawn !== true);
-  const summary = inForceSummary({ ...overview, inForce: applying }, threadRef.threadId);
+  const summary = inForceSummary(applying, overview, threadRef.threadId);
   return (
     <div className="text-xs">
       <p className="border-b px-2.5 py-1.5 text-muted-foreground">
@@ -255,13 +300,13 @@ function InForce({
           </h3>
           <ul>
             {group.decisions.map((decision) =>
-              kept[decision.id]?.withdrawn ? (
+              withdrawn.has(decision.id) ? (
                 <WithdrawnRow
                   key={decision.id}
                   decision={decision}
                   group={group}
                   threadRef={threadRef}
-                  sources={overview.sources}
+                  sources={sources}
                   expanded={expanded.includes(decision.id)}
                   disabled={busy !== null}
                   canRestore={canRestore}
@@ -269,11 +314,15 @@ function InForce({
                   onToggle={() => onToggle(decision.id)}
                 />
               ) : (
-                <li key={decision.id} className="border-b px-2.5 py-2">
+                <li
+                  key={decision.id}
+                  aria-label={`${decision.id}, in force`}
+                  className="border-b px-2.5 py-2"
+                >
                   <DecisionBody
                     decision={decision}
                     threadRef={threadRef}
-                    sources={overview.sources}
+                    sources={sources}
                     trailing={
                       <HelpButton
                         help={canWithdraw ? withdrawHelp(group) : READ_ONLY_HELP}
@@ -300,22 +349,17 @@ function DecisionBody({
   decision,
   threadRef,
   sources,
-  muted = false,
   trailing,
 }: {
   readonly decision: Decision;
   readonly threadRef: ScopedThreadRef;
   readonly sources: ReadonlyArray<DecisionSourceThread>;
-  readonly muted?: boolean;
   readonly trailing?: ReactNode;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1", muted && "text-muted-foreground")}>
+    <div className="flex min-w-0 flex-col gap-1">
       <div className="flex min-w-0 items-start gap-2">
-        <CheckCircle2Icon
-          aria-hidden
-          className={cn("mt-0.5 size-3.5 shrink-0", muted ? "opacity-60" : "text-success")}
-        />
+        <CheckCircle2Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
         <span className="shrink-0 font-medium text-muted-foreground tabular-nums">
           {decision.id}
         </span>
@@ -330,8 +374,9 @@ function DecisionBody({
         </blockquote>
       )}
       <div className="ml-5.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-        <span className="min-w-0 flex-1">
-          <DecisionSource decision={decision} threadRef={threadRef} sources={sources} /> ·{" "}
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1">
+          <DecisionSource decision={decision} threadRef={threadRef} sources={sources} />
+          <span aria-hidden>·</span>
           <DecisionUntil decision={decision} />
         </span>
         {trailing}
@@ -394,7 +439,7 @@ function WithdrawnRow({
         </HelpButton>
       </div>
       {expanded ? (
-        <div className="mt-1 mb-1 flex flex-col gap-1 pl-7">
+        <div className="mt-1 mb-1 flex min-w-0 flex-col gap-1 pl-7">
           <p className="text-sm wrap-anywhere whitespace-pre-wrap">{text}</p>
           {decision.condition === undefined ? null : (
             <blockquote className="border-l-2 border-border pl-2 wrap-anywhere">
@@ -402,7 +447,7 @@ function WithdrawnRow({
             </blockquote>
           )}
           <p>{withdrawnNote(group)}</p>
-          <p>
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-1">
             <DecisionSource decision={decision} threadRef={threadRef} sources={sources} />
           </p>
         </div>
@@ -411,7 +456,10 @@ function WithdrawnRow({
   );
 }
 
-/** Where a decision came from: the user's answer here, or another thread, archived or not. */
+/**
+ * Where a decision came from: the user's answer to a question, here or in another thread, which
+ * is named, marked when archived, and truncated to fit.
+ */
 function DecisionSource({
   decision,
   threadRef,
@@ -424,29 +472,34 @@ function DecisionSource({
   const { threadId, questionId } = decision.source;
   if (threadId !== threadRef.threadId) {
     const source = sources.find((entry) => entry.threadId === threadId);
+    const title = source ? withoutInvisibleCharacters(source.title) : "";
     return (
-      <>
-        From another thread:{" "}
-        <Button
-          variant="link"
-          size="micro"
-          render={
-            <Link
-              to="/$environmentId/$threadId"
-              params={buildThreadRouteParams(scopeThreadRef(threadRef.environmentId, threadId))}
-            />
-          }
-        >
-          {source?.title ?? "a thread"}
-        </Button>
-        {source?.archived ? " (archived)" : ""}
-      </>
+      <span className="flex min-w-0 max-w-full items-baseline gap-x-1">
+        <span className="shrink-0">
+          {questionId === undefined ? "From" : `From your answer to ${questionId} in`}
+        </span>
+        <span className="flex min-w-0 [&>*]:max-w-full [&>*]:min-w-0">
+          <Button
+            variant="link"
+            size="micro"
+            render={
+              <Link
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(scopeThreadRef(threadRef.environmentId, threadId))}
+              />
+            }
+          >
+            <span className="truncate">{title === "" ? "another thread" : title}</span>
+          </Button>
+        </span>
+        {source?.archived ? <span className="shrink-0">(archived)</span> : null}
+      </span>
     );
   }
-  if (questionId === undefined) return <>Recorded in this thread</>;
+  if (questionId === undefined) return <span>Recorded in this thread</span>;
   return (
-    <>
-      From{" "}
+    <span className="flex min-w-0 items-baseline gap-x-1">
+      From
       <Button
         variant="link"
         size="micro"
@@ -454,18 +507,20 @@ function DecisionSource({
       >
         your answer to {questionId}
       </Button>
-    </>
+    </span>
   );
 }
 
 function DecisionUntil({ decision }: { readonly decision: Decision }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const { expiry } = decision;
-  const label = formatDecisionUntil(expiry, decision.createdAt);
-  if (expiry.kind === "replaced") return <span>{label}</span>;
+  const label = formatDecisionUntil(expiry, decision.createdAt, utc);
+  if (expiry.kind === "replaced") return <span className="shrink-0">{label}</span>;
   return (
     <Tooltip>
-      <TooltipTrigger render={<time dateTime={expiry.at} />}>{label}</TooltipTrigger>
+      <TooltipTrigger render={<time dateTime={expiry.at} className="shrink-0" />}>
+        {label}
+      </TooltipTrigger>
       <TooltipPopup side="top">Until {formatDecisionExactTime(expiry.at, utc)}</TooltipPopup>
     </Tooltip>
   );
@@ -487,7 +542,7 @@ function DecisionTime({ iso, verb }: { readonly iso: string; readonly verb: stri
     schedule();
     return () => clearTimeout(timer);
   };
-  const snapshot = () => formatDecisionTime(iso, Date.now());
+  const snapshot = () => formatDecisionTime(iso, Date.now(), utc);
   const label = useSyncExternalStore(subscribe, snapshot, snapshot);
   if (!label) return null;
   return (
@@ -514,20 +569,64 @@ const reachLabel = (decision: Decision) => {
     case "thread":
       return "this thread";
     case "project":
-      return `project ${decision.scope.label}`;
+      return `project ${withoutInvisibleCharacters(decision.scope.label)}`;
     case "everywhere":
       return "everywhere";
   }
 };
 
-function History({
-  overview,
+/** History, one page per cursor; "Show older" appends the next page. */
+function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
+  return (
+    <div className="text-xs">
+      {cursors.map((before, index) => (
+        <HistoryPage
+          key={before ?? "first"}
+          threadRef={threadRef}
+          before={before}
+          first={index === 0}
+          last={index === cursors.length - 1}
+          onShowOlder={(next) => setCursors([...cursors, next])}
+        />
+      ))}
+    </div>
+  );
+}
+
+function HistoryPage({
   threadRef,
+  before,
+  first,
+  last,
+  onShowOlder,
 }: {
-  readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
+  readonly before: number | undefined;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly onShowOlder: (next: number) => void;
 }) {
-  if (overview.history.length === 0)
+  const { environmentId, threadId } = threadRef;
+  const query = useEnvironmentQuery(
+    decisionsHistory({
+      environmentId,
+      input: before === undefined ? { threadId } : { threadId, before },
+    }),
+  );
+  const page = query.data;
+  if (!page)
+    return query.error ? (
+      <SideToolEmpty>
+        {query.error}{" "}
+        <Button size="xs" variant="ghost" onClick={query.refresh}>
+          Retry
+        </Button>
+      </SideToolEmpty>
+    ) : (
+      <SideToolEmpty>Loading history…</SideToolEmpty>
+    );
+  if (first && page.decisions.length === 0)
     return (
       <SideToolEmpty>
         No decisions yet. When an agent records one from your answer, or another thread’s decision
@@ -535,13 +634,12 @@ function History({
       </SideToolEmpty>
     );
   return (
-    <div className="text-xs">
-      <p className="border-b px-2.5 py-1.5 text-muted-foreground">
-        {overview.history.length} {overview.history.length === 1 ? "entry" : "entries"} · newest
-        first, in every state
-      </p>
+    <>
+      {first ? (
+        <p className="border-b px-2.5 py-1.5 text-muted-foreground">Newest first, in every state</p>
+      ) : null}
       <ul>
-        {overview.history.map((decision) => {
+        {page.decisions.map((decision) => {
           const badge = historyBadge(decision);
           return (
             <li
@@ -564,20 +662,23 @@ function History({
                 </Badge>
                 <DecisionTime iso={decision.createdAt} verb="Recorded" />
               </div>
-              <p className="mt-0.5 text-muted-foreground">
-                Decision · {reachLabel(decision)} ·{" "}
-                <DecisionSource
-                  decision={decision}
-                  threadRef={threadRef}
-                  sources={overview.sources}
-                />
+              <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
+                <span className="shrink-0">Decision · {reachLabel(decision)} ·</span>
+                <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />
                 <HistoryOutcome decision={decision} />
               </p>
             </li>
           );
         })}
       </ul>
-    </div>
+      {last && page.next !== null ? (
+        <div className="flex p-2">
+          <Button size="xs" variant="outline" onClick={() => onShowOlder(page.next!)}>
+            Show older
+          </Button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -586,45 +687,34 @@ function HistoryOutcome({ decision }: { readonly decision: Decision }) {
   switch (decision.state) {
     case "withdrawn":
       return (
-        <>
-          {" "}
+        <span className="shrink-0">
           · withdrawn <DecisionTime iso={decision.updatedAt} verb="Withdrawn" />
-        </>
+        </span>
       );
     case "replaced":
-      return decision.replacedBy === undefined ? null : <> · replaced by {decision.replacedBy}</>;
+      return decision.replacedBy === undefined ? null : (
+        <span className="shrink-0">· replaced by {decision.replacedBy}</span>
+      );
     case "expired":
       return decision.expiry.kind === "date" ? (
-        <>
-          {" "}
+        <span className="shrink-0">
           · expired <DecisionTime iso={decision.expiry.at} verb="Expired" />
-        </>
+        </span>
       ) : null;
     default:
-      return decision.replaces === undefined ? null : <> · replaces {decision.replaces}</>;
+      return decision.replaces === undefined ? null : (
+        <span className="shrink-0">· replaces {decision.replaces}</span>
+      );
   }
 }
 
-function NewThread({
-  overview,
-  threadRef,
-}: {
-  readonly overview: DecisionOverview;
-  readonly threadRef: ScopedThreadRef;
-}) {
+function NewThread({ overview }: { readonly overview: DecisionOverview }) {
   const project = overview.scopes.find(({ scope }) => scope.kind === "project")?.scope;
-  const projectName = project?.kind === "project" ? project.label : "this project";
+  const projectName =
+    project?.kind === "project" ? withoutInvisibleCharacters(project.label) : "this project";
   const preview = overview.newThread;
   const size = newThreadSize(preview);
-  const leftOut = newThreadLeftOut(overview, threadRef.threadId);
-  const reasons = [
-    { ids: leftOut.threadOnly, why: "apply to this thread only." },
-    { ids: leftOut.awaiting, why: "await your confirmation." },
-    {
-      ids: leftOut.overCap,
-      why: "did not fit under the size cap; the text points the agent to the full list.",
-    },
-  ].filter(({ ids }) => ids.length > 0);
+  const leftOut = newThreadLeftOut(overview);
   return (
     <div className="flex flex-col gap-2 p-2.5 text-xs">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
@@ -655,21 +745,19 @@ function NewThread({
       ) : (
         <section aria-label="What a new thread receives" className="flex flex-col gap-1">
           <h3 className="font-medium text-muted-foreground">
-            Exactly what its first turn is handed
+            What a new thread started now receives
           </h3>
           <pre className="rounded-md border bg-muted/40 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
             {preview.text}
           </pre>
         </section>
       )}
-      {reasons.length === 0 ? null : (
+      {leftOut.length === 0 ? null : (
         <section aria-label="Left out" className="flex flex-col gap-1">
           <h3 className="font-medium text-muted-foreground">Left out</h3>
           <ul className="flex flex-col gap-0.5">
-            {reasons.map(({ ids, why }) => (
-              <li key={why}>
-                <span className="font-medium tabular-nums">{ids.join(", ")}</span> {why}
-              </li>
+            {leftOut.map((line) => (
+              <li key={line}>{line}</li>
             ))}
           </ul>
         </section>

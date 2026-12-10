@@ -8,6 +8,8 @@ import {
   type DecisionExpiry,
   type DecisionId,
   type DecisionList,
+  type DecisionHistoryInput,
+  type DecisionHistoryPage,
   type DecisionListInput,
   type DecisionOverview,
   type DecisionOverviewInput,
@@ -47,12 +49,16 @@ export class Decisions extends Context.Service<
     /** Undo a withdraw: the decision applies again with its scope and expiry unchanged. */
     readonly restore: (input: DecisionRestoreInput) => Effect.Effect<Decision, DecisionError>;
     /**
-     * What applies to a thread and its history, with the decisions block a new thread in its
-     * project would receive, rendered as its first turn renders it.
+     * What applies to a thread now, with the decisions block a new thread in its project would
+     * receive, rendered as its first turn renders it.
      */
     readonly overview: (
       input: DecisionOverviewInput,
     ) => Effect.Effect<DecisionOverview, DecisionError>;
+    /** A page of what a thread recorded or received, newest first. */
+    readonly history: (
+      input: DecisionHistoryInput,
+    ) => Effect.Effect<DecisionHistoryPage, DecisionError>;
     /** The decisions a thread recorded, in every state, and the scopes the user can give them. */
     readonly list: (input: DecisionListInput) => Effect.Effect<DecisionList, DecisionError>;
     /** Confirmed, unexpired decisions whose scope reaches the thread, from threads not deleted. */
@@ -92,6 +98,7 @@ type PromptDeliveryKey = {
 };
 
 type Row = { readonly number: number; readonly payload_json: string };
+type ThreadRow = { readonly project_id: ProjectId; readonly title: string | null };
 
 const DecisionJson = Schema.fromJsonString(Decision);
 const encode = Schema.encodeEffect(DecisionJson);
@@ -100,6 +107,7 @@ const storage = (cause: unknown) => new DecisionError({ code: "storage", cause }
 const failure = (code: DecisionError["code"]) => new DecisionError({ code });
 const refuseRestore = (restore: NonNullable<DecisionError["restore"]>) =>
   new DecisionError({ code: "restore", restore });
+const HISTORY_PAGE_SIZE = 50;
 
 const expiresAt = (expiry: DecisionExpiry) =>
   expiry.kind === "date" ? Date.parse(expiry.at) : null;
@@ -125,7 +133,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storage));
 
   const requireThread = Effect.fn("Decisions.requireThread")(function* (threadId: ThreadId) {
-    const [thread] = yield* sql<{ project_id: ProjectId; title: string | null }>`
+    const [thread] = yield* sql<ThreadRow>`
       SELECT thread.project_id, project.title FROM orchestration_v2_projection_threads AS thread
       LEFT JOIN projection_projects AS project ON project.project_id = thread.project_id
       WHERE thread.thread_id = ${threadId} AND thread.deleted_at IS NULL
@@ -135,7 +143,10 @@ const make = Effect.gen(function* () {
   });
 
   const scopeOptions = Effect.fn("Decisions.scopeOptions")(function* (threadId: ThreadId) {
-    const thread = yield* requireThread(threadId);
+    return yield* scopeOptionsFor(yield* requireThread(threadId));
+  });
+
+  const scopeOptionsFor = Effect.fn("Decisions.scopeOptionsFor")(function* (thread: ThreadRow) {
     const [counts] = yield* sql<{ project: number; everywhere: number }>`
       SELECT
         count(*) FILTER (WHERE project_id = ${thread.project_id}) AS project,
@@ -265,6 +276,14 @@ const make = Effect.gen(function* () {
   const inForce = Effect.fn("Decisions.inForce")(function* (threadId: ThreadId) {
     const thread = yield* requireThread(threadId);
     const { nowMs } = yield* clock;
+    return yield* inForceFor(threadId, thread, nowMs);
+  });
+
+  const inForceFor = Effect.fn("Decisions.inForceFor")(function* (
+    threadId: ThreadId,
+    thread: ThreadRow,
+    nowMs: number,
+  ) {
     const rows = yield* sql<Row>`
       SELECT number, payload_json FROM decisions
       WHERE state = 'confirmed' AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
@@ -278,6 +297,28 @@ const make = Effect.gen(function* () {
       ORDER BY number
     `.pipe(Effect.mapError(storage));
     return yield* decodeRows(rows, nowMs);
+  });
+
+  /** The other threads `decisions` came from, as the view names them. */
+  const sourcesOf = Effect.fn("Decisions.sourcesOf")(function* (
+    threadId: ThreadId,
+    decisions: ReadonlyArray<Decision>,
+  ) {
+    const others = [
+      ...new Set(
+        decisions.map(({ source }) => source.threadId).filter((source) => source !== threadId),
+      ),
+    ];
+    if (others.length === 0) return [];
+    const rows = yield* sql<{ thread_id: ThreadId; title: string; archived_at: string | null }>`
+      SELECT thread_id, title, archived_at FROM orchestration_v2_projection_threads
+      WHERE thread_id IN ${sql.in(others)}
+    `.pipe(Effect.mapError(storage));
+    return rows.map((row) => ({
+      threadId: row.thread_id,
+      title: row.title,
+      archived: row.archived_at !== null,
+    }));
   });
 
   return Decisions.of({
@@ -354,54 +395,23 @@ const make = Effect.gen(function* () {
     ),
     overview: Effect.fn("Decisions.overview")(function* ({ threadId }) {
       const thread = yield* requireThread(threadId);
-      const scopes = yield* scopeOptions(threadId);
-      const inForceNow = yield* inForce(threadId);
       const { nowMs } = yield* clock;
-      // Decisions from other threads that never took effect never reached this one.
-      const history = yield* decodeRows(
-        yield* sql<Row>`
-          SELECT number, payload_json FROM decisions
-          WHERE source_thread_id = ${threadId}
-            OR (
-              state IN ('confirmed', 'withdrawn', 'replaced')
-              AND source_thread_id IN (
-                SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
-              AND (
-                (scope_kind = 'project' AND scope_target = ${thread.project_id})
-                OR scope_kind = 'everywhere'
-              )
-            )
-          ORDER BY number DESC
-        `.pipe(Effect.mapError(storage)),
-        nowMs,
-      );
-      const otherThreads = [
-        ...new Set(
-          history
-            .map(({ source }) => source.threadId)
-            .filter((sourceThreadId) => sourceThreadId !== threadId),
-        ),
-      ];
-      const sources =
-        otherThreads.length === 0
-          ? []
-          : yield* sql<{ thread_id: ThreadId; title: string; archived_at: string | null }>`
-              SELECT thread_id, title, archived_at FROM orchestration_v2_projection_threads
-              WHERE thread_id IN ${sql.in(otherThreads)}
-            `.pipe(Effect.mapError(storage));
+      const scopes = yield* scopeOptionsFor(thread);
+      const inForceNow = yield* inForceFor(threadId, thread, nowMs);
+      const awaiting = yield* sql<{ number: number }>`
+        SELECT number FROM decisions
+        WHERE source_thread_id = ${threadId} AND state = 'awaiting'
+        ORDER BY number DESC
+      `.pipe(Effect.mapError(storage));
       const block = renderDecisionsBlock(
         inForceNow.filter(({ scope }) => scope.kind !== "thread"),
         { canList: true },
       );
       return {
         inForce: inForceNow,
-        history,
+        awaiting: awaiting.map(({ number }): DecisionId => `D-${number}`),
         scopes,
-        sources: sources.map((row) => ({
-          threadId: row.thread_id,
-          title: row.title,
-          archived: row.archived_at !== null,
-        })),
+        sources: yield* sourcesOf(threadId, inForceNow),
         newThread: {
           text: block.text,
           bytes: new TextEncoder().encode(block.text).byteLength,
@@ -409,6 +419,36 @@ const make = Effect.gen(function* () {
           estimatedTokens: estimateTextTokens(block.text),
           shown: block.shown,
         },
+      };
+    }),
+    history: Effect.fn("Decisions.history")(function* ({ threadId, before }) {
+      const thread = yield* requireThread(threadId);
+      const { nowMs } = yield* clock;
+      // Walks decision numbers downward and stops at a page; decisions from other threads that
+      // never took effect never reached this one.
+      const rows = yield* sql<Row>`
+        SELECT number, payload_json FROM decisions
+        WHERE number < ${before ?? Number.MAX_SAFE_INTEGER}
+          AND (
+            source_thread_id = ${threadId}
+            OR (
+              state IN ('confirmed', 'withdrawn', 'replaced')
+              AND (
+                (scope_kind = 'project' AND scope_target = ${thread.project_id})
+                OR scope_kind = 'everywhere'
+              )
+              AND source_thread_id IN (
+                SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
+            )
+          )
+        ORDER BY number DESC
+        LIMIT ${HISTORY_PAGE_SIZE + 1}
+      `.pipe(Effect.mapError(storage));
+      const decisions = yield* decodeRows(rows.slice(0, HISTORY_PAGE_SIZE), nowMs);
+      return {
+        decisions,
+        sources: yield* sourcesOf(threadId, decisions),
+        next: rows.length > HISTORY_PAGE_SIZE ? rows[HISTORY_PAGE_SIZE - 1]!.number : null,
       };
     }),
     list: Effect.fn("Decisions.list")(function* ({ threadId }) {

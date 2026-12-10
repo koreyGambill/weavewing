@@ -48,6 +48,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadRecordPreview,
       WS_METHODS.decisionsList,
       WS_METHODS.decisionsOverview,
+      WS_METHODS.decisionsHistory,
       WS_METHODS.threadTimelineGet,
       WS_METHODS.threadListRead,
       WS_METHODS.channelsSubscribe,
@@ -283,6 +284,7 @@ it.effect("lets a read-only token see a thread's decisions but not withdraw or r
   Effect.gen(function* () {
     const tested = [
       WS_METHODS.decisionsOverview,
+      WS_METHODS.decisionsHistory,
       WS_METHODS.decisionsWithdraw,
       WS_METHODS.decisionsRestore,
     ] as const;
@@ -296,7 +298,7 @@ it.effect("lets a read-only token see a thread's decisions but not withdraw or r
     const mutation = Effect.sync(() => handled.push("mutation")).pipe(Effect.andThen(Effect.never));
     const overview = {
       inForce: [],
-      history: [],
+      awaiting: [],
       scopes: [],
       sources: [],
       newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
@@ -305,6 +307,9 @@ it.effect("lets a read-only token see a thread's decisions but not withdraw or r
       Effect.provide(
         Layer.mergeAll(
           group.toLayerHandler(WS_METHODS.decisionsOverview, () => Effect.succeed(overview)),
+          group.toLayerHandler(WS_METHODS.decisionsHistory, () =>
+            Effect.succeed({ decisions: [], sources: [], next: null }),
+          ),
           group.toLayerHandler(WS_METHODS.decisionsWithdraw, () => mutation),
           group.toLayerHandler(WS_METHODS.decisionsRestore, () => mutation),
           RpcAuthorization.layer([AuthOrchestrationReadScope]),
@@ -314,6 +319,9 @@ it.effect("lets a read-only token see a thread's decisions but not withdraw or r
     expect(
       yield* client[WS_METHODS.decisionsOverview]({ threadId: ThreadId.make("thread") }),
     ).toEqual(overview);
+    expect(
+      yield* client[WS_METHODS.decisionsHistory]({ threadId: ThreadId.make("thread") }),
+    ).toEqual({ decisions: [], sources: [], next: null });
     const denied = {
       _tag: "EnvironmentAuthorizationError",
       requiredPermission: AuthOrchestrationOperateScope,

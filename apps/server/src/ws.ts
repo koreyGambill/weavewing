@@ -3220,6 +3220,7 @@ export const layerWsRpc = (
         [WS_METHODS.decisionsWithdraw]: (input) => decisions.withdraw(input),
         [WS_METHODS.decisionsRestore]: (input) => decisions.restore(input),
         [WS_METHODS.decisionsOverview]: (input) => decisions.overview(input),
+        [WS_METHODS.decisionsHistory]: (input) => decisions.history(input),
         [WS_METHODS.threadNotesSave]: (input) => threadNotes.save(input),
         [WS_METHODS.threadNotesSettings]: () => threadNotes.settings(),
         [WS_METHODS.threadNotesUpdateSettings]: (input) => threadNotes.updateSettings(input),

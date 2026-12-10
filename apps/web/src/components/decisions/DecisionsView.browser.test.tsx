@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type Decision,
+  type DecisionHistoryPage,
   type DecisionOverview,
   type EnvironmentId,
   ProjectId,
@@ -12,32 +13,81 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { useSideToolPreferences } from "../SideToolFrame";
+import { toastManager } from "../ui/toast";
 import { DecisionsView } from "./DecisionsView";
 
-const server = vi.hoisted(() => ({
-  overview: null as DecisionOverview | null,
-  canWrite: true,
-  sent: [] as Array<{ readonly command: string; readonly input: unknown }>,
-}));
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: server.overview,
-    error: null,
-    refresh: () => {},
-  })) as never,
-}));
+/** A fake environment: the overview and history it serves, and the commands it was sent. */
+const server = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    overview: null as DecisionOverview | null,
+    overviewAt: 0,
+    overviewError: null as string | null,
+    history: new Map<number, DecisionHistoryPage>(),
+    canWrite: true,
+    failure: null as string | null,
+    results: {} as Record<string, unknown>,
+    sent: [] as Array<{ readonly command: string; readonly input: unknown }>,
+    refreshes: 0,
+    version: 0,
+    listeners,
+    notify() {
+      this.version += 1;
+      for (const listener of listeners) listener();
+    },
+  };
+});
+
+vi.mock(import("../../state/query"), async (original) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    server.listeners.add(listener);
+    return () => {
+      server.listeners.delete(listener);
+    };
+  };
+  type Query =
+    | { readonly kind: "overview" }
+    | { readonly kind: "history"; readonly before: number };
+  return {
+    ...(await original()),
+    useEnvironmentQuery: ((query: Query | null) => {
+      useSyncExternalStore(subscribe, () => server.version);
+      if (query?.kind === "overview")
+        return {
+          data: server.overview,
+          dataUpdatedAt: server.overviewAt,
+          error: server.overviewError,
+          refresh: () => {
+            server.refreshes += 1;
+          },
+        };
+      return {
+        data: query ? server.history.get(query.before) : undefined,
+        dataUpdatedAt: 0,
+        error: null,
+        refresh: () => {},
+      };
+    }) as never,
+  };
+});
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/use-atom-command"), () => ({
-  useAtomCommand: ((command: { readonly label: string }) =>
-    async ({ input }: { input: unknown }) => {
-      server.sent.push({ command: command.label, input });
-      return { _tag: "Success", value: undefined };
-    }) as never,
-}));
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const { Cause } = await import("effect");
+  return {
+    useAtomCommand: ((command: { readonly label: string }) =>
+      async ({ input }: { input: unknown }) => {
+        server.sent.push({ command: command.label, input });
+        return server.failure === null
+          ? { _tag: "Success", value: server.results[command.label] }
+          : { _tag: "Failure", cause: Cause.fail(new Error(server.failure)) };
+      }) as never,
+  };
+});
 vi.mock(import("./decisionState"), async () => {
   const { Atom } = await import("effect/reactivity");
   const command = (label: string) => ({
@@ -51,7 +101,11 @@ vi.mock(import("./decisionState"), async () => {
     decisionsDiscard: command("discard") as never,
     decisionsWithdraw: command("withdraw") as never,
     decisionsRestore: command("restore") as never,
-    decisionsOverview: (() => null) as never,
+    decisionsOverview: (() => ({ kind: "overview" })) as never,
+    decisionsHistory: (({ input }: { input: { before?: number } }) => ({
+      kind: "history",
+      before: input.before ?? 0,
+    })) as never,
   };
 });
 
@@ -78,10 +132,16 @@ const d12 = decision({
   id: "D-12",
   text: "Integration tests call the payment provider's sandbox, never the live API.",
   scope: project,
-  source: { threadId: archivedThread },
+  source: { threadId: archivedThread, questionId: "Q2" },
   condition: "Unless I say a release needs a live smoke test.",
   createdAt: "2026-12-01T09:31:00.000Z",
 });
+const d12Withdrawn: Decision = {
+  ...d12,
+  state: "withdrawn",
+  updatedAt: "2026-12-10T10:01:00.000Z",
+};
+const d12Restored: Decision = { ...d12, updatedAt: "2026-12-10T10:02:00.000Z" };
 const d22 = decision({
   id: "D-22",
   text: "Skip the flaky refund test on CI.",
@@ -89,16 +149,21 @@ const d22 = decision({
   createdAt: "2026-12-08T17:02:00.000Z",
 });
 const d24 = decision({ id: "D-24", text: "Ship behind a dark launch.", state: "awaiting" });
+const archivedSource = {
+  threadId: archivedThread,
+  title: "Refund webhook cleanup",
+  archived: true,
+};
 
-const fullOverview = (): DecisionOverview => ({
+const fullOverview = (fields: Partial<DecisionOverview> = {}): DecisionOverview => ({
   inForce: [d12, d23],
-  history: [d24, d23, d22, d12],
+  awaiting: ["D-24"],
   scopes: [
     { scope: { kind: "thread" }, threadCount: 1 },
     { scope: project, threadCount: 7 },
     { scope: { kind: "everywhere" }, threadCount: 23 },
   ],
-  sources: [{ threadId: archivedThread, title: "Refund webhook cleanup", archived: true }],
+  sources: [archivedSource],
   newThread: {
     text: "<weave_decisions>\n- D-12 (applies to this project, until replaced): Integration tests call the sandbox.\n</weave_decisions>",
     bytes: 715,
@@ -106,80 +171,259 @@ const fullOverview = (): DecisionOverview => ({
     estimatedTokens: 179,
     shown: ["D-12"],
   },
+  ...fields,
 });
 
-const emptyOverview = (): DecisionOverview => ({
-  ...fullOverview(),
-  inForce: [],
-  history: [],
-  sources: [],
-  newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
-});
+const emptyOverview = (): DecisionOverview =>
+  fullOverview({
+    inForce: [],
+    awaiting: [],
+    sources: [],
+    newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
+  });
 
-function setup(overview: DecisionOverview, canWrite = true) {
+function setup(overview: DecisionOverview | null, canWrite = true) {
   server.overview = overview;
+  server.overviewAt = overview ? BEFORE_ANY_CHANGE : 0;
+  server.overviewError = null;
+  server.history = new Map([
+    [0, { decisions: [d24, d23, d22, d12], sources: [archivedSource], next: null }],
+  ]);
   server.canWrite = canWrite;
+  server.failure = null;
+  server.results = { withdraw: d12Withdrawn, restore: d12Restored };
   server.sent = [];
+  server.refreshes = 0;
 }
 
-const view = () => (
-  <div className="w-[640px]">
+/** When an overview was fetched, against the moment the view recorded a Withdraw or Undo. */
+const BEFORE_ANY_CHANGE = 1;
+const AFTER_EVERY_CHANGE = Number.MAX_SAFE_INTEGER;
+
+/** The environment answers a refresh with `overview`, fetched at `fetchedAt`. */
+function deliver(overview: DecisionOverview, fetchedAt = AFTER_EVERY_CHANGE) {
+  server.overview = overview;
+  server.overviewAt = fetchedAt;
+  server.notify();
+}
+
+function showUtc() {
+  useSideToolPreferences.setState({ utc: true });
+  return { [Symbol.dispose]: () => useSideToolPreferences.setState({ utc: false }) };
+}
+
+const view = (width = "w-[640px]") => (
+  <div className={width}>
     <DecisionsView threadRef={threadRef} />
   </div>
 );
 
-it("groups In force by reach and names an archived source thread", async () => {
+const projectGroup = () => page.getByRole("region", { name: "Project Checkout service" });
+const row = (name: string) => page.getByRole("listitem", { name });
+
+async function withdrawD12() {
+  await projectGroup().getByRole("button", { name: "Withdraw" }).click();
+  await expect.element(row("D-12, withdrawn")).toBeVisible();
+}
+
+it("groups In force by reach and names where a received decision came from", async () => {
   setup(fullOverview());
   await using _screen = await render(view());
 
   const thread = page.getByRole("region", { name: "This thread" });
-  const projectGroup = page.getByRole("region", { name: "Project Checkout service" });
   await expect.element(thread.getByText("only here")).toBeVisible();
   await expect.element(thread.getByText("Keep the old retry path behind a flag.")).toBeVisible();
-  await expect.element(projectGroup.getByText("reaches 7 threads")).toBeVisible();
+  await expect.element(projectGroup().getByText("reaches 7 threads")).toBeVisible();
   await expect
-    .element(projectGroup.getByRole("link", { name: "Refund webhook cleanup" }))
+    .element(projectGroup().getByText("From your answer to Q2 in", { exact: false }))
     .toBeVisible();
-  await expect.element(projectGroup.getByText("(archived)", { exact: false })).toBeVisible();
+  await expect
+    .element(projectGroup().getByRole("link", { name: "Refund webhook cleanup" }))
+    .toBeVisible();
+  await expect.element(projectGroup().getByText("(archived)", { exact: false })).toBeVisible();
   await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
   await expect.element(page.getByText("1 awaiting you", { exact: false })).toBeVisible();
+});
+
+it("strips invisible characters from a source thread's title and truncates it at 280px", async () => {
+  const override = String.fromCodePoint(0x202e);
+  const tail = "and a very long tail ".repeat(8).trim();
+  const title = `Refund${override} webhook cleanup ${tail}`;
+  setup(fullOverview({ sources: [{ ...archivedSource, title }] }));
+  await using _screen = await render(view("w-[280px]"));
+
+  const link = projectGroup().getByRole("link");
+  await expect.element(link).toBeVisible();
+  expect(link.element().textContent).toBe(`Refund webhook cleanup ${tail}`);
+  const item = row("D-12, in force").element();
+  expect(item.scrollWidth).toBeLessThanOrEqual(item.clientWidth);
+  const label = link.element().querySelector("span")!;
+  expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
 });
 
 it("withdraws in one click, collapses the row to one line with Undo, expands it, and undoes", async () => {
   setup(fullOverview());
   await using _screen = await render(view());
 
-  const projectGroup = page.getByRole("region", { name: "Project Checkout service" });
-  await projectGroup.getByRole("button", { name: "Withdraw" }).click();
+  await withdrawD12();
   expect(server.sent).toEqual([{ command: "withdraw", input: { id: "D-12" } }]);
-
-  const row = page.getByRole("listitem", { name: "D-12, withdrawn" });
-  await expect.element(row.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect(server.refreshes).toBe(1);
+  const withdrawn = row("D-12, withdrawn");
+  await expect.element(withdrawn.getByRole("button", { name: "Undo" })).toBeVisible();
   await expect
-    .element(row.getByText("Withdrawn just now", { exact: false }))
+    .element(withdrawn.getByText("Withdrawn just now", { exact: false }))
     .not.toBeInTheDocument();
   await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
 
-  await row.getByRole("button", { name: "Expand D-12" }).click();
+  await withdrawn.getByRole("button", { name: "Expand D-12" }).click();
   await expect
     .element(
-      row.getByText("The 7 threads it reached drop it from their next turn.", { exact: false }),
+      withdrawn.getByText("The 7 threads it reached drop it from their next turn.", {
+        exact: false,
+      }),
     )
     .toBeVisible();
   await expect
-    .element(row.getByText("Unless I say a release needs a live smoke test.", { exact: false }))
+    .element(
+      withdrawn.getByText("Unless I say a release needs a live smoke test.", { exact: false }),
+    )
     .toBeVisible();
-  await row.getByRole("button", { name: "Collapse D-12" }).click();
   await expect
-    .element(row.getByText("Withdrawn just now", { exact: false }))
-    .not.toBeInTheDocument();
+    .element(withdrawn.getByRole("link", { name: "Refund webhook cleanup" }))
+    .toBeVisible();
+  await withdrawn.getByRole("button", { name: "Collapse D-12" }).click();
 
-  await row.getByRole("button", { name: "Undo" }).click();
+  await withdrawn.getByRole("button", { name: "Undo" }).click();
   expect(server.sent.at(-1)).toEqual({ command: "restore", input: { id: "D-12" } });
+  expect(server.refreshes).toBe(2);
+  await expect.element(row("D-12, in force")).toBeVisible();
+  await expect.element(projectGroup().getByRole("button", { name: "Withdraw" })).toBeEnabled();
+});
+
+it("keeps a withdrawn row in place when the refetch no longer lists it", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  deliver(fullOverview({ inForce: [d23], sources: [] }));
+  await expect.element(row("D-12, withdrawn")).toBeVisible();
+  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+  await row("D-12, withdrawn").getByRole("button", { name: "Expand D-12" }).click();
   await expect
-    .element(page.getByRole("listitem", { name: "D-12, withdrawn" }))
+    .element(row("D-12, withdrawn").getByRole("link", { name: "Refund webhook cleanup" }))
+    .toBeVisible();
+});
+
+it("shows a row as in force again when it was put back elsewhere after Withdraw", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  deliver(fullOverview({ inForce: [{ ...d12, updatedAt: "2026-12-10T10:05:00.000Z" }, d23] }));
+  await expect.element(row("D-12, in force")).toBeVisible();
+  await expect.element(row("D-12, withdrawn")).not.toBeInTheDocument();
+  await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
+});
+
+it("keeps an undone row once the refetch lists it again", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  deliver(fullOverview({ inForce: [d23], sources: [] }), BEFORE_ANY_CHANGE);
+  await row("D-12, withdrawn").getByRole("button", { name: "Undo" }).click();
+  await expect.element(row("D-12, in force")).toBeVisible();
+  deliver(fullOverview({ inForce: [d12Restored, d23] }));
+  await expect.element(row("D-12, in force")).toBeVisible();
+  expect(row("D-12, in force").elements()).toHaveLength(1);
+  await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
+});
+
+it("drops an undone row that was withdrawn again elsewhere", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  await row("D-12, withdrawn").getByRole("button", { name: "Undo" }).click();
+  await expect.element(row("D-12, in force")).toBeVisible();
+  deliver(fullOverview({ inForce: [d23], sources: [] }));
+  await expect.element(row("D-12, in force")).not.toBeInTheDocument();
+  await expect.element(row("D-12, withdrawn")).not.toBeInTheDocument();
+  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+});
+
+it("says why a Withdraw or Undo failed, and leaves the row as the server has it", async () => {
+  setup(fullOverview());
+  using toasts = vi.spyOn(toastManager, "add").mockImplementation(() => "toast");
+  await using _screen = await render(view());
+
+  server.failure = "The environment is offline.";
+  await projectGroup().getByRole("button", { name: "Withdraw" }).click();
+  await expect.element(projectGroup().getByRole("button", { name: "Withdraw" })).toBeEnabled();
+  await expect.element(row("D-12, in force")).toBeVisible();
+  expect(toasts).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "Could not withdraw D-12",
+      description: "The environment is offline.",
+    }),
+  );
+
+  server.failure = null;
+  await withdrawD12();
+  server.failure = "A newer decision replaces this one, so it can't be put back in force.";
+  await row("D-12, withdrawn").getByRole("button", { name: "Undo" }).click();
+  await expect.element(row("D-12, withdrawn").getByRole("button", { name: "Undo" })).toBeEnabled();
+  expect(toasts).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "Could not put D-12 back in force",
+      description: "A newer decision replaces this one, so it can't be put back in force.",
+    }),
+  );
+});
+
+it("keeps loaded decisions on screen when a refresh fails", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  server.overviewError = "The environment is offline.";
+  server.notify();
+  await expect
+    .element(page.getByText("Couldn’t refresh: The environment is offline."))
+    .toBeVisible();
+  await expect.element(row("D-12, in force")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  expect(server.refreshes).toBe(1);
+});
+
+it("fills the pane with the error only when nothing has loaded", async () => {
+  setup(null);
+  server.overviewError = "The environment is offline.";
+  await using _screen = await render(view());
+
+  await expect
+    .element(page.getByText("The environment is offline.", { exact: false }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText("Couldn’t refresh", { exact: false }))
     .not.toBeInTheDocument();
-  await expect.element(projectGroup.getByRole("button", { name: "Withdraw" })).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+it("shows short dates in UTC when the side tools show UTC", async () => {
+  // 01:00 UTC on 24 Dec is still 23 Dec in any zone west of UTC.
+  const dated = decision({
+    id: "D-30",
+    text: "Freeze the schema.",
+    expiry: { kind: "date", at: "2026-12-24T01:00:00.000Z" },
+    createdAt: "2026-12-24T00:30:00.000Z",
+  });
+  setup(fullOverview({ inForce: [dated] }));
+  using _utc = showUtc();
+  await using _screen = await render(view());
+
+  await expect.element(row("D-30, in force").getByText("Until 24 Dec")).toBeVisible();
 });
 
 it("shows a read-only connection its decisions with Withdraw disabled", async () => {
@@ -201,7 +445,7 @@ it("lists History newest first, muting what is no longer in force", async () => 
   await page.getByRole("tab", { name: /History/ }).click();
   const rows = page.getByRole("listitem");
   await expect.element(rows.first()).toHaveAccessibleName("D-24, Awaiting you");
-  expect(rows.elements().map((row) => row.getAttribute("aria-label"))).toEqual([
+  expect(rows.elements().map((item) => item.getAttribute("aria-label"))).toEqual([
     "D-24, Awaiting you",
     "D-23, In force",
     "D-22, Withdrawn",
@@ -209,10 +453,48 @@ it("lists History newest first, muting what is no longer in force", async () => 
   ]);
   await expect.element(rows.nth(2)).toHaveClass(/text-muted-foreground/);
   await expect.element(rows.nth(1)).not.toHaveClass(/text-muted-foreground/);
+  await expect.element(page.getByRole("button", { name: "Show older" })).not.toBeInTheDocument();
 });
 
-it("previews a new thread's exact text with its size against the cap and what it leaves out", async () => {
+it("loads older History a page at a time", async () => {
   setup(fullOverview());
+  const oldThread = ThreadId.make("thread-old");
+  const older = decision({
+    id: "D-3",
+    text: "Use the staging bucket.",
+    scope: project,
+    source: { threadId: oldThread },
+  });
+  server.history = new Map([
+    [0, { decisions: [d24, d23], sources: [], next: 23 }],
+    [
+      23,
+      {
+        decisions: [older],
+        sources: [{ threadId: oldThread, title: "Old cleanup", archived: false }],
+        next: null,
+      },
+    ],
+  ]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect.element(row("D-23, In force")).toBeVisible();
+  await expect.element(row("D-3, In force")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Show older" }).click();
+  await expect
+    .element(row("D-3, In force").getByRole("link", { name: "Old cleanup" }))
+    .toBeVisible();
+  expect(page.getByRole("listitem").elements()).toHaveLength(3);
+  await expect.element(page.getByRole("button", { name: "Show older" })).not.toBeInTheDocument();
+});
+
+it("previews what a new thread receives, its size against the cap, and what it leaves out", async () => {
+  setup(
+    fullOverview({
+      inForce: [d12, d23, decision({ id: "D-14", text: "Over the cap.", scope: project })],
+    }),
+  );
   await using _screen = await render(view());
 
   await page.getByRole("tab", { name: /New thread/ }).click();
@@ -223,17 +505,23 @@ it("previews a new thread's exact text with its size against the cap and what it
     .element(page.getByRole("meter", { name: "Size against the cap" }))
     .toHaveAttribute("aria-valuenow", "715");
   const received = page.getByRole("region", { name: "What a new thread receives" });
-  await expect.element(received).toBeVisible();
+  await expect.element(received.getByText("What a new thread started now receives")).toBeVisible();
   expect(received.element().querySelector("pre")?.textContent).toBe(fullOverview().newThread.text);
   const leftOut = page.getByRole("region", { name: "Left out" });
+  await expect.element(leftOut.getByText("D-23 applies to this thread only.")).toBeVisible();
+  await expect.element(leftOut.getByText("D-24 awaits your confirmation.")).toBeVisible();
   await expect
-    .element(leftOut.getByText("apply to this thread only.", { exact: false }))
+    .element(
+      leftOut.getByText(
+        "D-14 doesn't fit under the size cap. Only a thread with Weave's decision tools is told to read the full list.",
+      ),
+    )
     .toBeVisible();
-  await expect.element(leftOut.getByText("D-24")).toBeVisible();
 });
 
 it("says plainly when there is nothing in each view", async () => {
   setup(emptyOverview());
+  server.history = new Map([[0, { decisions: [], sources: [], next: null }]]);
   await using _screen = await render(view());
 
   await expect
