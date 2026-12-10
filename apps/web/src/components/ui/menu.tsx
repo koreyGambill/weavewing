@@ -322,7 +322,7 @@ function MenuItemDetail({
     <span
       className={cn(
         "ms-auto shrink-0 ps-4 text-secondary-label tabular-nums",
-        truncate && "max-w-1/2 truncate",
+        truncate && "max-w-1/2 min-w-0 shrink truncate",
         className,
       )}
       data-slot="menu-item-detail"
