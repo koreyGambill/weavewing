@@ -140,23 +140,41 @@ waiting. Read CPU together with page faults:
 
 ### Connection Attempts
 
-The trace file covers only a few hours, so the server also keeps the newest 20,000 HTTP and
-WebSocket authentication attempts in the `connection_attempts` table of `statev2.sqlite`. Each row has the
-time, transport, method, path, outcome (such as `connected`, `expired_session`,
-`insufficient_scope` or `protocol_incompatible`), HTTP status, the session id when one was
-identified, the client address, the device type and user agent. No credential, cookie, query string
-or request body is stored. Rejected credentials, refused scopes, `/ws` protocol mismatches, failed
-upgrades and successful RPC socket connections are recorded. Successful plain HTTP requests are
-not, because their volume would push failures out of the bound. A signed-out session probe is not
-recorded either.
+The trace file covers only a few hours, so the server also records HTTP and WebSocket
+authentication attempts in the `connection_attempts` table of `statev2.sqlite`. It keeps at most
+the newest 20,000 rows and drops rows older than 30 days.
 
-A client with `diagnostics:read` reads the newest attempts through the `server.listConnectionAttempts`
-RPC, which adds the session's client label. When no client can connect, query a copy of the
-database:
+These attempts are recorded:
+
+- Rejected credentials: a missing, unknown, expired or revoked session, an expired WebSocket
+  ticket, an invalid DPoP proof, and a session used on the wrong route.
+- Refused scopes on API, media, raw and speech routes (`insufficient_scope`, status 403).
+- Failed pairing and bootstrap exchanges at `POST /api/auth/browser-session` and
+  `POST /oauth/token`, such as `unknown_pairing_code`, `expired_pairing_code`,
+  `unavailable_pairing_code`, `proof_key_mismatch` and `scope_not_granted`.
+- Failed MCP OAuth approvals and code exchanges, as `mcp_approval_*` and `mcp_*` outcomes.
+- On `/ws`: protocol mismatches, failed upgrades and handshakes (`upgrade_failed`), and sockets
+  that connected (`connected`).
+
+Successful plain HTTP requests are not recorded, because their volume would push failures out of
+the bound, and neither is a signed-out session probe. Each client address may record 30 attempts a
+minute; after that, one `suppressed` row counts the attempts it skipped.
+
+Each row has the time, transport, method, path, outcome, HTTP status, a short detail such as the
+error kind or the refused scope, the session id when one was identified, the client address, the
+device type and the user agent. No credential, pairing code, cookie, query string or request body
+is stored. Control characters are stripped from the path and user agent, and the token segment of a
+webhook path is replaced with `:redacted`.
+
+A client with both `diagnostics:read` and `access:read` reads the newest attempts through the
+`server.listConnectionAttempts` RPC, which adds the session's client label. When no client can
+connect, query the database read-only. The server writes it in WAL mode, so a copy needs the
+`-wal` file beside it to include recent attempts.
 
 ```sh
-sqlite3 copy-of-statev2.sqlite \
-  "SELECT occurred_at, transport, route, outcome, status, client_address, device_type
+sqlite3 -readonly statev2.sqlite \
+  "SELECT occurred_at, transport, route, outcome, status, detail, session_id, client_address,
+          device_type
    FROM connection_attempts ORDER BY attempt_id DESC LIMIT 50"
 ```
 
