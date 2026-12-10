@@ -1,6 +1,6 @@
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { MonitoringDialogue } from "../monitoring/MonitoringDialogue.ts";
-import { renderChannelGuidance } from "./ChannelGuidance.ts";
+import { channelGuidanceDigest, renderChannelGuidance } from "./ChannelGuidance.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -206,6 +206,18 @@ it.effect("agent context matches the committed budget", () =>
     ).toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
+
+it("gives reordered guidance the same digest and changed guidance a new one", () => {
+  const builds = { slug: "builds", guidance: "Finished builds." };
+  const reviews = { slug: "reviews", guidance: "Finished reviews." };
+  const digest = channelGuidanceDigest(renderChannelGuidance([builds, reviews]));
+  expect(channelGuidanceDigest(renderChannelGuidance([reviews, builds]))).toBe(digest);
+  expect(
+    channelGuidanceDigest(
+      renderChannelGuidance([builds, { ...reviews, guidance: "All reviews." }]),
+    ),
+  ).not.toBe(digest);
+});
 
 it("bounds the dynamic guidance separately and keeps quoted notes on one line", () => {
   expect(renderChannelGuidance([])).toBe("");
