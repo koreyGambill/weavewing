@@ -144,13 +144,20 @@ export function sessionGrantsScope(
   return parent !== undefined && session.scopes?.includes(parent) === true;
 }
 
+// `orchestration:read` alone is still how a read-only client is paired today, so it cannot mark a
+// grant as old; the host-file and diagnostics reads it lost explain themselves where they are used.
+const legacyOperateParents = new Set<AuthEnvironmentScope>(
+  Object.values(legacyParents).filter((parent) => parent !== AuthOrchestrationReadScope),
+);
+
+/** Whether a session's grant predates the split permissions and lost access in it. */
 export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean {
   const permissions = session.permissions;
   return (
     session.authenticated &&
     permissions !== undefined &&
     permissions.every((scope) => legacyScopes.has(scope)) &&
-    Object.values(legacyParents).some((parent) => permissions.includes(parent))
+    permissions.some((scope) => legacyOperateParents.has(scope))
   );
 }
 

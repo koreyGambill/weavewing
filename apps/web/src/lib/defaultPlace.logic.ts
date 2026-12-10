@@ -102,3 +102,25 @@ export function resolveDefaultPlace(input: {
     ? { kind: "project", projectRef: fallback, unavailable }
     : { kind: "none" };
 }
+
+/** The machine a new thread in this place would be created on. */
+export function defaultPlaceEnvironmentId(place: DefaultPlace): EnvironmentId | null {
+  return place.kind === "project"
+    ? place.projectRef.environmentId
+    : place.kind === "scratch"
+      ? place.environmentId
+      : null;
+}
+
+/**
+ * What the start page does with the default place: open a draft there, wait for the session to
+ * settle, say the connection can only read, or offer to add a project when there is no place.
+ */
+export function startPageAction(
+  place: DefaultPlace,
+  canCreateThread: boolean | "pending",
+): "start" | "pending" | "read-only" | "none" {
+  if (place.kind === "none") return "none";
+  if (canCreateThread === "pending") return "pending";
+  return canCreateThread ? "start" : "read-only";
+}

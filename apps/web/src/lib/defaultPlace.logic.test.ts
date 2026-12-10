@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { defaultPlaceUpdate, resolveDefaultPlace } from "./defaultPlace.logic";
+import { defaultPlaceUpdate, resolveDefaultPlace, startPageAction } from "./defaultPlace.logic";
 
 const WSL = EnvironmentId.make("wsl");
 const WIN = EnvironmentId.make("win");
@@ -99,4 +99,17 @@ describe("default place", () => {
       defaultProject: null,
     });
   });
+
+  it.each([
+    { canCreateThread: true, expected: "start" },
+    { canCreateThread: "pending", expected: "pending" },
+    { canCreateThread: false, expected: "read-only" },
+  ] as const)(
+    "the start page opens a draft only where it may create threads ($expected)",
+    ({ canCreateThread, expected }) => {
+      const place = resolveDefaultPlace(base);
+      expect(startPageAction(place, canCreateThread)).toBe(expected);
+      expect(startPageAction({ kind: "none" }, canCreateThread)).toBe("none");
+    },
+  );
 });

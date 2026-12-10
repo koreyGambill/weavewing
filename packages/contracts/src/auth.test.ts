@@ -10,6 +10,7 @@ import {
   authScopeResponse,
   AuthSessionState,
   sessionGrantsScope,
+  sessionHasLegacyPermissions,
 } from "./auth.ts";
 
 describe("authorization grants", () => {
@@ -129,4 +130,23 @@ describe("authorization grants", () => {
   ] as const)("sessionGrantsScope accepts $label", ({ session, scope, expected }) => {
     expect(sessionGrantsScope(session, scope)).toBe(expected);
   });
+
+  it.each([
+    {
+      label: "an operate grant from before the split",
+      permissions: ["orchestration:operate"],
+      expected: true,
+    },
+    { label: "a fresh read-only grant", permissions: ["orchestration:read"], expected: false },
+    {
+      label: "a grant that names split permissions",
+      permissions: ["orchestration:operate", "settings:write"],
+      expected: false,
+    },
+  ] as const)(
+    "sessionHasLegacyPermissions flags $label: $expected",
+    ({ permissions, expected }) => {
+      expect(sessionHasLegacyPermissions({ authenticated: true, permissions })).toBe(expected);
+    },
+  );
 });
