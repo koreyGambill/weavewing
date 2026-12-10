@@ -165,3 +165,38 @@ it("holds Correct and Save and confirm while a wider scope waits for the user", 
   await screen.getByRole("button", { name: "Cancel" }).click();
   await expect.element(screen.getByRole("button", { name: "Correct" })).toBeDisabled();
 });
+
+it("corrects the condition with the wording, so a cleared one is not kept", async () => {
+  server.sent.length = 0;
+  server.list = {
+    decisions: [
+      decision({
+        id: "D-8",
+        text: "Move the snapshot suite to nightly.",
+        condition: "only if the agent says so",
+      }),
+    ],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-8" />,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("textbox", { name: "Your condition for D-8" }).clear();
+  await screen.getByRole("button", { name: "Save and confirm" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "correct",
+        input: {
+          id: "D-8",
+          text: "Move the snapshot suite to nightly.",
+          scope: { kind: "thread" },
+          expiry: { kind: "replaced" },
+        },
+      },
+    ]);
+});

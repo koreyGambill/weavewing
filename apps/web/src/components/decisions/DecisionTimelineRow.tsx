@@ -25,6 +25,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Textarea } from "../ui/textarea";
 import {
   DECISION_EXPIRY_CHOICES,
   DECISION_EXPIRY_LABEL,
@@ -165,6 +166,7 @@ function AwaitingDecisionCard({
     decision.expiry.kind === "replaced" ? "replaced" : "date",
   );
   const [correction, setCorrection] = useState<string | null>(null);
+  const [conditionDraft, setConditionDraft] = useState(decision.condition ?? "");
   const [busy, setBusy] = useState(false);
   const optionFor = (key: string) => options.find(({ scope }) => decisionScopeKey(scope) === key);
   const chosen = optionFor(scopeKey) ?? options[0]!;
@@ -209,13 +211,27 @@ function AwaitingDecisionCard({
             void run(() =>
               correct({
                 environmentId,
-                input: { id: decision.id, text: correction.trim(), ...choice },
+                input: {
+                  id: decision.id,
+                  text: correction.trim(),
+                  ...(conditionDraft.trim() === "" ? {} : { condition: conditionDraft.trim() }),
+                  ...choice,
+                },
               }),
             )
           }
-        />
+        >
+          <Textarea
+            size="sm"
+            aria-label={`Your condition for ${decision.id}`}
+            placeholder="Condition, if any"
+            value={conditionDraft}
+            maxLength={1_000}
+            onChange={(event) => setConditionDraft(event.target.value)}
+          />
+        </CardReasonForm>
       )}
-      {decision.condition === undefined ? null : (
+      {decision.condition === undefined || correction !== null ? null : (
         <blockquote className="border-l-2 border-border pl-2 text-xs text-muted-foreground">
           Your condition: <q className="text-foreground">{decision.condition}</q>
         </blockquote>

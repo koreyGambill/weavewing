@@ -271,6 +271,7 @@ export function CardReasonForm({
   onChange,
   onCancel,
   onSave,
+  children,
 }: {
   /** The field's accessible name, such as "Why T2 was dismissed". */
   readonly label: string;
@@ -283,6 +284,8 @@ export function CardReasonForm({
   readonly onChange: (value: string) => void;
   readonly onCancel: () => void;
   readonly onSave: () => void;
+  /** More fields, between the main field and the buttons. */
+  readonly children?: ReactNode;
 }) {
   return (
     <form
@@ -319,6 +322,7 @@ export function CardReasonForm({
           event.currentTarget.form?.requestSubmit();
         }}
       />
+      {children}
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" type="button" onClick={onCancel}>
           Cancel

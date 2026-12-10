@@ -107,7 +107,7 @@ it.effect("takes effect only once confirmed, and then reaches the threads its sc
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("marks the replaced decision once its replacement is confirmed", () =>
+it.effect("takes the user's condition with a correction, and marks a replaced decision", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
     const threadId = ThreadId.make("decision-replace");
@@ -117,6 +117,14 @@ it.effect("marks the replaced decision once its replacement is confirmed", () =>
       text: "The snapshot suite runs nightly.",
     });
     expect(first).toMatchObject({ state: "confirmed", text: "The snapshot suite runs nightly." });
+    expect(first.condition).toBeUndefined();
+    const reworded = yield* decisions.correct({
+      id: (yield* decisions.create(proposal(threadId))).id,
+      text: "Snapshots skip docs-only changes.",
+      condition: "unless docs/ holds a component",
+    });
+    expect(reworded.condition).toBe("unless docs/ holds a component");
+    yield* decisions.withdraw({ id: reworded.id });
 
     const proposed = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
     expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([first.id]);
@@ -126,6 +134,7 @@ it.effect("marks the replaced decision once its replacement is confirmed", () =>
     const { decisions: all } = yield* decisions.list({ threadId });
     expect(all.map(({ id, state, replacedBy }) => [id, state, replacedBy])).toEqual([
       [first.id, "replaced", proposed.id],
+      [reworded.id, "withdrawn", undefined],
       [proposed.id, "confirmed", undefined],
     ]);
   }).pipe(Effect.provide(layer)),

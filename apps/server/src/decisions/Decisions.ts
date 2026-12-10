@@ -214,8 +214,9 @@ const make = Effect.gen(function* () {
   /** Settle an awaiting decision with the user's scope and expiry, and its own or new text. */
   const settle = Effect.fn("Decisions.settle")(
     function* (
-      input: DecisionConfirmInput & { readonly text?: string },
+      input: DecisionConfirmInput,
       state: "confirmed" | "discarded",
+      wording?: Pick<Decision, "text" | "condition">,
     ) {
       const { nowMs, now } = yield* clock;
       const current = yield* load(input.id, nowMs);
@@ -226,9 +227,9 @@ const make = Effect.gen(function* () {
           : yield* allowedScope(current.source.threadId, input.scope);
       const expiry = input.expiry ?? current.expiry;
       if (state === "confirmed") yield* requireFutureExpiry(expiry, nowMs);
+      const { condition: _agentCondition, ...agentFields } = current;
       const settled = yield* write({
-        ...current,
-        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(wording === undefined ? current : { ...agentFields, ...wording }),
         scope,
         expiry,
         state,
@@ -288,7 +289,9 @@ const make = Effect.gen(function* () {
       (effect) => transaction(effect),
     ),
     confirm: Effect.fn("Decisions.confirm")((input) => settle(input, "confirmed")),
-    correct: Effect.fn("Decisions.correct")((input) => settle(input, "confirmed")),
+    correct: Effect.fn("Decisions.correct")(({ text, condition, ...choice }) =>
+      settle(choice, "confirmed", { text, ...(condition === undefined ? {} : { condition }) }),
+    ),
     discard: Effect.fn("Decisions.discard")((input) => settle(input, "discarded")),
     withdraw: Effect.fn("Decisions.withdraw")(
       function* (input) {

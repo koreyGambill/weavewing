@@ -104,10 +104,14 @@ export type DecisionCreateInput = typeof DecisionCreateInput.Type;
 export const DecisionConfirmInput = Schema.Struct({ id: DecisionId, ...DecisionChoice });
 export type DecisionConfirmInput = typeof DecisionConfirmInput.Type;
 
-/** The user's own wording, which takes effect at once because the user wrote it. */
+/**
+ * The user's own wording, which takes effect at once because the user wrote it. It replaces the
+ * condition too: one left out clears the agent's.
+ */
 export const DecisionCorrectInput = Schema.Struct({
   id: DecisionId,
   text: DecisionText,
+  condition: Schema.optionalKey(DecisionCondition),
   ...DecisionChoice,
 });
 export type DecisionCorrectInput = typeof DecisionCorrectInput.Type;
