@@ -7,12 +7,13 @@ import {
 
 import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
 import { randomUUID } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
+import { useQueuedRunEditTarget } from "./useQueuedRunEdit";
 
 /** A page's `weave.answer` call after the host read it: its text, or why it has none. */
 export type PageAnswerRequest =
@@ -22,9 +23,9 @@ export type PageAnswerRequest =
 /** Stages a page answer; resolves to null once it is in the composer, or the reason it is not. */
 export type StagePageAnswer = (request: PageAnswerRequest) => string | null;
 
-/** Adds a page's answer to its thread's composer for the user to send. */
+/** Adds a page's answer to the draft its thread's composer shows, for the user to send. */
 function addPageAnswerToComposer(
-  threadRef: ScopedThreadRef,
+  threadRef: ComposerThreadTarget,
   page: { readonly attachmentId: string; readonly title: string },
   text: string,
 ): boolean {
@@ -65,6 +66,8 @@ export function useStagePageAnswer(
     AuthOrchestrationOperateScope,
   );
   const shell = useQuietThreadShell(threadRef ?? null);
+  // While a queued message is being edited, the composer shows that edit's draft.
+  const queuedEditTarget = useQueuedRunEditTarget(threadRef ?? null);
   if (threadRef === undefined) return undefined;
   return (request) => {
     const notAdded = "Not added to the composer";
@@ -86,7 +89,7 @@ export function useStagePageAnswer(
       return refuse(notAdded, "This connection can read this thread but not send to it.");
     if (shell !== null && isProviderNativeSubagentThread(shell.source))
       return refuse(notAdded, "This thread is a provider subagent and has no composer.");
-    if (!addPageAnswerToComposer(threadRef, page, request.text))
+    if (!addPageAnswerToComposer(queuedEditTarget ?? threadRef, page, request.text))
       return refuse(notAdded, "This thread's composer could not take it. Try again.");
     toastManager.add({
       type: "success",

@@ -8,6 +8,11 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 const session = vi.hoisted(() => ({ canSend: true }));
+const queuedEdit = vi.hoisted(() => ({ target: null as DraftId | null }));
+vi.mock(import("./useQueuedRunEdit"), async (original) => ({
+  ...(await original()),
+  useQueuedRunEditTarget: () => queuedEdit.target,
+}));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => session.canSend,
@@ -18,13 +23,18 @@ vi.mock(import("~/state/entities"), async (original) => ({
   useQuietThreadShell: () => null,
 }));
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type DraftId,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { toastManager } from "../ui/toast";
 import { useStagePageAnswer } from "./pageAnswerComposer";
 
 function setup(input: { readonly canSend: boolean }) {
   session.canSend = input.canSend;
+  queuedEdit.target = null;
 }
 
 const pageOf = (threadId: string) => ({
@@ -251,5 +261,29 @@ it("refuses an answer from a page another thread made, as a fork shows its paren
     ),
   );
   expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  expect(thread.draft()?.pageAnswers ?? []).toEqual([]);
+});
+
+it("stages an answer in the queued message being edited, the draft the composer shows", async () => {
+  setup({ canSend: true });
+  using thread = threadFixture("thread-page-queued-edit");
+  const editDraft = queuedRunEditDraftId(thread.threadRef, "run-queued");
+  queuedEdit.target = editDraft;
+  using _editDraft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(editDraft),
+  };
+  using picker = pageUrl(PICKER);
+  using reports = pageStatuses();
+  await using screen = await render(<Page src={picker.url} thread={thread} />);
+  const frame = page.frameLocator(screen.getByTitle("Palette"));
+
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
+  expect(
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(editDraft)
+      ?.pageAnswers.map((record) => record.text),
+  ).toEqual(["Palette: Harbor\nNote: warmer greys"]);
   expect(thread.draft()?.pageAnswers ?? []).toEqual([]);
 });
