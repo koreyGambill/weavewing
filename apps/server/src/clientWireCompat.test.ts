@@ -217,6 +217,50 @@ const PreRenameNotificationSource = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: Schema.NonEmptyString }),
 ]);
 const isPreRenameNotificationSource = Schema.is(PreRenameNotificationSource);
+const PRE_RENAME_TILE_AREAS = [
+  "device",
+  "side-chat",
+  "pull-request",
+  "chat",
+  "browser",
+  "terminal",
+  "files",
+  "notes",
+  "diff",
+  "pull-requests",
+] as const;
+type PreRenameTileNode =
+  | { readonly kind: "group"; readonly areas: ReadonlyArray<string> }
+  | {
+      readonly kind: "split";
+      readonly axis: string;
+      readonly ratio: number;
+      readonly first: PreRenameTileNode;
+      readonly second: PreRenameTileNode;
+    };
+const PreRenameTileNode: Schema.Codec<PreRenameTileNode> = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("group"),
+    areas: Schema.Array(Schema.Literals(PRE_RENAME_TILE_AREAS)).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(8),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("split"),
+    axis: Schema.Literals(["horizontal", "vertical"]),
+    ratio: Schema.Number.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 })),
+    first: Schema.suspend(() => PreRenameTileNode),
+    second: Schema.suspend(() => PreRenameTileNode),
+  }),
+]);
+const isPreRenameTileSettings = Schema.is(
+  Schema.Struct({
+    tileLayouts: Schema.Array(
+      Schema.Struct({ id: Schema.String, name: Schema.String, root: PreRenameTileNode }),
+    ),
+  }),
+);
 // NotificationService sends alert reports as automation sources and leaves other reports out of
 // the notification stream, so no `report` source reaches a client.
 const SOURCES_NEVER_SENT: ReadonlyArray<string> = ["report"];
@@ -267,6 +311,79 @@ describe("responses decode in the mobile build from before the Weave rename", ()
           items: ReadonlyArray<{ source: unknown }>;
         };
         assert.isTrue(isPreRenameNotificationSource(mapped.items[0]?.source), kind);
+      }
+    },
+  );
+});
+
+describe("saved tile layouts in the mobile build from before the Weave rename", () => {
+  const group = (area: string) => ({ kind: "group", areas: [area] });
+  const split = (ratio: number, first: unknown, second: unknown) => ({
+    kind: "split",
+    axis: "horizontal",
+    ratio,
+    first,
+    second,
+  });
+  const settings = encodeSettingsValue(
+    decodeSettings({
+      tileLayouts: [
+        { id: "wide", name: "Wide", root: split(0.5, group("chat"), group("terminal")) },
+        {
+          id: "edge",
+          name: "Edge",
+          root: split(0.001, group("chat"), split(0.95, group("notes"), group("files"))),
+        },
+      ],
+    }),
+  );
+  const responses = (value: unknown) =>
+    [
+      {
+        method: WS_METHODS.subscribeServerConfig,
+        response: { type: "snapshot", config: { settings: value } },
+        settings: (mapped: unknown) =>
+          (mapped as { config: { settings: unknown } }).config.settings,
+      },
+      {
+        method: WS_METHODS.subscribeServerConfig,
+        response: { type: "settingsUpdated", payload: { settings: value } },
+        settings: (mapped: unknown) =>
+          (mapped as { payload: { settings: unknown } }).payload.settings,
+      },
+      {
+        method: WS_METHODS.serverGetConfig,
+        response: { settings: value },
+        settings: (mapped: unknown) => (mapped as { settings: unknown }).settings,
+      },
+      {
+        method: WS_METHODS.serverUpdateSettings,
+        response: value,
+        settings: (mapped: unknown) => mapped,
+      },
+    ] as const;
+
+  it("clamps split ratios into the range it accepts", () => {
+    assert.isFalse(isPreRenameTileSettings(settings));
+    for (const { method, response, settings: read } of responses(settings)) {
+      const mapped = read(respond(method, response)) as typeof settings;
+      assert.isTrue(isPreRenameTileSettings(mapped), method);
+      assert.deepStrictEqual(
+        mapped.tileLayouts.map((layout) => layout.root),
+        [
+          split(0.5, group("chat"), group("terminal")),
+          split(0.1, group("chat"), split(0.9, group("notes"), group("files"))),
+        ],
+      );
+    }
+  });
+
+  it.each([RENAMED_CAPABILITIES, CURRENT_CAPABILITIES])(
+    "sends split ratios unchanged to a client that declared %s",
+    (declared) => {
+      for (const { method, response, settings: read } of responses(settings)) {
+        const mapped = read(respond(method, response, declared)) as typeof settings;
+        assert.strictEqual(mapped.tileLayouts, settings.tileLayouts, method);
       }
     },
   );

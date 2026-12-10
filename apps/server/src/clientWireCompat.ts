@@ -41,8 +41,28 @@ const at = (path: ReadonlyArray<string>, map: Mapper): Mapper =>
     map,
   );
 
-const worktreeProvider = (path: ReadonlyArray<string>) =>
-  at([...path, "worktreeProvider"], (value) => (value === "weave" ? "t3" : value));
+const legacyWorktreeProvider = at(["worktreeProvider"], (value) =>
+  value === "weave" ? "t3" : value,
+);
+
+// The mobile build from before bookmark reminders rejects a saved layout's split ratio outside
+// 0.1..0.9, and with it the whole settings value.
+const legacyTileSplit: Mapper = (node) => {
+  if (!isWireObject(node) || node.kind !== "split") return node;
+  const ratio =
+    typeof node.ratio === "number" ? Math.min(0.9, Math.max(0.1, node.ratio)) : node.ratio;
+  const first = legacyTileSplit(node.first);
+  const second = legacyTileSplit(node.second);
+  return ratio === node.ratio && first === node.first && second === node.second
+    ? node
+    : { ...node, ratio, first, second };
+};
+
+const legacyTileLayouts = at(["tileLayouts"], (layouts) => {
+  if (!Array.isArray(layouts)) return layouts;
+  const next = layouts.map(at(["root"], legacyTileSplit));
+  return next.some((layout, index) => layout !== layouts[index]) ? next : layouts;
+});
 
 // The mobile inbox from before bookmark reminders knows no `bookmark` source. `status-source` is its
 // generic kind, and it opens a notification's thread from `threadId`, so the item keeps its link and
@@ -64,15 +84,18 @@ const legacyNotificationItems: Mapper = (items) => {
  */
 export function legacyResponseMappers(client: ClientWireCapabilities): ReadonlyMap<string, Mapper> {
   const mappers = new Map<string, Mapper>();
-  if (!client.weaveWireLiterals) {
-    const settings = worktreeProvider(["settings"]);
-    const updatedSettings = worktreeProvider(["payload", "settings"]);
-    const snapshotSettings = worktreeProvider(["config", "settings"]);
+  const settingsMappers: Array<Mapper> = [];
+  if (!client.weaveWireLiterals) settingsMappers.push(legacyWorktreeProvider);
+  if (!client.bookmarkReminderNotifications) settingsMappers.push(legacyTileLayouts);
+  if (settingsMappers.length > 0) {
+    const settings: Mapper = (value) => settingsMappers.reduce((next, map) => map(next), value);
+    const updatedSettings = at(["payload", "settings"], settings);
+    const snapshotSettings = at(["config", "settings"], settings);
     mappers.set(WS_METHODS.subscribeServerConfig, (event) =>
       updatedSettings(snapshotSettings(event)),
     );
-    mappers.set(WS_METHODS.serverGetConfig, settings);
-    mappers.set(WS_METHODS.serverUpdateSettings, worktreeProvider([]));
+    mappers.set(WS_METHODS.serverGetConfig, at(["settings"], settings));
+    mappers.set(WS_METHODS.serverUpdateSettings, settings);
   }
   if (!client.bookmarkReminderNotifications) {
     const notifications = at(["items"], legacyNotificationItems);
