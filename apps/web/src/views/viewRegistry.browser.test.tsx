@@ -4,7 +4,13 @@ import { render } from "../../test/render";
 import { VIEW_DEFINITIONS } from "./viewRegistry";
 
 // Holds the view's code back until the test releases it, as on a slow first load.
-const gate = vi.hoisted(() => Promise.withResolvers<void>());
+const gate = vi.hoisted(() => {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve: () => resolve() };
+});
 vi.mock(import("../components/sidebar/ShortcutReferenceDialog"), async () => {
   await gate.promise;
   return { ShortcutReference: () => <p>Shortcuts</p> } as never;
