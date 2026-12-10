@@ -236,6 +236,24 @@ describe("resolveThreadWakes", () => {
     expect(summarizeComposerRowWakes([], NOW)).toBeNull();
   });
 
+  it("lists a wake that failed, last and with its error, and drops one that is done", () => {
+    const failed = {
+      ...deploy,
+      id: ScheduledTaskId.make("failed"),
+      nextRunAt: null,
+      wakeError: "Provider unavailable",
+    };
+    const done = { ...deploy, id: ScheduledTaskId.make("done"), nextRunAt: null };
+    const wakes = resolveThreadWakes(threadId, [failed, done, deploy]);
+    expect(wakes.map((wake) => [wake.id, wake.failed])).toEqual([
+      [deploy.id, null],
+      [failed.id, "Provider unavailable"],
+    ]);
+    expect(summarizeComposerRowWakes(wakes, NOW)?.description).toBe(
+      "2 wakes: Check the deploy (In 2h), Check the deploy (Failed)",
+    );
+  });
+
   it("keeps wakes out of the thread's automations", () => {
     expect(
       resolveThreadAutomations({ threadId, startedByTaskId: null, tasks: [deploy, rule], thread }),

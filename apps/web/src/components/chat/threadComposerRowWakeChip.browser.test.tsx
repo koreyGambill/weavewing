@@ -28,12 +28,14 @@ it("shows a thread's wakes with what each waits on, and cancels one", async () =
     // Far ahead of any clock the test runs under, which the chip's minute tick reads.
     at: "2099-01-01T00:00:00.000Z",
     event: null,
+    failed: null,
   };
   const review = {
     id: ScheduledTaskId.make("wake:review"),
     title: "Merge after review",
     at: null,
     event: "When task review finishes",
+    failed: null,
   };
   await using screen = await render(
     <ComposerRowWakeChip
@@ -50,4 +52,27 @@ it("shows a thread's wakes with what each waits on, and cancels one", async () =
   await expect.element(page.getByText("When task review finishes").last()).toBeVisible();
   await page.getByRole("menuitem", { name: "Cancel wake" }).click();
   expect(state.cancelWake).toHaveBeenCalledWith(review);
+});
+
+it("shows why a wake failed and dismisses it", async () => {
+  const failed = {
+    id: ScheduledTaskId.make("wake:failed"),
+    title: "Check the deploy",
+    at: "2099-01-01T00:00:00.000Z",
+    event: null,
+    failed: "Provider unavailable",
+  };
+  await using screen = await render(
+    <ComposerRowWakeChip
+      ref={createRef()}
+      threadRef={{ environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("t") }}
+      wakes={[failed]}
+    />,
+  );
+  const chip = screen.getByRole("button", { name: "Wake: Check the deploy (Failed)" });
+  await chip.click();
+  await page.getByRole("menuitem", { name: /Check the deploy/ }).click();
+  await expect.element(page.getByText("Provider unavailable")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Dismiss" }).click();
+  expect(state.cancelWake).toHaveBeenCalledWith(failed);
 });

@@ -74,7 +74,15 @@ export interface ComposerRowAutomation {
 
 type ThreadAutomationSource = Pick<
   ScheduledTaskSummary,
-  "id" | "title" | "threadId" | "enabled" | "schedule" | "nextRunAt" | "disabledThreadIds" | "wake"
+  | "id"
+  | "title"
+  | "threadId"
+  | "enabled"
+  | "schedule"
+  | "nextRunAt"
+  | "disabledThreadIds"
+  | "wake"
+  | "wakeError"
 >;
 
 function composerAutomation(
@@ -189,6 +197,8 @@ export interface ComposerRowWake {
   readonly at: string | null;
   /** The event an untimed wake waits on, such as `When task review finishes`. */
   readonly event: string | null;
+  /** Why the wake could not fire; it stays until cancelled. Null for a pending wake. */
+  readonly failed: string | null;
 }
 
 /** The thread's pending wakes, timed ones soonest first, then those that wait on an event. */
@@ -197,23 +207,35 @@ export function resolveThreadWakes(
   tasks: ReadonlyArray<ThreadAutomationSource> | null,
 ): ReadonlyArray<ComposerRowWake> {
   if (tasks === null) return [];
-  return tasks
-    .filter((task) => task.wake === true && task.threadId === threadId)
-    .map((task) => ({
-      id: task.id,
-      title: task.title,
-      at: task.schedule?.type === "once" ? task.schedule.runAt : null,
-      event: task.schedule === undefined ? null : scheduledWakeLabel(task.schedule),
-    }))
-    .toSorted((a, b) =>
-      a.at === null || b.at === null
-        ? Number(a.at === null) - Number(b.at === null)
-        : Date.parse(a.at) - Date.parse(b.at),
-    );
+  return (
+    tasks
+      // A wake with no run ahead either failed, and shows why, or is done and about to go.
+      .filter(
+        (task) =>
+          task.wake === true &&
+          task.threadId === threadId &&
+          (task.nextRunAt !== null || task.wakeError !== undefined),
+      )
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        at: task.schedule?.type === "once" ? task.schedule.runAt : null,
+        event: task.schedule === undefined ? null : scheduledWakeLabel(task.schedule),
+        failed: task.nextRunAt === null ? (task.wakeError ?? null) : null,
+      }))
+      .toSorted(
+        (a, b) =>
+          Number(a.failed !== null) - Number(b.failed !== null) ||
+          (a.at === null || b.at === null
+            ? Number(a.at === null) - Number(b.at === null)
+            : Date.parse(a.at) - Date.parse(b.at)),
+      )
+  );
 }
 
 /** What a wake waits on, in words: `in 2h` for a timed one, or its event. */
 export function wakeWaitsOnPhrase(wake: ComposerRowWake, nowMs: number): string {
+  if (wake.failed !== null) return "Failed";
   if (wake.at !== null) return nextFiringLabel({ kind: "at", at: Date.parse(wake.at) }, nowMs);
   return wake.event ?? "Waiting";
 }

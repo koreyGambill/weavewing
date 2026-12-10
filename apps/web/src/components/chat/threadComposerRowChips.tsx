@@ -218,9 +218,10 @@ export function ComposerRowWakeChip({
                 <div className="flex flex-col gap-0.5 px-2 py-1.5 text-sm">
                   <span className="break-words">{wake.title}</span>
                   <span className="break-words text-muted-foreground text-xs">
-                    {wake.at === null
-                      ? wake.event
-                      : `Wakes ${formatUpcomingTimestamp(wake.at, timestampFormat, nowMs)}`}
+                    {wake.failed ??
+                      (wake.at === null
+                        ? wake.event
+                        : `Wakes ${formatUpcomingTimestamp(wake.at, timestampFormat, nowMs)}`)}
                   </span>
                 </div>
                 <MenuSeparator />
@@ -229,7 +230,7 @@ export function ComposerRowWakeChip({
                   disabled={!actions.canOperate || actions.busy}
                   onClick={() => void actions.cancelWake(wake)}
                 >
-                  Cancel wake
+                  {wake.failed === null ? "Cancel wake" : "Dismiss"}
                 </MenuItem>
               </MenuSubPopup>
             </MenuSub>
