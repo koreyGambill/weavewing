@@ -41,7 +41,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
-import { openThreadQuestions } from "./openThreadQuestions";
+import { keepWaitingOpenOn } from "./openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
@@ -133,6 +133,7 @@ export function WaitingTool({
       ? threadRef
       : (threads.find((entry) => entry.key === threadKey)?.ref ?? null);
   const places = usePlaces();
+  const [deferredOpen, setDeferredOpen] = useState(false);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -145,7 +146,7 @@ export function WaitingTool({
       return;
     }
     if (lower === "j" || lower === "k") {
-      const order = tab === "questions" ? [...rows, ...shown.deferred] : rows;
+      const order = tab === "questions" && deferredOpen ? [...rows, ...shown.deferred] : rows;
       const index = order.findIndex((row) => row.key === openKey);
       const next = order[index === -1 ? 0 : index + (lower === "j" ? 1 : -1)];
       if (next === undefined) return;
@@ -165,6 +166,12 @@ export function WaitingTool({
     count: shown[value].length,
   }));
   const chosenTitle = threads.find((entry) => entry.key === threadKey)?.title ?? "Chosen thread";
+  // A chosen thread that is not on screen: the footer's actions land in its composer, so they open it.
+  const footerKey = footerThread === null ? null : scopedThreadKey(footerThread);
+  const elsewhereTitle =
+    footerKey === null || footerKey === onScreenKey
+      ? null
+      : (threads.find((entry) => entry.key === footerKey)?.title ?? "its thread");
 
   return (
     <div
@@ -247,12 +254,16 @@ export function WaitingTool({
             }
             actions={
               tab === "questions" && footerThread !== null ? (
-                <RefreshQuestionsButton threadRef={footerThread} />
+                <RefreshQuestionsButton threadRef={footerThread} elsewhereTitle={elsewhereTitle} />
               ) : null
             }
             overflowActions={
               tab === "questions" && footerThread !== null ? (
-                <RefreshQuestionsButton threadRef={footerThread} asMenuItem />
+                <RefreshQuestionsButton
+                  threadRef={footerThread}
+                  elsewhereTitle={elsewhereTitle}
+                  asMenuItem
+                />
               ) : null
             }
           />
@@ -277,6 +288,8 @@ export function WaitingTool({
             )}
             {tab === "questions" && shown.deferred.length > 0 ? (
               <DeferredRows
+                expanded={deferredOpen}
+                onExpandedChange={setDeferredOpen}
                 rows={shown.deferred}
                 openKey={openKey}
                 places={places}
@@ -287,6 +300,7 @@ export function WaitingTool({
           {tab === "questions" && footerThread !== null ? (
             <AnswerFooter
               threadRef={footerThread}
+              elsewhereTitle={elsewhereTitle}
               threadTitle={threadKey === null ? "the thread on screen" : `${chosenTitle}`}
             />
           ) : null}
@@ -333,14 +347,20 @@ function WaitingRows({
 }
 
 /** Questions you set aside, folded under the list so they can be reopened. */
-function DeferredRows(props: Parameters<typeof WaitingRows>[0]) {
-  const [expanded, setExpanded] = useState(false);
+function DeferredRows({
+  expanded,
+  onExpandedChange,
+  ...props
+}: Parameters<typeof WaitingRows>[0] & {
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+}) {
   return (
     <section aria-label="Set aside" className="border-b border-border">
       <button
         type="button"
         aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
+        onClick={() => onExpandedChange(!expanded)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {expanded ? (
@@ -425,12 +445,20 @@ function RowAge({ since, verb }: { readonly since: string; readonly verb: string
   );
 }
 
+/** Opens a thread, keeping Waiting open beside it on the same tab and row. */
+function useGoToThread() {
+  const navigate = useNavigate();
+  return (ref: ScopedThreadRef) => {
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+    keepWaitingOpenOn(ref);
+  };
+}
+
 /** Opens the row's thread on its card in the chat, keeping Waiting open beside it. */
 function useOpenInThread() {
-  const navigate = useNavigate();
+  const goTo = useGoToThread();
   return (row: WaitingToolRow, reveal: () => void) => {
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(row.thread) });
-    openThreadQuestions(row.thread, true);
+    goTo(row.thread);
     reveal();
   };
 }
@@ -560,9 +588,12 @@ function QuestionDetail({
   const saveDraft = useSaveQuestionDraft(row.thread);
   const writer = questionDraftWriter(scopedThreadKey(row.thread));
   const update = useAtomCommand(threadQuestionUpdate);
+  const canAct = useAtomValue(threadQuestionDraft.permissionAtom(row.thread.environmentId));
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this card's 1–9 and N keys with the tool's key handler while it is open
   useEffect(() => {
     detailKeys((key) => {
+      // The card's buttons are disabled here, so its keys do nothing either.
+      if (!canAct) return false;
       const action = questionPanelKeyAction({ key, order: [question], selectedId: question.id });
       if (action?.type === "choose") {
         void writer.edit(
@@ -639,22 +670,30 @@ function AnswerDetail({
 
 function RefreshQuestionsButton({
   threadRef,
+  elsewhereTitle,
   asMenuItem = false,
 }: {
   readonly threadRef: ScopedThreadRef;
+  /** The chosen thread's title when it is not on screen, so the request opens it. */
+  readonly elsewhereTitle: string | null;
   readonly asMenuItem?: boolean;
 }) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const goTo = useGoToThread();
   const requestRefresh = () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(
       threadRef,
       withQuestionsRefreshRequest(store.getComposerDraft(threadRef)?.prompt ?? ""),
     );
-    requestWorkspaceFocus({ area: "composer" });
+    if (elsewhereTitle === null) requestWorkspaceFocus({ area: "composer" });
+    else goTo(threadRef);
     toastManager.add({
       type: "success",
-      title: "Refresh request in the composer",
+      title:
+        elsewhereTitle === null
+          ? "Refresh request in the composer"
+          : `Refresh request in ${elsewhereTitle}'s composer`,
       description: "Send it when you are ready.",
     });
   };
@@ -682,11 +721,15 @@ function RefreshQuestionsButton({
 /** Queues every drafted answer of one thread in its composer, as the per-thread panel did. */
 function AnswerFooter({
   threadRef,
+  elsewhereTitle,
   threadTitle,
 }: {
   readonly threadRef: ScopedThreadRef;
+  /** The chosen thread's title when it is not on screen, so queued answers open it. */
+  readonly elsewhereTitle: string | null;
   readonly threadTitle: string;
 }) {
+  const goTo = useGoToThread();
   const { workspace } = useThreadQuestionsWorkspace(threadRef, true);
   const [adding, setAdding] = useState(false);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
@@ -704,6 +747,13 @@ function AnswerFooter({
       saveDraft,
     });
     setAdding(false);
+    if (elsewhereTitle === null) return;
+    goTo(threadRef);
+    toastManager.add({
+      type: "success",
+      title: `${toAdd === 1 ? "1 answer is" : `${toAdd} answers are`} in ${elsewhereTitle}'s composer`,
+      description: "They go with your next message there.",
+    });
   };
   return (
     <footer className="flex shrink-0 items-center gap-3 border-t border-border p-3 pe-9">

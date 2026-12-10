@@ -13,9 +13,12 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { WaitingTool } from "./WaitingTool";
+import { useWaitingToolStore } from "./waitingToolState";
 import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 
 const rowRender = vi.hoisted(() => vi.fn());
+const commands = vi.hoisted(() => vi.fn());
+const permission = vi.hoisted(() => ({ allowed: true }));
 
 const { ENV, here, elsewhere } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
@@ -67,6 +70,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
         answers?: Record<string, { chosenOptionIds: string[]; notes: string }>;
       };
     }) => {
+      commands(input);
       const workspace = workspaces.get(input.threadId) as ThreadWorkspace;
       return {
         _tag: "Success",
@@ -92,7 +96,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     waitingCardsEnvironmentIdsAtom: Atom.make([ENV] as ReadonlyArray<EnvironmentId>),
     threadQuestionDraft: {
       ...actual.threadQuestionDraft,
-      permissionAtom: () => Atom.make(true),
+      permissionAtom: () => Atom.make(permission.allowed),
     } as never,
     useThreadQuestionsWorkspace: (ref: { threadId: string } | null) => ({
       workspace: (ref && workspaces.get(ref.threadId)) as ThreadWorkspace,
@@ -123,8 +127,9 @@ vi.mock(import("./waitingToolState"), async (original) => {
       row(here, "Q1", "Keep the retry cap?"),
       row(here, "Q2", "Toast on every retry?"),
       row(elsewhere, "Q3", "Back off exponentially?"),
+      row(elsewhere, "Q4", "Cap the delay?"),
     ],
-    deferred: [],
+    deferred: [row(here, "Q5", "Log each retry?")],
     answers: [],
     tasks: [],
   };
@@ -133,6 +138,10 @@ vi.mock(import("./waitingToolState"), async (original) => {
 
 function setup() {
   rowRender.mockClear();
+  commands.mockClear();
+  permission.allowed = true;
+  useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
+  useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   const workspace = (threadId: string, questions: ThreadQuestion[]) => ({
     threadId,
     revision: 1,
@@ -157,6 +166,7 @@ function setup() {
         ...question("Q3", "Back off exponentially?"),
         answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
       },
+      question("Q4", "Cap the delay?"),
     ]),
   );
 }
@@ -196,4 +206,71 @@ it("answers another thread's question into that thread's composer and opens it t
     [],
   );
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+it("keeps another thread's open row and tab when it opens that thread", async () => {
+  setup();
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q4 Cap the delay/ }).click();
+  await screen.getByRole("button", { name: "Open in thread" }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+  await expect
+    .element(screen.getByRole("button", { name: /^Q4 Cap the delay/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(screen.getByRole("button", { name: /^Q3 Back off/ }))
+    .toHaveAttribute("aria-expanded", "false");
+});
+
+it("ignores the choose and defer keys where answering is not allowed", async () => {
+  setup();
+  permission.allowed = false;
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await expect.element(screen.getByRole("textbox")).toBeVisible();
+  await userEvent.keyboard("1n");
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it("opens the chosen thread when Refresh questions writes to its composer", async () => {
+  setup();
+  useWaitingToolStore.setState({ threadKey: "env-1:thread-b" });
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: "Refresh questions" }).click();
+  expect(useComposerDraftStore.getState().getComposerDraft(elsewhere)?.prompt).toBeTruthy();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+it("opens the chosen thread when Answer queues its drafted answers", async () => {
+  setup();
+  useWaitingToolStore.setState({ threadKey: "env-1:thread-b" });
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: "Answer 1" }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+it("steps past the folded Set aside rows with J", async () => {
+  setup();
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q4 Cap the delay/ }).click();
+  await userEvent.keyboard("j");
+  await expect
+    .element(screen.getByRole("button", { name: /^Q4 Cap the delay/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  expect(useWaitingToolStore.getState().openKey).toBe("env-1:thread-b:questions:Q4");
 });

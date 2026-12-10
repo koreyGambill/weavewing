@@ -19,6 +19,16 @@ export function openThreadQuestions(ref: ScopedThreadRef, arriving = false) {
     .dispatch({ type: "show", view: "questions", thread: ref, arriving });
 }
 
+/**
+ * Keeps Waiting open beside `ref` while the caller navigates there, leaving its tab and open row as
+ * they are, so a row opened from another thread stays open on arrival.
+ */
+export function keepWaitingOpenOn(ref: ScopedThreadRef) {
+  useToolSidebarStore
+    .getState()
+    .dispatch({ type: "show", view: "questions", thread: ref, arriving: true });
+}
+
 /** Opens the Waiting tool, which lists what waits on the user across every thread. */
 export function openWaitingTool() {
   useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
