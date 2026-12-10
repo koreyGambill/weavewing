@@ -5,11 +5,13 @@ import type {
   VcsStatusResult,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { Atom } from "effect/reactivity";
-import { CalendarClockIcon } from "lucide-react";
+import { ZapIcon } from "lucide-react";
 import { type MouseEvent, type Ref, useImperativeHandle, useRef, useState } from "react";
 
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell } from "~/state/entities";
@@ -20,14 +22,25 @@ import {
   ThreadPullRequestBadgeControl,
   useThreadDisplayedPullRequest,
 } from "../ThreadStatusIndicators";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerRowItemPlacement } from "./ComposerRow";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
 import { composerRowPickerBranchAtom } from "./composerRowPickerBranch";
+import { useThreadContext } from "../automations/useAutomations";
 import {
+  automationNextPhrase,
   automationRelationLabel,
   type ComposerRowAutomation,
   resolveComposerRowBranchPullRequest,
@@ -40,7 +53,7 @@ const NO_AUTOMATIONS: ReadonlyArray<ComposerRowAutomation> = [];
 const NO_PICKER_BRANCH_ATOM = Atom.make<string | null | undefined>(undefined);
 
 /**
- * The automations tied to a thread, from the app-level scheduled-task summaries, so a thread
+ * The automations that reach a thread, from the app-level scheduled-task summaries, so a thread
  * view opens no subscription of its own.
  */
 function useThreadAutomations(
@@ -50,8 +63,9 @@ function useThreadAutomations(
   const tasks = useAtomValue(scheduledTaskSummariesByEnvironmentAtom, (byEnvironment) =>
     threadRef === null ? null : (byEnvironment.get(threadRef.environmentId) ?? null),
   );
+  const thread = useThreadContext(threadRef);
   if (threadRef === null) return NO_AUTOMATIONS;
-  return resolveThreadAutomations({ threadId: threadRef.threadId, startedByTaskId, tasks });
+  return resolveThreadAutomations({ threadId: threadRef.threadId, startedByTaskId, tasks, thread });
 }
 
 function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
@@ -60,58 +74,43 @@ function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
   sidebar.show("automations");
 }
 
+/** Opens Automations listing only the rules that reach this thread. */
+function openThreadAutomations(threadRef: ScopedThreadRef) {
+  const sidebar = useThreadContextSidebarStore.getState();
+  sidebar.selectAutomation(null);
+  sidebar.setAutomationTab("rules");
+  sidebar.show("automations", { thread: threadRef });
+}
+
 interface AutomationListHandle {
   readonly open: () => void;
 }
 
-/** The automation chip: one automation opens it; several open a menu of them. */
+/** The automation chip: how many automations reach the thread and which fires next. */
 function ComposerRowAutomationChip({
   ref,
   ...props
 }: {
   ref: Ref<AutomationListHandle>;
-  environmentId: EnvironmentId;
+  threadRef: ScopedThreadRef;
   automations: ReadonlyArray<ComposerRowAutomation>;
 }) {
   const rowPlacement = useComposerRowItemPlacement();
   const [open, setOpen] = useState(false);
+  const nowMs = minuteTickMs(useNowMinute());
   useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
-  const summary = summarizeComposerRowAutomations(props.automations);
+  const summary = summarizeComposerRowAutomations(props.automations, nowMs);
   if (summary === null) return null;
-  const content = (
-    <>
-      <CalendarClockIcon aria-hidden />
-      <span className="whitespace-nowrap">{summary.title}</span>
-      {summary.more > 0 ? (
-        <span className="text-muted-foreground tabular-nums">+{summary.more}</span>
-      ) : null}
-    </>
-  );
-  const single = props.automations.length === 1 ? props.automations[0] : undefined;
-  if (single) {
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComposerControl
-              size="xs"
-              aria-label={`${summary.description}. Open in Automations`}
-              onClick={() => openAutomation(props.environmentId, single.id)}
-            />
-          }
-        >
-          {content}
-        </TooltipTrigger>
-        <TooltipPopup>{summary.description}</TooltipPopup>
-      </Tooltip>
-    );
-  }
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <Tooltip>
-        <TooltipTrigger render={<span className="flex" />}>
+        <TooltipTrigger render={<span className="flex min-w-0" />}>
           <MenuTrigger render={<ComposerControl size="xs" aria-label={summary.description} />}>
-            {content}
+            <ZapIcon aria-hidden />
+            <span className="tabular-nums">{summary.count}</span>
+            {summary.next ? (
+              <span className="max-w-48 truncate text-muted-foreground">· {summary.next}</span>
+            ) : null}
           </MenuTrigger>
         </TooltipTrigger>
         <TooltipPopup>{summary.description}</TooltipPopup>
@@ -119,22 +118,32 @@ function ComposerRowAutomationChip({
       <MenuPopup
         side="top"
         align="end"
-        className="w-[min(18rem,calc(100vw-2rem))]"
+        className="w-[min(20rem,calc(100vw-2rem))]"
         {...composerFloatingLayerProps}
         {...(rowPlacement?.inMenu
           ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
           : {})}
       >
-        {props.automations.map((automation) => (
-          <MenuItem
-            key={automation.id}
-            onClick={() => openAutomation(props.environmentId, automation.id)}
-          >
-            <CalendarClockIcon />
-            <span className="min-w-0 flex-1 truncate">{automation.title}</span>
-            <MenuItemDetail>{automationRelationLabel(automation)}</MenuItemDetail>
-          </MenuItem>
-        ))}
+        <MenuGroup>
+          <MenuGroupLabel>Automations on this thread</MenuGroupLabel>
+          {props.automations.map((automation) => (
+            <MenuItem
+              key={automation.id}
+              onClick={() => openAutomation(props.threadRef.environmentId, automation.id)}
+            >
+              <ZapIcon />
+              <span className="min-w-0 flex-1 truncate">{automation.title}</span>
+              <MenuItemDetail>
+                {automation.enabled
+                  ? (automationNextPhrase(automation.next, nowMs) ??
+                    automationRelationLabel(automation))
+                  : "paused"}
+              </MenuItemDetail>
+            </MenuItem>
+          ))}
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuItem onClick={() => openThreadAutomations(props.threadRef)}>Open Automations</MenuItem>
       </MenuPopup>
     </Menu>
   );
@@ -172,6 +181,7 @@ export function useComposerRowChipItems(input: {
   const openPrLink = useOpenPrLink(threadRef ?? undefined);
   const automations = useThreadAutomations(threadRef, shell?.automationTaskId);
   const automationListRef = useRef<AutomationListHandle>(null);
+  const nowMs = minuteTickMs(useNowMinute());
   if (threadRef === null) return [];
 
   const { badge, number, url, status } = displayed;
@@ -182,8 +192,7 @@ export function useComposerRowChipItems(input: {
   const openPullRequest = (event: MouseEvent<HTMLElement>, targetUrl = url) => {
     if (targetUrl) openPrLink(event, targetUrl);
   };
-  const automationSummary = summarizeComposerRowAutomations(automations);
-  const singleAutomation = automations.length === 1 ? automations[0] : undefined;
+  const automationSummary = summarizeComposerRowAutomations(automations, nowMs);
 
   return [
     {
@@ -225,7 +234,7 @@ export function useComposerRowChipItems(input: {
       renderRowItem: () => (
         <ComposerRowAutomationChip
           ref={automationListRef}
-          environmentId={threadRef.environmentId}
+          threadRef={threadRef}
           automations={automations}
         />
       ),
@@ -233,17 +242,17 @@ export function useComposerRowChipItems(input: {
         automationSummary ? (
           <MenuItem
             aria-label={automationSummary.description}
-            onClick={() =>
-              openPopover(() =>
-                singleAutomation
-                  ? openAutomation(threadRef.environmentId, singleAutomation.id)
-                  : automationListRef.current?.open(),
-              )
-            }
+            onClick={() => openPopover(() => automationListRef.current?.open())}
           >
-            <CalendarClockIcon />
-            <span className="min-w-0 flex-1 truncate">{automationSummary.value}</span>
-            <MenuItemDetail>Automation</MenuItemDetail>
+            <ZapIcon />
+            <span className="min-w-0 flex-1 truncate">
+              {automationSummary.next ?? automationSummary.count}
+            </span>
+            <MenuItemDetail>
+              {automationSummary.count === 1
+                ? "Automation"
+                : `${automationSummary.count} automations`}
+            </MenuItemDetail>
           </MenuItem>
         ) : null,
     },

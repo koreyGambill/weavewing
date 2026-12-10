@@ -1,4 +1,4 @@
-import { ScheduledTaskId, ThreadId } from "@weave/contracts";
+import { ProjectId, ScheduledTaskId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -94,12 +94,15 @@ describe("resolveComposerRowBranchPullRequest", () => {
 });
 
 describe("resolveThreadAutomations", () => {
+  const NOW = Date.parse("2026-12-09T12:00:00.000Z");
   const threadId = ThreadId.make("thread-a");
+  const thread = { threadId, projectId: "project-a", lineage: [threadId] };
   const nightly = {
     id: ScheduledTaskId.make("nightly"),
     title: "Nightly",
     threadId: null,
     enabled: true,
+    nextRunAt: new Date(NOW + 13 * 3_600_000).toISOString(),
   };
   const sweep = { id: ScheduledTaskId.make("sweep"), title: "Sweep", threadId, enabled: false };
   const elsewhere = {
@@ -108,70 +111,83 @@ describe("resolveThreadAutomations", () => {
     threadId: ThreadId.make("thread-b"),
     enabled: true,
   };
+  const watcher = {
+    id: ScheduledTaskId.make("watcher"),
+    title: "Land watcher",
+    threadId: null,
+    enabled: true,
+    schedule: { type: "event" as const, event: "thread_settled" as const },
+  };
+  const resolve = (
+    tasks: ReadonlyArray<typeof nightly | typeof sweep | typeof elsewhere | typeof watcher> | null,
+    startedByTaskId: ScheduledTaskId | null | undefined = null,
+  ) => resolveThreadAutomations({ threadId, startedByTaskId, tasks, thread });
+  const relations = (automations: ReturnType<typeof resolve>) =>
+    automations.map(({ id, relation, enabled }) => ({ id, relation, enabled }));
 
-  it("is empty with no automation", () => {
-    expect(
-      resolveThreadAutomations({ threadId, startedByTaskId: undefined, tasks: [nightly] }),
-    ).toEqual([]);
-    expect(summarizeComposerRowAutomations([])).toBeNull();
+  it("is empty with no automation, and until the list arrives", () => {
+    expect(resolve([nightly])).toEqual([]);
+    expect(resolve(null, nightly.id)).toEqual([]);
+    expect(summarizeComposerRowAutomations([], NOW)).toBeNull();
   });
 
-  it("names the automation that started the thread", () => {
-    const automations = resolveThreadAutomations({
-      threadId,
-      startedByTaskId: nightly.id,
-      tasks: [nightly, elsewhere],
-    });
-    expect(automations).toEqual([
-      { id: nightly.id, title: "Nightly", relation: "started", enabled: true },
+  it("names the automation that started the thread and when it fires next", () => {
+    const automations = resolve([nightly, elsewhere], nightly.id);
+    expect(relations(automations)).toEqual([
+      { id: nightly.id, relation: "started", enabled: true },
     ]);
-    expect(summarizeComposerRowAutomations(automations)?.value).toBe("Nightly");
-  });
-
-  it("offers nothing until the list arrives", () => {
-    expect(
-      resolveThreadAutomations({ threadId, startedByTaskId: nightly.id, tasks: null }),
-    ).toEqual([]);
+    expect(summarizeComposerRowAutomations(automations, NOW)?.next).toBe("Nightly in 13h");
   });
 
   it("leaves out a starter that was deleted, keeping the tasks that still send here", () => {
-    expect(
-      resolveThreadAutomations({ threadId, startedByTaskId: nightly.id, tasks: [sweep] }),
-    ).toEqual([{ id: sweep.id, title: "Sweep", relation: "targets", enabled: false }]);
-    expect(
-      resolveThreadAutomations({ threadId, startedByTaskId: nightly.id, tasks: [elsewhere] }),
-    ).toEqual([]);
+    expect(relations(resolve([sweep], nightly.id))).toEqual([
+      { id: sweep.id, relation: "targets", enabled: false },
+    ]);
+    expect(resolve([elsewhere], nightly.id)).toEqual([]);
   });
 
   it("finds tasks that send to the thread and says when one is paused", () => {
-    const [target] = resolveThreadAutomations({
-      threadId,
-      startedByTaskId: null,
-      tasks: [nightly, sweep],
-    });
-    expect(target).toEqual({ id: sweep.id, title: "Sweep", relation: "targets", enabled: false });
+    const [target] = resolve([nightly, sweep]);
     expect(automationRelationLabel(target!)).toBe("Sends here · paused");
   });
 
   it("lists a task that both started and targets the thread once", () => {
     const started = { ...nightly, threadId };
-    expect(
-      resolveThreadAutomations({ threadId, startedByTaskId: started.id, tasks: [started] }),
-    ).toEqual([{ id: started.id, title: "Nightly", relation: "started", enabled: true }]);
+    expect(relations(resolve([started], started.id))).toEqual([
+      { id: started.id, relation: "started", enabled: true },
+    ]);
   });
 
-  it("leads with the starter and counts the rest", () => {
-    const automations = resolveThreadAutomations({
-      threadId,
-      startedByTaskId: nightly.id,
-      tasks: [sweep, nightly],
+  it("counts event rules that reach the thread unless switched off there", () => {
+    const automations = resolve([sweep, nightly, watcher], nightly.id);
+    expect(automations.map((automation) => automation.relation)).toEqual([
+      "started",
+      "targets",
+      "event",
+    ]);
+    expect(summarizeComposerRowAutomations(automations, NOW)).toMatchObject({
+      count: 3,
+      next: "Nightly in 13h",
+      description: "Automations: Nightly, Sweep, Land watcher. Next: Nightly in 13h",
     });
-    expect(automations.map((automation) => automation.relation)).toEqual(["started", "targets"]);
-    expect(summarizeComposerRowAutomations(automations)).toMatchObject({
-      title: "Nightly",
-      more: 1,
-      value: "Nightly +1",
-      description: "Automations: Nightly, Sweep",
+    expect(resolve([{ ...watcher, disabledThreadIds: [threadId] } as typeof watcher])).toEqual([]);
+    const otherProject = {
+      ...watcher,
+      schedule: { ...watcher.schedule, projectIds: [ProjectId.make("project-b")] },
+    };
+    expect(resolve([otherProject as typeof watcher])).toEqual([]);
+  });
+
+  it("names an event rule as next only when nothing has a time", () => {
+    expect(summarizeComposerRowAutomations(resolve([watcher]), NOW)?.next).toBe(
+      "Land watcher on event",
+    );
+    expect(summarizeComposerRowAutomations(resolve([sweep]), NOW)).toMatchObject({
+      next: "Sweep",
+      description: "Automation: Sweep, sends here · paused",
     });
+    expect(
+      summarizeComposerRowAutomations(resolve([sweep, { ...sweep, id: nightly.id }]), NOW)?.next,
+    ).toBeNull();
   });
 });

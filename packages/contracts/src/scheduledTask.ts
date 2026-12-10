@@ -421,8 +421,8 @@ export const ScheduledTaskListResult = Schema.Struct({
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
 /**
- * What a thread view needs to name the automations tied to it, without each task's prompt,
- * schedule or run history. The full record comes from `scheduledTasks.subscribe`.
+ * What a thread view needs to name the automations that reach it and when they fire next, without
+ * each task's prompt or run history. The full record comes from `scheduledTasks.subscribe`.
  */
 export const ScheduledTaskSummary = Schema.Struct({
   id: ScheduledTaskId,
@@ -430,6 +430,12 @@ export const ScheduledTaskSummary = Schema.Struct({
   /** The thread the task sends to; null for a task that starts a new thread each run. */
   threadId: Schema.NullOr(ThreadId),
   enabled: Schema.Boolean,
+  /** Its trigger, so a thread view can tell which event rules reach it. Absent from older servers. */
+  schedule: Schema.optional(ScheduledTaskSchedule),
+  nextRunAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  disabledThreadIds: Schema.optional(
+    Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
+  ),
 });
 export type ScheduledTaskSummary = typeof ScheduledTaskSummary.Type;
 

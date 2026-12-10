@@ -4,8 +4,19 @@ import type {
   ThreadId,
   VcsStatusResult,
 } from "@weave/contracts";
+import {
+  automationAppliesTo,
+  automationOffForThread,
+  type AutomationThreadContext,
+} from "@weave/client-runtime/automations";
 import type { ThreadPullRequestBadge } from "@weave/client-runtime/thread-pull-requests";
 
+import {
+  compareNextFiring,
+  type NextFiring,
+  nextFiring,
+  nextFiringLabel,
+} from "../automations/automationsTool.logic";
 import { resolveDisplayedThreadPr } from "../ThreadStatusIndicators";
 
 /**
@@ -50,71 +61,120 @@ export function resolveComposerRowPullRequestText(input: {
 export interface ComposerRowAutomation {
   readonly id: ScheduledTaskId;
   readonly title: string;
-  /** `started` for the automation that created the thread, `targets` for one that sends to it. */
-  readonly relation: "started" | "targets";
+  /**
+   * `started` for the automation that created the thread, `targets` for one that sends to it,
+   * `event` for a rule whose event filter reaches it.
+   */
+  readonly relation: "started" | "targets" | "event";
   /** False while the automation is paused. */
   readonly enabled: boolean;
+  readonly next: NextFiring;
+}
+
+type ThreadAutomationSource = Pick<
+  ScheduledTaskSummary,
+  "id" | "title" | "threadId" | "enabled" | "schedule" | "nextRunAt" | "disabledThreadIds"
+>;
+
+function composerAutomation(
+  task: ThreadAutomationSource,
+  relation: ComposerRowAutomation["relation"],
+): ComposerRowAutomation {
+  return {
+    id: task.id,
+    title: task.title,
+    relation,
+    enabled: task.enabled,
+    next: nextFiring(task),
+  };
 }
 
 /**
- * The automations tied to a thread that still exist: the one that started it first, then each
- * task that sends to it, once each. `tasks` is null until the environment's list arrives, and a
- * starter that list does not hold has been deleted, so neither offers a chip that opens nothing.
+ * The automations that reach a thread: the one that started it first, then each task that sends
+ * to it, then each event rule whose filter matches it and is not switched off there, once each.
+ * `tasks` is null until the environment's list arrives, and a starter that list does not hold has
+ * been deleted, so neither offers a chip that opens nothing.
  */
 export function resolveThreadAutomations(input: {
   readonly threadId: ThreadId;
   readonly startedByTaskId: ScheduledTaskId | null | undefined;
-  readonly tasks: ReadonlyArray<
-    Pick<ScheduledTaskSummary, "id" | "title" | "threadId" | "enabled">
-  > | null;
+  readonly tasks: ReadonlyArray<ThreadAutomationSource> | null;
+  /** The thread's project and ancestors; null leaves event rules out. */
+  readonly thread: AutomationThreadContext | null;
 }): ReadonlyArray<ComposerRowAutomation> {
-  const { threadId, startedByTaskId, tasks } = input;
+  const { threadId, startedByTaskId, tasks, thread } = input;
   if (tasks === null) return [];
   const starter = startedByTaskId ? tasks.find((task) => task.id === startedByTaskId) : undefined;
-  const started: ReadonlyArray<ComposerRowAutomation> = starter
-    ? [{ id: starter.id, title: starter.title, relation: "started", enabled: starter.enabled }]
-    : [];
-  const targeting = tasks
-    .filter((task) => task.threadId === threadId && task.id !== startedByTaskId)
-    .map((task) => ({
-      id: task.id,
-      title: task.title,
-      relation: "targets" as const,
-      enabled: task.enabled,
-    }));
-  return [...started, ...targeting];
+  const started = starter ? [composerAutomation(starter, "started")] : [];
+  const others = tasks.filter((task) => task.id !== startedByTaskId);
+  const targeting = others
+    .filter((task) => task.threadId === threadId)
+    .map((task) => composerAutomation(task, "targets"));
+  const events =
+    thread === null
+      ? []
+      : others
+          .filter(
+            (task) =>
+              task.threadId !== threadId &&
+              task.schedule !== undefined &&
+              automationAppliesTo({ threadId: task.threadId, schedule: task.schedule }, thread) ===
+                "event" &&
+              !automationOffForThread(task, thread.threadId),
+          )
+          .map((task) => composerAutomation(task, "event"));
+  return [...started, ...targeting, ...events];
 }
 
 export interface ComposerRowAutomationsSummary {
-  readonly title: string;
-  readonly more: number;
-  /** The chip's whole value, such as `nightly +1`, shared by the chip and its ⋯ row. */
-  readonly value: string;
+  readonly count: number;
+  /**
+   * The soonest firing, such as `Nightly in 13h`; a lone automation that is not armed shows its
+   * title instead, and several such show nothing.
+   */
+  readonly next: string | null;
   /** For the tooltip and accessible name. */
   readonly description: string;
 }
 
+/** When an automation fires next, as a phrase after its title, such as `in 13h`. */
+export function automationNextPhrase(next: NextFiring, nowMs: number): string | null {
+  return next.kind === "none" ? null : nextFiringLabel(next, nowMs).toLowerCase();
+}
+
 export function summarizeComposerRowAutomations(
   automations: ReadonlyArray<ComposerRowAutomation>,
+  nowMs: number,
 ): ComposerRowAutomationsSummary | null {
-  const [first, ...rest] = automations;
+  const [first] = automations;
   if (first === undefined) return null;
-  const more = rest.length;
-  return {
-    title: first.title,
-    more,
-    value: more > 0 ? `${first.title} +${more}` : first.title,
-    description:
-      more > 0
-        ? `Automations: ${automations.map((automation) => automation.title).join(", ")}`
-        : `Automation: ${first.title}, ${automationRelationLabel(first).toLowerCase()}`,
-  };
+  const soonest = automations
+    .filter((automation) => automation.next.kind !== "none")
+    .toSorted((a, b) => compareNextFiring(a.next, b.next))[0];
+  const phrase = soonest ? automationNextPhrase(soonest.next, nowMs) : null;
+  const firing = soonest && phrase ? `${soonest.title} ${phrase}` : null;
+  const count = automations.length;
+  const next = firing ?? (count === 1 ? first.title : null);
+  const description =
+    count === 1
+      ? `Automation: ${first.title}, ${
+          phrase === null ? automationRelationLabel(first).toLowerCase() : `fires ${phrase}`
+        }`
+      : `Automations: ${automations.map((automation) => automation.title).join(", ")}${
+          firing === null ? "" : `. Next: ${firing}`
+        }`;
+  return { count, next, description };
 }
 
 /** How an automation relates to the thread, and whether it is paused. */
 export function automationRelationLabel(
   automation: Pick<ComposerRowAutomation, "relation" | "enabled">,
 ): string {
-  const relation = automation.relation === "started" ? "Started this thread" : "Sends here";
+  const relation =
+    automation.relation === "started"
+      ? "Started this thread"
+      : automation.relation === "targets"
+        ? "Sends here"
+        : "Runs on its events";
   return automation.enabled ? relation : `${relation} · paused`;
 }

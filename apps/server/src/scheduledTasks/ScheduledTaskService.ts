@@ -285,7 +285,10 @@ function sameSummaries(
         task.id === other.id &&
         task.title === other.title &&
         task.threadId === other.threadId &&
-        task.enabled === other.enabled
+        task.enabled === other.enabled &&
+        task.nextRunAt === other.nextRunAt &&
+        JSON.stringify(task.schedule) === JSON.stringify(other.schedule) &&
+        (task.disabledThreadIds ?? []).join("\n") === (other.disabledThreadIds ?? []).join("\n")
       );
     })
   );
@@ -2168,19 +2171,40 @@ export const layer = Layer.effect(
         readonly title: string;
         readonly thread_id: string | null;
         readonly enabled: number;
+        readonly schedule_json: string;
+        readonly next_run_at: string | null;
+        readonly disabled_thread_ids_json: string | null;
       }>`
-        SELECT task_id, title, thread_id, enabled FROM scheduled_tasks
+        SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at,
+          disabled_thread_ids_json
+        FROM scheduled_tasks
         ORDER BY created_at DESC, task_id ASC
       `.pipe(
         NodeSqliteClient.readOnly,
-        Effect.map((rows): ScheduledTaskSummaryListResult => ({
-          tasks: rows.map((row) => ({
-            id: ScheduledTaskId.make(row.task_id),
-            title: row.title,
-            threadId: row.thread_id === null ? null : ThreadId.make(row.thread_id),
-            enabled: row.enabled === 1,
-          })),
-        })),
+        Effect.flatMap((rows) =>
+          Effect.forEach(rows, (row) =>
+            decodeScheduleJson(row.schedule_json).pipe(
+              // A schedule this build cannot read still names its task.
+              Effect.option,
+              Effect.map((schedule) => {
+                const disabledThreadIds = Option.getOrElse(
+                  decodeDisabledThreadsJson(row.disabled_thread_ids_json ?? "[]"),
+                  () => [],
+                );
+                return {
+                  id: ScheduledTaskId.make(row.task_id),
+                  title: row.title,
+                  threadId: row.thread_id === null ? null : ThreadId.make(row.thread_id),
+                  enabled: row.enabled === 1,
+                  ...(Option.isSome(schedule) ? { schedule: schedule.value } : {}),
+                  nextRunAt: row.next_run_at,
+                  ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
+                };
+              }),
+            ),
+          ),
+        ),
+        Effect.map((tasks): ScheduledTaskSummaryListResult => ({ tasks })),
         Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
       );
 

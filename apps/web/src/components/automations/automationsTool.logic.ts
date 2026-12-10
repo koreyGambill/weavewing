@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScheduledTask,
+  type ScheduledTaskSchedule,
   scheduledTaskEventProjectIds,
   scheduledWakeLabel,
 } from "@weave/contracts";
@@ -65,26 +66,34 @@ export type NextFiring =
   | { readonly kind: "webhook" }
   | { readonly kind: "none" };
 
-export function nextFiring(
-  task: Pick<ScheduledTask, "enabled" | "schedule" | "nextRunAt">,
-): NextFiring {
+/** A summary from an older server may lack the schedule; it then fires only at `nextRunAt`. */
+export function nextFiring(task: {
+  readonly enabled: boolean;
+  readonly schedule?: ScheduledTaskSchedule | undefined;
+  readonly nextRunAt?: string | null | undefined;
+}): NextFiring {
   if (!task.enabled) return { kind: "none" };
-  const at = task.nextRunAt === null ? Number.NaN : Date.parse(task.nextRunAt);
+  const at = task.nextRunAt == null ? Number.NaN : Date.parse(task.nextRunAt);
   if (!Number.isNaN(at)) return { kind: "at", at };
-  if (task.schedule.type === "event") return { kind: "event" };
-  if (task.schedule.type === "webhook") return { kind: "webhook" };
+  if (task.schedule?.type === "event") return { kind: "event" };
+  if (task.schedule?.type === "webhook") return { kind: "webhook" };
   return { kind: "none" };
 }
 
 const FIRING_RANK = { at: 0, event: 1, webhook: 2, none: 3 } as const;
 
-function compareFiring(left: AutomationListRow, right: AutomationListRow): number {
-  const a = nextFiring(left.task);
-  const b = nextFiring(right.task);
+/** Soonest first: timed runs by time, then event rules, webhooks, and rules that will not fire. */
+export function compareNextFiring(a: NextFiring, b: NextFiring): number {
   const rank = FIRING_RANK[a.kind] - FIRING_RANK[b.kind];
   if (rank !== 0) return rank;
-  if (a.kind === "at" && b.kind === "at" && a.at !== b.at) return a.at - b.at;
-  return left.task.title.localeCompare(right.task.title);
+  return a.kind === "at" && b.kind === "at" ? a.at - b.at : 0;
+}
+
+function compareFiring(left: AutomationListRow, right: AutomationListRow): number {
+  return (
+    compareNextFiring(nextFiring(left.task), nextFiring(right.task)) ||
+    left.task.title.localeCompare(right.task.title)
+  );
 }
 
 /** "In 13h", or "Now" for a run that is due. */

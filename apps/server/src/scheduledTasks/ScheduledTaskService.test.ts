@@ -529,17 +529,34 @@ it.effect("sends task summaries again only when a summary changes", () =>
       );
       const awaitFullList = (matches: (list: ScheduledTaskListResult) => boolean) =>
         Queue.take(fullList).pipe(Effect.repeat({ until: matches }));
-      // Neither the prompt nor the thread's own switch is part of a summary.
+      // The prompt is not part of a summary; the thread's own switch is.
       yield* service.upsert({ ...input, prompt: "Sweep the retry queue twice." });
       yield* awaitFullList(({ tasks }) => tasks[0]?.prompt === "Sweep the retry queue twice.");
       yield* service.setThreadEnabled({ id: input.id, threadId, enabled: false });
       yield* awaitFullList(({ tasks }) => tasks[0]?.disabledThreadIds?.includes(threadId) === true);
       yield* service.setEnabled({ id: input.id, enabled: true });
       yield* Deferred.await(enabled);
-      assert.deepEqual(yield* Ref.get(emitted), [
-        { tasks: [{ id: input.id, title: "Nightly sweep", threadId, enabled: false }] },
-        { tasks: [{ id: input.id, title: "Nightly sweep", threadId, enabled: true }] },
-      ]);
+      const summaries = (yield* Ref.get(emitted)).map(({ tasks }) => tasks[0]);
+      assert.deepEqual(
+        summaries.map((task) => ({
+          enabled: task?.enabled,
+          off: task?.disabledThreadIds ?? [],
+          scheduled: typeof task?.nextRunAt === "string",
+        })),
+        [
+          { enabled: false, off: [], scheduled: false },
+          { enabled: false, off: [threadId], scheduled: false },
+          { enabled: true, off: [threadId], scheduled: true },
+        ],
+      );
+      assert.deepEqual(summaries[0], {
+        id: input.id,
+        title: "Nightly sweep",
+        threadId,
+        enabled: false,
+        schedule: input.schedule,
+        nextRunAt: null,
+      });
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
