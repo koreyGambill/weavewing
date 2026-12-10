@@ -225,6 +225,25 @@ function ShowQuestionButton({ questionId }: { questionId: string }) {
   );
 }
 
+/** An open block with no question behind it, such as a page answer: its kind, label and text. */
+function OpenBlock({ block }: { block: SentContextBlock }) {
+  return (
+    <div className="rounded-lg border border-border/70 bg-background/50 px-3 py-2 text-sm">
+      <div data-thread-find-ignore className="mb-1 min-w-0 truncate text-xs font-medium">
+        {kindName(block)} · {block.label}
+      </div>
+      <div className="space-y-1.5">
+        {block.sections.map((section) => (
+          <div key={section.label ?? ""} className="space-y-0.5">
+            {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
+            <SectionBody section={section} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: boolean }) {
   const { block, messageId } = props;
   const ctx = use(TimelineRowCtx);
@@ -401,7 +420,9 @@ export function SentContextBlocks() {
         </div>
       ) : null}
       {expansion.blocks.map((block) =>
-        block.display === "open" ? (
+        block.display === "open" && block.record.kind !== "artifact-answer" ? (
+          <OpenBlock key={block.contextId} block={block} />
+        ) : block.display === "open" ? (
           <AnswerBlock
             key={block.contextId}
             block={block}

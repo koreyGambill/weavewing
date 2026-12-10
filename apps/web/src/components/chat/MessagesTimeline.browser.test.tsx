@@ -2195,6 +2195,28 @@ describe("MessagesTimeline sent references", () => {
     expect(screen.text()).not.toContain("#save");
   });
 
+  it("shows a page answer's full text under the message", async () => {
+    setup();
+    const pageAnswer = {
+      version: 1 as const,
+      kind: "page-answer" as const,
+      contextId: ComposerContextId.make("page-answer_thread-page"),
+      label: "Header palettes",
+      pageAttachmentId: "thread-page",
+      title: "Header palettes",
+      text: "Use the Harbor palette\nwith warmer greys",
+    };
+    await using screen = await renderTimeline([
+      message(`Going with this ${formatComposerContextReference(pageAnswer)}`, {
+        context: { version: 1, records: [pageAnswer] },
+      }),
+    ]);
+    await expect.element(screen.getByText("Page answer · Header palettes")).toBeVisible();
+    await expect
+      .element(screen.getByText("Use the Harbor palette with warmer greys", { exact: true }))
+      .toBeVisible();
+  });
+
   it("opens the full question from an answer or a Discuss reference, in place", async () => {
     const asked = {
       details: "Runs take **ten minutes** cold.",
