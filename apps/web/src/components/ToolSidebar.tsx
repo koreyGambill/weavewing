@@ -112,7 +112,12 @@ import {
 } from "../views/viewRegistry";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
 import { promoteViewToTile } from "./chat/viewTileActions";
-import { useRouteDraft, useSideAreaDetailsSetter, useSideAreaThreadRef } from "./threadToolsHost";
+import {
+  useRouteDraft,
+  useSelectedThreadRef,
+  useSideAreaDetailsSetter,
+  useSideAreaThreadRef,
+} from "./threadToolsHost";
 import {
   INITIAL_SIDE_AREA,
   SIDE_AREA_WIDE_MEDIA_QUERY,
@@ -552,6 +557,7 @@ function SideArea({
   const workTab = useToolSidebarStore((state) => state.workTab);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const threadRef = useSideAreaThreadRef();
+  const selectedThread = useSelectedThreadRef();
   // A stored view this connection may not use opens as the default view, as an unknown id does.
   const view = useUnavailableViews(threadRef).includes(storedView)
     ? INITIAL_SIDE_AREA.view
@@ -739,8 +745,11 @@ function SideArea({
 
   const draft = useRouteDraft(threadRef);
   const setDetails = useSideAreaDetailsSetter();
+  // A lock holds only views that offer its controls; the rest see the thread on screen.
   const target: ViewTarget =
-    definition.scope === "thread" ? { threadRef, draft } : { threadRef, draft: null };
+    definition.scope === "thread"
+      ? { threadRef, draft }
+      : { threadRef: followsThread ? threadRef : selectedThread, draft: null };
   const layout = resolveViewLayout(definition.compactBelowPx, {
     wide,
     width: maximized ? maximizedWidth : floating ? (floatingSize?.width ?? width) : width,

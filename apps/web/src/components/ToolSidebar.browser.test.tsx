@@ -67,6 +67,7 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -978,6 +979,27 @@ it("files Waiting under Everywhere in the view picker, not This thread", async (
         .getByRole("menuitemradio", { name: /^Waiting/ }),
     )
     .toBeVisible();
+});
+
+it("aims Waiting at the thread on screen, with no lock control, under a lock", async () => {
+  const here = threadWithHistory("waiting-here", 1);
+  const other = threadWithHistory("waiting-locked", 1);
+  const { stack, screen } = await mountApp([here, other], 1280);
+  await using _app = stack;
+  await act(() => {
+    // Wide enough that Waiting shows Refresh questions in its header, not under More.
+    useToolSidebarStore.setState({ width: 640 });
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "lock", thread: scopeThreadRef(ENVIRONMENT_ID, other.id) });
+    panel.dispatch({ type: "show", view: "questions" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Waiting", exact: true })).toBeVisible();
+  expect(panel.getByRole("button", { name: /^(Lock to|Unlock from) thread/ }).query()).toBeNull();
+  await panel.getByRole("button", { name: "Refresh questions" }).click();
+  const drafts = useComposerDraftStore.getState();
+  expect(drafts.getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, here.id))?.prompt).toBeTruthy();
+  expect(drafts.getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, other.id))?.prompt).toBeFalsy();
 });
 
 it("hides any view, opens a hidden view explicitly, and restores it by keyboard", async () => {
