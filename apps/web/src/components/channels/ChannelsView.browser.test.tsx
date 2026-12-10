@@ -285,3 +285,11 @@ it("reads only a few post bounds when the scrollback scrolls", async () => {
   expect(postReads()).toBeGreaterThan(0);
   expect(postReads()).toBeLessThan(60);
 });
+
+it("shows Feed post tables without the chat table copy button", async () => {
+  const body = "| Task | Status |\n| --- | --- |\n| Build | Passed |\n";
+  const mounted = await mountFeed([feed], [post(1, { title: "Build table", body })]);
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByRole("cell", { name: "Passed" })).toBeVisible();
+  expect(mounted.feed.getByRole("button", { name: "Copy table" }).query()).toBeNull();
+});

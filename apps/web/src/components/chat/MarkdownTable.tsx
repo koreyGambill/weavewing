@@ -20,7 +20,11 @@ const DEFAULT_WRAP_WIDTH = 30;
 const MIN_WRAP_WIDTH = 5;
 const MAX_WRAP_WIDTH = 200;
 
-export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
+export function MarkdownTable({
+  children,
+  copy = true,
+  ...props
+}: ComponentProps<"table"> & { copy?: boolean }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard<TableCopyFormat>({
     timeout: 1200,
@@ -60,55 +64,57 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
         <table {...props}>{children}</table>
       </ScrollArea>
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
-      <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
-        <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <MenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={copyLabel}
-                    />
-                  }
+      {copy ? (
+        <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
+          <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        aria-label={copyLabel}
+                      />
+                    }
+                  />
+                }
+              >
+                {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+              </TooltipTrigger>
+              <TooltipPopup side="top">{copyLabel}</TooltipPopup>
+            </Tooltip>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => handleCopy("markdown")}>Copy as Markdown</MenuItem>
+              <MenuItem onClick={() => handleCopy("csv")}>Copy as CSV</MenuItem>
+              <MenuItem onClick={() => handleCopy("fixed-width")}>Copy as fixed width</MenuItem>
+              <MenuItem onClick={copyWrapped}>
+                Copy as fixed width, wrapped at
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_WRAP_WIDTH}
+                  max={MAX_WRAP_WIDTH}
+                  size="sm"
+                  className="ms-auto w-12"
+                  aria-label="Wrap width in characters"
+                  value={customWrap}
+                  onValueChange={setCustomWrap}
+                  // The field edits the width; only the rest of the row copies.
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    // Menu typeahead and item navigation would otherwise take the keys.
+                    if (event.key !== "Escape") event.stopPropagation();
+                    if (event.key === "Enter") copyWrapped();
+                  }}
                 />
-              }
-            >
-              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-            </TooltipTrigger>
-            <TooltipPopup side="top">{copyLabel}</TooltipPopup>
-          </Tooltip>
-          <MenuPopup align="end">
-            <MenuItem onClick={() => handleCopy("markdown")}>Copy as Markdown</MenuItem>
-            <MenuItem onClick={() => handleCopy("csv")}>Copy as CSV</MenuItem>
-            <MenuItem onClick={() => handleCopy("fixed-width")}>Copy as fixed width</MenuItem>
-            <MenuItem onClick={copyWrapped}>
-              Copy as fixed width, wrapped at
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={MIN_WRAP_WIDTH}
-                max={MAX_WRAP_WIDTH}
-                size="sm"
-                className="ms-auto w-12"
-                aria-label="Wrap width in characters"
-                value={customWrap}
-                onValueChange={setCustomWrap}
-                // The field edits the width; only the rest of the row copies.
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => {
-                  // Menu typeahead and item navigation would otherwise take the keys.
-                  if (event.key !== "Escape") event.stopPropagation();
-                  if (event.key === "Enter") copyWrapped();
-                }}
-              />
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </div>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+      ) : null}
     </div>
   );
 }

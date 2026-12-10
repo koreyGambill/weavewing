@@ -232,6 +232,8 @@ interface ChatMarkdownProps {
   untrustedContent?: boolean;
   /** Renders an excerpt without media loads or interactive controls. */
   readOnlyExcerpt?: boolean;
+  /** Offers the copy menu under tables; Feed posts copy as a whole instead. */
+  tableCopy?: boolean;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -490,6 +492,7 @@ function useChatMarkdownState({
   offlinePreview = false,
   untrustedContent = false,
   readOnlyExcerpt = false,
+  tableCopy = true,
   text,
   inline = false,
   cwd,
@@ -940,6 +943,7 @@ function useChatMarkdownState({
     offlinePreview,
     untrustedContent,
     readOnlyExcerpt,
+    tableCopy,
     autoLoadRemoteMedia,
     canOperateHost,
     canOperatePreview,
@@ -1706,8 +1710,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind={kind} />;
   },
   table: function MarkdownTableRenderer({ node: _node, ...props }) {
-    const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);
-    return readOnlyExcerpt ? <table {...props} /> : <MarkdownTable {...props} />;
+    const { readOnlyExcerpt, tableCopy } = use(ChatMarkdownRendererContext);
+    return readOnlyExcerpt ? <table {...props} /> : <MarkdownTable copy={tableCopy} {...props} />;
   },
   details: function MarkdownDetailsRenderer({ node: _node, children, open: detailsOpen, dir }) {
     const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);

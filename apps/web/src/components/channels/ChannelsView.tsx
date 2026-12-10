@@ -977,6 +977,7 @@ const PostMessage = memo(function PostMessage({
               parseRawHtml={false}
               untrustedContent
               readOnlyExcerpt={showPreview}
+              tableCopy={false}
             />
           </div>
           {showPreview ? (
