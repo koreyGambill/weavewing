@@ -199,8 +199,8 @@ function Content({ className, ...props }: ComponentProps<"span">) {
       className={cn(
         "col-start-2 row-start-1 flex min-w-0 items-center gap-1 *:data-[slot=composer-banner-separator]:mx-0",
         "@max-[560px]:group-data-[composer-banner-layout=approval]/banner-row:col-end-4",
-        "group-not-has-[>[data-slot=composer-banner-icon]]/banner-row:col-[1/3] group-not-has-[>[data-slot=composer-banner-icon]]/banner-row:ps-2 sm:group-not-has-[>[data-slot=composer-banner-icon]]/banner-row:ps-1.5",
-        "group-not-has-[>[data-slot=composer-banner-icon],>[data-slot=composer-banner-actions]]/banner-row:pe-2 sm:group-not-has-[>[data-slot=composer-banner-icon],>[data-slot=composer-banner-actions]]/banner-row:pe-1.5",
+        "[:where([class~='group/banner-row']):not(:has(>[data-slot=composer-banner-icon]))_&]:col-[1/3] [:where([class~='group/banner-row']):not(:has(>[data-slot=composer-banner-icon]))_&]:ps-2 sm:[:where([class~='group/banner-row']):not(:has(>[data-slot=composer-banner-icon]))_&]:ps-1.5",
+        "[:where([class~='group/banner-row']):not(:has(>[data-slot=composer-banner-icon],>[data-slot=composer-banner-actions]))_&]:pe-2 sm:[:where([class~='group/banner-row']):not(:has(>[data-slot=composer-banner-icon],>[data-slot=composer-banner-actions]))_&]:pe-1.5",
         className,
       )}
       {...props}

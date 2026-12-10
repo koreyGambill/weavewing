@@ -41,7 +41,7 @@ function Host({ className, ...props }: ComponentProps<"div">) {
         "relative z-10 w-full rounded-2xl shadow-composer after:z-1 dark:shadow-none",
         "group-data-context-row/composer-surface:before:pointer-events-none group-data-context-row/composer-surface:before:absolute group-data-context-row/composer-surface:before:inset-0 group-data-context-row/composer-surface:before:-z-1 group-data-context-row/composer-surface:before:rounded-2xl group-data-context-row/composer-surface:before:bg-(--chat-composer-glass-surface)/(--glass-opacity) group-data-context-row/composer-surface:before:backdrop-blur-(--glass-blur) group-data-context-row/composer-surface:before:backdrop-saturate-(--glass-saturation)",
         outlineClasses,
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:shadow-none group-has-data-[composer-banner-surface=attached]/composer-surface:before:hidden group-has-data-[composer-banner-surface=attached]/composer-surface:after:hidden",
+        "[:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:shadow-none [:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:before:hidden [:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:after:hidden",
         className,
       )}
       {...props}
@@ -56,11 +56,11 @@ function Main({ className, ...props }: ComponentProps<"div">) {
       className={cn(
         "group relative z-10 rounded-2xl p-px",
         outlineClasses,
-        "after:z-20 after:hidden group-has-data-[composer-banner-surface=attached]/composer-surface:after:block",
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)/(--glass-opacity) group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-(--glass-blur) group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-saturate-(--glass-saturation)",
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:shadow-composer dark:group-has-data-[composer-banner-surface=attached]/composer-surface:shadow-none",
-        "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)",
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:**:data-[chat-composer-mobile-collapsed=true]:min-h-[calc(1rem+1px)]",
+        "after:z-20 after:hidden [:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:after:block",
+        "[:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:bg-(--chat-composer-glass-surface)/(--glass-opacity) [:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:backdrop-blur-(--glass-blur) [:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:backdrop-saturate-(--glass-saturation)",
+        "[:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:shadow-composer dark:[:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:shadow-none",
+        "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:[:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&]:bg-(--chat-composer-glass-surface)",
+        "[:where([class~='group/composer-surface']):has([data-composer-banner-surface=attached])_&_[data-chat-composer-mobile-collapsed=true]]:min-h-[calc(1rem+1px)]",
         className,
       )}
       {...props}
