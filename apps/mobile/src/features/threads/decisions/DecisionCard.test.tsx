@@ -1,0 +1,225 @@
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type Decision,
+  type DecisionList,
+  type ScopedThreadRef,
+} from "@weave/contracts";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
+const harness = vi.hoisted(() => {
+  const command = (name: string) => ({ name, permissionAtom: () => name });
+  return {
+    commands: {
+      confirm: command("confirm"),
+      correct: command("correct"),
+      discard: command("discard"),
+      withdraw: command("withdraw"),
+    },
+    allowed: new Set<string>(),
+    data: null as unknown,
+    calls: [] as Array<{ name: string; input: unknown }>,
+    confirmDialogs: [] as Array<{ message?: string; onConfirm: () => void }>,
+  };
+});
+
+vi.mock("react-native", () => ({
+  View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
+  Pressable: (props: { children?: ReactNode; onPress: () => void }) => (
+    <div onClick={props.onPress}>{props.children}</div>
+  ),
+}));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (permission: string) => harness.allowed.has(permission),
+}));
+vi.mock("../../../components/ui/AppText", () => ({
+  AppText: (props: { children?: ReactNode }) => <span>{props.children}</span>,
+  AppTextInput: (props: {
+    accessibilityLabel: string;
+    value: string;
+    onChangeText: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label={props.accessibilityLabel}
+      value={props.value}
+      onChange={(event) => props.onChangeText(event.target.value)}
+    />
+  ),
+}));
+vi.mock("../../../components/ui/Button", () => ({
+  Button: (props: {
+    label: string;
+    accessibilityLabel?: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel ?? props.label}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.label}
+    </button>
+  ),
+}));
+vi.mock("../../../components/ui/Dialog", () => ({
+  alert: vi.fn(),
+  confirm: (request: { message?: string; onConfirm: () => void }) =>
+    harness.confirmDialogs.push(request),
+}));
+vi.mock("../../../components/ui/Menu", () => ({
+  Menu: (props: {
+    title: string;
+    actions: ReadonlyArray<{ id: string; title: string }>;
+    onPressAction: (event: { nativeEvent: { event: string } }) => void;
+  }) => (
+    <div>
+      {props.actions.map((action) => (
+        <button
+          key={action.id}
+          type="button"
+          aria-label={`${props.title} → ${action.title}`}
+          onClick={() => props.onPressAction({ nativeEvent: { event: action.id } })}
+        />
+      ))}
+    </div>
+  ),
+}));
+vi.mock("../../../state/decisions", () => ({
+  decisionsList: () => ({}),
+  decisionsConfirm: harness.commands.confirm,
+  decisionsCorrect: harness.commands.correct,
+  decisionsDiscard: harness.commands.discard,
+  decisionsWithdraw: harness.commands.withdraw,
+}));
+vi.mock("../../../state/query", () => ({
+  useEnvironmentQuery: () => ({ data: harness.data, error: null, refresh: () => {} }),
+}));
+vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../../state/use-atom-command", () => ({
+  useAtomCommand: (command: { name: string }) => async (value: { input: unknown }) => {
+    harness.calls.push({ name: command.name, input: value.input });
+    return { _tag: "Success", value: {} };
+  },
+}));
+
+import { DecisionCard } from "./DecisionCard";
+
+const threadRef: ScopedThreadRef = {
+  environmentId: EnvironmentId.make("env-1"),
+  threadId: ThreadId.make("thread-1"),
+};
+const projectScope = {
+  kind: "project" as const,
+  projectId: ProjectId.make("project-1"),
+  label: "weavewing",
+};
+const awaiting: Decision = {
+  id: "D-3",
+  text: "Use pnpm for installs",
+  condition: "only in this repo",
+  scope: { kind: "thread" },
+  expiry: { kind: "replaced" },
+  source: { threadId: threadRef.threadId, questionId: "Q2" },
+  state: "awaiting",
+  createdAt: "2026-12-09T12:00:00.000Z",
+  updatedAt: "2026-12-09T12:00:00.000Z",
+};
+const list = (decision: Decision): DecisionList => ({
+  decisions: [decision],
+  scopes: [
+    { scope: { kind: "thread" }, threadCount: 1 },
+    { scope: projectScope, threadCount: 18 },
+  ],
+  replaced: [],
+});
+
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+const render = () =>
+  act(async () => root.render(<DecisionCard threadRef={threadRef} decisionId="D-3" />));
+const button = (label: string) => {
+  const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (found === null) throw new Error(`Missing button ${label}`);
+  return found;
+};
+const press = (label: string) => act(async () => button(label).click());
+const type = (label: string, value: string) =>
+  act(async () => {
+    const field = container.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+beforeEach(() => {
+  harness.allowed = new Set(["confirm", "correct", "discard", "withdraw"]);
+  harness.data = list(awaiting);
+  harness.calls = [];
+  harness.confirmDialogs = [];
+  container = document.createElement("div");
+  root = createRoot(container);
+});
+
+afterEach(() => act(async () => root.unmount()));
+
+it("asks before a wider scope applies, and confirms with the scope the user accepted", async () => {
+  await render();
+  expect(container.textContent).toContain("only in this repo");
+
+  await press("Applies to → Project weavewing · 18 threads");
+  expect(harness.confirmDialogs.map((dialog) => dialog.message)).toEqual([
+    "17 more threads, and threads created later, will receive this once you confirm it. Widen anyway?",
+  ]);
+  await press("Confirm D-3");
+  expect(harness.calls).toEqual([
+    { name: "confirm", input: { id: "D-3", scope: { kind: "thread" }, expiry: awaiting.expiry } },
+  ]);
+
+  await act(async () => harness.confirmDialogs[0]!.onConfirm());
+  await press("Confirm D-3");
+  expect(harness.calls.at(-1)).toEqual({
+    name: "confirm",
+    input: { id: "D-3", scope: projectScope, expiry: awaiting.expiry },
+  });
+});
+
+it("saves the user's own wording and condition, leaving out a cleared condition", async () => {
+  await render();
+  await press("Correct D-3");
+  await type("Your wording for D-3", "Use pnpm everywhere");
+  await type("Your condition for D-3", "  ");
+  await press("Save and confirm");
+  expect(harness.calls).toEqual([
+    {
+      name: "correct",
+      input: {
+        id: "D-3",
+        text: "Use pnpm everywhere",
+        scope: { kind: "thread" },
+        expiry: awaiting.expiry,
+      },
+    },
+  ]);
+});
+
+it("offers each action only where the connection holds its permission", async () => {
+  harness.allowed = new Set(["discard"]);
+  await render();
+  expect(button("Confirm D-3").disabled).toBe(true);
+  expect(button("Correct D-3").disabled).toBe(true);
+  expect(button("Discard D-3").disabled).toBe(false);
+
+  harness.data = list({ ...awaiting, state: "confirmed" });
+  await render();
+  expect(() => button("Withdraw D-3")).toThrow("Missing button");
+
+  harness.allowed = new Set(["withdraw"]);
+  await render();
+  await press("Withdraw D-3");
+  expect(harness.calls).toEqual([{ name: "withdraw", input: { id: "D-3" } }]);
+});

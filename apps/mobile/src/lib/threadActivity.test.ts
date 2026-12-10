@@ -25,6 +25,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  decisionIdOfActivityGroup,
   isLegacyArchivedFeedEntry,
   workEntryRowLabel,
   threadFeedCompactionLabels,
@@ -164,6 +165,35 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
     "message",
   ]);
   expect(presented[2]).toMatchObject({ activities: [{ projectedItem: { item } }] });
+});
+
+it("gives a recorded decision its own row that stays out of the settled run's fold", () => {
+  const record = (id: string, status: "completed" | "failed", ordinal: number) =>
+    ({
+      ...base(id, "2026-08-29T00:00:00.000Z", ordinal),
+      type: "dynamic_tool",
+      status,
+      toolName: "mcp__weave__decision_record",
+      input: { text: "Use pnpm" },
+      output: { decisionId: "D-14" },
+    }) as OrchestrationV2TurnItem;
+  const decision = record("decision", "completed", 2);
+  const presented = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(decision, 2),
+      projected(record("failed-decision", "failed", 3), 3),
+      projected(assistantMessage(), 4),
+    ]),
+    null,
+    new Set(),
+  );
+  const groups = presented.flatMap((entry) => (entry.type === "activity-group" ? [entry] : []));
+  expect(groups.map(decisionIdOfActivityGroup).filter(Boolean)).toEqual(["D-14"]);
+  expect(groups.find(decisionIdOfActivityGroup)?.activities).toMatchObject([
+    { projectedItem: { item: decision } },
+  ]);
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {

@@ -30,6 +30,7 @@ import { ContextCarryControl } from "./context-carry-control";
 import { InlineSideChatGroup } from "./InlineSideChat";
 import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./inlineSideChat.logic";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { DecisionCard } from "./decisions/DecisionCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
@@ -224,6 +225,7 @@ import {
   threadFeedRunIsUnsettled,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  decisionIdOfActivityGroup,
   isLinkRequestActivityGroup,
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
@@ -1997,6 +1999,16 @@ function renderFeedEntry(
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}
+      />
+    );
+  }
+
+  const decisionId = entry.type === "activity-group" ? decisionIdOfActivityGroup(entry) : undefined;
+  if (decisionId !== undefined) {
+    return (
+      <DecisionCard
+        threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+        decisionId={decisionId}
       />
     );
   }

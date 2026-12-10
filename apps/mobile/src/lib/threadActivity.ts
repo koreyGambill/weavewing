@@ -82,6 +82,7 @@ import type { HtmlRenderReference } from "@weave/shared/htmlRender";
 import type { McpAppReference } from "@weave/shared/mcpApp";
 import {
   compactDynamicToolOutput,
+  decisionIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
@@ -466,6 +467,20 @@ export function isLinkRequestActivityGroup(entry: ThreadFeedActivityGroup): bool
   return (
     entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "link_request"
   );
+}
+
+function itemDecisionId(item: OrchestrationV2TurnItem): string | undefined {
+  return item.type === "dynamic_tool" && item.status === "completed"
+    ? decisionIdFromToolItem(item)
+    : undefined;
+}
+
+/** The decision a lone `decision_record` call wrote, whose card takes the call's place. */
+export function decisionIdOfActivityGroup(entry: ThreadFeedActivityGroup): string | undefined {
+  const [activity] = entry.activities;
+  return entry.activities.length === 1 && activity !== undefined
+    ? itemDecisionId(activity.projectedItem.item)
+    : undefined;
 }
 
 function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
@@ -917,6 +932,7 @@ function toFeedActivity(
     toolLike: itemIsToolLike(item),
     prominent:
       itemIsProminent(item) ||
+      itemDecisionId(item) !== undefined ||
       (item.type === "error" && item.status === "failed") ||
       workEntryOutgoingMessage(workEntry) !== null,
     status:
