@@ -31,7 +31,9 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => {
   const actual = await original();
-  return { ...actual, useCopyToClipboard: vi.fn(actual.useCopyToClipboard) };
+  // A mock drops the hook's generic signature, which the module type keeps.
+  const useCopyToClipboard = vi.fn(actual.useCopyToClipboard) as typeof actual.useCopyToClipboard;
+  return { ...actual, useCopyToClipboard };
 });
 
 vi.mock(
