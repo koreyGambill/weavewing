@@ -59,6 +59,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           worktreePath: state.folder,
           branch: state.git ? "feature" : null,
           pullRequests: state.pullRequests,
+          lineage: { parentThreadId: null },
         }) as never,
   useServerConfigs: (() =>
     new Map(
