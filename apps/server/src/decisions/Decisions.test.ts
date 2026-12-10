@@ -441,11 +441,13 @@ it.effect(
         shown: [fromSibling.id, fromElsewhere.id],
       });
       expect(overview.newThread.estimatedTokens).toBeGreaterThan(0);
-      for (const read of [
-        decisions.overview({ threadId: ThreadId.make("missing") }),
-        decisions.history({ threadId: ThreadId.make("missing") }),
-      ])
-        expect(yield* Effect.flip(read)).toMatchObject({ code: "not_found" });
+      const missing = ThreadId.make("missing");
+      expect(yield* Effect.flip(decisions.overview({ threadId: missing }))).toMatchObject({
+        code: "not_found",
+      });
+      expect(yield* Effect.flip(decisions.history({ threadId: missing }))).toMatchObject({
+        code: "not_found",
+      });
     }).pipe(Effect.provide(layer)),
 );
 
