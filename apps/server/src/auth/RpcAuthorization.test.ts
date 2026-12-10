@@ -46,6 +46,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadWorkspaceGet,
       WS_METHODS.threadRecordRead,
       WS_METHODS.threadRecordPreview,
+      WS_METHODS.decisionsList,
       WS_METHODS.threadTimelineGet,
       WS_METHODS.threadListRead,
       WS_METHODS.channelsSubscribe,
@@ -82,11 +83,15 @@ describe("RPC authorization scopes", () => {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
   });
 
-  it("requires operate scope on both the client and server for thread record edits", () => {
+  it("requires operate scope on both the client and server for thread record and decision edits", () => {
     for (const method of [
       WS_METHODS.threadRecordAdd,
       WS_METHODS.threadRecordRevise,
       WS_METHODS.threadRecordRetire,
+      WS_METHODS.decisionsConfirm,
+      WS_METHODS.decisionsCorrect,
+      WS_METHODS.decisionsDiscard,
+      WS_METHODS.decisionsReplace,
     ]) {
       expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);

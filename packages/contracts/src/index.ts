@@ -81,6 +81,7 @@ export * from "./artifactQuestions.ts";
 
 export * from "./threadNotes.ts";
 export * from "./threadRecord.ts";
+export * from "./decisions.ts";
 export * from "./threadInsights.ts";
 export * from "./agentContext.ts";
 export * from "./threadMarks.ts";

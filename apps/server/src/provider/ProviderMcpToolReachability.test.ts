@@ -95,6 +95,7 @@ import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
+import * as Decisions from "../decisions/Decisions.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsProcess } from "../vcs/VcsProcess.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
@@ -125,6 +126,7 @@ const NON_ACP_DRIVERS = new Set(["codex", "claudeAgent", "cursor", "pi", "openco
 
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadRecord)({}),
+  Layer.mock(Decisions.Decisions)({}),
   Layer.mock(MonitoringDialogue)({}),
   Layer.mock(XwingEnvironmentPull)({}),
   Layer.mock(NotificationService)({}),

@@ -86,6 +86,16 @@ import {
   ThreadRecordTarget,
 } from "./threadRecord.ts";
 import {
+  Decision,
+  DecisionConfirmInput,
+  DecisionCorrectInput,
+  DecisionDiscardInput,
+  DecisionError,
+  DecisionList,
+  DecisionListInput,
+  DecisionReplaceInput,
+} from "./decisions.ts";
+import {
   ThreadWorkspace,
   ThreadWorkspaceError,
   ThreadWorkspaceGetInput,
@@ -627,6 +637,11 @@ export const WS_METHODS = {
   threadRecordRevise: "threadRecord.revise",
   threadRecordRetire: "threadRecord.retire",
   threadRecordPreview: "threadRecord.preview",
+  decisionsList: "decisions.list",
+  decisionsConfirm: "decisions.confirm",
+  decisionsCorrect: "decisions.correct",
+  decisionsDiscard: "decisions.discard",
+  decisionsReplace: "decisions.replace",
   threadWorkspaceGet: "threadWorkspace.get",
   threadTrackMessage: "threadWorkspace.trackMessage",
   threadUpdateAsk: "threadWorkspace.updateAsk",
@@ -1814,6 +1829,36 @@ const WsThreadRecordPreviewRpc = Rpc.make(WS_METHODS.threadRecordPreview, {
   payload: ThreadRecordTarget,
   success: ThreadRecordPreview,
   error: ThreadRecordError,
+});
+
+const WsDecisionsListRpc = Rpc.make(WS_METHODS.decisionsList, {
+  payload: DecisionListInput,
+  success: DecisionList,
+  error: DecisionError,
+});
+
+const WsDecisionsConfirmRpc = Rpc.make(WS_METHODS.decisionsConfirm, {
+  payload: DecisionConfirmInput,
+  success: Decision,
+  error: DecisionError,
+});
+
+const WsDecisionsCorrectRpc = Rpc.make(WS_METHODS.decisionsCorrect, {
+  payload: DecisionCorrectInput,
+  success: Decision,
+  error: DecisionError,
+});
+
+const WsDecisionsDiscardRpc = Rpc.make(WS_METHODS.decisionsDiscard, {
+  payload: DecisionDiscardInput,
+  success: Decision,
+  error: DecisionError,
+});
+
+const WsDecisionsReplaceRpc = Rpc.make(WS_METHODS.decisionsReplace, {
+  payload: DecisionReplaceInput,
+  success: Decision,
+  error: DecisionError,
 });
 const WsThreadNotesSaveRpc = Rpc.make(WS_METHODS.threadNotesSave, {
   payload: ThreadNotesSaveInput,
@@ -3009,6 +3054,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadRecordReviseRpc,
   WsThreadRecordRetireRpc,
   WsThreadRecordPreviewRpc,
+  WsDecisionsListRpc,
+  WsDecisionsConfirmRpc,
+  WsDecisionsCorrectRpc,
+  WsDecisionsDiscardRpc,
+  WsDecisionsReplaceRpc,
   WsThreadNotesSaveRpc,
   WsThreadNotesSettingsRpc,
   WsThreadNotesUpdateSettingsRpc,

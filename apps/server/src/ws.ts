@@ -7,6 +7,7 @@ import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
+import * as Decisions from "./decisions/Decisions.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import { OrchestrationDispatchCommandError } from "@weave/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -1551,6 +1552,7 @@ export const layerWsRpc = (
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
       const threadRecord = yield* ThreadRecord.ThreadRecord;
+      const decisions = yield* Decisions.Decisions;
       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
       const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
       const keybindings = yield* Keybindings.Keybindings;
@@ -3209,6 +3211,11 @@ export const layerWsRpc = (
         [WS_METHODS.threadRecordRevise]: (input) => threadRecord.revise(input, "user"),
         [WS_METHODS.threadRecordRetire]: (input) => threadRecord.retire(input, "user"),
         [WS_METHODS.threadRecordPreview]: ({ threadId }) => threadRecord.preview(threadId),
+        [WS_METHODS.decisionsList]: (input) => decisions.list(input),
+        [WS_METHODS.decisionsConfirm]: (input) => decisions.confirm(input),
+        [WS_METHODS.decisionsCorrect]: (input) => decisions.correct(input),
+        [WS_METHODS.decisionsDiscard]: (input) => decisions.discard(input),
+        [WS_METHODS.decisionsReplace]: (input) => decisions.replace(input),
         [WS_METHODS.threadNotesSave]: (input) => threadNotes.save(input),
         [WS_METHODS.threadNotesSettings]: () => threadNotes.settings(),
         [WS_METHODS.threadNotesUpdateSettings]: (input) => threadNotes.updateSettings(input),

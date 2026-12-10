@@ -42,6 +42,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadRecordAdd]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadRecordRevise]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadRecordRetire]: AuthOrchestrationOperateScope,
+  [WS_METHODS.decisionsConfirm]: AuthOrchestrationOperateScope,
+  [WS_METHODS.decisionsCorrect]: AuthOrchestrationOperateScope,
+  [WS_METHODS.decisionsDiscard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.decisionsReplace]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesSaveImage]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesUpdateSettings]: AuthEnvironmentMaintainScope,
   // Moving a thread closes its idle terminals and provider sessions in the old checkout.

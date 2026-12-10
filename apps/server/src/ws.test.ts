@@ -11,6 +11,7 @@ import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
+import * as Decisions from "./decisions/Decisions.ts";
 import * as SecretResolver from "@weave/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -944,6 +945,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadRecord.ThreadRecord)({}),
+  Layer.mock(Decisions.Decisions)({}),
   Layer.mock(NotificationService.NotificationService)({}),
   Layer.mock(Groups.GroupService)({}),
   Layer.mock(MessageFollowUpService.MessageFollowUpService)({}),
