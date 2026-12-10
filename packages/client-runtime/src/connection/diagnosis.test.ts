@@ -86,6 +86,28 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
+  it("names an expired session and asks to pair again only when the host reported it", () => {
+    const reported = new ConnectionBlockedError({
+      reason: "session-expired",
+      detail: "This device's session expired. Pair this device again.",
+      hop: "server",
+    });
+    const diagnosis = diagnose(backoff(reported));
+    expect(diagnosis?.headline).toBe("This device's session on Mac mini expired");
+    expect(diagnosis?.steps).toEqual([
+      "Pair this device with Mac mini again, using a new pairing link or code from Weavewing on Mac mini.",
+      "If pairing again does not help, copy the diagnostics.",
+    ]);
+    expect(diagnosis?.facts).toContainEqual(["Cause", "session-expired"]);
+
+    const unlocated = new ConnectionBlockedError({
+      reason: "session-expired",
+      detail: "This device's session expired. Pair this device again.",
+    });
+    expect(diagnose(backoff(unlocated))?.headline).toBe("Weavewing on Mac mini did not answer");
+    expect(diagnose(backoff(unlocated))?.steps.join(" ")).not.toContain("Pair this device");
+  });
+
   it("asks to pair again with more access when the host refuses the credential's access", () => {
     const failure = new ConnectionBlockedError({
       reason: "permission",

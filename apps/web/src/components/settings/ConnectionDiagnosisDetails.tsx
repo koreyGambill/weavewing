@@ -31,11 +31,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   );
   const phase = environment.connection.phase;
   const diagnosis =
-    environment.entry.enabled &&
-    phase !== "connected" &&
-    phase !== "unsupported" &&
-    // An expired session names its own cause and action; hops add nothing.
-    phase !== "session-expired"
+    environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
       ? presentConnectionDiagnosis({
           hostLabel: environment.label,
           state,

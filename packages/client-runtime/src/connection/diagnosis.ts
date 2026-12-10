@@ -50,7 +50,9 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
 // a cancelled SSH setup, never reached the host, so pairing again would not help it.
 function rejected(located: Located, failure: ConnectionAttemptError | null) {
   if (located.guessed) return null;
-  return failure?.reason === "authentication" || failure?.reason === "permission"
+  return failure?.reason === "authentication" ||
+    failure?.reason === "permission" ||
+    failure?.reason === "session-expired"
     ? failure.reason
     : null;
 }
@@ -68,9 +70,15 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
     case "device":
       return "This device could not prepare the connection";
     case "server":
-      return rejected(located, failure) !== null
-        ? `${PRODUCT_NAME} on ${host} did not accept this device`
-        : `${PRODUCT_NAME} on ${host} did not answer`;
+      switch (rejected(located, failure)) {
+        case "session-expired":
+          return `This device's session on ${host} expired`;
+        case "authentication":
+        case "permission":
+          return `${PRODUCT_NAME} on ${host} did not accept this device`;
+        case null:
+          return `${PRODUCT_NAME} on ${host} did not answer`;
+      }
   }
 }
 
@@ -90,7 +98,10 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
         `If it keeps failing, remove ${host} from this device and add it again.`,
       ];
     case "server":
-      if (rejected(located, failure) === "authentication") {
+      if (
+        rejected(located, failure) === "authentication" ||
+        rejected(located, failure) === "session-expired"
+      ) {
         return [
           `Pair this device with ${host} again, using a new pairing link or code from ${PRODUCT_NAME} on ${host}.`,
           "If pairing again does not help, copy the diagnostics.",

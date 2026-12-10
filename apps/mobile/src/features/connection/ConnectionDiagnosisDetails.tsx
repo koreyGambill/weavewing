@@ -31,10 +31,7 @@ export function useConnectionDiagnosis(
   );
   if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
   const phase = presentation.connection.phase;
-  // These phases name their own cause and action, so a hop-by-hop diagnosis adds nothing.
-  if (phase === "connected" || phase === "unsupported" || phase === "session-expired") {
-    return { diagnosis: null, state };
-  }
+  if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
   const diagnosis = presentConnectionDiagnosis({
     hostLabel: presentation.entry.target.label,
     state,
