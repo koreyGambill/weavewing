@@ -11,7 +11,7 @@ layer("136_ScheduledTaskWakes", (it) => {
   it.effect("flags agents' pending one-offs as wakes, clears only successful spent ones", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 133 });
+      yield* runMigrations({ toMigrationInclusive: 135 });
       const once = { type: "once", runAt: "2026-12-10T14:00:00.000Z" };
       const wait = {
         type: "interval",
