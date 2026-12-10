@@ -36,9 +36,11 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import {
+  ScheduledTaskRunAt,
   ScheduledTaskRunStatus,
   ScheduledTaskAgentUpsertSchedule,
   ScheduledTaskSchedule,
+  ScheduledTaskWakeWhen,
 } from "./scheduledTask.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import {
@@ -92,7 +94,7 @@ const OrchestratorMcpSchedule = Schema.Union([
   OrchestratorMcpScheduleFromJsonString,
 ]).annotate({
   description:
-    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, {type:'once',runAt}, {type:'webhook'}, or {type:'event',event}.",
+    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, {type:'once',runAt} (new thread only), {type:'webhook'}, or {type:'event',event}.",
 });
 
 const OrchestratorMcpTargetOptionsFromRecord = Schema.Record(
@@ -1191,6 +1193,46 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
+
+const OrchestratorMcpWakeWhen = Schema.Union([
+  ScheduledTaskWakeWhen,
+  Schema.fromJsonString(ScheduledTaskWakeWhen).annotate({
+    description: "JSON-text condition. Prefer the object form.",
+  }),
+]);
+
+export const OrchestratorMcpSetWakeInput = Schema.Struct({
+  prompt: OrchestratorMcpPrompt.annotate({
+    description: "The message this thread gets when it wakes: what to check or do then.",
+  }),
+  at: Schema.optional(ScheduledTaskRunAt).annotate({
+    description: "Wake at this ISO time with offset.",
+  }),
+  when: Schema.optional(OrchestratorMcpWakeWhen),
+  title: Schema.optional(OrchestratorMcpTitle),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpSetWakeInput = typeof OrchestratorMcpSetWakeInput.Type;
+
+export const OrchestratorMcpWake = Schema.Struct({
+  wakeId: ScheduledTaskId,
+  title: Schema.String,
+  at: Schema.optional(Schema.String),
+  when: Schema.optional(ScheduledTaskWakeWhen),
+});
+export type OrchestratorMcpWake = typeof OrchestratorMcpWake.Type;
+
+export const OrchestratorMcpCancelWakeInput = Schema.Struct({
+  wakeId: Schema.optional(ScheduledTaskId).annotate({
+    description: "Omitted: cancel every wake this thread set.",
+  }),
+});
+export type OrchestratorMcpCancelWakeInput = typeof OrchestratorMcpCancelWakeInput.Type;
+
+export const OrchestratorMcpCancelWakeResult = Schema.Struct({
+  cancelled: Schema.Array(ScheduledTaskId),
+});
+export type OrchestratorMcpCancelWakeResult = typeof OrchestratorMcpCancelWakeResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",

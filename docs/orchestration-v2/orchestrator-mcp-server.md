@@ -476,6 +476,14 @@ Explicit `bindToCurrentThread: true` without a caller thread in that project
 is rejected. Pausing uses `schedule_task` with `scheduledTaskId` and `enabled: false`;
 deletion is permanent.
 
+Agents' `schedule_task` accepts only recurring triggers. A one-time run or a
+wait is a wake: `set_wake` wakes the caller's own thread once, at an `at` time
+or `when` a thread or delegated task finishes or a ref lands on local main.
+A wake is stored as a scheduled task flagged `wake`, is deleted once it fires,
+and is left out of `list_scheduled_tasks` and the Automations tool; the
+composer shows a thread's pending wakes. `cancel_wake` deletes one wake, or
+every wake the thread set.
+
 ## Delegated Task Lifecycle
 
 The MCP server is a command ingress into V2. It does not call provider adapters

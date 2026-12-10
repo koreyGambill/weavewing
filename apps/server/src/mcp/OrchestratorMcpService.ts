@@ -52,6 +52,10 @@ import {
   type OrchestratorMcpScheduleReview,
   type OrchestratorMcpScheduleTaskInput,
   type OrchestratorMcpScheduleTaskResult,
+  type OrchestratorMcpCancelWakeInput,
+  type OrchestratorMcpCancelWakeResult,
+  type OrchestratorMcpSetWakeInput,
+  type OrchestratorMcpWake,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
@@ -77,6 +81,7 @@ import {
   type ProviderOptionSelection,
   ProviderRequestKind,
   type RuntimeMode,
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
   type ScheduledTask,
   type ScheduledTaskReviewAgent,
   DEFAULT_REVIEW_TARGETS,
@@ -302,6 +307,15 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeleteScheduledTaskInput,
   ) => Effect.Effect<OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpFailure>;
+  /** Wakes the caller's own thread once, at a time or on an event; it is deleted once it fires. */
+  readonly setWake: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpSetWakeInput,
+  ) => Effect.Effect<OrchestratorMcpWake, OrchestratorMcpFailure>;
+  readonly cancelWake: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpCancelWakeInput,
+  ) => Effect.Effect<OrchestratorMcpCancelWakeResult, OrchestratorMcpFailure>;
   /** Only status reaches the agent, never this value. */
   readonly requestSecret: (
     scope: McpInvocationScope,
@@ -395,6 +409,27 @@ function scheduleLimitsSummary(grant: ScheduledTaskGrant): OrchestratorMcpSchedu
         }),
     ...(grant.maxRunsPerHour === undefined ? {} : { maxRunsPerHour: grant.maxRunsPerHour }),
   };
+}
+
+function wakeSummary(task: ScheduledTask): OrchestratorMcpWake {
+  const { schedule } = task;
+  return {
+    wakeId: task.id,
+    title: task.title,
+    ...(schedule.type === "once" ? { at: schedule.runAt } : {}),
+    ...(schedule.type === "interval" && schedule.wakeWhen !== undefined
+      ? { when: schedule.wakeWhen }
+      : {}),
+  };
+}
+
+/** The first line of a prompt, as a title for a task saved without one. */
+function titleFromPrompt(prompt: string, fallback: string): string {
+  // Never end on a lone high surrogate, which renders as a broken character.
+  const derived = (prompt.split("\n")[0]?.trim() ?? "")
+    .slice(0, 80)
+    .replace(/[\uD800-\uDBFF]$/, "");
+  return derived.length > 0 ? derived : fallback;
 }
 
 function scheduledTaskSummary(task: ScheduledTask): OrchestratorMcpScheduledTask {
@@ -2746,6 +2781,8 @@ const make = Effect.gen(function* () {
 
   const reviewNeedsNoThread =
     "A review reads threads and posts nowhere; set bindToCurrentThread=false.";
+  const onceInThreadIsWake =
+    "A one-time run in this thread is a wake: call set_wake. For a one-time run in a new thread, set bindToCurrentThread=false.";
 
   /** A review keeps its stored targets and delivery when its rules change. */
   const reviewAgent = (
@@ -2859,6 +2896,9 @@ const make = Effect.gen(function* () {
           "`useProjectRoot` needs an unbound task. Set `bindToCurrentThread` to false to run in the project checkout.",
         );
       }
+      if (bindToCurrentThread && input.schedule.type === "once") {
+        return yield* failure("invalid_request", onceInThreadIsWake);
+      }
       const commandId =
         input.clientRequestId === undefined
           ? undefined
@@ -2885,11 +2925,7 @@ const make = Effect.gen(function* () {
           parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project)),
           input.target,
         ));
-      // Never end on a lone high surrogate, which renders as a broken character.
-      const derivedTitle = (input.prompt.split("\n")[0]?.trim() ?? "")
-        .slice(0, 80)
-        .replace(/[\uD800-\uDBFF]$/, "");
-      const title = input.title ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
+      const title = input.title ?? titleFromPrompt(input.prompt, "Scheduled task");
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -2947,6 +2983,7 @@ const make = Effect.gen(function* () {
           tasks: tasks
             .filter(
               (task) =>
+                task.wake !== true &&
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )
@@ -2993,6 +3030,13 @@ const make = Effect.gen(function* () {
               : null;
         if (input.review !== undefined && threadId !== null) {
           return yield* failure("invalid_request", reviewNeedsNoThread);
+        }
+        if (
+          threadId !== null &&
+          (input.schedule ?? existing.schedule).type === "once" &&
+          (input.schedule !== undefined || input.bindToCurrentThread !== undefined)
+        ) {
+          return yield* failure("invalid_request", onceInThreadIsWake);
         }
         const modelSelection = yield* resolveScheduledTaskModel(
           existing.projectId,
@@ -3069,6 +3113,85 @@ const make = Effect.gen(function* () {
         return { scheduledTaskId: existing.id, deleted: true };
       },
     ),
+    setWake: Effect.fn("OrchestratorMcpService.setWake")(function* (scope, input) {
+      yield* checkLimits(scope.thread?.threadId, (limits, id) => limits.refuseScheduling(id));
+      const { parent } = yield* loadThreadCaller(scope, "set_wake");
+      const schedule: ScheduledTaskUpsertInput["schedule"] | undefined =
+        input.when === undefined
+          ? input.at === undefined
+            ? undefined
+            : { type: "once", runAt: input.at }
+          : input.at === undefined
+            ? { type: "interval", everyMs: MIN_SCHEDULED_TASK_INTERVAL_MS, wakeWhen: input.when }
+            : undefined;
+      if (schedule === undefined) {
+        return yield* failure("invalid_request", "Pass exactly one of `at` or `when`.");
+      }
+      const commandId =
+        input.clientRequestId === undefined
+          ? undefined
+          : stableCommandId({ scope, requestKey: input.clientRequestId, operation: "set-wake" });
+      const { thread } = parent;
+      const { task } = yield* scheduledTasks
+        .upsert({
+          title: input.title ?? titleFromPrompt(input.prompt, "Wake"),
+          prompt: input.prompt,
+          enabled: true,
+          schedule,
+          projectId: thread.projectId,
+          threadId: thread.id,
+          threadMode: "continue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          createdBy: "agent",
+          creationSource: "mcp",
+          wake: true,
+          ...(commandId === undefined ? {} : { commandId }),
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not set wake: ${error.message}`),
+          ),
+        );
+      return wakeSummary(task);
+    }),
+    cancelWake: Effect.fn("OrchestratorMcpService.cancelWake")(function* (scope, input) {
+      const { parent } = yield* loadThreadCaller(scope, "cancel_wake");
+      const { tasks } = yield* scheduledTasks
+        .list()
+        .pipe(
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not load wakes: ${error.message}`),
+          ),
+        );
+      const wakes = tasks.filter(
+        (task) =>
+          task.wake === true &&
+          task.threadId === parent.thread.id &&
+          (input.wakeId === undefined || task.id === input.wakeId),
+      );
+      if (input.wakeId !== undefined && wakes.length === 0) {
+        return yield* failure(
+          "task_not_found",
+          `Wake ${input.wakeId} is not pending on this thread. It may have fired already.`,
+        );
+      }
+      yield* Effect.forEach(
+        wakes,
+        (wake) =>
+          scheduledTasks
+            .delete({ id: wake.id })
+            .pipe(
+              Effect.mapError((error) =>
+                failure("orchestration_error", `Could not cancel wake: ${error.message}`),
+              ),
+            ),
+        { discard: true },
+      );
+      return { cancelled: wakes.map((wake) => wake.id) };
+    }),
     requestSecret: Effect.fn("OrchestratorMcpService.requestSecret")(function* (scope, input) {
       const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "request_secret");
       const threadId = threadScope.thread.threadId;

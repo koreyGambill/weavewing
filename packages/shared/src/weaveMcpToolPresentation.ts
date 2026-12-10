@@ -176,6 +176,8 @@ const WEAVE_MCP_TOOLS: Readonly<Record<string, WeaveMcpToolDefinition>> = {
     ["Delete", "Deleting", "Requested deletion of", "a scheduled task"],
     "schedule-delete",
   ),
+  set_wake: tool(["Set", "Setting", "Set", "a wake"], "schedule-create"),
+  cancel_wake: tool(["Cancel", "Canceling", "Canceled", "a wake"], "schedule-delete"),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "Weave threads"], "thread-create"),
   weave_thread_start: tool(["Start", "Starting", "Started", "a Weave thread"], "thread-create"),

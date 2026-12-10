@@ -6190,3 +6190,212 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 });
+
+describe("OrchestratorMcpService wakes", () => {
+  const threadId = ThreadId.make("thread:wake");
+  const projectId = ProjectId.make("project:wake");
+  const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+  const scope: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:wake"),
+    requestNamespace: "provider-session:wake",
+    thread: {
+      threadId,
+      providerSessionId: "provider-session:wake",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+  const stored = (id: string, overrides: Partial<ScheduledTask>): ScheduledTask => ({
+    id: ScheduledTaskId.make(id),
+    title: id,
+    prompt: "Check back",
+    enabled: true,
+    schedule: { type: "once", runAt: "2026-12-10T14:00:00.000Z" },
+    projectId,
+    threadId,
+    threadMode: "continue",
+    workspaceStrategy: { type: "root" },
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "agent",
+    creationSource: "mcp",
+    createdAt: "2026-12-09T00:00:00.000Z",
+    updatedAt: "2026-12-09T00:00:00.000Z",
+    nextRunAt: "2026-12-10T14:00:00.000Z",
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+    wake: true,
+    ...overrides,
+  });
+  const run = <A, E>(
+    initial: ReadonlyArray<ScheduledTask>,
+    program: (mcp: OrchestratorMcpService.OrchestratorMcpService["Service"]) => Effect.Effect<A, E>,
+  ) =>
+    Effect.gen(function* () {
+      const tasks = yield* Ref.make(initial);
+      const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                id: threadId,
+                projectId,
+                modelSelection,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              },
+              runs: [],
+            } as never),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({
+              id: projectId,
+              workspaceRoot: "/repo/wake",
+              defaultModelSelection: modelSelection,
+            } as never),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Ref.get(tasks).pipe(Effect.map((all) => ({ tasks: all }))),
+          upsert: (input) => {
+            const task = stored("scheduled-task:new", {
+              title: input.title,
+              schedule: input.schedule as ScheduledTask["schedule"],
+            });
+            return Ref.update(inputs, (all) => [...all, input]).pipe(Effect.as({ task }));
+          },
+          delete: ({ id }) =>
+            Ref.update(tasks, (all) => all.filter((task) => task.id !== id)).pipe(
+              Effect.as({ id }),
+            ),
+        }),
+      );
+      const result = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+        Effect.flatMap((mcp) => Effect.exit(program(mcp))),
+        Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
+      );
+      return { result, inputs: yield* Ref.get(inputs), tasks: yield* Ref.get(tasks) };
+    });
+
+  it.effect("sets a wake on the caller's own thread at a time or on an event", () =>
+    Effect.gen(function* () {
+      const when = { type: "task_finished", task: "review" } as const;
+      const { result, inputs } = yield* run([], (mcp) =>
+        Effect.all([
+          mcp.setWake(scope, { prompt: "Check the deploy", at: "2026-12-10T14:00:00Z" }),
+          mcp.setWake(scope, { prompt: "Merge after review", when }),
+        ]),
+      );
+      assert.isTrue(Exit.isSuccess(result));
+      assert.deepEqual(
+        inputs.map((input) => ({
+          title: input.title,
+          schedule: input.schedule,
+          threadId: input.threadId,
+          threadMode: input.threadMode,
+          wake: input.wake,
+        })),
+        [
+          {
+            title: "Check the deploy",
+            schedule: { type: "once", runAt: "2026-12-10T14:00:00Z" },
+            threadId,
+            threadMode: "continue",
+            wake: true,
+          },
+          {
+            title: "Merge after review",
+            schedule: { type: "interval", everyMs: 60_000, wakeWhen: when },
+            threadId,
+            threadMode: "continue",
+            wake: true,
+          },
+        ],
+      );
+      assert.deepEqual(Exit.isSuccess(result) && result.value[1].when, when);
+    }),
+  );
+
+  it.effect.each([
+    { name: "neither a time nor an event", input: {} },
+    {
+      name: "both a time and an event",
+      input: { at: "2026-12-10T14:00:00Z", when: { type: "task_finished", task: "x" } as const },
+    },
+  ])("refuses a wake with $name", ({ input }) =>
+    Effect.gen(function* () {
+      const { result, inputs } = yield* run([], (mcp) =>
+        mcp.setWake(scope, { prompt: "Check back", ...input }).pipe(Effect.flip),
+      );
+      assert.equal(Exit.isSuccess(result) && result.value.code, "invalid_request");
+      assert.deepEqual(inputs, []);
+    }),
+  );
+
+  it.effect("refuses a one-time task in the caller's thread and points to set_wake", () =>
+    Effect.gen(function* () {
+      const once = { type: "once", runAt: "2026-12-10T14:00:00Z" } as const;
+      const { result, inputs } = yield* run([], (mcp) =>
+        Effect.gen(function* () {
+          const bound = yield* mcp
+            .scheduleTask(scope, { prompt: "Check back", schedule: once })
+            .pipe(Effect.flip);
+          return bound.message;
+        }),
+      );
+      assert.include(Exit.isSuccess(result) ? result.value : "", "set_wake");
+      assert.deepEqual(inputs, []);
+    }),
+  );
+
+  it.effect("keeps wakes out of scheduled tasks and cancels only this thread's", () =>
+    Effect.gen(function* () {
+      const first = stored("wake:first", {});
+      const second = stored("wake:second", {});
+      const elsewhere = stored("wake:elsewhere", { threadId: ThreadId.make("thread:other") });
+      const rule = stored("rule", {
+        schedule: { type: "interval", everyMs: 3_600_000 },
+        wake: undefined,
+      });
+      const { result, tasks } = yield* run([first, second, elsewhere, rule], (mcp) =>
+        Effect.gen(function* () {
+          const listed = yield* mcp.listScheduledTasks(scope, {});
+          const one = yield* mcp.cancelWake(scope, { wakeId: first.id });
+          const foreign = yield* mcp.cancelWake(scope, { wakeId: elsewhere.id }).pipe(Effect.flip);
+          const rest = yield* mcp.cancelWake(scope, {});
+          return {
+            listed: listed.tasks.map((task) => task.scheduledTaskId),
+            one: one.cancelled,
+            foreign: foreign.code,
+            rest: rest.cancelled,
+          };
+        }),
+      );
+      assert.deepEqual(Exit.isSuccess(result) && result.value, {
+        listed: [rule.id],
+        one: [first.id],
+        foreign: "task_not_found",
+        rest: [second.id],
+      });
+      assert.deepEqual(
+        tasks.map((task) => task.id),
+        [elsewhere.id, rule.id],
+      );
+    }),
+  );
+});
