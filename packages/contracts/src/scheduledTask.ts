@@ -51,7 +51,7 @@ export const ScheduledTaskWakeWhen = Schema.Union([
   }),
 ]).annotate({
   description:
-    "Thread completion, own delegated task id/title completion, or ref merged into local main (default main). Thread and task wakes fire on the event; git is checked every minute and its ref pinned at registration.",
+    "Thread done, own delegated task (id or title) done, or ref merged into local main (default main). Git is checked each minute, its ref pinned when set.",
 });
 export type ScheduledTaskWakeWhen = typeof ScheduledTaskWakeWhen.Type;
 

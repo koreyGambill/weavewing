@@ -234,7 +234,7 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
 
 const SetWakeTool = Tool.make("set_wake", {
   description:
-    "Wake this thread once, to check back later or resume after a wait: at `at` (ISO time with offset), or `when` a thread finishes {type:'thread_finished',threadId}, your delegated task finishes {type:'task_finished',task: id or title}, or a ref lands on local main {type:'git_landed',repoPath,ref,main?}. `prompt` is the message this thread gets then. A wake is not an automation: it is deleted once it fires. Report the wake time or condition.",
+    "Wake this thread once, to check back or resume after a wait: `at` a time, or `when` a thread, your delegated task or a ref landing on local main finishes. `prompt` is the message you get then. Not an automation: deleted once it fires. Report when it fires.",
   parameters: OrchestratorMcpSetWakeInput,
   success: OrchestratorMcpWake,
   failure: OrchestratorMcpFailure,
@@ -246,7 +246,7 @@ const SetWakeTool = Tool.make("set_wake", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const CancelWakeTool = Tool.make("cancel_wake", {
-  description: "Cancel a pending wake this thread set, or all of them when `wakeId` is omitted.",
+  description: "Cancel a pending wake on this thread, or all of them.",
   parameters: OrchestratorMcpCancelWakeInput,
   success: OrchestratorMcpCancelWakeResult,
   failure: OrchestratorMcpFailure,

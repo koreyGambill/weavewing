@@ -1203,10 +1203,10 @@ const OrchestratorMcpWakeWhen = Schema.Union([
 
 export const OrchestratorMcpSetWakeInput = Schema.Struct({
   prompt: OrchestratorMcpPrompt.annotate({
-    description: "The message this thread gets when it wakes: what to check or do then.",
+    description: "What to check or do on waking.",
   }),
   at: Schema.optional(ScheduledTaskRunAt).annotate({
-    description: "Wake at this ISO time with offset.",
+    description: "ISO time with offset.",
   }),
   when: Schema.optional(OrchestratorMcpWakeWhen),
   title: Schema.optional(OrchestratorMcpTitle),
@@ -1224,7 +1224,7 @@ export type OrchestratorMcpWake = typeof OrchestratorMcpWake.Type;
 
 export const OrchestratorMcpCancelWakeInput = Schema.Struct({
   wakeId: Schema.optional(ScheduledTaskId).annotate({
-    description: "Omitted: cancel every wake this thread set.",
+    description: "Omitted: all.",
   }),
 });
 export type OrchestratorMcpCancelWakeInput = typeof OrchestratorMcpCancelWakeInput.Type;
