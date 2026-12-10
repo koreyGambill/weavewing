@@ -19,7 +19,12 @@ export function ViewCount({
   warning?: boolean;
   mark: ViewCountProps["mark"];
 }) {
-  if (!mark) return <MenuItemDetail>{children}</MenuItemDetail>;
+  if (!mark)
+    return (
+      <MenuItemDetail>
+        {warning ? <span className="text-warning-foreground">{children}</span> : children}
+      </MenuItemDetail>
+    );
   if (mark === "dot" || typeof children === "string") {
     return (
       <span
