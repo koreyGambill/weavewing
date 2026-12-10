@@ -73,7 +73,11 @@ it.effect("publishes each mock with the shared stylesheet and stores the group w
   const h = harness();
   return Effect.gen(function* () {
     const designChoices = yield* DesignChoices.DesignChoices;
-    expect(yield* designChoices.ask(input)).toEqual({ groupId: "G1", questionIds: ["Q1", "Q2"] });
+    expect(yield* designChoices.ask(input)).toEqual({
+      groupId: "G1",
+      questionIds: ["Q1", "Q2"],
+      mockAttachmentIds: ["thread-design-page1", "thread-design-page2", "thread-design-page3"],
+    });
     expect(h.stored).toHaveLength(3);
     for (const page of h.stored) {
       expect(page).toMatch(/^<!doctype html>.*<style>\.card\{padding:8px\}<\/style><\/head><body>/);

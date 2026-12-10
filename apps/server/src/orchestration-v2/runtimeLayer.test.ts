@@ -1195,6 +1195,83 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect("deleting a thread removes its design mocks and keeps those a live fork shows", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const projectId = ProjectId.make("design-mock-project");
+      const sourceThreadId = ThreadId.make("design-mock-source");
+      const forkThreadId = ThreadId.make("design-mock-fork");
+      yield* projects.create({
+        commandId: CommandId.make("design-mock-project"),
+        projectId,
+        title: "Design family",
+        workspaceRoot: "/work/design-mock",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("design-mock-create"),
+        threadId: sourceThreadId,
+        projectId,
+        title: "Design source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const inherited = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "design-inherited",
+        ordinal: 1,
+        designMock: true,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("design-mock-fork"),
+        sourceThreadId,
+        targetThreadId: forkThreadId,
+        sourcePoint: { type: "run", runId: inherited.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const forkMock = yield* writeHtmlRenderRun({
+        threadId: forkThreadId,
+        key: "design-fork",
+        ordinal: 1,
+        designMock: true,
+      });
+      const later = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "design-later",
+        ordinal: 2,
+        designMock: true,
+      });
+      const deleteThread = (threadId: ThreadId) =>
+        orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`design-mock-delete:${threadId}`),
+          threadId,
+        });
+      const mocksOnDisk = Effect.gen(function* () {
+        yield* worker.drain();
+        return yield* Effect.forEach([inherited, forkMock, later], (page) =>
+          fileSystem.exists(page.pagePath),
+        );
+      });
+
+      // The live fork shows the source's first run, so that run's mock stays.
+      yield* deleteThread(sourceThreadId);
+      assert.deepEqual(yield* mocksOnDisk, [true, true, false]);
+      yield* deleteThread(forkThreadId);
+      assert.deepEqual(yield* mocksOnDisk, [false, false, false]);
+    }),
+  );
+
   it.effect("deleted sources keep the html_render pages any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
@@ -3785,6 +3862,8 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   readonly threadId: ThreadId;
   readonly key: string;
   readonly ordinal: number;
+  /** Publishes the page as a design_ask mock instead of an html_render page. */
+  readonly designMock?: true;
 }) {
   const eventSink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
@@ -3865,12 +3944,16 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
           startedAt: now,
           completedAt: now,
           updatedAt: now,
-          toolName: "mcp__weave__html_render",
+          toolName: input.designMock ? "mcp__weave__design_ask" : "mcp__weave__html_render",
           input: {},
           output: [
             {
               type: "text",
-              text: JSON.stringify({ htmlRender: { attachmentId, title: "Page", height: 300 } }),
+              text: JSON.stringify(
+                input.designMock
+                  ? { group: "G1", questionIds: ["Q1"], mocks: [attachmentId] }
+                  : { htmlRender: { attachmentId, title: "Page", height: 300 } },
+              ),
             },
           ],
         },

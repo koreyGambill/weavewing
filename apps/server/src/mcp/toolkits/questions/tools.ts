@@ -82,7 +82,12 @@ export const QuestionToolkit = Toolkit.make(
       css: ThreadDesignAskInput.fields.css,
       choices: ThreadDesignAskInput.fields.choices,
     }),
-    success: Schema.Struct({ group: Schema.String, questionIds: Schema.Array(Schema.String) }),
+    // The mock ids let thread deletion find the pages, as it finds html_render's.
+    success: Schema.Struct({
+      group: Schema.String,
+      questionIds: Schema.Array(Schema.String),
+      mocks: Schema.Array(Schema.String),
+    }),
   })
     .annotate(Tool.Readonly, true)
     .annotate(Tool.Destructive, false)

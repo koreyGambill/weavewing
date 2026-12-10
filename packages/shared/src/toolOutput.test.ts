@@ -6,6 +6,7 @@ import {
   filedTasksFromToolItem,
   MAX_TOOL_OUTPUT_IMAGES,
   mcpToolResultOutput,
+  designMocksFromToolItem,
   questionIdsFromToolItem,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -59,6 +60,18 @@ describe("compactDynamicToolOutput", () => {
     expect(
       questionIdsFromToolItem({ toolName: "mcp__weave__design_ask", output: designed }),
     ).toEqual(["Q5", "Q6"]);
+  });
+
+  it("keeps the mock pages a design_ask call published so deleting its thread removes them", () => {
+    const output = [
+      { type: "text", text: JSON.stringify({ group: "G1", questionIds: ["Q1"], mocks: ["a", 7] }) },
+    ];
+    const toolName = "mcp__weave__design_ask";
+    expect(designMocksFromToolItem({ toolName, output })).toEqual(["a"]);
+    expect(designMocksFromToolItem({ toolName: "mcp__weave__question_ask", output })).toEqual([]);
+    expect(designMocksFromToolItem({ toolName, output: { isError: true, mocks: ["a"] } })).toEqual(
+      [],
+    );
     expect(
       compactDynamicToolOutput({ ids: ["Q1", "not a question"] }, "question_ask"),
     ).toBeUndefined();

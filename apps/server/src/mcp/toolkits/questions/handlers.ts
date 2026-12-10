@@ -68,14 +68,14 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
       const threadId = yield* callerThreadId;
       const { limits } = yield* loadCaller();
       const designChoices = yield* DesignChoices.DesignChoices;
-      const { groupId, questionIds } = yield* designChoices
+      const { groupId, questionIds, mockAttachmentIds } = yield* designChoices
         .ask({ ...input, threadId, localImages: limits.runtimeMode === "full-access" })
         .pipe(
           Effect.mapError((error) =>
             error._tag === "ThreadWorkspaceError" ? failure(error) : htmlRenderFailure(error),
           ),
         );
-      return { group: groupId, questionIds };
+      return { group: groupId, questionIds, mocks: mockAttachmentIds };
     }),
   ),
   question_list: McpToolAccess.readsAsCaller(({ all }) =>

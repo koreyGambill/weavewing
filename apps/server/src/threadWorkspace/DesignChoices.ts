@@ -24,7 +24,12 @@ export class DesignChoices extends Context.Service<
     readonly ask: (
       input: ThreadDesignAskInput & { readonly localImages: boolean },
     ) => Effect.Effect<
-      { readonly groupId: string; readonly questionIds: ReadonlyArray<string> },
+      {
+        readonly groupId: string;
+        readonly questionIds: ReadonlyArray<string>;
+        /** The pages it published, which go when the thread is deleted. */
+        readonly mockAttachmentIds: ReadonlyArray<string>;
+      },
       ThreadWorkspaceError | HtmlRender.HtmlRenderPrepareError | HtmlRender.HtmlRenderStoreError
     >;
   }
@@ -65,7 +70,7 @@ const make = Effect.gen(function* () {
         summary: input.summary,
         choices,
       });
-      return { groupId, questionIds };
+      return { groupId, questionIds, mockAttachmentIds: [...published] };
     }).pipe(Effect.onError(() => htmlRender.discard(published)));
   });
 

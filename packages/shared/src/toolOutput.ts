@@ -26,6 +26,8 @@ const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
+// design_ask allows 8 choices of 6 options, each with at most one mock.
+const MAX_DESIGN_MOCKS = 48;
 // Both tools ask thread questions, so clients place each question's card at the call.
 const QUESTION_ASKING_TOOL_NAMES: ReadonlySet<string> = new Set(["question_ask", "design_ask"]);
 // The server prefix: "weave", the display name, or a pre-rename "t3-code" form stored activity still carries.
@@ -92,6 +94,8 @@ interface CompactToolOutput {
   filedTasks?: string[];
   /** The decision a `decision_record` call wrote, so clients place its card at the call. */
   decisionId?: string;
+  /** The mock pages a `design_ask` call published, which go when its thread is deleted. */
+  designMocks?: string[];
 }
 
 function parseResultJson(
@@ -362,6 +366,13 @@ export function compactDynamicToolOutput(
       (toolName != null && DECISION_RECORD_TOOL.test(toolName) ? data.id : undefined);
     if (typeof decisionId === "string" && /^D-[1-9]\d{0,8}$/.test(decisionId))
       output.decisionId = decisionId;
+    if (resolveWeaveMcpToolId(toolName) === "design_ask" && Array.isArray(data.mocks)) {
+      const mocks = data.mocks.flatMap((id) => {
+        const bounded = boundedId(id);
+        return bounded === undefined ? [] : [bounded];
+      });
+      if (mocks.length > 0) output.designMocks = mocks.slice(0, MAX_DESIGN_MOCKS);
+    }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
@@ -434,6 +445,16 @@ export function htmlRenderFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
+}
+
+/** The mock pages a `design_ask` call published; empty when it failed or is another tool. */
+export function designMocksFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): ReadonlyArray<string> {
+  if (resolveWeaveMcpToolId(item.toolName) !== "design_ask") return [];
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  return output?.isError ? [] : (output?.designMocks ?? []);
 }
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */

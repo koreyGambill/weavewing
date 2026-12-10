@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import type { ChatAttachment } from "@weave/contracts";
 import {
+  designMocksFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
@@ -140,10 +141,10 @@ export function threadHtmlRenderAttachmentIds(
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
       previewRecordingIdFromToolItem(item);
-    return attachmentId !== undefined &&
-      parseThreadSegmentFromAttachmentId(attachmentId) === segment
-      ? [attachmentId]
-      : [];
+    return [
+      ...(attachmentId === undefined ? [] : [attachmentId]),
+      ...designMocksFromToolItem(item),
+    ].filter((id) => parseThreadSegmentFromAttachmentId(id) === segment);
   });
 }
 

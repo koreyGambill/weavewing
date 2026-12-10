@@ -109,7 +109,11 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
                 designAsks.push(input);
                 return input.title === "Too big"
                   ? Effect.fail(new HtmlRender.HtmlRenderPageTooLargeError({ sizeBytes: 1 }))
-                  : Effect.succeed({ groupId: "G1", questionIds: ["Q3", "Q4"] });
+                  : Effect.succeed({
+                      groupId: "G1",
+                      questionIds: ["Q3", "Q4"],
+                      mockAttachmentIds: ["question-caller-mock-html"],
+                    });
               }),
           }),
         ),
@@ -154,7 +158,11 @@ const design = {
 it.effect("asks a design group on the calling thread, with local images only for full access", () =>
   Effect.gen(function* () {
     const result = yield* call(design, scope, "design_ask");
-    expect(result.structuredContent).toEqual({ group: "G1", questionIds: ["Q3", "Q4"] });
+    expect(result.structuredContent).toEqual({
+      group: "G1",
+      questionIds: ["Q3", "Q4"],
+      mocks: ["question-caller-mock-html"],
+    });
     expect(designAsks).toEqual([{ ...design, threadId, localImages: false }]);
     const tooBig = yield* call({ ...design, title: "Too big" }, scope, "design_ask");
     expect(tooBig.isError).toBe(true);

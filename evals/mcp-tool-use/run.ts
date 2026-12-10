@@ -1763,6 +1763,7 @@ export const weaveDefault = (
       return {
         group: "G1",
         questionIds: Array.from({ length: asked }, (_, index) => `Q${last + index + 1}`),
+        mocks: [],
       };
     }
     case "question_update":

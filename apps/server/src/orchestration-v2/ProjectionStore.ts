@@ -7105,6 +7105,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       WHERE item.thread_id = ${threadId}
         AND item.type = 'dynamic_tool'
         AND (item.payload_json LIKE '%htmlRender%'
+          OR item.payload_json LIKE '%design_ask%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
           OR item.payload_json LIKE '%preview_recording_stop%')
         AND ${runOrdinalBetween("item.run_id", from, through)}
