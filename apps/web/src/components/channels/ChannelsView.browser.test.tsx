@@ -575,8 +575,15 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await using _app = mounted.stack;
   const article = mounted.feed.getByRole("article").filter({ hasText: "Benchmark baseline" });
   await expect.element(article.getByText("Goal finished")).toBeVisible();
-  await expect.element(article.getByRole("button", { name: "Performance lead" })).toBeVisible();
+  const subject = article.getByRole("button", { name: "Performance lead" });
+  await expect.element(subject).toBeVisible();
   expect(article.getByText("reporter").query()).toBeNull();
+  // The thread opens inside the app: no external open and no link confirmation.
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
+  expect(subject.element().closest("a[href]")).toBeNull();
+  await subject.click();
+  expect(opened).not.toHaveBeenCalled();
+  expect(page.getByRole("dialog").query()).toBeNull();
 
   await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
@@ -585,7 +592,7 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   );
   const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
   await expect.element(chip).toBeVisible();
-  await expect.element(mounted.feed.getByText("Benchmark baseline recorded")).toBeVisible();
+  await expect.element(mounted.feed.getByText(/Benchmark baseline recorded/)).toBeVisible();
   await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
 
   await chip.click();
