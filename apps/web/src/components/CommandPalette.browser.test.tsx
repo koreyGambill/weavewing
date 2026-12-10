@@ -14,6 +14,7 @@ import type { Project, Thread } from "../types";
 import * as scratchProject from "../hooks/useScratchProject";
 import { CommandPalette } from "./CommandPalette";
 import * as paletteLogic from "./CommandPalette.logic";
+import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 
 function testEnvironments(threads: ReadonlyArray<Thread>, projects: ReadonlyArray<Project>) {
   return [
@@ -175,6 +176,24 @@ describe("CommandPalette open intents", () => {
       { environmentId, threadId, title: "Drag this thread" },
     ]);
     expect(screen.router?.state.location.pathname).toBe(pathname);
+  });
+
+  it("opens the Automations tool, not Calendar, from Open automations", async () => {
+    setup();
+    const show = vi.fn();
+    const previous = useThreadContextSidebarStore.getState().show;
+    useThreadContextSidebarStore.setState({ show });
+    using _restore = {
+      [Symbol.dispose]: () => useThreadContextSidebarStore.setState({ show: previous }),
+    };
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await expect.element(page.getByPlaceholder("Search commands...")).toHaveFocus();
+    await userEvent.keyboard("Open automations");
+    await page.getByRole("option", { name: /^Open automations/ }).click();
+
+    await vi.waitFor(() => expect(show).toHaveBeenCalledWith("automations", {}));
   });
 
   it("opens New thread in... with focus in the search input, not the Back button", async () => {

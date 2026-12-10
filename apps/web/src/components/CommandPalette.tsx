@@ -104,7 +104,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   HourglassIcon,
-  CalendarClockIcon,
+  ZapIcon,
   CalendarDaysIcon,
   CalendarPlusIcon,
   ExternalLinkIcon,
@@ -2394,22 +2394,13 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:automations",
     title: "Open automations",
-    searchTerms: [
-      "automations",
-      "calendar",
-      "agenda",
-      "scheduled tasks",
-      "schedules",
-      "runs",
-      "webhooks",
-      "triggers",
-    ],
-    icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+    searchTerms: ["automations", "scheduled tasks", "schedules", "runs", "webhooks", "triggers"],
+    icon: <ZapIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       useThreadContextSidebarStore
         .getState()
         .show(
-          "calendar",
+          "automations",
           activeThread
             ? { thread: scopeThreadRef(activeThread.environmentId, activeThread.id) }
             : {},
