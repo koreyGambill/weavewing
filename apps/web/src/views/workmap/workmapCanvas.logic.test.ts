@@ -126,6 +126,9 @@ describe("layoutWorkmapCanvas", () => {
 
   it("keeps a deeply nested thread wide enough to read", () => {
     const layout = layoutWorkmapCanvas(model([{ ...ci, threads: [row("deep", { depth: 40 })] }]));
+    expect(layout.threads[0]?.x).toBe(
+      WORKMAP_CANVAS.threadX + WORKMAP_CANVAS.maxIndentDepth * WORKMAP_CANVAS.indent,
+    );
     expect(layout.threads[0]?.width).toBe(
       WORKMAP_CANVAS.threadWidth - WORKMAP_CANVAS.maxIndentDepth * WORKMAP_CANVAS.indent,
     );

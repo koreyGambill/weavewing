@@ -413,7 +413,9 @@ function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
                     thread={thread}
                     now={now}
                     className="flex min-w-0 items-center gap-2 py-1.5 pr-3 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring"
-                    style={{ paddingLeft: 12 + thread.depth * 16 }}
+                    style={{
+                      paddingLeft: 12 + Math.min(thread.depth, WORKMAP_CANVAS.maxIndentDepth) * 16,
+                    }}
                   >
                     <StateDot state={thread.state} stalled={thread.stalled} />
                     <span className="min-w-0 truncate font-medium">{thread.title}</span>
@@ -433,7 +435,10 @@ function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
                             "flex min-w-0 items-center gap-1.5 py-0.5 pr-3",
                             item.done && "text-muted-foreground",
                           )}
-                          style={{ paddingLeft: 30 + thread.depth * 16 }}
+                          style={{
+                            paddingLeft:
+                              30 + Math.min(thread.depth, WORKMAP_CANVAS.maxIndentDepth) * 16,
+                          }}
                         >
                           {item.done ? (
                             <CircleCheckIcon aria-label="Done" className="size-3 shrink-0" />
