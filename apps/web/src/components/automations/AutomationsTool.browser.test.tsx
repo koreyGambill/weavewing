@@ -12,8 +12,8 @@ import { expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   runs: [] as unknown[],
-  connected: [] as string[],
-  creatable: new Set<string>(),
+  connected: [] as EnvironmentId[],
+  creatable: new Set<EnvironmentId>(),
   toggle: vi.fn(),
   run: vi.fn(),
   remove: vi.fn(),
