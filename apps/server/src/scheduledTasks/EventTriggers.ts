@@ -220,18 +220,22 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
           WHERE task_id = ${task.id} AND subject = ${fact.subject}`;
         if (row?.event_key === fact.key || row?.last_event_key === fact.key) return false;
         // An every-N-turns rule counts across all its threads and queues only on the Nth turn.
-        // The key of the last counted turn keeps a replayed event from counting twice.
+        // A counted turn is recorded as its thread's last event, so a replay of it is caught above
+        // even after other threads' turns were counted.
         const everyTurns = task.schedule.everyTurns ?? 1;
         if (everyTurns > 1) {
-          const [counter] = yield* sql<{ turn_count: number; turn_count_key: string | null }>`
-            SELECT turn_count, turn_count_key FROM scheduled_tasks
-            WHERE task_id = ${task.id} AND enabled = 1`;
-          if (counter === undefined || counter.turn_count_key === fact.key) return false;
+          const [counter] = yield* sql<{ turn_count: number }>`
+            SELECT turn_count FROM scheduled_tasks WHERE task_id = ${task.id} AND enabled = 1`;
+          if (counter === undefined) return false;
           const counted = counter.turn_count + 1;
           yield* sql`UPDATE scheduled_tasks
-            SET turn_count = ${counted >= everyTurns ? 0 : counted}, turn_count_key = ${fact.key}
-            WHERE task_id = ${task.id}`;
-          if (counted < everyTurns) return true;
+            SET turn_count = ${counted >= everyTurns ? 0 : counted} WHERE task_id = ${task.id}`;
+          if (counted < everyTurns) {
+            yield* sql`INSERT INTO scheduled_task_event_subjects (task_id, subject, last_event_key)
+              VALUES (${task.id}, ${fact.subject}, ${fact.key})
+              ON CONFLICT (task_id, subject) DO UPDATE SET last_event_key = excluded.last_event_key`;
+            return true;
+          }
         }
         const coalesceDue = isoAfter(nowIso, (task.schedule.coalesceSeconds ?? 0) * 1_000);
         const cooldownDue =

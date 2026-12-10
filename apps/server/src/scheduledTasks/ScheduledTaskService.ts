@@ -973,14 +973,6 @@ export const layer = Layer.effect(
             THEN scheduled_tasks.turn_count
             ELSE 0
           END,
-          turn_count_key = CASE
-            WHEN json_extract(scheduled_tasks.schedule_json, '$.everyTurns')
-                IS json_extract(excluded.schedule_json, '$.everyTurns')
-              AND json_extract(scheduled_tasks.schedule_json, '$.event')
-                IS json_extract(excluded.schedule_json, '$.event')
-            THEN scheduled_tasks.turn_count_key
-            ELSE NULL
-          END,
           project_id = excluded.project_id,
           -- A first run may bind the thread while an ordinary save is in flight.
           thread_id = CASE

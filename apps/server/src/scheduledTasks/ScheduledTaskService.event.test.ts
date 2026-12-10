@@ -868,6 +868,31 @@ it.effect("an every-N-turns rule counts turn ends across threads and fires on th
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a turn end replayed after another thread's turn is not counted again", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    for (const thread of ["thread:a", "thread:b", "thread:c"]) yield* insertThread(thread);
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        yield* service.upsert(yield* decode({ ...input, schedule: everyTurns(3) }));
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* counted(1);
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* counted(2);
+        // a1 is still thread A's latest ended run, and another thread counted since.
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        // Had the replay counted, the third turn would have been it, queued on thread A.
+        yield* f.publish(yield* runEnded("run:c1", "thread:c"));
+        yield* queued("thread:c", "run:run:c1");
+        yield* f.tick;
+        const launches = yield* Ref.get(f.launches);
+        expect(launches).toHaveLength(1);
+        expect(launches[0]).toContain("on thread thread:c.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("an every-N-turns count survives a restart", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
