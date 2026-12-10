@@ -6,6 +6,20 @@ import {
   describeLockedThread,
   fitToolRail,
   INITIAL_SIDE_AREA,
+  addToolGroup,
+  defaultToolGroups,
+  deleteToolGroup,
+  moveToolEntry,
+  moveToolToGroup,
+  overflowSections,
+  railItems,
+  restoreToolGroups,
+  stepTool,
+  stepToolGroup,
+  toolGroupEntryId,
+  toolOrderOf,
+  updateToolGroup,
+  type ToolGroup,
   migrateViewId,
   migrateViewTarget,
   resolveDetailsDestination,
@@ -51,27 +65,26 @@ const basePanel = {
 
 describe("side area", () => {
   it("fills the available rail and reserves one slot for overflow only when needed", () => {
+    const buttons = Array.from({ length: 12 }, () => ({ height: 28, isBreak: false }));
     for (let height = 28; height < 600; height++) {
-      const fitting = fitToolRail(12, height, 28, 4);
+      const fitting = fitToolRail(buttons, height, 4, 28);
       const slots = fitting + (fitting < 12 ? 1 : 0);
       expect(slots * 32 - 4).toBeLessThanOrEqual(height);
       if (fitting < 12) expect(Math.min(12, slots + 1) * 32 - 4).toBeGreaterThan(height);
     }
   });
 
-  it("restores a custom order and retains unlisted tools", () => {
-    const reordered = run(INITIAL_SIDE_AREA, {
-      type: "moveTool",
-      view: "usage",
-      anchor: "checklist",
-    });
-    expect(reordered.toolOrder.slice(0, 3)).toEqual(["inbox", "usage", "checklist"]);
-    expect(
-      restoreSideArea({
-        ...basePanel,
-        toolOrder: ["usage", "quick-help", "settings", "unknown", "usage", "checklist"],
-      }).toolOrder,
-    ).toEqual(reordered.toolOrder);
+  it("restores a stored flat order as one unnamed group and retains unlisted tools", () => {
+    const groups = restoreSideArea({
+      ...basePanel,
+      toolOrder: ["usage", "quick-help", "settings", "unknown", "usage", "checklist"],
+    }).toolGroups;
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ label: "", mark: "" });
+    expect(toolOrderOf(groups).slice(0, 2)).toEqual(["usage", "checklist"]);
+    expect(new Set(toolOrderOf(groups))).toEqual(
+      new Set(toolOrderOf(INITIAL_SIDE_AREA.toolGroups)),
+    );
   });
 
   it("closes a saved Quick Help panel while retaining its sidebar preferences", () => {
@@ -97,19 +110,21 @@ describe("side area", () => {
     });
   });
 
-  it("keeps the Inbox first, whatever order was stored or dragged", () => {
-    expect(
-      restoreSideArea({ ...basePanel, toolOrder: ["checklist", "details", "inbox"] }).toolOrder[0],
-    ).toBe("inbox");
-    const dragged = run(INITIAL_SIDE_AREA, { type: "moveTool", view: "usage", anchor: "inbox" });
-    expect(dragged.toolOrder.slice(0, 2)).toEqual(["inbox", "usage"]);
+  it("keeps a stored order with the Feed anywhere", () => {
+    const groups = restoreSideArea({
+      ...basePanel,
+      toolOrder: ["checklist", "details", "inbox"],
+    }).toolGroups;
+    expect(toolOrderOf(groups).slice(0, 3)).toEqual(["checklist", "details", "inbox"]);
   });
 
   it("gives a merged view's place in a stored order to the view that holds it now", () => {
-    const order = restoreSideArea({
-      ...basePanel,
-      toolOrder: ["alerts", "waiting", "checklist", "automations", "inbox", "calendar"],
-    }).toolOrder;
+    const order = toolOrderOf(
+      restoreSideArea({
+        ...basePanel,
+        toolOrder: ["alerts", "waiting", "checklist", "automations", "inbox", "calendar"],
+      }).toolGroups,
+    );
     expect(order.slice(0, 3)).toEqual(["inbox", "checklist", "calendar"]);
   });
 
@@ -347,7 +362,7 @@ describe("side area", () => {
       width: 640,
       maximized: false,
       floating: false,
-      toolOrder: INITIAL_SIDE_AREA.toolOrder,
+      toolGroups: INITIAL_SIDE_AREA.toolGroups,
       threadView: "links",
       threadSection: null,
       hidden: [],
@@ -551,7 +566,7 @@ it.each([
     workTab: tab,
     hidden: [],
   });
-  expect(panel.toolOrder.slice(0, 4)).toEqual(["inbox", "calendar", "work-map", "usage"]);
+  expect(toolOrderOf(panel.toolGroups).slice(0, 3)).toEqual(["calendar", "work-map", "usage"]);
   expect(run(panel, { type: "toggleThreadViews", collapsedSections: [] }).view).toBe("details");
   const switched = run(panel, { type: "selectWorkTab", tab: "work-map:map" });
   expect(restoreSideArea(switched).workTab).toBe("work-map:map");
@@ -600,4 +615,182 @@ it("keeps a hidden Work hidden on reload, and restores Work without a stored tab
     workTab: migrated.workTab,
   });
   expect(reloaded).toMatchObject({ hidden: ["work-map"], workTab: "work-map:map" });
+});
+
+describe("tool groups", () => {
+  const group = (id: string, tools: ToolGroup["tools"], label = "", mark = ""): ToolGroup => ({
+    id,
+    label,
+    mark,
+    tools,
+  });
+  const ids = (groups: ReadonlyArray<ToolGroup>) => groups.map((entry) => [...entry.tools]);
+  const sample = [
+    group("g1", ["inbox", "checklist"]),
+    group("g2", ["details", "artifacts"], "This thread", "thr"),
+    group("g3", ["calendar"]),
+  ];
+
+  it("starts a new install with unlabelled dividers around the thread views", () => {
+    const groups = defaultToolGroups();
+    expect(groups.map((entry) => [entry.label, entry.mark])).toEqual([
+      ["", ""],
+      ["", ""],
+      ["", ""],
+    ]);
+    expect(groups[0]!.tools).toEqual(["inbox"]);
+    expect(groups[1]!.tools).toContain("details");
+    expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
+  });
+
+  it("restores stored groups, upper-cases marks, drops unknown tools and adds new ones last", () => {
+    const groups = restoreToolGroups(
+      [
+        { id: "g1", label: "Mine", mark: "my group", tools: ["details", "unknown", "inbox"] },
+        { id: "g1", label: "", mark: "", tools: ["inbox", "alerts", "usage"] },
+        "junk",
+      ],
+      ["usage"],
+    );
+    expect(groups.map((entry) => entry.id)).toEqual(["g1", "g2"]);
+    expect(groups[0]).toMatchObject({ label: "Mine", mark: "MYG", tools: ["details", "inbox"] });
+    expect(groups[1]!.tools.slice(0, 1)).toEqual(["usage"]);
+    expect(new Set(toolOrderOf(groups))).toEqual(new Set(toolOrderOf(defaultToolGroups())));
+  });
+
+  it("round-trips groups through the stored side panel", () => {
+    const state = run(INITIAL_SIDE_AREA, { type: "arrangeTools", groups: sample });
+    const stored = { ...basePanel, toolGroups: state.toolGroups, toolOrder: ["usage"] };
+    expect(restoreSideArea(stored).toolGroups).toEqual(state.toolGroups);
+  });
+
+  it("moves a tool past a heading into the next or previous group", () => {
+    expect(ids(moveToolEntry(sample, "checklist", toolGroupEntryId(sample[1]!)))).toEqual([
+      ["inbox"],
+      ["checklist", "details", "artifacts"],
+      ["calendar"],
+    ]);
+    expect(ids(moveToolEntry(sample, "details", toolGroupEntryId(sample[1]!)))).toEqual([
+      ["inbox", "checklist", "details"],
+      ["artifacts"],
+      ["calendar"],
+    ]);
+    // Nothing goes above the first heading.
+    expect(ids(moveToolEntry(sample, "checklist", toolGroupEntryId(sample[0]!)))).toEqual([
+      ["checklist", "inbox"],
+      ["details", "artifacts"],
+      ["calendar"],
+    ]);
+  });
+
+  it("moves a whole group when its heading is dragged", () => {
+    const moved = moveToolEntry(sample, toolGroupEntryId(sample[2]!), "checklist");
+    expect(moved.map((entry) => entry.id)).toEqual(["g3", "g1", "g2"]);
+    expect(moved[0]!.tools).toEqual(["calendar"]);
+    expect(moveToolEntry(sample, toolGroupEntryId(sample[1]!), "artifacts")).toBe(sample);
+  });
+
+  it("steps tools and groups by one place without drag", () => {
+    expect(ids(stepTool(sample, "details", -1))).toEqual([
+      ["inbox", "checklist", "details"],
+      ["artifacts"],
+      ["calendar"],
+    ]);
+    expect(ids(stepTool(sample, "calendar", 1))).toEqual(ids(sample));
+    expect(ids(stepTool(sample, "inbox", -1))).toEqual(ids(sample));
+    expect(stepToolGroup(sample, "g2", -1).map((entry) => entry.id)).toEqual(["g2", "g1", "g3"]);
+    expect(stepToolGroup(sample, "g3", 1)).toBe(sample);
+  });
+
+  it("moves a tool to another group, or into a new group of its own", () => {
+    expect(ids(moveToolToGroup(sample, "inbox", "g3"))).toEqual([
+      ["checklist"],
+      ["details", "artifacts"],
+      ["calendar", "inbox"],
+    ]);
+    const added = addToolGroup(sample, "artifacts");
+    expect(added.id).toBe("g4");
+    expect(ids(added.groups)).toEqual([
+      ["inbox", "checklist"],
+      ["details"],
+      ["calendar"],
+      ["artifacts"],
+    ]);
+  });
+
+  it("edits a label and keeps the mark to three upper-case characters", () => {
+    const edited = updateToolGroup(sample, "g3", { label: "Work", mark: "w k s x" });
+    expect(edited[2]).toMatchObject({ label: "Work", mark: "WKS" });
+  });
+
+  it("deletes a group into the one above, or the one below for the first, never the last one", () => {
+    expect(ids(deleteToolGroup(sample, "g2")!.groups)).toEqual([
+      ["inbox", "checklist", "details", "artifacts"],
+      ["calendar"],
+    ]);
+    const first = deleteToolGroup(sample, "g1")!;
+    expect(first.into.id).toBe("g2");
+    expect(ids(first.groups)).toEqual([
+      ["inbox", "checklist", "details", "artifacts"],
+      ["calendar"],
+    ]);
+    expect(deleteToolGroup([group("g1", ["inbox"])], "g1")).toBeNull();
+  });
+
+  it("draws breaks between shown groups and nothing for a group with every tool hidden", () => {
+    const shown = (id: string) => id !== "details" && id !== "artifacts";
+    expect(railItems(sample, shown, false)).toEqual([
+      { kind: "tool", id: "inbox" },
+      { kind: "tool", id: "checklist" },
+      { kind: "break", group: sample[2], line: true, text: null },
+      { kind: "tool", id: "calendar" },
+    ]);
+  });
+
+  it("shows a mark on the line when icons only, and the label as a heading with names", () => {
+    const all = () => true;
+    expect(railItems(sample, all, false)[2]).toEqual({
+      kind: "break",
+      group: sample[1],
+      line: true,
+      text: "thr",
+    });
+    expect(railItems(sample, all, true)[2]).toEqual({
+      kind: "break",
+      group: sample[1],
+      line: false,
+      text: "This thread",
+    });
+    // A label without a mark leaves a bare line in the icons-only rail.
+    const labelled = [group("g1", ["inbox"]), group("g2", ["calendar"], "Plans")];
+    expect(railItems(labelled, all, false)[1]).toMatchObject({ line: true, text: null });
+    // The first group drawn has no line, only its heading or mark.
+    expect(railItems([group("g1", ["inbox"], "Top", "TP")], all, false)[0]).toEqual({
+      kind: "break",
+      group: group("g1", ["inbox"], "Top", "TP"),
+      line: false,
+      text: "TP",
+    });
+  });
+
+  it("counts breaks when fitting the rail and never ends on a break", () => {
+    const button = { height: 28, isBreak: false };
+    const line = { height: 9, isBreak: true };
+    const rows = [button, button, line, button, button];
+    // All five rows: 4 * 28 + 9 + 4 * 4 = 137.
+    expect(fitToolRail(rows, 137, 4, 28)).toBe(5);
+    // One pixel short: the More button takes a slot, and the cut drops the break it would end on.
+    expect(fitToolRail(rows, 136, 4, 28)).toBe(2);
+    expect(fitToolRail(rows, 92, 4, 28)).toBe(2);
+    expect(fitToolRail(rows, 91, 4, 28)).toBe(1);
+    expect(fitToolRail(rows, 20, 4, 28)).toBe(0);
+  });
+
+  it("keeps the order in the More menu, repeating the label of a group the rail cut", () => {
+    const sections = overflowSections(sample, ["artifacts", "calendar"]);
+    expect(sections).toEqual([
+      { group: sample[1], tools: ["artifacts"] },
+      { group: sample[2], tools: ["calendar"] },
+    ]);
+  });
 });

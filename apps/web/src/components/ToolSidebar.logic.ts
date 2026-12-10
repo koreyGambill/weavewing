@@ -37,25 +37,346 @@ const DEFAULT_TOOL_ORDER: ReadonlyArray<ViewId> = [
   ...GLOBAL_VIEW_IDS.filter((id) => id !== "inbox" && id !== "settings" && id !== "tool-settings"),
 ];
 
-function restoreToolOrder(value: unknown): ReadonlyArray<ViewId> {
-  if (!Array.isArray(value)) return DEFAULT_TOOL_ORDER;
+/** A run of tools in the side rail, set off by a divider that can carry a label and a mark. */
+export interface ToolGroup {
+  readonly id: string;
+  readonly label: string;
+  /** Up to three characters the icons-only rail shows on the group's divider. */
+  readonly mark: string;
+  readonly tools: ReadonlyArray<ViewId>;
+}
+
+export const TOOL_GROUP_MARK_LENGTH = 3;
+
+/** A mark as stored: upper case, no spaces, at most three characters. */
+function normalizeGroupMark(mark: string): string {
+  return [...mark.replace(/\s+/g, "").toUpperCase()].slice(0, TOOL_GROUP_MARK_LENGTH).join("");
+}
+
+// A new install gets unlabelled dividers between Feed, the thread views and the rest.
+const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = [
+  DEFAULT_TOOL_ORDER.filter((id) => id === "inbox"),
+  DEFAULT_TOOL_ORDER.filter((id) => isThreadViewId(id)),
+  DEFAULT_TOOL_ORDER.filter((id) => id !== "inbox" && !isThreadViewId(id)),
+].map((tools, index) => ({ id: `g${index + 1}`, label: "", mark: "", tools }));
+
+/** The rail's tools in order, across groups. */
+export function toolOrderOf(groups: ReadonlyArray<ToolGroup>): ReadonlyArray<ViewId> {
+  return groups.flatMap((group) => group.tools);
+}
+
+function nextGroupId(groups: ReadonlyArray<{ readonly id: string }>): string {
+  const used = groups.map((group) => Number(/^g(\d+)$/.exec(group.id)?.[1] ?? 0));
+  return `g${Math.max(0, ...used) + 1}`;
+}
+
+interface StoredToolGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly mark: string;
+  readonly tools: ReadonlyArray<unknown>;
+}
+
+/**
+ * Keeps each known tool once, in its first stored place, and appends tools added since the
+ * groups were stored to the last group. A merged view's place goes to the view that holds it now.
+ */
+function settleToolGroups(groups: ReadonlyArray<StoredToolGroup>): ReadonlyArray<ToolGroup> {
   const known = new Set<unknown>(DEFAULT_TOOL_ORDER);
-  const ordered = new Set<ViewId>();
-  for (const stored of value) {
-    // A merged view's slot goes to the view that now holds it, such as Alerts to Inbox.
-    const id = migrateViewId(stored);
-    if (id !== null && known.has(id)) ordered.add(id);
+  const placed = new Set<ViewId>();
+  const settled: ToolGroup[] = [];
+  for (const group of groups) {
+    const tools: ViewId[] = [];
+    for (const stored of group.tools) {
+      const id = migrateViewId(stored);
+      if (id === null || !known.has(id) || placed.has(id)) continue;
+      placed.add(id);
+      tools.push(id);
+    }
+    const taken = settled.some((entry) => entry.id === group.id);
+    settled.push({
+      id: group.id && !taken ? group.id : nextGroupId([...settled, ...groups]),
+      label: group.label,
+      mark: normalizeGroupMark(group.mark),
+      tools,
+    });
   }
-  return inboxFirst([...new Set([...ordered, ...DEFAULT_TOOL_ORDER])]);
+  const last = settled.pop() ?? { id: "g1", label: "", mark: "", tools: [] };
+  const missing = DEFAULT_TOOL_ORDER.filter((id) => !placed.has(id));
+  return [...settled, { ...last, tools: [...last.tools, ...missing] }];
 }
 
-function inboxFirst(order: ReadonlyArray<ViewId>): ReadonlyArray<ViewId> {
-  return order[0] === "inbox" ? order : ["inbox", ...order.filter((id) => id !== "inbox")];
+function storedString(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
-export function fitToolRail(count: number, height: number, buttonHeight: number, gap: number) {
-  const slots = Math.floor((height + gap) / (buttonHeight + gap));
-  return slots >= count ? count : Math.max(0, slots - 1);
+/**
+ * The stored groups; else a stored flat order, from before groups, as one unnamed group; else
+ * the groups a new install starts with.
+ */
+export function restoreToolGroups(groups: unknown, order: unknown): ReadonlyArray<ToolGroup> {
+  if (Array.isArray(groups)) {
+    const stored = groups.flatMap((entry: unknown): StoredToolGroup[] => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const record = entry as { readonly [key: string]: unknown };
+      return [
+        {
+          id: storedString(record.id),
+          label: storedString(record.label),
+          mark: storedString(record.mark),
+          tools: Array.isArray(record.tools) ? record.tools : [],
+        },
+      ];
+    });
+    if (stored.length > 0) return settleToolGroups(stored);
+  }
+  if (Array.isArray(order))
+    return settleToolGroups([{ id: "g1", label: "", mark: "", tools: order }]);
+  return DEFAULT_TOOL_GROUPS;
+}
+
+/** The groups a new install starts with. */
+export function defaultToolGroups(): ReadonlyArray<ToolGroup> {
+  return DEFAULT_TOOL_GROUPS;
+}
+
+/** One row of the settings list: a group's heading or one of its tools. */
+export type ToolArrangementEntry =
+  | { readonly kind: "group"; readonly id: string; readonly group: ToolGroup }
+  | { readonly kind: "tool"; readonly id: ViewId; readonly group: ToolGroup };
+
+export function toolGroupEntryId(group: Pick<ToolGroup, "id">) {
+  return `group:${group.id}`;
+}
+
+/** Each group's heading followed by its tools, the order the settings list sorts. */
+export function toolArrangement(groups: ReadonlyArray<ToolGroup>): ToolArrangementEntry[] {
+  return groups.flatMap((group): ToolArrangementEntry[] => [
+    { kind: "group", id: toolGroupEntryId(group), group },
+    ...group.tools.map((id): ToolArrangementEntry => ({ kind: "tool", id, group })),
+  ]);
+}
+
+/**
+ * Moves the settings entry `active` to where `over` is. A tool lands in the group it is dropped
+ * into, so moving past a heading joins the next or previous group; a heading moves its whole
+ * group to the place of the group `over` belongs to.
+ */
+export function moveToolEntry(
+  groups: ReadonlyArray<ToolGroup>,
+  active: string,
+  over: string,
+): ReadonlyArray<ToolGroup> {
+  const entries = toolArrangement(groups);
+  const from = entries.findIndex((entry) => entry.id === active);
+  const target = entries.findIndex((entry) => entry.id === over);
+  if (from < 0 || target < 0 || from === target) return groups;
+  const moving = entries[from]!;
+  if (moving.kind === "group") {
+    const fromGroup = groups.indexOf(moving.group);
+    const toGroup = groups.indexOf(entries[target]!.group);
+    return fromGroup === toGroup ? groups : arrayMove(groups, fromGroup, toGroup);
+  }
+  // Nothing sits above the first heading.
+  const to = Math.max(1, target);
+  if (to === from) return groups;
+  const rebuilt: { group: ToolGroup; tools: ViewId[] }[] = [];
+  for (const entry of arrayMove(entries, from, to)) {
+    if (entry.kind === "group") rebuilt.push({ group: entry.group, tools: [] });
+    else rebuilt.at(-1)?.tools.push(entry.id);
+  }
+  return rebuilt.map(({ group, tools }) => ({ ...group, tools }));
+}
+
+/** Moves a tool one row up or down, crossing into the neighbouring group at a heading. */
+export function stepTool(
+  groups: ReadonlyArray<ToolGroup>,
+  view: ViewId,
+  step: -1 | 1,
+): ReadonlyArray<ToolGroup> {
+  const entries = toolArrangement(groups);
+  const over = entries[entries.findIndex((entry) => entry.id === view) + step];
+  return over ? moveToolEntry(groups, view, over.id) : groups;
+}
+
+/** Moves a group one place up or down, with its tools. */
+export function stepToolGroup(
+  groups: ReadonlyArray<ToolGroup>,
+  id: string,
+  step: -1 | 1,
+): ReadonlyArray<ToolGroup> {
+  const from = groups.findIndex((group) => group.id === id);
+  const to = from + step;
+  return from < 0 || to < 0 || to >= groups.length ? groups : arrayMove(groups, from, to);
+}
+
+/** Moves a tool to the end of another group. */
+export function moveToolToGroup(
+  groups: ReadonlyArray<ToolGroup>,
+  view: ViewId,
+  id: string,
+): ReadonlyArray<ToolGroup> {
+  if (!groups.some((group) => group.id === id)) return groups;
+  return groups.map((group) => {
+    const tools = group.tools.filter((tool) => tool !== view);
+    return group.id === id ? { ...group, tools: [...tools, view] } : { ...group, tools };
+  });
+}
+
+/** Adds an empty group at the end, or one holding `view`, and returns it with its new id. */
+export function addToolGroup(groups: ReadonlyArray<ToolGroup>, view?: ViewId) {
+  const id = nextGroupId(groups);
+  const rest = groups.map((group) => ({
+    ...group,
+    tools: group.tools.filter((tool) => tool !== view),
+  }));
+  return {
+    id,
+    groups: [...rest, { id, label: "", mark: "", tools: view ? [view] : [] }],
+  };
+}
+
+export function updateToolGroup(
+  groups: ReadonlyArray<ToolGroup>,
+  id: string,
+  patch: { readonly label?: string; readonly mark?: string },
+): ReadonlyArray<ToolGroup> {
+  return groups.map((group) =>
+    group.id === id
+      ? {
+          ...group,
+          ...(patch.label === undefined ? {} : { label: patch.label }),
+          ...(patch.mark === undefined ? {} : { mark: normalizeGroupMark(patch.mark) }),
+        }
+      : group,
+  );
+}
+
+/**
+ * Removes a group and hands its tools to the group above, or to the one below for the first
+ * group. The last group cannot be removed, since every tool needs one.
+ */
+export function deleteToolGroup(
+  groups: ReadonlyArray<ToolGroup>,
+  id: string,
+): { readonly groups: ReadonlyArray<ToolGroup>; readonly into: ToolGroup } | null {
+  const index = groups.findIndex((group) => group.id === id);
+  if (index < 0 || groups.length < 2) return null;
+  const removed = groups[index]!;
+  const intoIndex = index > 0 ? index - 1 : 1;
+  const target = groups[intoIndex]!;
+  const into = {
+    ...target,
+    tools: index > 0 ? [...target.tools, ...removed.tools] : [...removed.tools, ...target.tools],
+  };
+  return {
+    into,
+    groups: groups.flatMap((group, at) =>
+      at === index ? [] : at === intoIndex ? [into] : [group],
+    ),
+  };
+}
+
+function arrayMove<T>(items: ReadonlyArray<T>, from: number, to: number): T[] {
+  const moved = [...items];
+  moved.splice(to, 0, ...moved.splice(from, 1));
+  return moved;
+}
+
+/** A rail row: a tool button, or the break that opens a group. */
+export type RailItem =
+  | { readonly kind: "tool"; readonly id: ViewId }
+  | {
+      readonly kind: "break";
+      readonly group: ToolGroup;
+      /** Whether the divider line shows; the first group drawn has none. */
+      readonly line: boolean;
+      /** The heading or mark drawn on the break, if any. */
+      readonly text: string | null;
+    };
+
+/**
+ * The text a group's break shows: its label as a heading with names shown, else its mark.
+ * Without a mark, the icons-only rail shows a bare divider with the label as its tooltip.
+ */
+function breakText(group: ToolGroup, expanded: boolean): string | null {
+  return (expanded ? group.label : group.mark) || null;
+}
+
+/**
+ * The rail's rows: each group's shown tools, after a break. A group with no shown tools draws
+ * nothing, and the first group drawn gets a break only when it has a heading or mark to show.
+ */
+export function railItems(
+  groups: ReadonlyArray<ToolGroup>,
+  shown: (id: ViewId) => boolean,
+  expanded: boolean,
+): RailItem[] {
+  const items: RailItem[] = [];
+  for (const group of groups) {
+    const tools = group.tools.filter(shown);
+    if (tools.length === 0) continue;
+    const text = breakText(group, expanded);
+    const line = items.length > 0 && !(expanded && text !== null);
+    if (line || text !== null) items.push({ kind: "break", group, line, text });
+    for (const id of tools) items.push({ kind: "tool", id });
+  }
+  return items;
+}
+
+/** Rail heights of each kind of break, matching the classes that draw them. */
+const RAIL_BREAK_HEIGHT = { line: 9, mark: 13, label: 20 } as const;
+
+export function railBreakHeight(item: Extract<RailItem, { kind: "break" }>, expanded: boolean) {
+  if (item.text === null) return RAIL_BREAK_HEIGHT.line;
+  return expanded ? RAIL_BREAK_HEIGHT.label : RAIL_BREAK_HEIGHT.mark;
+}
+
+/**
+ * How many of the rail's leading rows fit in `available` pixels with `gap` between rows. When
+ * some do not fit, room is kept for the More button, and the shown rows never end on a break.
+ */
+export function fitToolRail(
+  rows: ReadonlyArray<{ readonly height: number; readonly isBreak: boolean }>,
+  available: number,
+  gap: number,
+  moreHeight: number,
+): number {
+  let used = -gap;
+  let fit = 0;
+  for (const row of rows) {
+    if (used + gap + row.height > available) break;
+    used += gap + row.height;
+    fit += 1;
+  }
+  if (fit < rows.length) {
+    while (fit > 0 && used + gap + moreHeight > available) {
+      fit -= 1;
+      used -= rows[fit]!.height + gap;
+    }
+  }
+  while (fit > 0 && fit < rows.length && rows[fit - 1]!.isBreak) fit -= 1;
+  return fit;
+}
+
+/** A section of the More menu: one group's tools that did not fit, under its label if any. */
+export interface OverflowSection {
+  readonly group: ToolGroup;
+  readonly tools: ReadonlyArray<ViewId>;
+}
+
+/**
+ * The More menu's sections, in rail order. When the rail cuts a group, the menu repeats that
+ * group's label over the tools that did not fit.
+ */
+export function overflowSections(
+  groups: ReadonlyArray<ToolGroup>,
+  overflow: ReadonlyArray<ViewId>,
+): OverflowSection[] {
+  return groups.flatMap((group) => {
+    const tools = group.tools.filter((id) => overflow.includes(id));
+    return tools.length > 0 ? [{ group, tools }] : [];
+  });
 }
 
 /** Each view's name, for hosts that label a view without rendering it. */
@@ -113,6 +434,7 @@ const PersistedSideArea = Schema.Struct({
   workTab: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Unknown),
   toolOrder: Schema.optionalKey(Schema.Unknown),
+  toolGroups: Schema.optionalKey(Schema.Unknown),
 });
 
 /** The tools sidebar's stored shape before it became the side area. */
@@ -132,7 +454,8 @@ export interface SideAreaState {
   /** Stays open through thread switches and outside clicks; the content still follows. */
   readonly pinned: boolean;
   readonly hidden: ReadonlyArray<ViewId>;
-  readonly toolOrder: ReadonlyArray<ViewId>;
+  /** The rail's tools, in order, in the groups its dividers set off. */
+  readonly toolGroups: ReadonlyArray<ToolGroup>;
   /** Holds thread views on this thread instead of the selected one. */
   readonly locked: ScopedThreadRef | null;
   readonly maximized: boolean;
@@ -156,7 +479,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   width: 300,
   pinned: false,
   hidden: [],
-  toolOrder: DEFAULT_TOOL_ORDER,
+  toolGroups: DEFAULT_TOOL_GROUPS,
   locked: null,
   maximized: false,
   floating: false,
@@ -203,7 +526,7 @@ export type SideAreaAction =
   /** An outside click, Escape outside the side area or a thread switch: closes unless pinned. */
   | { type: "dismiss" }
   | { type: "setHidden"; view: ViewId; hidden: boolean; strip?: true }
-  | { type: "moveTool"; view: ViewId; anchor: ViewId }
+  | { type: "arrangeTools"; groups: ReadonlyArray<ToolGroup> }
   | { type: "pin" }
   | { type: "lock"; thread: ScopedThreadRef | null }
   | { type: "float" }
@@ -265,7 +588,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
           : restoreHiddenViews(current.value.hidden),
       workTab:
         workTab(shown?.section) ?? workTab(current.value.workTab) ?? INITIAL_SIDE_AREA.workTab,
-      toolOrder: restoreToolOrder(current.value.toolOrder),
+      toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
       revealSection: shown?.section ?? null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
       threadSection: last && isThreadViewId(last.view) ? (last.section ?? null) : null,
@@ -575,15 +898,8 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         ...(view === state.threadView ? { threadView: fallback, threadSection: null } : {}),
       };
     }
-    case "moveTool": {
-      const from = state.toolOrder.indexOf(action.view);
-      const to = state.toolOrder.indexOf(action.anchor);
-      if (from < 0 || to < 0 || from === to) return state;
-      const toolOrder = [...state.toolOrder];
-      toolOrder.splice(from, 1);
-      toolOrder.splice(to, 0, action.view);
-      return { ...state, toolOrder: inboxFirst(toolOrder) };
-    }
+    case "arrangeTools":
+      return { ...state, toolGroups: restoreToolGroups(action.groups, null) };
     case "pin":
       return { ...state, pinned: !state.pinned };
     case "lock":

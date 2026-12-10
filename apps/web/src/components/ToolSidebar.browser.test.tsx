@@ -50,6 +50,7 @@ import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { defaultToolGroups, toolOrderOf, type ToolGroup } from "./ToolSidebar.logic";
 import { SIDE_AREA_SETTLE_MS } from "./ToolSidebar";
 import { startMainAppLocationTracking } from "./sidebar/mainAppLocation";
 import {
@@ -1069,12 +1070,164 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{ArrowDown}");
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
-    // Feed stays first; Checklist moves below Questions.
-    expect(useToolSidebarStore.getState().toolOrder.slice(0, 3)).toEqual([
-      "inbox",
+    expect(useToolSidebarStore.getState().toolGroups[1]!.tools.slice(0, 2)).toEqual([
       "questions",
       "checklist",
     ]);
+  });
+});
+
+const railGroups = (): ReadonlyArray<ToolGroup> => {
+  const order = toolOrderOf(defaultToolGroups());
+  const work = ["calendar", "work-map"] as const;
+  return [
+    { id: "g1", label: "", mark: "", tools: ["inbox"] },
+    { id: "g2", label: "This thread", mark: "THR", tools: ["checklist", "details"] },
+    { id: "g3", label: "Hidden", mark: "", tools: ["usage"] },
+    { id: "g4", label: "Plans", mark: "", tools: [...work] },
+    {
+      id: "g5",
+      label: "",
+      mark: "",
+      tools: order.filter(
+        (id) => !["inbox", "checklist", "details", "usage", ...work].includes(id),
+      ),
+    },
+  ];
+};
+
+it("draws group breaks in the rail: marks on the line, labels as headings with names", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("rail-groups", 1)], 1280);
+  await using _app = stack;
+  await act(() => {
+    useToolSidebarStore.setState({ toolGroups: railGroups(), hidden: ["usage"] });
+  });
+  const rail = screen.getByRole("toolbar", { name: "Side panel views" });
+  const breaks = () =>
+    [...rail.element().querySelectorAll('[role="separator"]')].map((element) => ({
+      label: element.getAttribute("aria-label"),
+      text: element.textContent,
+      kind: element.getAttribute("data-rail-break"),
+    }));
+  await expect.element(rail.getByRole("separator", { name: "This thread" })).toBeVisible();
+  // Every tool in Hidden is hidden, so that group draws nothing.
+  expect(breaks()).toEqual([
+    { label: "This thread", text: "THR", kind: "mark" },
+    { label: "Plans", text: "", kind: "line" },
+    { label: null, text: "", kind: "line" },
+  ]);
+  const mark = rail.element().querySelector('[data-rail-break="mark"]')!;
+  const line = mark.querySelector("span")!.getBoundingClientRect();
+  const initials = mark.querySelector("span:last-child")!.getBoundingClientRect();
+  // The line runs under the initials, which cover it on the rail's background.
+  expect(line.left).toBeLessThan(initials.left);
+  expect(line.right).toBeGreaterThan(initials.right);
+  expect(getComputedStyle(mark.querySelector("span:last-child")!).backgroundColor).toBe(
+    getComputedStyle(rail.element()).backgroundColor,
+  );
+
+  await rail.getByRole("button", { name: "Show view names" }).click();
+  await expect
+    .element(rail.getByRole("separator", { name: "This thread" }))
+    .toHaveTextContent("This thread");
+  expect(breaks().map((entry) => [entry.text, entry.kind])).toEqual([
+    ["This thread", null],
+    ["Plans", null],
+    ["", "line"],
+  ]);
+});
+
+it("keeps groups in order in the More menu, with each label and break", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("rail-group-overflow", 1)], 1280);
+  await using _app = stack;
+  await act(() => {
+    useToolSidebarStore.setState({ toolGroups: railGroups(), hidden: [] });
+  });
+  const rail = screen.getByRole("toolbar", { name: "Side panel views" });
+  const available = rail.element().firstElementChild as HTMLElement;
+  // Room for Feed, This thread, Usage and Calendar with their breaks, and the More button.
+  await act(() => {
+    available.style.flex = "none";
+    available.style.height = "240px";
+  });
+  await expect.element(rail.getByRole("button", { name: "Calendar", exact: true })).toBeVisible();
+  await expect
+    .element(rail.getByRole("button", { name: "Work", exact: true }))
+    .not.toBeInTheDocument();
+  await rail.getByRole("button", { name: "More tools" }).click();
+  const menu = page.getByRole("menu");
+  await expect.element(menu).toBeVisible();
+  const rows = [
+    ...menu.element().querySelectorAll('[role="menuitem"], [role="separator"], [role="group"]'),
+  ].flatMap((element) => {
+    const role = element.getAttribute("role");
+    if (role === "separator") return ["|"];
+    if (role === "menuitem") return [element.textContent];
+    const label = document.getElementById(element.getAttribute("aria-labelledby") ?? "");
+    return label ? [`# ${label.textContent}`] : [];
+  });
+  // The cut falls inside Plans, so the menu repeats its label over Work.
+  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Questions"]);
+  expect(rows.filter((row) => row === "|")).toHaveLength(1);
+});
+
+it("arranges groups in Tool settings by keyboard and menus, with Undo for a delete", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("tool-groups", 1)], 1280);
+  await using _app = stack;
+  // The narrowest side panel.
+  await act(() => useToolSidebarStore.setState({ width: 280 }));
+  const rail = screen.getByRole("toolbar", { name: "Side panel views" });
+  await rail.getByRole("button", { name: "Side panel settings" }).click();
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+
+  await panel.getByRole("button", { name: "Add group" }).click();
+  const label = panel.getByRole("textbox", { name: "Label for Divider after Usage" });
+  await expect.element(label).toHaveFocus();
+  await userEvent.keyboard("Review{Enter}");
+  await expect.element(panel.getByRole("button", { name: "Rename Review" })).toBeVisible();
+  await panel.getByRole("button", { name: "Add a mark for Review" }).click();
+  await userEvent.keyboard("rev x{Enter}");
+  await expect.element(panel.getByRole("button", { name: "Mark REV, edit" })).toBeVisible();
+  expect(useToolSidebarStore.getState().toolGroups.at(-1)).toMatchObject({
+    label: "Review",
+    mark: "REV",
+    tools: [],
+  });
+  await expect.element(panel.getByText("Drag tools here")).toBeVisible();
+  const row = panel.getByRole("button", { name: "Actions for Review" }).element();
+  expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(
+    panel.element().getBoundingClientRect().right,
+  );
+
+  // A tool's menu moves it into the new group without dragging.
+  await panel.getByRole("button", { name: "More for Calendar" }).click();
+  await page.getByRole("menuitem", { name: "Review" }).click();
+  await expect.element(rail.getByRole("separator", { name: "Review" })).toHaveTextContent("REV");
+  expect(useToolSidebarStore.getState().toolGroups.at(-1)!.tools).toEqual(["calendar"]);
+
+  // The group menu moves the whole group up, from the keyboard.
+  const actions = panel.getByRole("button", { name: "Actions for Review" });
+  actions.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const moveUp = page.getByRole("menuitem", { name: "Move group up" });
+  await expect.element(moveUp).toBeVisible();
+  moveUp.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    const groups = useToolSidebarStore.getState().toolGroups;
+    expect(groups.map((group) => group.label)).toEqual(["", "", "Review", ""]);
+  });
+
+  // Deleting hands the tools to the group above, and Undo brings the group back.
+  await panel.getByRole("button", { name: "Actions for Review" }).click();
+  await page.getByRole("menuitem", { name: "Delete group" }).click();
+  await expect.element(rail.getByRole("separator", { name: "Review" })).not.toBeInTheDocument();
+  expect(useToolSidebarStore.getState().toolGroups[1]!.tools.at(-1)).toBe("calendar");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.element(rail.getByRole("separator", { name: "Review" })).toBeVisible();
+  expect(useToolSidebarStore.getState().toolGroups[2]).toMatchObject({
+    label: "Review",
+    tools: ["calendar"],
   });
 });
 

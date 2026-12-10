@@ -20,7 +20,13 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
+  PencilIcon,
+  PlusIcon,
+  TagIcon,
+  Trash2Icon,
   EyeIcon,
   EyeOffIcon,
   EllipsisIcon,
@@ -112,7 +118,22 @@ import {
   SIDE_AREA_WIDE_MEDIA_QUERY,
   canHideView,
   describeLockedThread,
+  addToolGroup,
+  defaultToolGroups,
+  deleteToolGroup,
   fitToolRail,
+  moveToolEntry,
+  moveToolToGroup,
+  stepTool,
+  stepToolGroup,
+  TOOL_GROUP_MARK_LENGTH,
+  toolArrangement,
+  type ToolGroup,
+  updateToolGroup,
+  overflowSections,
+  railBreakHeight,
+  railItems,
+  type RailItem,
   resolveSideAreaWidth,
   resolveViewLayout,
   viewFollowsThread,
@@ -125,6 +146,7 @@ import { Button } from "./ui/button";
 import { ChannelRailEntries } from "./channels/ChannelsView";
 import { useChannelSelection } from "./channels/channelNavigation";
 import { Input } from "./ui/input";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Empty, EmptyDescription } from "./ui/empty";
 import {
@@ -1145,18 +1167,28 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
   const unavailable = useUnavailableViews(thread);
-  const order = useToolSidebarStore((state) => state.toolOrder);
-  const visible = order
-    .filter(
-      (id) => id !== "shortcut-reference" && !hidden.includes(id) && !unavailable.includes(id),
-    )
-    .map(viewDefinition);
+  const groups = useToolSidebarStore((state) => state.toolGroups);
+  const items = railItems(
+    groups,
+    (id) => id !== "shortcut-reference" && !hidden.includes(id) && !unavailable.includes(id),
+    expanded,
+  );
   const available = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
+  // The Feed's channel entries are only drawn while Feed is, so a hidden Feed keeps its last height.
+  const breakoutHeight = useRef(0);
   const [fit, setFit] = useState<number | null>(null);
-  const displayed = visible.slice(0, fit ?? visible.length);
-  const overflow = visible.slice(displayed.length);
-  const hasBreakout = displayed.some((entry) => entry.id === "inbox");
+  const displayed = items.slice(0, fit ?? items.length);
+  const overflow = overflowSections(
+    groups,
+    items.slice(displayed.length).flatMap((item) => (item.kind === "tool" ? [item.id] : [])),
+  );
+  const hasBreakout = displayed.some((item) => item.kind === "tool" && item.id === "inbox");
+  const rowShape = items
+    .map((item) =>
+      item.kind === "break" ? railBreakHeight(item, expanded) : item.id === "inbox" ? "feed" : "",
+    )
+    .join(",");
   const pressTool = (view: ViewId) => {
     if (view === "inbox" && useChannelSelection.getState().key === "waiting") {
       useChannelSelection.setState({ key: null });
@@ -1176,18 +1208,20 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
       : null;
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).rowGap) || 0;
-      const extraHeight = breakout?.offsetHeight ?? 0;
-      const baseFit = fitToolRail(visible.length, list.clientHeight, button.offsetHeight, gap);
-      const remaining = list.clientHeight - extraHeight - gap;
-      setFit(
-        baseFit > 0 && extraHeight > 0
-          ? Math.max(1, fitToolRail(visible.length, remaining, button.offsetHeight, gap))
-          : baseFit,
-      );
+      if (breakout) breakoutHeight.current = breakout.offsetHeight;
+      const feedExtra = breakoutHeight.current > 0 ? breakoutHeight.current + gap : 0;
+      const rows = rowShape
+        .split(",")
+        .map((shape) =>
+          shape === "" || shape === "feed"
+            ? { height: button.offsetHeight + (shape === "feed" ? feedExtra : 0), isBreak: false }
+            : { height: Number(shape), isBreak: true },
+        );
+      setFit(fitToolRail(rows, list.clientHeight, gap, button.offsetHeight));
     };
     measure();
     return observeResize(breakout ? [list, button, breakout] : [list, button], measure);
-  }, [available, controls, hasBreakout, visible.length]);
+  }, [available, breakoutHeight, controls, hasBreakout, rowShape]);
   return (
     <div
       {...appearance?.scope}
@@ -1205,46 +1239,52 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
       <div
         ref={available}
         className={cn(
-          "flex min-h-0 w-full flex-1 flex-col gap-1",
+          "flex min-h-0 w-full flex-1 flex-col gap-1 bg-inherit",
           expanded ? "items-stretch" : "items-center",
         )}
       >
-        {displayed.map((entry) => (
-          <div key={entry.id} className="contents">
-            <Tooltip disabled={expanded}>
-              <TooltipTrigger
-                render={
-                  <Button
-                    data-strip-view={entry.id}
-                    aria-label={entry.title}
-                    aria-pressed={active === entry.id && (entry.id !== "inbox" || !waiting)}
-                    size={expanded ? "sm" : "icon-sm"}
-                    variant="ghost-toggle"
-                    {...toolTileDragProps(entry, tileOwner, thread)}
-                    onClick={() => pressTool(entry.id)}
-                  />
-                }
-              >
-                <span className="relative flex">
-                  <entry.icon />
-                  <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
-                </span>
-                {expanded ? (
-                  <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
-                ) : null}
-              </TooltipTrigger>
-              <TooltipPopup side="left">{entry.title}</TooltipPopup>
-            </Tooltip>
-            {entry.id === "inbox" ? (
-              <div
-                data-channel-breakout
-                className="flex max-h-[min(30vh,12rem)] min-h-0 shrink-0 flex-col gap-1 overflow-auto [&:empty]:hidden"
-              >
-                <ChannelRailEntries named={expanded} />
-              </div>
-            ) : null}
-          </div>
-        ))}
+        {displayed.map((item) => {
+          if (item.kind === "break") {
+            return <RailBreak key={`break:${item.group.id}`} item={item} expanded={expanded} />;
+          }
+          const entry = viewDefinition(item.id);
+          return (
+            <div key={entry.id} className="contents">
+              <Tooltip disabled={expanded}>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      data-strip-view={entry.id}
+                      aria-label={entry.title}
+                      aria-pressed={active === entry.id && (entry.id !== "inbox" || !waiting)}
+                      size={expanded ? "sm" : "icon-sm"}
+                      variant="ghost-toggle"
+                      {...toolTileDragProps(entry, tileOwner, thread)}
+                      onClick={() => pressTool(entry.id)}
+                    />
+                  }
+                >
+                  <span className="relative flex">
+                    <entry.icon />
+                    <StripViewMark entry={entry} target={{ threadRef: thread, draft: null }} />
+                  </span>
+                  {expanded ? (
+                    <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipPopup side="left">{entry.title}</TooltipPopup>
+              </Tooltip>
+              {entry.id === "inbox" ? (
+                <div
+                  data-channel-breakout
+                  className="flex max-h-[min(30vh,12rem)] min-h-0 shrink-0 flex-col gap-1 overflow-auto [&:empty]:hidden"
+                >
+                  <ChannelRailEntries named={expanded} />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
         {overflow.length > 0 ? (
           <Menu>
             <MenuTrigger
@@ -1253,7 +1293,9 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                   size={expanded ? "sm" : "icon-sm"}
                   variant="ghost-toggle"
                   aria-label="More tools"
-                  aria-pressed={overflow.some((entry) => entry.id === active)}
+                  aria-pressed={overflow.some((section) =>
+                    section.tools.some((id) => id === active),
+                  )}
                 />
               }
             >
@@ -1261,20 +1303,30 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
               {expanded ? <span className="min-w-0 flex-1 text-left">More</span> : null}
             </MenuTrigger>
             <MenuPopup side="left" align="end">
-              {overflow.map((entry) => (
-                <MenuItem
-                  key={entry.id}
-                  {...toolTileDragProps(entry, tileOwner, thread)}
-                  onClick={() => pressTool(entry.id)}
-                >
-                  <entry.icon />
-                  {entry.title}
-                  {entry.PickerCount ? (
-                    <DeferEnvironmentQueries value>
-                      <entry.PickerCount target={{ threadRef: thread, draft: null }} />
-                    </DeferEnvironmentQueries>
-                  ) : null}
-                </MenuItem>
+              {overflow.map((section, index) => (
+                <Fragment key={section.group.id}>
+                  {index > 0 ? <MenuSeparator /> : null}
+                  <MenuGroup>
+                    {section.group.label ? (
+                      <MenuGroupLabel>{section.group.label}</MenuGroupLabel>
+                    ) : null}
+                    {section.tools.map(viewDefinition).map((entry) => (
+                      <MenuItem
+                        key={entry.id}
+                        {...toolTileDragProps(entry, tileOwner, thread)}
+                        onClick={() => pressTool(entry.id)}
+                      >
+                        <entry.icon />
+                        {entry.title}
+                        {entry.PickerCount ? (
+                          <DeferEnvironmentQueries value>
+                            <entry.PickerCount target={{ threadRef: thread, draft: null }} />
+                          </DeferEnvironmentQueries>
+                        ) : null}
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                </Fragment>
               ))}
             </MenuPopup>
           </Menu>
@@ -1309,6 +1361,56 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
         <ToolSettingsButton target={{ threadRef: thread, draft: null }} tileOwner={tileOwner} />
       </div>
     </div>
+  );
+}
+
+/**
+ * A group's break in the rail: its label as a heading with names shown; otherwise a divider line,
+ * with the group's mark drawn over the line on the rail's own background.
+ */
+function RailBreak({
+  item,
+  expanded,
+}: {
+  item: Extract<RailItem, { kind: "break" }>;
+  expanded: boolean;
+}) {
+  const { label } = item.group;
+  const heading = expanded && item.text !== null;
+  return (
+    <Tooltip disabled={!label}>
+      <TooltipTrigger
+        render={
+          <div
+            role="separator"
+            aria-label={label || undefined}
+            data-rail-break={heading ? undefined : item.text === null ? "line" : "mark"}
+            className={cn(
+              "relative flex w-full shrink-0 bg-inherit",
+              heading
+                ? "h-5 items-end truncate px-1.5 pb-0.5 text-3xs leading-none font-semibold tracking-wider text-muted-foreground uppercase"
+                : item.text === null
+                  ? "h-[9px] items-center justify-center"
+                  : "h-[13px] items-center justify-center",
+            )}
+          />
+        }
+      >
+        {heading ? label : null}
+        {item.line ? (
+          <span aria-hidden className="absolute inset-x-0.5 top-1/2 h-px bg-border" />
+        ) : null}
+        {!heading && item.text !== null ? (
+          <span
+            aria-hidden
+            className="relative bg-inherit px-px text-4xs leading-none font-bold text-muted-foreground"
+          >
+            {item.text}
+          </span>
+        ) : null}
+      </TooltipTrigger>
+      <TooltipPopup side="left">{label}</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -1352,9 +1454,6 @@ function ToolSettingsButton({
 export function ToolSettingsView() {
   const appearance = useToolAppearance();
   const hidden = useToolSidebarStore((state) => state.hidden);
-  const order = useToolSidebarStore((state) => state.toolOrder);
-  const dispatch = useToolSidebarStore((state) => state.dispatch);
-  const tools = order.filter((id) => id !== "shortcut-reference");
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -1420,35 +1519,383 @@ export function ToolSettingsView() {
           </div>
         </div>
       </div>
+      <ToolArrangement sensors={sensors} hidden={hidden} />
+    </div>
+  );
+}
+
+type GroupField = "label" | "mark";
+
+/** How menus and screen readers name a group: its label, else where its divider sits. */
+function toolGroupName(groups: ReadonlyArray<ToolGroup>, index: number): string {
+  const group = groups[index];
+  if (group?.label) return group.label;
+  if (index === 0) return "Top, no label";
+  const above = groups
+    .slice(0, index)
+    .flatMap((entry) => entry.tools)
+    .findLast((id) => id !== "shortcut-reference");
+  return above ? `Divider after ${viewDefinition(above).title}` : `Group ${index + 1}`;
+}
+
+function offerUndo(title: string, description: string, before: ReadonlyArray<ToolGroup>) {
+  const { dispatch } = useToolSidebarStore.getState();
+  toastManager.add(
+    stackedThreadToast({
+      type: "info",
+      title,
+      description,
+      actionProps: {
+        children: "Undo",
+        onClick: () => dispatch({ type: "arrangeTools", groups: before }),
+      },
+    }),
+  );
+}
+
+function ToolArrangement({
+  sensors,
+  hidden,
+}: {
+  sensors: ReturnType<typeof useSensors>;
+  hidden: ReadonlyArray<ViewId>;
+}) {
+  const dispatch = useToolSidebarStore((state) => state.dispatch);
+  const groups = useToolSidebarStore((state) => state.toolGroups);
+  const [editing, setEditing] = useState<{ group: string; field: GroupField } | null>(null);
+  const arrange = (next: ReadonlyArray<ToolGroup>) =>
+    dispatch({ type: "arrangeTools", groups: next });
+  const entries = toolArrangement(groups).filter(
+    (entry) => entry.kind === "group" || entry.id !== "shortcut-reference",
+  );
+  // One unlabelled group has nothing to arrange, so the list reads as plain tools.
+  const grouped = groups.length > 1 || groups.some((group) => group.label || group.mark);
+  const addGroup = (view?: ViewId) => {
+    const added = addToolGroup(groups, view);
+    arrange(added.groups);
+    setEditing({ group: added.id, field: "label" });
+  };
+
+  return (
+    <div className="pt-2">
+      <div className="flex items-center justify-between gap-2 px-1 pb-2">
+        <Button size="xs" variant="outline" onClick={() => addGroup()}>
+          <PlusIcon />
+          Add group
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          onClick={() => {
+            arrange(defaultToolGroups());
+            offerUndo("Reset tool order", "Tools are back in their original groups.", groups);
+          }}
+        >
+          Reset
+        </Button>
+      </div>
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
         modifiers={[restrictToVerticalAxis]}
         onDragEnd={({ active, over }) => {
-          const view = tools.find((id) => id === active.id);
-          const anchor = tools.find((id) => id === over?.id);
-          if (view && anchor) dispatch({ type: "moveTool", view, anchor });
+          if (over) arrange(moveToolEntry(groups, String(active.id), String(over.id)));
         }}
       >
-        <SortableContext items={tools} strategy={verticalListSortingStrategy}>
-          <ul>
-            {tools.map((id) => {
-              const visible = !hidden.includes(id);
+        <SortableContext
+          items={entries.map((entry) => entry.id)}
+          strategy={verticalListSortingStrategy}
+        >
+          <ul aria-label="Tool order">
+            {entries.map((entry) => {
+              const index = groups.indexOf(entry.group);
+              if (entry.kind === "group") {
+                const shownTools = entry.group.tools.filter((id) => id !== "shortcut-reference");
+                return (
+                  <Fragment key={entry.id}>
+                    {grouped ? (
+                      <SortableGroupHeading
+                        id={entry.id}
+                        group={entry.group}
+                        name={toolGroupName(groups, index)}
+                        first={index === 0}
+                        last={index === groups.length - 1}
+                        canDelete={groups.length > 1}
+                        editing={editing?.group === entry.group.id ? editing.field : null}
+                        onEdit={(field) =>
+                          setEditing(field ? { group: entry.group.id, field } : null)
+                        }
+                        onChange={(patch) =>
+                          arrange(updateToolGroup(groups, entry.group.id, patch))
+                        }
+                        onStep={(step) => arrange(stepToolGroup(groups, entry.group.id, step))}
+                        onDelete={() => {
+                          const result = deleteToolGroup(groups, entry.group.id);
+                          if (!result) return;
+                          arrange(result.groups);
+                          const into = toolGroupName(
+                            result.groups,
+                            result.groups.indexOf(result.into),
+                          );
+                          const moved = shownTools.map((id) => viewDefinition(id).title);
+                          offerUndo(
+                            `Deleted group ${toolGroupName(groups, index)}`,
+                            moved.length > 0
+                              ? `${moved.join(", ")} moved to ${into}.`
+                              : "It had no tools.",
+                            groups,
+                          );
+                        }}
+                      />
+                    ) : null}
+                    {shownTools.length === 0 ? (
+                      <li className="ms-7 mb-1 flex h-8 items-center rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground">
+                        Drag tools here
+                      </li>
+                    ) : null}
+                  </Fragment>
+                );
+              }
+              const position = entry.group.tools.indexOf(entry.id);
+              const visible = !hidden.includes(entry.id);
               return (
                 <SortableToolVisibility
-                  key={id}
-                  entry={viewDefinition(id)}
+                  key={entry.id}
+                  entry={viewDefinition(entry.id)}
                   visible={visible}
-                  locked={visible && !canHideView(id, hidden)}
+                  locked={visible && !canHideView(entry.id, hidden)}
                   onVisibleChange={(visible) =>
-                    dispatch({ type: "setHidden", view: id, hidden: !visible, strip: true })
+                    dispatch({ type: "setHidden", view: entry.id, hidden: !visible, strip: true })
                   }
+                  canStepUp={index > 0 || position > 0}
+                  canStepDown={index < groups.length - 1 || position < entry.group.tools.length - 1}
+                  onStep={(step) => arrange(stepTool(groups, entry.id, step))}
+                  groups={groups.map((group, at) => ({
+                    id: group.id,
+                    name: toolGroupName(groups, at),
+                    current: group === entry.group,
+                  }))}
+                  onMoveToGroup={(id) => arrange(moveToolToGroup(groups, entry.id, id))}
+                  onNewGroup={() => addGroup(entry.id)}
                 />
               );
             })}
           </ul>
         </SortableContext>
       </DndContext>
+      {grouped ? null : (
+        <p className="px-2 pt-2 text-xs text-muted-foreground">
+          Add group draws a divider after the last tool. Drag tools below it, or use a tool’s menu
+          to move it.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SortableGroupHeading({
+  id,
+  group,
+  name,
+  first,
+  last,
+  canDelete,
+  editing,
+  onEdit,
+  onChange,
+  onStep,
+  onDelete,
+}: {
+  id: string;
+  group: ToolGroup;
+  name: string;
+  first: boolean;
+  last: boolean;
+  canDelete: boolean;
+  editing: GroupField | null;
+  onEdit: (field: GroupField | null) => void;
+  onChange: (patch: { label?: string; mark?: string }) => void;
+  onStep: (step: -1 | 1) => void;
+  onDelete: () => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      data-tool-group={group.id}
+      className={cn(
+        "flex min-h-8 items-center gap-1.5 rounded-md pe-1",
+        !first && "mt-2 border-t border-border pt-1.5",
+        isDragging && "relative z-10 bg-popover shadow-md",
+      )}
+    >
+      <Button
+        ref={setActivatorNodeRef}
+        size="icon-xs"
+        variant="ghost-muted"
+        {...attributes}
+        {...listeners}
+        aria-label={`Move group ${name}`}
+        className="shrink-0 cursor-grab touch-none active:cursor-grabbing"
+      >
+        <GripVerticalIcon />
+      </Button>
+      {editing === "label" ? (
+        <GroupFieldInput
+          label={`Label for ${name}`}
+          initial={group.label}
+          placeholder={first ? "No label" : "Divider, no label"}
+          onCommit={(label) => onChange({ label: label.trim() })}
+          onClose={() => onEdit(null)}
+          className="min-w-0 flex-1"
+        />
+      ) : (
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={`Rename ${name}`}
+          onClick={() => onEdit("label")}
+          className="min-w-0 flex-1 justify-start"
+        >
+          {group.label ? (
+            <span className="truncate text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
+              {group.label}
+            </span>
+          ) : (
+            <span className="truncate font-normal text-muted-foreground">
+              {first ? "No label" : "Divider, no label"}
+            </span>
+          )}
+        </Button>
+      )}
+      {editing === "mark" ? (
+        <GroupFieldInput
+          label={`Mark for ${name}`}
+          initial={group.mark}
+          placeholder="Mark"
+          maxLength={TOOL_GROUP_MARK_LENGTH}
+          onCommit={(mark) => onChange({ mark })}
+          onClose={() => onEdit(null)}
+          className="w-14 shrink-0"
+        />
+      ) : (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="xs"
+                variant="outline"
+                aria-label={group.mark ? `Mark ${group.mark}, edit` : `Add a mark for ${name}`}
+                onClick={() => onEdit("mark")}
+              />
+            }
+          >
+            {group.mark ? (
+              <span className="font-mono">{group.mark}</span>
+            ) : (
+              <span className="font-normal text-muted-foreground">Mark</span>
+            )}
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">
+            Up to {TOOL_GROUP_MARK_LENGTH} characters shown on the divider in the icons-only rail
+          </TooltipPopup>
+        </Tooltip>
+      )}
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button size="icon-xs" variant="ghost-muted" aria-label={`Actions for ${name}`} />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup side="bottom" align="end">
+          <MenuItem onClick={() => onEdit("label")}>
+            <PencilIcon />
+            Rename
+          </MenuItem>
+          <MenuItem onClick={() => onEdit("mark")}>
+            <TagIcon />
+            Edit mark
+          </MenuItem>
+          {group.label ? (
+            <MenuItem onClick={() => onChange({ label: "" })}>
+              <X />
+              Remove label
+            </MenuItem>
+          ) : null}
+          <MenuSeparator />
+          <MenuItem disabled={first} onClick={() => onStep(-1)}>
+            <ArrowUpIcon />
+            Move group up
+          </MenuItem>
+          <MenuItem disabled={last} onClick={() => onStep(1)}>
+            <ArrowDownIcon />
+            Move group down
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem variant="destructive" disabled={!canDelete} onClick={onDelete}>
+            <Trash2Icon />
+            Delete group
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </li>
+  );
+}
+
+function GroupFieldInput({
+  label,
+  initial,
+  placeholder,
+  maxLength,
+  onCommit,
+  onClose,
+  className,
+}: {
+  label: string;
+  initial: string;
+  placeholder: string;
+  maxLength?: number;
+  onCommit: (value: string) => void;
+  onClose: () => void;
+  className: string;
+}) {
+  const [value, setValue] = useState(initial);
+  const cancelled = useRef(false);
+  return (
+    <div className={className}>
+      <Input
+        size="compact"
+        aria-label={label}
+        placeholder={placeholder}
+        autoFocus
+        value={value}
+        maxLength={maxLength}
+        onChange={(event) => setValue(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          // Keys typed here belong to the field, not the sortable list around it.
+          event.stopPropagation();
+          if (event.key === "Enter") event.currentTarget.blur();
+          if (event.key === "Escape") {
+            cancelled.current = true;
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={() => {
+          if (!cancelled.current) onCommit(value);
+          onClose();
+        }}
+      />
     </div>
   );
 }
@@ -1458,11 +1905,23 @@ function SortableToolVisibility({
   visible,
   locked,
   onVisibleChange,
+  canStepUp,
+  canStepDown,
+  onStep,
+  groups,
+  onMoveToGroup,
+  onNewGroup,
 }: {
   entry: ViewDefinition;
   visible: boolean;
   locked: boolean;
   onVisibleChange: (visible: boolean) => void;
+  canStepUp: boolean;
+  canStepDown: boolean;
+  onStep: (step: -1 | 1) => void;
+  groups: ReadonlyArray<{ id: string; name: string; current: boolean }>;
+  onMoveToGroup: (id: string) => void;
+  onNewGroup: () => void;
 }) {
   const {
     attributes,
@@ -1494,7 +1953,46 @@ function SortableToolVisibility({
         <GripVerticalIcon />
       </Button>
       <entry.icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1">{entry.title}</span>
+      <span className={cn("min-w-0 flex-1 truncate", !visible && "text-muted-foreground")}>
+        {entry.title}
+      </span>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button size="icon-xs" variant="ghost-muted" aria-label={`More for ${entry.title}`} />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup side="bottom" align="end">
+          <MenuItem disabled={!canStepUp} onClick={() => onStep(-1)}>
+            <ArrowUpIcon />
+            Move up
+          </MenuItem>
+          <MenuItem disabled={!canStepDown} onClick={() => onStep(1)}>
+            <ArrowDownIcon />
+            Move down
+          </MenuItem>
+          <MenuSeparator />
+          <MenuGroup>
+            <MenuGroupLabel>Move to group</MenuGroupLabel>
+            {groups.map((group) => (
+              <MenuItem
+                key={group.id}
+                disabled={group.current}
+                onClick={() => onMoveToGroup(group.id)}
+              >
+                <span className="truncate">{group.name}</span>
+              </MenuItem>
+            ))}
+          </MenuGroup>
+          <MenuSeparator />
+          <MenuItem onClick={onNewGroup}>
+            <PlusIcon />
+            New group with this tool
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
       <Switch
         aria-label={entry.title}
         aria-description={locked ? "Keep at least one thread view in the strip." : undefined}
