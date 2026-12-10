@@ -2549,6 +2549,15 @@ export const layer = Layer.effect(
             { taskId: id },
           );
         }
+        if (
+          schedule.wakeWhen.type === "thread_finished" &&
+          schedule.wakeWhen.threadId === threadId
+        ) {
+          return yield* taskError(
+            "A wake cannot wait for its own thread to finish, which happens when this turn ends. Set it on another thread, or use `at`.",
+            { taskId: id },
+          );
+        }
         const pinned = yield* pinGitWake(schedule.wakeWhen).pipe(
           Effect.provideContext(gitContext),
           Effect.mapError((cause) =>
@@ -2638,17 +2647,6 @@ export const layer = Layer.effect(
       if (task.wake === true && !isSingleRunWake(task)) {
         return yield* taskError(
           "A wake runs once, at a time or on one condition, in the thread that set it.",
-          { taskId: id },
-        );
-      }
-      if (
-        task.wake === true &&
-        task.schedule.type === "interval" &&
-        task.schedule.wakeWhen?.type === "thread_finished" &&
-        task.schedule.wakeWhen.threadId === task.threadId
-      ) {
-        return yield* taskError(
-          "A wake cannot wait for its own thread to finish, which happens when this turn ends. Set it on another thread, or use `at`.",
           { taskId: id },
         );
       }

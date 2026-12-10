@@ -531,6 +531,28 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("refuses any wake condition that waits for its own thread to finish", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const refused = yield* service
+        .upsert(
+          yield* decode({
+            ...input,
+            schedule: {
+              type: "interval",
+              everyMs: 60_000,
+              wakeWhen: { type: "thread_finished", threadId: input.threadId },
+            },
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("its own thread");
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("keeps a wake that a restart interrupted failed after boot", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

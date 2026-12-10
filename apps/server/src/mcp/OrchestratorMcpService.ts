@@ -3158,7 +3158,7 @@ const make = Effect.gen(function* () {
       }
       // The wake reports the thread's run status, so it may watch only a thread the caller can read.
       if (input.when?.type === "thread_finished") {
-        yield* loadTargetThread(scope, ThreadId.make(input.when.threadId));
+        yield* loadTargetThread(scope, input.when.threadId);
       }
       const commandId =
         input.clientRequestId === undefined
