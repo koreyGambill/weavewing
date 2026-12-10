@@ -101,15 +101,16 @@ export async function render(
     },
   };
 
+  // A test that times out stays suspended at its pending await, so its `await using` never
+  // disposes and the next test would render beside this tree. The runner still finishes the test.
+  // Registered before the first render, which can itself be where the test times out.
+  onTestFinished(() => screen[Symbol.asyncDispose]());
   try {
     await screen.rerender(ui);
   } catch (error) {
     await screen[Symbol.asyncDispose]();
     throw error;
   }
-  // A test that times out stays suspended at its pending await, so its `await using` never
-  // disposes and the next test would render beside this tree. The runner still finishes the test.
-  onTestFinished(() => screen[Symbol.asyncDispose]());
   return screen;
 }
 
