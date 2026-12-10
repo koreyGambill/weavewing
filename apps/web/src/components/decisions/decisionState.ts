@@ -48,10 +48,11 @@ export const decisionsOverview = createEnvironmentRpcQueryAtomFamily(connectionA
   refreshIntervalMs: 5_000,
 });
 
-// Read only while History is open, one page per query.
+// Read only while History is open, one page per query, refreshed like the overview.
 export const decisionsHistory = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "decisions:history",
   tag: WS_METHODS.decisionsHistory,
   staleTimeMs: 0,
   idleTtlMs: 0,
+  refreshIntervalMs: 5_000,
 });

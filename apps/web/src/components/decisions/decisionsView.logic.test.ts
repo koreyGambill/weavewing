@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  formatDecisionExactTime,
   formatDecisionTime,
   formatDecisionUntil,
   groupByReach,
@@ -16,6 +17,7 @@ import {
   newThreadLeftOut,
   newThreadSize,
   reconcileInForce,
+  retireChanges,
   withdrawHelp,
 } from "./decisionsView.logic";
 
@@ -102,7 +104,7 @@ const T0 = "2026-12-10T10:00:00.000Z";
 const T1 = "2026-12-10T10:01:00.000Z";
 const T2 = "2026-12-10T10:02:00.000Z";
 
-describe("reconcileInForce", () => {
+describe("retireChanges and reconcileInForce", () => {
   const listed = decision(12, project, at(T0));
   const withdrawnHere = {
     decision: decision(12, project, { state: "withdrawn", ...at(T1) }),
@@ -114,43 +116,50 @@ describe("reconcileInForce", () => {
     withdrawn: false,
     at: 2_000,
   };
-  const ids = (result: ReturnType<typeof reconcileInForce>) => ({
-    rows: result.rows.map(({ id }) => id),
-    withdrawn: [...result.withdrawn],
-  });
+  const shown = (
+    inForce: ReadonlyArray<Decision>,
+    dataUpdatedAt: number,
+    changes: Record<string, typeof withdrawnHere>,
+  ) => {
+    const result = reconcileInForce(inForce, retireChanges(inForce, dataUpdatedAt, changes));
+    return { rows: result.rows.map(({ id }) => id), withdrawn: [...result.withdrawn] };
+  };
 
   it("keeps a row withdrawn here in place, once, after the server stops listing it", () => {
-    expect(ids(reconcileInForce([listed], 500, { "D-12": withdrawnHere }))).toEqual({
+    expect(shown([listed], 500, { "D-12": withdrawnHere })).toEqual({
       rows: ["D-12"],
       withdrawn: ["D-12"],
     });
-    expect(ids(reconcileInForce([], 1_500, { "D-12": withdrawnHere }))).toEqual({
+    expect(shown([], 1_500, { "D-12": withdrawnHere })).toEqual({
       rows: ["D-12"],
       withdrawn: ["D-12"],
     });
   });
 
-  it("shows a row as in force again once the server lists a newer copy", () => {
+  it("retires a withdraw once the server lists a newer copy in force", () => {
     const restoredElsewhere = decision(12, project, at(T2));
-    expect(ids(reconcileInForce([restoredElsewhere], 3_000, { "D-12": withdrawnHere }))).toEqual({
+    expect(retireChanges([restoredElsewhere], 3_000, { "D-12": withdrawnHere })).toEqual({});
+    expect(shown([restoredElsewhere], 3_000, { "D-12": withdrawnHere })).toEqual({
       rows: ["D-12"],
       withdrawn: [],
     });
   });
 
-  it("shows an undone row from the Undo's result until a later overview decides", () => {
-    expect(ids(reconcileInForce([], 1_500, { "D-12": restoredHere }))).toEqual({
+  it("shows an undone row from the Undo's result until a later overview retires it", () => {
+    expect(shown([], 1_500, { "D-12": restoredHere })).toEqual({
       rows: ["D-12"],
       withdrawn: [],
     });
-    expect(ids(reconcileInForce([], 2_500, { "D-12": restoredHere }))).toEqual({
-      rows: [],
-      withdrawn: [],
-    });
-    expect(ids(reconcileInForce([listed], 2_500, { "D-12": restoredHere }))).toEqual({
+    expect(retireChanges([], 2_500, { "D-12": restoredHere })).toEqual({});
+    expect(shown([listed], 2_500, { "D-12": restoredHere })).toEqual({
       rows: ["D-12"],
       withdrawn: [],
     });
+  });
+
+  it("returns the same changes when nothing retires", () => {
+    const changes = { "D-12": withdrawnHere };
+    expect(retireChanges([], 1_500, changes)).toBe(changes);
   });
 });
 
@@ -188,40 +197,42 @@ describe("formatDecisionTime", () => {
     new Date(...parts).toISOString();
 
   it("reads minutes and hours today, then Yesterday, a weekday and a short date", () => {
-    expect(formatDecisionTime(at(2026, 11, 10, 13, 45), now, false)).toBe("now");
-    expect(formatDecisionTime(at(2026, 11, 10, 13, 5), now, false)).toBe("40m");
-    expect(formatDecisionTime(at(2026, 11, 10, 11, 30), now, false)).toBe("2h");
-    expect(formatDecisionTime(at(2026, 11, 9, 16, 40), now, false)).toBe("Yesterday");
-    expect(formatDecisionTime(at(2026, 11, 8, 10, 14), now, false)).toBe("Tue");
-    expect(formatDecisionTime(at(2026, 11, 2, 9, 31), now, false)).toBe("2 Dec");
-    expect(formatDecisionTime(at(2025, 10, 3, 15, 2), now, false)).toBe("3 Nov 2025");
+    expect(formatDecisionTime(at(2026, 11, 10, 13, 45), now, undefined)).toBe("now");
+    expect(formatDecisionTime(at(2026, 11, 10, 13, 5), now, undefined)).toBe("40m");
+    expect(formatDecisionTime(at(2026, 11, 10, 11, 30), now, undefined)).toBe("2h");
+    expect(formatDecisionTime(at(2026, 11, 9, 16, 40), now, undefined)).toBe("Yesterday");
+    expect(formatDecisionTime(at(2026, 11, 8, 10, 14), now, undefined)).toBe("Tue");
+    expect(formatDecisionTime(at(2026, 11, 2, 9, 31), now, undefined)).toBe("2 Dec");
+    expect(formatDecisionTime(at(2025, 10, 3, 15, 2), now, undefined)).toBe("3 Nov 2025");
   });
 
   it("reads minutes across midnight rather than Yesterday", () => {
     const justAfterMidnight = new Date(2026, 11, 10, 0, 10).getTime();
-    expect(formatDecisionTime(at(2026, 11, 9, 23, 30), justAfterMidnight, false)).toBe("40m");
+    expect(formatDecisionTime(at(2026, 11, 9, 23, 30), justAfterMidnight, undefined)).toBe("40m");
   });
 
   it("reads expiry as a short date, and until replaced as such", () => {
     const decided = at(2026, 11, 10, 13, 5);
-    expect(formatDecisionUntil({ kind: "replaced" }, decided, false)).toBe("Until replaced");
-    expect(formatDecisionUntil({ kind: "date", at: at(2026, 11, 24, 0, 0) }, decided, false)).toBe(
-      "Until 24 Dec",
-    );
-    expect(formatDecisionUntil({ kind: "date", at: at(2027, 0, 5, 0, 0) }, decided, false)).toBe(
-      "Until 5 Jan 2027",
-    );
+    expect(formatDecisionUntil({ kind: "replaced" }, decided, undefined)).toBe("Until replaced");
+    expect(
+      formatDecisionUntil({ kind: "date", at: at(2026, 11, 24, 0, 0) }, decided, undefined),
+    ).toBe("Until 24 Dec");
+    expect(
+      formatDecisionUntil({ kind: "date", at: at(2027, 0, 5, 0, 0) }, decided, undefined),
+    ).toBe("Until 5 Jan 2027");
   });
 
-  it("counts days and dates in UTC when the side tools show UTC", () => {
-    // 01:00 UTC on 24 Dec is still 23 Dec in any zone west of UTC.
-    const earlyUtc = "2026-12-24T01:00:00.000Z";
-    const utcNoon = Date.parse("2026-12-24T12:00:00.000Z");
-    expect(formatDecisionTime(earlyUtc, utcNoon, true)).toBe("11h");
-    expect(formatDecisionTime("2026-12-02T01:00:00.000Z", utcNoon, true)).toBe("2 Dec");
-    expect(formatDecisionUntil({ kind: "date", at: earlyUtc }, earlyUtc, true)).toBe(
+  it("counts days and dates in the time zone it is given", () => {
+    // 23:30 UTC on 23 Dec is already 24 Dec in Tokyo, whatever zone the test runs in.
+    const lateUtc = "2026-12-23T23:30:00.000Z";
+    const nextUtcNoon = Date.parse("2026-12-24T12:00:00.000Z");
+    expect(formatDecisionTime(lateUtc, nextUtcNoon, "UTC")).toBe("Yesterday");
+    expect(formatDecisionTime(lateUtc, nextUtcNoon, "Asia/Tokyo")).toBe("12h");
+    expect(formatDecisionUntil({ kind: "date", at: lateUtc }, lateUtc, "UTC")).toBe("Until 23 Dec");
+    expect(formatDecisionUntil({ kind: "date", at: lateUtc }, lateUtc, "Asia/Tokyo")).toBe(
       "Until 24 Dec",
     );
+    expect(formatDecisionExactTime(lateUtc, "UTC")).toBe("Wed, 23 Dec 2026, 23:30 UTC");
   });
 });
 

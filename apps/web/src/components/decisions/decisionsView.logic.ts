@@ -37,27 +37,36 @@ export interface LocalDecisionChange {
 }
 
 /**
- * The In force rows to show: the server's list, plus rows this view keeps in place until it
- * reopens. The server decides: a row reads as withdrawn only while the server does not list a
- * newer copy in force, and a row put back here shows from the Undo's result only until an
- * overview fetched after the Undo arrives.
+ * The changes made here that the server has not yet overtaken: a withdraw until the server lists
+ * a newer copy in force, and an Undo until an overview fetched after it arrives. Returns
+ * `changes` itself when nothing retires.
+ */
+export function retireChanges<C extends LocalDecisionChange>(
+  inForce: ReadonlyArray<Decision>,
+  dataUpdatedAt: number,
+  changes: Readonly<Record<string, C>>,
+): Readonly<Record<string, C>> {
+  const live = Object.entries(changes).filter(([, change]) => {
+    if (!change.withdrawn) return dataUpdatedAt < change.at;
+    const listed = inForce.find(({ id }) => id === change.decision.id);
+    return !listed || Date.parse(listed.updatedAt) <= Date.parse(change.decision.updatedAt);
+  });
+  return live.length === Object.keys(changes).length ? changes : Object.fromEntries(live);
+}
+
+/**
+ * The In force rows to show: the server's list, plus the rows changes made here keep in place
+ * until the view reopens. Pass only changes `retireChanges` kept.
  */
 export function reconcileInForce(
   inForce: ReadonlyArray<Decision>,
-  dataUpdatedAt: number,
   changes: Readonly<Record<string, LocalDecisionChange>>,
 ): { readonly rows: ReadonlyArray<Decision>; readonly withdrawn: ReadonlySet<DecisionId> } {
   const rows = [...inForce];
   const withdrawn = new Set<DecisionId>();
   for (const change of Object.values(changes)) {
-    const listed = inForce.find(({ id }) => id === change.decision.id);
-    if (change.withdrawn) {
-      if (listed && Date.parse(listed.updatedAt) > Date.parse(change.decision.updatedAt)) continue;
-      withdrawn.add(change.decision.id);
-      if (!listed) rows.push(change.decision);
-    } else if (!listed && dataUpdatedAt < change.at) {
-      rows.push(change.decision);
-    }
+    if (change.withdrawn) withdrawn.add(change.decision.id);
+    if (!inForce.some(({ id }) => id === change.decision.id)) rows.push(change.decision);
   }
   return { rows, withdrawn };
 }
@@ -139,86 +148,104 @@ export function historyBadge(decision: Pick<Decision, "state">) {
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-const zone = (utc: boolean) => (utc ? { timeZone: "UTC" } : {});
-const formatters = (utc: boolean) => ({
-  weekday: new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone(utc) }),
-  date: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", ...zone(utc) }),
-  dateYear: new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    ...zone(utc),
-  }),
-  exact: new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    ...zone(utc),
-  }),
-  parts: new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    ...zone(utc),
-  }),
-});
-const FORMATTERS = { local: formatters(false), utc: formatters(true) };
-const pick = (utc: boolean) => FORMATTERS[utc ? "utc" : "local"];
+/** Formatters per IANA time zone; `undefined` is the local zone. */
+const formatters = (timeZone: string | undefined) => {
+  const zone = timeZone === undefined ? {} : { timeZone };
+  return {
+    weekday: new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }),
+    date: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", ...zone }),
+    dateYear: new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      ...zone,
+    }),
+    exact: new Intl.DateTimeFormat("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      ...zone,
+    }),
+    parts: new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      ...zone,
+    }),
+  };
+};
+const FORMATTERS = new Map<string | undefined, ReturnType<typeof formatters>>();
+const pick = (timeZone: string | undefined) => {
+  let cached = FORMATTERS.get(timeZone);
+  if (cached === undefined) {
+    cached = formatters(timeZone);
+    FORMATTERS.set(timeZone, cached);
+  }
+  return cached;
+};
 
-/** The calendar day and year of `date` in the chosen time zone. */
-function calendarDay(date: Date, utc: boolean) {
-  const parts = pick(utc).parts.formatToParts(date);
+/** The calendar day and year of `date` in `timeZone`. */
+function calendarDay(date: Date, timeZone: string | undefined) {
+  const parts = pick(timeZone).parts.formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((entry) => entry.type === type)?.value);
   const year = part("year");
   return { year, index: Date.UTC(year, part("month") - 1, part("day")) / 86_400_000 };
 }
 
-const formatDate = (date: Date, reference: Date, utc: boolean) =>
-  calendarDay(date, utc).year === calendarDay(reference, utc).year
-    ? pick(utc).date.format(date)
-    : pick(utc).dateYear.format(date);
+const formatDate = (date: Date, reference: Date, timeZone: string | undefined) =>
+  calendarDay(date, timeZone).year === calendarDay(reference, timeZone).year
+    ? pick(timeZone).date.format(date)
+    : pick(timeZone).dateYear.format(date);
 
 /**
  * When something happened, as the Waiting rows read it: "now", minutes and hours today, then
- * "Yesterday", a weekday within the week, and a short date after that. Days are counted in the
- * side tools' shared time zone, as the exact time on hover is.
+ * "Yesterday", a weekday within the week, and a short date after that. Days are counted in
+ * `timeZone`, as the exact time on hover is.
  */
-export function formatDecisionTime(iso: string, nowMs: number, utc: boolean): string {
+export function formatDecisionTime(
+  iso: string,
+  nowMs: number,
+  timeZone: string | undefined,
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const elapsed = Math.max(0, nowMs - date.getTime());
   const now = new Date(nowMs);
-  const days = calendarDay(now, utc).index - calendarDay(date, utc).index;
+  const days = calendarDay(now, timeZone).index - calendarDay(date, timeZone).index;
   if (elapsed < MINUTE_MS) return "now";
   if (elapsed < HOUR_MS) return `${Math.floor(elapsed / MINUTE_MS)}m`;
   if (days <= 0) return `${Math.floor(elapsed / HOUR_MS)}h`;
   if (days === 1) return "Yesterday";
-  if (days < 7) return pick(utc).weekday.format(date);
-  return formatDate(date, now, utc);
+  if (days < 7) return pick(timeZone).weekday.format(date);
+  return formatDate(date, now, timeZone);
 }
 
-/** The exact instant behind a relative time, in the side tools' shared time zone. */
-export function formatDecisionExactTime(iso: string, utc: boolean): string {
+/** The exact instant behind a relative time, in `timeZone`. */
+export function formatDecisionExactTime(iso: string, timeZone: string | undefined): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return `${pick(utc).exact.format(date)}${utc ? " UTC" : ""}`;
+  return `${pick(timeZone).exact.format(date)}${timeZone === undefined ? "" : ` ${timeZone}`}`;
 }
 
 /**
  * How long a decision applies: "Until replaced" or "Until" a short date, with its year when that
  * differs from the year the decision was made.
  */
-export function formatDecisionUntil(expiry: DecisionExpiry, decidedAt: string, utc: boolean) {
+export function formatDecisionUntil(
+  expiry: DecisionExpiry,
+  decidedAt: string,
+  timeZone: string | undefined,
+) {
   if (expiry.kind === "replaced") return "Until replaced";
   const date = new Date(expiry.at);
   return Number.isNaN(date.getTime())
     ? `Until ${expiry.at}`
-    : `Until ${formatDate(date, new Date(decidedAt), utc)}`;
+    : `Until ${formatDate(date, new Date(decidedAt), timeZone)}`;
 }
 
 const integer = new Intl.NumberFormat("en-US");

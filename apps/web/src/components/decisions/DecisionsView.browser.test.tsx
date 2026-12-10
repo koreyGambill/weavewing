@@ -339,6 +339,33 @@ it("keeps an undone row once the refetch lists it again", async () => {
   await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
 });
 
+it("shows no row for a decision withdrawn here, restored elsewhere, then withdrawn elsewhere", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  deliver(fullOverview({ inForce: [{ ...d12, updatedAt: "2026-12-10T10:05:00.000Z" }, d23] }));
+  await expect.element(row("D-12, in force")).toBeVisible();
+  deliver(fullOverview({ inForce: [d23], sources: [] }));
+  await expect.element(row("D-12, in force")).not.toBeInTheDocument();
+  await expect.element(row("D-12, withdrawn")).not.toBeInTheDocument();
+  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+});
+
+it("keeps a received decision's source through Withdraw, Undo and Withdraw again", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await withdrawD12();
+  deliver(fullOverview({ inForce: [d23], sources: [] }), BEFORE_ANY_CHANGE);
+  await row("D-12, withdrawn").getByRole("button", { name: "Undo" }).click();
+  await projectGroup().getByRole("button", { name: "Withdraw" }).click();
+  await row("D-12, withdrawn").getByRole("button", { name: "Expand D-12" }).click();
+  await expect
+    .element(row("D-12, withdrawn").getByRole("link", { name: "Refund webhook cleanup" }))
+    .toBeVisible();
+});
+
 it("drops an undone row that was withdrawn again elsewhere", async () => {
   setup(fullOverview());
   await using _screen = await render(view());
@@ -487,6 +514,55 @@ it("loads older History a page at a time", async () => {
     .toBeVisible();
   expect(page.getByRole("listitem").elements()).toHaveLength(3);
   await expect.element(page.getByRole("button", { name: "Show older" })).not.toBeInTheDocument();
+});
+
+it("keeps older History in step when a newer decision arrives while it is open", async () => {
+  setup(fullOverview());
+  const older = decision({ id: "D-3", text: "Use the staging bucket." });
+  const newest = decision({ id: "D-25", text: "Tag every release." });
+  server.history = new Map([
+    [0, { decisions: [d24, d23], sources: [], next: 23 }],
+    [23, { decisions: [older], sources: [], next: null }],
+  ]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await page.getByRole("button", { name: "Show older" }).click();
+  await expect.element(row("D-3, In force")).toBeVisible();
+  server.history = new Map([
+    [0, { decisions: [newest, d24], sources: [], next: 24 }],
+    [24, { decisions: [d23, older], sources: [], next: null }],
+  ]);
+  server.notify();
+  await expect.element(row("D-25, In force")).toBeVisible();
+  await expect.element(row("D-23, In force")).toBeVisible();
+  expect(
+    page
+      .getByRole("listitem")
+      .elements()
+      .map((item) => item.getAttribute("aria-label")),
+  ).toEqual(["D-25, In force", "D-24, Awaiting you", "D-23, In force", "D-3, In force"]);
+});
+
+it("fits a long project name and a received decision's question in History at 280px", async () => {
+  setup(fullOverview());
+  const longProject = { ...project, label: `Checkout${"-service".repeat(12)}` };
+  const received = decision({
+    id: "D-7",
+    text: "Use the staging bucket.",
+    scope: longProject,
+    source: { threadId: archivedThread, questionId: "Q\u200b2" },
+  });
+  server.history = new Map([[0, { decisions: [received], sources: [archivedSource], next: null }]]);
+  await using screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  screen.container.querySelector(".w-\\[640px\\]")!.className = "w-[280px]";
+  const item = row("D-7, In force");
+  const asked = item.getByText(/^From your answer to/);
+  await expect.element(asked).toBeVisible();
+  expect(asked.element().textContent).toBe("From your answer to Q2 in");
+  expect(item.element().scrollWidth).toBeLessThanOrEqual(item.element().clientWidth);
 });
 
 it("previews what a new thread receives, its size against the cap, and what it leaves out", async () => {

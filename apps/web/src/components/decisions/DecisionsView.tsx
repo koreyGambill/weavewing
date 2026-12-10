@@ -54,6 +54,7 @@ import {
   newThreadLeftOut,
   newThreadSize,
   reconcileInForce,
+  retireChanges,
   withdrawHelp,
   withdrawnNote,
 } from "./decisionsView.logic";
@@ -96,11 +97,17 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const [busy, setBusy] = useState<string | null>(null);
   const copy = useSideToolCopy();
   const overview = query.data;
+  const [seenUpdatedAt, setSeenUpdatedAt] = useState(query.dataUpdatedAt);
+  if (overview && query.dataUpdatedAt !== seenUpdatedAt) {
+    setSeenUpdatedAt(query.dataUpdatedAt);
+    const live = retireChanges(overview.inForce, query.dataUpdatedAt, changes);
+    if (live !== changes) setChanges(live);
+  }
 
   async function withdrawDecision(decision: Decision) {
     if (busy !== null || !canWithdraw) return;
     setBusy(decision.id);
-    const source = overview?.sources.find(({ threadId: id }) => id === decision.source.threadId);
+    const source = sources.find(({ threadId: id }) => id === decision.source.threadId);
     const result = await withdraw({ environmentId, input: { id: decision.id } });
     setBusy(null);
     failureToast(`Could not withdraw ${decision.id}`, result);
@@ -130,7 +137,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   }
 
   const reconciled = overview
-    ? reconcileInForce(overview.inForce, query.dataUpdatedAt, changes)
+    ? reconcileInForce(overview.inForce, changes)
     : { rows: [], withdrawn: new Set<string>() };
   const groups = overview ? groupByReach(reconciled.rows, overview.scopes) : [];
   const applying = reconciled.rows.filter(({ id }) => !reconciled.withdrawn.has(id));
@@ -469,7 +476,11 @@ function DecisionSource({
   readonly threadRef: ScopedThreadRef;
   readonly sources: ReadonlyArray<DecisionSourceThread>;
 }) {
-  const { threadId, questionId } = decision.source;
+  const { threadId } = decision.source;
+  const questionId =
+    decision.source.questionId === undefined
+      ? undefined
+      : withoutInvisibleCharacters(decision.source.questionId);
   if (threadId !== threadRef.threadId) {
     const source = sources.find((entry) => entry.threadId === threadId);
     const title = source ? withoutInvisibleCharacters(source.title) : "";
@@ -503,7 +514,9 @@ function DecisionSource({
       <Button
         variant="link"
         size="micro"
-        onClick={() => revealQuestionInChat(scopedThreadKey(threadRef), questionId)}
+        onClick={() =>
+          revealQuestionInChat(scopedThreadKey(threadRef), decision.source.questionId!)
+        }
       >
         your answer to {questionId}
       </Button>
@@ -512,23 +525,23 @@ function DecisionSource({
 }
 
 function DecisionUntil({ decision }: { readonly decision: Decision }) {
-  const utc = useSideToolPreferences((state) => state.utc);
+  const timeZone = useSideToolPreferences((state) => (state.utc ? "UTC" : undefined));
   const { expiry } = decision;
-  const label = formatDecisionUntil(expiry, decision.createdAt, utc);
+  const label = formatDecisionUntil(expiry, decision.createdAt, timeZone);
   if (expiry.kind === "replaced") return <span className="shrink-0">{label}</span>;
   return (
     <Tooltip>
       <TooltipTrigger render={<time dateTime={expiry.at} className="shrink-0" />}>
         {label}
       </TooltipTrigger>
-      <TooltipPopup side="top">Until {formatDecisionExactTime(expiry.at, utc)}</TooltipPopup>
+      <TooltipPopup side="top">Until {formatDecisionExactTime(expiry.at, timeZone)}</TooltipPopup>
     </Tooltip>
   );
 }
 
 /** A relative time that ticks on its own, with the exact time on hover. */
 function DecisionTime({ iso, verb }: { readonly iso: string; readonly verb: string }) {
-  const utc = useSideToolPreferences((state) => state.utc);
+  const timeZone = useSideToolPreferences((state) => (state.utc ? "UTC" : undefined));
   const subscribe = (onChange: () => void) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
@@ -542,7 +555,7 @@ function DecisionTime({ iso, verb }: { readonly iso: string; readonly verb: stri
     schedule();
     return () => clearTimeout(timer);
   };
-  const snapshot = () => formatDecisionTime(iso, Date.now(), utc);
+  const snapshot = () => formatDecisionTime(iso, Date.now(), timeZone);
   const label = useSyncExternalStore(subscribe, snapshot, snapshot);
   if (!label) return null;
   return (
@@ -558,7 +571,7 @@ function DecisionTime({ iso, verb }: { readonly iso: string; readonly verb: stri
         {label}
       </TooltipTrigger>
       <TooltipPopup side="top">
-        {verb} {formatDecisionExactTime(iso, utc)}
+        {verb} {formatDecisionExactTime(iso, timeZone)}
       </TooltipPopup>
     </Tooltip>
   );
@@ -575,21 +588,20 @@ const reachLabel = (decision: Decision) => {
   }
 };
 
-/** History, one page per cursor; "Show older" appends the next page. */
+/**
+ * History, newest page first. Each older page reads from where the page above it ends now, so a
+ * decision recorded while History is open shifts the pages below instead of falling between them.
+ */
 function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
+  const [older, setOlder] = useState(0);
   return (
     <div className="text-xs">
-      {cursors.map((before, index) => (
-        <HistoryPage
-          key={before ?? "first"}
-          threadRef={threadRef}
-          before={before}
-          first={index === 0}
-          last={index === cursors.length - 1}
-          onShowOlder={(next) => setCursors([...cursors, next])}
-        />
-      ))}
+      <HistoryPage
+        threadRef={threadRef}
+        before={undefined}
+        older={older}
+        onShowOlder={() => setOlder(older + 1)}
+      />
     </div>
   );
 }
@@ -597,16 +609,16 @@ function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
 function HistoryPage({
   threadRef,
   before,
-  first,
-  last,
+  older,
   onShowOlder,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly before: number | undefined;
-  readonly first: boolean;
-  readonly last: boolean;
-  readonly onShowOlder: (next: number) => void;
+  /** How many older pages to show below this one. */
+  readonly older: number;
+  readonly onShowOlder: () => void;
 }) {
+  const first = before === undefined;
   const { environmentId, threadId } = threadRef;
   const query = useEnvironmentQuery(
     decisionsHistory({
@@ -663,7 +675,7 @@ function HistoryPage({
                 <DecisionTime iso={decision.createdAt} verb="Recorded" />
               </div>
               <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
-                <span className="shrink-0">Decision · {reachLabel(decision)} ·</span>
+                <span className="min-w-0 wrap-anywhere">Decision · {reachLabel(decision)} ·</span>
                 <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />
                 <HistoryOutcome decision={decision} />
               </p>
@@ -671,13 +683,20 @@ function HistoryPage({
           );
         })}
       </ul>
-      {last && page.next !== null ? (
+      {page.next === null ? null : older > 0 ? (
+        <HistoryPage
+          threadRef={threadRef}
+          before={page.next}
+          older={older - 1}
+          onShowOlder={onShowOlder}
+        />
+      ) : (
         <div className="flex p-2">
-          <Button size="xs" variant="outline" onClick={() => onShowOlder(page.next!)}>
+          <Button size="xs" variant="outline" onClick={onShowOlder}>
             Show older
           </Button>
         </div>
-      ) : null}
+      )}
     </>
   );
 }
