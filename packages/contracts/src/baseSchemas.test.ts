@@ -7,6 +7,7 @@ import {
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   isUnknownUnionMember,
+  RetiredKey,
   TrimmedNonEmptyString,
   UnknownUnionMember,
 } from "./baseSchemas.ts";
@@ -96,5 +97,30 @@ describe("ForwardCompatibleUnionArray", () => {
 
   it("fails when a known member is broken, so real bugs stay visible", () => {
     expect(() => decode([{ kind: "square", side: "wide" }])).toThrow();
+  });
+});
+
+describe("RetiredKey", () => {
+  const Counts = Schema.Struct({ question: Schema.Number, qa: RetiredKey(0) });
+  const toWire = Schema.encodeUnknownSync(Schema.toCodecJson(Counts));
+  const decodeInMemory = Schema.decodeUnknownSync(Counts);
+  const inputs = [
+    { question: 1 },
+    { question: 1, qa: 0 },
+    { question: 1, qa: 5 },
+    { question: 1, qa: undefined },
+  ];
+
+  it.each(inputs)("encodes %o with the fixed value", (input) => {
+    expect(toWire(input)).toStrictEqual({ question: 1, qa: 0 });
+  });
+
+  it.each(inputs.slice(0, 3))("decodes %o from the wire without the key", (input) => {
+    expect(fromWire(Counts)(input)).toStrictEqual({ question: 1 });
+  });
+
+  // JSON cannot carry undefined, so only an in-memory decode can meet it.
+  it("decodes an undefined key without it", () => {
+    expect(decodeInMemory({ question: 1, qa: undefined })).toStrictEqual({ question: 1 });
   });
 });

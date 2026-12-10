@@ -45,14 +45,18 @@ export type DpopFailureReason = typeof DpopFailureReason.Type;
 export const IsoDateTime = Schema.String;
 export type IsoDateTime = typeof IsoDateTime.Type;
 
+// Typed `never` so no code can set the key, yet it accepts any present value: an object built by
+// a spread or a cast may still carry it, and encoding replaces it anyway.
+const DiscardedValue = Schema.declare((_value: unknown): _value is never => true);
+
 /**
  * A key the type no longer has that still encodes as `encoded`, because clients built before its
- * removal require it. Decoding ignores whatever is there.
+ * removal require it. Encoding writes `encoded` whatever the input holds; decoding drops the key.
  */
 export const RetiredKey = <const Encoded extends null | number>(encoded: Encoded) =>
   Schema.optionalKey(Schema.Unknown).pipe(
     Schema.decodeTo(
-      Schema.optionalKey(Schema.Never),
+      Schema.optionalKey(DiscardedValue),
       SchemaTransformation.transformOptional<never, unknown>({
         decode: () => Option.none(),
         encode: () => Option.some(encoded),
