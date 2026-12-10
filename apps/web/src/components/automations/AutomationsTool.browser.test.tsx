@@ -12,6 +12,8 @@ import { expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   runs: [] as unknown[],
+  connected: [] as string[],
+  creatable: new Set<string>(),
   toggle: vi.fn(),
   run: vi.fn(),
   remove: vi.fn(),
@@ -30,7 +32,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useConnectedEnvironmentIds: () => [EnvironmentId.make("local")],
+  useConnectedEnvironmentIds: () => state.connected,
   useEnvironments: (() => ({ environments: [] })) as never,
   useEnvironment: () => null,
 }));
@@ -65,7 +67,7 @@ vi.mock(import("./useAutomationInventory"), () => ({
     loading: [],
     errors: [],
   })) as never,
-  useCreatableEnvironments: () => new Set([EnvironmentId.make("local")]),
+  useCreatableEnvironments: () => state.creatable,
 }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
   const { serverEnvironment } = await import("../../state/server");
@@ -83,13 +85,15 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
 });
 vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
   ScheduledTaskEditorDialog: (({
+    initialEnvironmentId,
     task,
     preset,
   }: {
+    initialEnvironmentId: string;
     task: ScheduledTask | null;
     preset?: Record<string, unknown>;
   }) => (
-    <div role="dialog" aria-label="Automation editor">
+    <div role="dialog" aria-label="Automation editor" data-environment={initialEnvironmentId}>
       {task === null ? "New automation" : `Editing ${task.title}`}
       {preset === undefined
         ? ""
@@ -128,6 +132,8 @@ const task = (id: string, fields: Partial<Record<keyof ScheduledTask, unknown>>)
   }) as ScheduledTask;
 
 function setup() {
+  state.connected = [EnvironmentId.make("local")];
+  state.creatable = new Set(state.connected);
   state.tasks = [
     task("Nightly gate", { nextRunAt: iso(600), lastRunAt: iso(-420), lastRunStatus: "failed" }),
     task("Name new threads", { schedule: { type: "event", event: "thread_created" } }),
@@ -236,6 +242,17 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
   await click(runsFilter);
   await expect.element(page.getByRole("option", { name: "Nightly gate" })).toBeVisible();
   expect(page.getByRole("option", { name: "Wake after landing" }).elements()).toHaveLength(0);
+});
+
+it("creates in a permitted environment when only another environment permits it", async () => {
+  using _now = setup();
+  state.connected = [EnvironmentId.make("local"), EnvironmentId.make("remote")];
+  state.creatable = new Set([EnvironmentId.make("remote")]);
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: "New", exact: true }));
+  await expect
+    .element(page.getByRole("dialog", { name: "Automation editor" }))
+    .toHaveAttribute("data-environment", "remote");
 });
 
 it("says there are no automations to show runs for when the only task is a wake", async () => {

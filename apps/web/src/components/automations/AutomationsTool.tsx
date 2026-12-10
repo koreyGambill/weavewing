@@ -109,8 +109,13 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       ? { environmentId: scopeRef.environmentId, context: scopeContext }
       : null;
   const list = automationList(inventory.entries, { thread: scoped, filter: search, status, nowMs });
-  const newEnvironmentId = threadRef?.environmentId ?? connected[0];
-  const canCreate = newEnvironmentId !== undefined && creatable.has(newEnvironmentId);
+  const preferredEnvironmentId = threadRef?.environmentId ?? connected[0];
+  // New creates where the user is when that server permits it, otherwise on the first one that does.
+  const newEnvironmentId =
+    preferredEnvironmentId !== undefined && creatable.has(preferredEnvironmentId)
+      ? preferredEnvironmentId
+      : connected.find((environmentId) => creatable.has(environmentId));
+  const canCreate = newEnvironmentId !== undefined;
   const selectedKey =
     selection === null ? null : automationRowKey(selection.environmentId, selection.taskId);
   const filtering = search.trim() !== "" || status !== "all";
@@ -154,7 +159,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const openSettings = () =>
     void navigate({
       to: "/settings/scheduled-tasks",
-      search: newEnvironmentId ? { environmentId: newEnvironmentId } : {},
+      search: preferredEnvironmentId ? { environmentId: preferredEnvironmentId } : {},
     });
   const setScope = (on: boolean) =>
     useThreadContextSidebarStore.getState().setAutomationThread(on ? threadRef : null);
