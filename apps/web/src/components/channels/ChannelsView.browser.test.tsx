@@ -113,14 +113,21 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
       answerRpc(WS_METHODS.channelsPosts, (input: ChannelPostsInput) =>
         Effect.sync(() => {
           postQueries.push(input);
-          return {
-            posts: posts.filter(
+          // Pages newest first like the server: `before` is exclusive and the cursor is the page's oldest id.
+          const limit = input.limit ?? 50;
+          const matching = posts
+            .filter(
               (item) =>
                 item.channelId === input.channelId &&
+                (input.before === undefined || item.id < input.before) &&
                 (!input.unacknowledged || item.acknowledgedAt === null) &&
                 (!input.flagged || item.flagged),
-            ),
-            nextCursor: null,
+            )
+            .toSorted((a, b) => b.id - a.id);
+          const page = matching.slice(0, limit);
+          return {
+            posts: page,
+            nextCursor: matching.length > limit ? (page.at(-1)?.id ?? null) : null,
           };
         }),
       ),
