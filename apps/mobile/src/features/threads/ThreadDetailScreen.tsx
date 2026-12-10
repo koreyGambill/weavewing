@@ -239,6 +239,7 @@ import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAgents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
+import { ThreadWakesRow } from "./ThreadWakesRow";
 import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
@@ -2045,6 +2046,9 @@ function ThreadDetailBody(
                           environmentId={props.environmentId}
                           sideChats={sideChatPlacement.unplaced}
                         />
+                        {props.selectedThreadDetailRef === null ? null : (
+                          <ThreadWakesRow threadRef={props.selectedThreadDetailRef} />
+                        )}
                       </>
                     )}
                     {props.feedbackSubmissions.map((submission) => (
