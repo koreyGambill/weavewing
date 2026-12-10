@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 
+import * as Guide from "../../../guide/Guide.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolExposure from "../../McpToolExposure.ts";
@@ -18,6 +19,7 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
         Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "tool_search")),
       );
       const exposure = yield* McpToolExposure.McpToolExposure;
+      const guideListed = yield* (yield* Guide.Guide).anyTopicOn;
       return {
         tools: yield* exposure.search(
           thread.providerSessionId,
@@ -28,6 +30,7 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
               : [...QUESTION_TOOL_NAMES, ...DECISION_TOOL_NAMES, "answer_give"]),
             ...(capabilities.has("context-rewind") ? [] : CONTEXT_REWIND_TOOL_NAMES),
             ...(capabilities.has("context-rewind-turn") ? [] : CONTEXT_REWIND_TURN_TOOL_NAMES),
+            ...(guideListed ? [] : ["guide"]),
           ]),
         ),
       };

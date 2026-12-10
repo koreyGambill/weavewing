@@ -1584,7 +1584,7 @@ const layerDeferredListing = McpServer.visibility(
 
 /** Outside layerTools: the clients its budget measures never list `tool_search`. */
 export const layerToolSearch = Layer.mergeAll(
-  toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
+  toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer).pipe(Layer.provide(Guide.layer)),
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 

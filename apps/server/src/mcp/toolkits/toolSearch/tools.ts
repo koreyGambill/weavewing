@@ -4,6 +4,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolExposure from "../../McpToolExposure.ts";
+import * as Guide from "../../../guide/Guide.ts";
 
 const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
   description:
@@ -14,7 +15,11 @@ const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [McpInvocationContext.McpInvocationContext, McpToolExposure.McpToolExposure],
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    McpToolExposure.McpToolExposure,
+    Guide.Guide,
+  ],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
