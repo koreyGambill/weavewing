@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
+import RetireReplacedDecisions from "./141_RetireReplacedDecisions.ts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 
 const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })));
@@ -36,6 +37,11 @@ layer("141_RetireReplacedDecisions", (it) => {
         [7, "replaced", { replacedBy: "D-8" }],
         [8, "replaced", { replaces: "D-7", replacedBy: "D-9" }],
         [9, "confirmed", { replaces: "D-8" }],
+        [10, "withdrawn"],
+        [11, "withdrawn", { replaces: "D-10" }],
+        [12, "confirmed", { replaces: "D-11" }],
+        [13, "withdrawn"],
+        [14, "withdrawn", { replaces: "D-13" }],
       ];
       for (const [number, state, fields] of rows)
         yield* sql`
@@ -62,6 +68,11 @@ layer("141_RetireReplacedDecisions", (it) => {
         [7, "replaced", "replaced", "D-8"],
         [8, "replaced", "replaced", "D-9"],
         [9, "confirmed", "confirmed", null],
+        [10, "replaced", "replaced", "D-11"],
+        [11, "replaced", "replaced", "D-12"],
+        [12, "confirmed", "confirmed", null],
+        [13, "replaced", "replaced", "D-14"],
+        [14, "withdrawn", "withdrawn", null],
       ]);
       const untouched = [3, 5, 7, 8].map((number) => after[number - 1]!.payload_json);
       assert.deepStrictEqual(untouched, [
@@ -70,6 +81,15 @@ layer("141_RetireReplacedDecisions", (it) => {
         payload(7, "replaced", { replacedBy: "D-8" }),
         payload(8, "replaced", { replaces: "D-7", replacedBy: "D-9" }),
       ]);
+
+      yield* RetireReplacedDecisions;
+      const again = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM decisions ORDER BY number
+      `;
+      assert.deepStrictEqual(
+        again.map((row) => row.payload_json),
+        after.map((row) => row.payload_json),
+      );
     }),
   );
 });

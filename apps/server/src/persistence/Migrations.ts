@@ -294,7 +294,7 @@ const migrationEntries = [
   [138, "DecisionPromptDeliveries", Migration0138, false],
   [139, "SlidingSessionExpiry", Migration0139, false],
   [140, "BackfillSlidingSessionExpiry", Migration0140, false],
-  [141, "RetireReplacedDecisions", Migration0141, false],
+  [141, "RetireReplacedDecisions", Migration0141, true],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.
