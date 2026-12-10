@@ -116,7 +116,10 @@ export async function render(
 /** Fake timers for one test: `using _timers = fakeTimers()`. */
 export function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]): Disposable {
   vi.useFakeTimers(config);
-  return { [Symbol.dispose]: () => void vi.useRealTimers() };
+  const restore = () => void vi.useRealTimers();
+  // A timed-out test never reaches its `using` cleanup, and fake timers would hang the next test.
+  onTestFinished(restore);
+  return { [Symbol.dispose]: restore };
 }
 
 /** Replaces one global for one test and restores exactly that global on dispose. */
@@ -128,10 +131,16 @@ export function stubGlobal(name: string, value: unknown): Disposable {
     enumerable: true,
     writable: true,
   });
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    if (original) Object.defineProperty(globalThis, name, original);
+    else Reflect.deleteProperty(globalThis, name);
+  };
+  // A timed-out test never reaches its `using` cleanup, so the stub would leak into the next test.
+  onTestFinished(restore);
   return {
-    [Symbol.dispose]() {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else Reflect.deleteProperty(globalThis, name);
-    },
+    [Symbol.dispose]: restore,
   };
 }

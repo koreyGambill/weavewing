@@ -1,6 +1,6 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
-import { render, type Screen } from "../test/render";
+import { fakeTimers, render, stubGlobal, type Screen } from "../test/render";
 
 let abandoned: Screen | undefined;
 
@@ -15,4 +15,17 @@ it("starts with the previous test's undisposed tree already unmounted", async ()
   await using screen = await render(<p>fresh tree</p>);
   await expect.element(screen.getByText("fresh tree")).toBeVisible();
   expect(document.body.textContent).not.toContain("abandoned tree");
+});
+
+// Stands in for a test that times out while holding fake timers and a stubbed global.
+it("leaves fake timers and a stubbed global without disposing them", () => {
+  fakeTimers();
+  stubGlobal("__abandonedStub", 1);
+  expect(vi.isFakeTimers()).toBe(true);
+  expect(Reflect.has(globalThis, "__abandonedStub")).toBe(true);
+});
+
+it("starts with the previous test's fake timers and stub already restored", () => {
+  expect(vi.isFakeTimers()).toBe(false);
+  expect(Reflect.has(globalThis, "__abandonedStub")).toBe(false);
 });
