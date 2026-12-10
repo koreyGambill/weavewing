@@ -48,6 +48,7 @@ export const readChannelGuidance = Effect.fn("ChannelGuidance.read")(function* (
 /**
  * Identifies the guidance a conversation received, so a changed note is sent again. Lines are
  * sorted first because a new post only reorders the channels, which is no reason to resend.
+ * That holds while every note fits the cap; past it, a post can change which notes are sent.
  */
 export const channelGuidanceDigest = (guidance: string): string =>
   NodeCrypto.createHash("sha256").update(guidance.split("\n").toSorted().join("\n")).digest("hex");
