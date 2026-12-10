@@ -16,6 +16,7 @@ import {
   ProviderThreadId,
   type Project,
   type RepositoryIdentity,
+  RunAttemptId,
   RunId,
   type ServerProvider,
   ThreadId,
@@ -839,6 +840,7 @@ const makeLaptop = (
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
 const parentRootNode = NodeId.make("node:laptop-parent:root");
+const parentAttemptId = RunAttemptId.make("attempt:laptop-parent");
 const parentScope: McpInvocationContext.McpInvocationScope = {
   environmentId: laptop.environmentId,
   requestNamespace: "provider-session:laptop-parent",
@@ -930,6 +932,28 @@ const seedParent = (
           },
         },
         {
+          id: EventId.make("event:seed-attempt:laptop-parent"),
+          type: "run-attempt.updated",
+          threadId: parentThreadId,
+          runId: parentRunId,
+          nodeId: parentRootNode,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: parentAttemptId,
+            runId: parentRunId,
+            attemptOrdinal: 1,
+            rootNodeId: parentRootNode,
+            providerInstanceId: instanceId,
+            providerThreadId,
+            providerTurnId: null,
+            reason: "initial",
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+        {
           id: EventId.make("event:seed-run:laptop-parent"),
           type: "run.updated",
           threadId: parentThreadId,
@@ -946,7 +970,7 @@ const seedParent = (
             providerThreadId,
             userMessageId: MessageId.make("message:seed-user:laptop-parent"),
             rootNodeId: parentRootNode,
-            activeAttemptId: null,
+            activeAttemptId: parentAttemptId,
             status: "running",
             requestedAt: now,
             startedAt: now,
