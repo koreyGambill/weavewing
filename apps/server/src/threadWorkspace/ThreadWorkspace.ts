@@ -1176,7 +1176,9 @@ const make = Effect.gen(function* () {
       yield* requireThread(threadId);
       const current = yield* load(threadId);
       const carried = {
-        questions: records.questions,
+        // A carried design choice becomes a plain question: its mocks are another machine's
+        // pages, and a mock id from a peer could name any attachment here.
+        questions: records.questions.map(({ design: _design, ...question }) => question),
         artifacts: records.artifacts,
         summaryNotes: records.summaryNotes,
         childPreamble: records.childPreamble,
@@ -1759,7 +1761,18 @@ const make = Effect.gen(function* () {
       const current = yield* read(input.threadId);
       const now = DateTime.formatIso(yield* DateTime.now);
       const ownSegment = toSafeThreadAttachmentSegment(input.threadId);
-      const groupId = `G${(current.designGroups?.length ?? 0) + 1}`;
+      // Above every group a question still names, so a new group never joins an older one.
+      const groupId = `G${
+        Math.max(
+          0,
+          ...[
+            ...(current.designGroups ?? []).map((group) => group.id),
+            ...current.questions.flatMap((question) =>
+              question.design === undefined ? [] : [question.design.groupId],
+            ),
+          ].map((id) => Number(/^G(\d+)$/.exec(id)?.[1] ?? 0)),
+        ) + 1
+      }`;
       const questions = [...current.questions];
       for (const choice of input.choices) {
         const question: ThreadQuestion = {

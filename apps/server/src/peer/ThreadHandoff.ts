@@ -351,7 +351,8 @@ function importIdentity(input: AdmittedConversation, source: OrchestrationV2Link
 
 /**
  * Records as they travel: message ids name messages only on the machine that wrote them, and
- * link states are read fresh where the records are shown.
+ * link states are read fresh where the records are shown. A design choice travels as a plain
+ * question, because its mock pages stay on this machine.
  */
 function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords {
   return {
@@ -361,6 +362,7 @@ function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords
         sentInMessageId: _sent,
         discussedInMessageId: _discussed,
         settledFromMessageId: _settled,
+        design: _design,
         ...question
       }) => question,
     ),

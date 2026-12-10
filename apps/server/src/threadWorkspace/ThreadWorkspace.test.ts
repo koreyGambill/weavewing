@@ -3068,3 +3068,74 @@ it.effect("refuses a design group whose mock is not an HTML page of its thread",
     expect([saved.questions, saved.designGroups]).toEqual([[], undefined]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("adopts a carried design choice as a plain question, dropping its mocks", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const question = {
+      id: "Q1",
+      prompt: "How should sections sit?",
+      options: [
+        { id: "tabs", label: "Tabs", description: "One at a time." },
+        { id: "scroll", label: "One scroll", description: "All on one page." },
+      ],
+      recommendedOptionIds: [],
+      multiSelect: false,
+      state: "open" as const,
+      createdAt: "2026-12-01T10:00:00.000Z",
+      closedAt: null,
+      answer: null,
+      answeredBy: null,
+      replacedBy: null,
+    };
+    // A peer could name any attachment of this machine as a mock.
+    const designed = {
+      ...question,
+      design: {
+        groupId: "G1",
+        options: [{ optionId: "tabs", mockAttachmentId: mockOf("thread-elsewhere") }],
+      },
+    };
+    const carried = {
+      questions: [designed],
+      items: [],
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+    };
+    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("adopted");
+    const saved = yield* h.service.get({ threadId });
+    expect(saved.questions).toEqual([question]);
+    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("same");
+    expect((yield* h.service.waitingItems(threadId)).items[0]?.group).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("numbers a new design group above every group a question names", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.writes.designAsk({
+      threadId,
+      title: "Settings layout",
+      summary: "",
+      choices: [designChoice("Sections?")],
+    });
+    // A question can name a group the workspace no longer lists, as records stored earlier can.
+    const file = h.path.join(
+      h.config.stateDir,
+      "thread-workspaces",
+      `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`,
+    );
+    const stored = JSON.parse(yield* h.fs.readFileString(file));
+    stored.workspace.questions[0].design.groupId = "G4";
+    yield* h.fs.writeFileString(file, JSON.stringify(stored));
+
+    const next = yield* h.writes.designAsk({
+      threadId,
+      title: "Empty state",
+      summary: "",
+      choices: [designChoice("What shows first?")],
+    });
+    expect(next.groupId).toBe("G5");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
