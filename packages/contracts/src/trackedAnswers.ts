@@ -85,6 +85,8 @@ export const TrackedAnswerWaitingRow = Schema.Struct({
   ref: TrackedAskId,
   title: Schema.String,
   state: Schema.Literals(["queued", "owed", "answered"]),
+  /** When its latest answer came, or when it was asked while none has. Absent from older servers. */
+  since: Schema.optional(IsoDateTime),
 });
 export type TrackedAnswerWaitingRow = typeof TrackedAnswerWaitingRow.Type;
 

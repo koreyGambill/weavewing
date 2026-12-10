@@ -8,13 +8,14 @@ import {
   taskWaitingItems,
   WAITING_ITEMS_LIMIT,
   WaitingCounts,
+  WaitingItemSummary,
   waitingDisplayRows,
   waitingMirror,
   waitingTotal,
   waitingTotalWithAnswers,
   type WaitingItemState,
-  type WaitingItemSummary,
 } from "./waitingItems.ts";
+import { TrackedAnswerWaitingRow } from "./trackedAnswers.ts";
 
 const item = (
   kind: WaitingItemSummary["kind"],
@@ -146,12 +147,20 @@ describe("questionWaitingItems", () => {
         ],
       }),
     ).toEqual([
-      { kind: "question", ref: "Q1", key: "Q1", title: "Should Q1 ship?", state: "open" },
+      {
+        kind: "question",
+        ref: "Q1",
+        key: "Q1",
+        title: "Should Q1 ship?",
+        since: "2026-01-01T00:00:00.000Z",
+        state: "open",
+      },
       {
         kind: "question",
         ref: "Q2",
         key: "Q2",
         title: "Should Q2 ship?",
+        since: "2026-01-01T00:00:00.000Z",
         state: "deferred",
         userChangedAt: "2026-01-02T00:00:00.000Z",
       },
@@ -160,6 +169,7 @@ describe("questionWaitingItems", () => {
         ref: "Q3",
         key: "Q3",
         title: "Should Q3 ship?",
+        since: "2026-01-01T00:00:00.000Z",
         state: "open",
         sent: true,
       },
@@ -168,6 +178,7 @@ describe("questionWaitingItems", () => {
         ref: "Q4",
         key: "Q4",
         title: "Should Q4 ship?",
+        since: "2026-01-01T00:00:00.000Z",
         state: "discussing",
         deferred: true,
       },
@@ -176,6 +187,7 @@ describe("questionWaitingItems", () => {
         ref: "Q5",
         key: "Q5",
         title: "Should Q5 ship?",
+        since: "2026-01-01T00:00:00.000Z",
         state: "dismissed",
         settledBy: "user",
         userChangedAt: "2026-01-02T00:00:00.000Z",
@@ -210,8 +222,48 @@ describe("taskWaitingItems", () => {
         ],
       }),
     ).toEqual([
-      { kind: "task", ref: "T1", key: "1", title: "Task 1", state: "open" },
-      { kind: "task", ref: "T2", key: "2", title: "Task 2", state: "discussing" },
+      {
+        kind: "task",
+        ref: "T1",
+        key: "1",
+        title: "Task 1",
+        since: "2026-01-01T00:00:00.000Z",
+        state: "open",
+      },
+      {
+        kind: "task",
+        ref: "T2",
+        key: "2",
+        title: "Task 2",
+        since: "2026-01-01T00:00:00.000Z",
+        state: "discussing",
+      },
     ]);
+  });
+});
+
+const decodeItem = Schema.decodeUnknownSync(WaitingItemSummary);
+const decodeAnswer = Schema.decodeUnknownSync(TrackedAnswerWaitingRow);
+// The row schemas as clients built before the field existed declare them.
+const decodeOlderItem = Schema.decodeUnknownSync(
+  WaitingItemSummary.mapFields(({ since: _since, ...fields }) => fields),
+);
+const decodeOlderAnswer = Schema.decodeUnknownSync(
+  TrackedAnswerWaitingRow.mapFields(({ since: _since, ...fields }) => fields),
+);
+
+describe("waiting row timestamps", () => {
+  const row = { kind: "question", ref: "Q1", key: "Q1", title: "Ship?", state: "open" };
+  const answer = { ref: "A1", title: "Why?", state: "answered" };
+  const since = "2026-01-01T00:00:00.000Z";
+
+  it("decodes rows from older servers, which send no time", () => {
+    expect(decodeItem(row)).toEqual(row);
+    expect(decodeAnswer(answer)).toEqual(answer);
+  });
+
+  it("lets older clients decode rows that carry a time", () => {
+    expect(decodeOlderItem({ ...row, since })).toEqual(row);
+    expect(decodeOlderAnswer({ ...answer, since })).toEqual(answer);
   });
 });

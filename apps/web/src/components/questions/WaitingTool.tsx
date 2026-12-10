@@ -12,6 +12,7 @@ import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react"
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -387,6 +388,9 @@ const WaitingRowLine = memo(function WaitingRowLine({
         <Icon aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
         <span className="shrink-0 font-semibold tabular-nums text-info-foreground">{row.ref}</span>
         <span className="min-w-0 flex-1 truncate">{row.title}</span>
+        {row.since ? (
+          <RowAge since={row.since} verb={row.tab === "answers" ? "Answered" : "Asked"} />
+        ) : null}
         {row.blocksThread ? (
           <Badge variant="warning" size="sm" className="shrink-0">
             Blocks thread
@@ -400,6 +404,26 @@ const WaitingRowLine = memo(function WaitingRowLine({
     </button>
   );
 });
+
+/** How long a row has waited, which ticks on its own so the row around it never re-renders. */
+function RowAge({ since, verb }: { readonly since: string; readonly verb: string }) {
+  const relative = useRelativeTimeState(since);
+  if (relative.status !== "relative") return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <time dateTime={since} className="shrink-0 text-xs tabular-nums text-muted-foreground" />
+        }
+      >
+        {relative.value}
+      </TooltipTrigger>
+      <TooltipPopup>
+        {verb} {new Date(since).toLocaleString()}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
 
 /** Opens the row's thread on its card in the chat, keeping Waiting open beside it. */
 function useOpenInThread() {

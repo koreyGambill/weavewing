@@ -1882,7 +1882,14 @@ const make = Effect.gen(function* () {
         const answers = (workspace.asks ?? []).flatMap((ask): TrackedAnswerWaitingRow[] =>
           ask.state === "closed" || ask.state === "withdrawn"
             ? []
-            : [{ ref: ask.id, title: threadQuestionTitle(ask.question), state: ask.state }],
+            : [
+                {
+                  ref: ask.id,
+                  title: threadQuestionTitle(ask.question),
+                  state: ask.state,
+                  since: ask.answers.at(-1)?.answeredAt ?? ask.createdAt,
+                },
+              ],
         );
         return { items, answers, answersRevision: workspace.asksRevision };
       },

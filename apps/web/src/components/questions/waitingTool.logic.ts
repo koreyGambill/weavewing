@@ -37,6 +37,8 @@ export interface WaitingToolRow {
   /** The owning store's id: question id, list item id or ask id. */
   readonly itemKey: string;
   readonly title: string;
+  /** When it started waiting: asked, or answered for an answer. Null from older servers. */
+  readonly since: string | null;
   /** Question only: its thread has stopped with this question open, so nothing moves until you act. */
   readonly blocksThread: boolean;
 }
@@ -83,7 +85,12 @@ export function waitingToolLists(
     const threadKey = `${thread.environmentId}:${thread.id}`;
     const row = (
       tab: WaitingTab,
-      item: { readonly ref: string; readonly key: string; readonly title: string },
+      item: {
+        readonly ref: string;
+        readonly key: string;
+        readonly title: string;
+        readonly since?: string | undefined;
+      },
       blocksThread = false,
     ): WaitingToolRow => ({
       key: `${threadKey}:${tab}:${item.key}`,
@@ -95,6 +102,7 @@ export function waitingToolLists(
       ref: item.ref,
       itemKey: item.key,
       title: item.title,
+      since: item.since ?? null,
       blocksThread,
     });
     for (const item of thread.waiting ?? []) {
@@ -106,7 +114,14 @@ export function waitingToolLists(
     }
     for (const answer of thread.waitingAnswers ?? []) {
       if (answer.state === "answered")
-        answers.push(row("answers", { ref: answer.ref, key: answer.ref, title: answer.title }));
+        answers.push(
+          row("answers", {
+            ref: answer.ref,
+            key: answer.ref,
+            title: answer.title,
+            since: answer.since,
+          }),
+        );
     }
   }
   return {
@@ -162,6 +177,7 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.key === b.key &&
   a.ref === b.ref &&
   a.title === b.title &&
+  a.since === b.since &&
   a.threadTitle === b.threadTitle &&
   a.projectId === b.projectId &&
   a.blocksThread === b.blocksThread;

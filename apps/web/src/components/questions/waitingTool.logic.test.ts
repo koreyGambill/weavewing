@@ -66,11 +66,18 @@ describe("waitingToolLists", () => {
           item("task", "T3", "open", { sent: true }),
         ],
         waitingAnswers: [
-          { ref: "A1" as TrackedAnswerWaitingRow["ref"], title: "Read me", state: "answered" },
+          {
+            ref: "A1" as TrackedAnswerWaitingRow["ref"],
+            title: "Read me",
+            state: "answered",
+            since: "2026-12-09T09:00:00.000Z",
+          },
           { ref: "A2" as TrackedAnswerWaitingRow["ref"], title: "Owed", state: "owed" },
         ],
       }),
-      thread("stopped", 0, { waiting: [item("question", "Q9")] }),
+      thread("stopped", 0, {
+        waiting: [item("question", "Q9", "open", { since: "2026-12-09T08:00:00.000Z" })],
+      }),
       thread("archived", 3, { archivedAt: "2026-01-01", waiting: [item("question", "Q1")] }),
       thread("off", 3, { environmentId: OFF_ENV, waiting: [item("question", "Q1")] }),
     ],
@@ -86,6 +93,15 @@ describe("waitingToolLists", () => {
   it("puts questions whose thread has stopped first", () => {
     expect(refs(lists.questions)).toEqual(["stopped/Q9", "newer/Q5", "older/Q1"]);
     expect(lists.questions.map((row) => row.blocksThread)).toEqual([true, false, false]);
+  });
+
+  it("carries when each row started waiting, and null from older servers", () => {
+    expect(lists.questions.map((row) => row.since)).toEqual([
+      "2026-12-09T08:00:00.000Z",
+      null,
+      null,
+    ]);
+    expect(lists.answers.map((row) => row.since)).toEqual(["2026-12-09T09:00:00.000Z"]);
   });
 
   it("filters to one thread and offers each thread with a row", () => {

@@ -247,7 +247,10 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
     service.waitingItems(threadId).pipe(
       Effect.map(({ items }) => {
         mirror.waiting = items;
-        return items.filter((item) => item.kind === "question");
+        // When each was asked varies per run; the task-numbering test pins it.
+        return items
+          .filter((item) => item.kind === "question")
+          .map(({ since: _since, ...item }) => item);
       }),
     );
   return {
@@ -2299,16 +2302,25 @@ it.effect("numbers the user's tasks once and lists them with questions as waitin
     );
     expect(edited.items.map((item) => item.ref)).toEqual(["T1", "T3", "T2"]);
     yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
+    const askedAt = (yield* h.service.get({ threadId })).questions[0]!.createdAt;
     expect((yield* h.service.waitingItems(threadId)).items).toEqual([
-      { kind: "question", ref: "Q1", key: "Q1", title: "Ship it?", state: "open" },
+      { kind: "question", ref: "Q1", key: "Q1", title: "Ship it?", state: "open", since: askedAt },
       {
         kind: "task",
         ref: "T1",
         key: rotate!.id,
         title: "Rotate the staging webhook secret today",
         state: "open",
+        since: rotate!.createdAt,
       },
-      { kind: "task", ref: "T3", key: migrate!.id, title: "Write the migration", state: "open" },
+      {
+        kind: "task",
+        ref: "T3",
+        key: migrate!.id,
+        title: "Write the migration",
+        state: "open",
+        since: migrate!.createdAt,
+      },
     ]);
     expect(yield* h.service.waitingThreads).toEqual([threadId]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -2559,6 +2571,7 @@ it.effect("shows a task discussed until the user changes it again", () =>
         key: "rotate",
         title: "Rotate the staging webhook secret",
         state: "discussing",
+        since: expect.any(String),
       },
     ]);
     // Discussing writes no revision, so the user's next write still applies.
@@ -2838,6 +2851,7 @@ it.effect("numbers tasks saved before task numbers existed when their thread is 
         key: created.items[0]!.id,
         title: "Rotate the secret",
         state: "open",
+        since: created.items[0]!.createdAt,
       },
     ]);
     expect(JSON.parse(yield* h.fs.readFileString(file)).workspace.items[0].ref).toBe("T1");

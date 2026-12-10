@@ -115,6 +115,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
     ref,
     itemKey: ref,
     title,
+    since: null,
     blocksThread: false,
   });
   const lists: WaitingToolLists = {

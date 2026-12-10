@@ -40,6 +40,8 @@ export const WaitingItemSummary = Schema.Struct({
   deferred: Schema.optional(Schema.Literal(true)),
   /** When the user last deferred, dismissed or reopened it. */
   userChangedAt: Schema.optional(IsoDateTime),
+  /** When the agent asked it. Absent from older servers. */
+  since: Schema.optional(IsoDateTime),
 });
 export type WaitingItemSummary = typeof WaitingItemSummary.Type;
 
@@ -192,7 +194,8 @@ const sameItem = (a: WaitingItemSummary, b: WaitingItemSummary) =>
   a.settledBy === b.settledBy &&
   a.sent === b.sent &&
   a.deferred === b.deferred &&
-  a.userChangedAt === b.userChangedAt;
+  a.userChangedAt === b.userChangedAt &&
+  a.since === b.since;
 
 export const sameWaitingItems = (
   a: ReadonlyArray<WaitingItemSummary>,
@@ -206,7 +209,12 @@ export const sameWaitingAnswers = (
   a.length === b.length &&
   a.every((row, index) => {
     const other = b[index];
-    return row.ref === other?.ref && row.title === other.title && row.state === other.state;
+    return (
+      row.ref === other?.ref &&
+      row.title === other.title &&
+      row.state === other.state &&
+      row.since === other.since
+    );
   });
 
 /**
@@ -224,6 +232,7 @@ export const questionWaitingItems = (workspace: {
       ref: question.id,
       key: question.id,
       title: threadQuestionTitle(question.prompt),
+      since: question.createdAt,
       ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
     };
     if (question.state === "open" || question.state === "deferred")
@@ -254,6 +263,7 @@ export const taskWaitingItems = (workspace: {
             ref: item.ref ?? "T",
             key: item.id,
             title: threadQuestionTitle(item.text),
+            since: item.createdAt,
             state: item.discussedInMessageId ? ("discussing" as const) : ("open" as const),
           },
         ]
