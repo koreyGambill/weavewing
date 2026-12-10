@@ -76,6 +76,10 @@ import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/Cont
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { renderThreadRecord } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
+import {
+  DECISION_TOOL_NAMES,
+  DecisionToolkit,
+} from "../../apps/server/src/mcp/toolkits/decisions/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
@@ -665,6 +669,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   MessageToolkit,
   QuestionToolkit,
   ThreadRecordToolkit,
+  DecisionToolkit,
   AnswerToolkit,
   ContextRewindToolkit,
   ContextRewindTurnToolkit,
@@ -744,6 +749,7 @@ const visibleWeave = (options: {
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)) &&
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
+          !DECISION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
           tool.name !== `${WEAVE_PREFIX}answer_give`)) &&
       (options.contextRewind === true ||
         !CONTEXT_REWIND_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
