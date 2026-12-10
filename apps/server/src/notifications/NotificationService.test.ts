@@ -1258,6 +1258,83 @@ it.effect(
     }).pipe(Effect.provide(testLayer)),
 );
 
+// Dedupe keys as weave_notify and a script would write them for these titles.
+const notifyKey = (title: string) => `agent:fixture\nfixture\n${title}`;
+const scriptKey = (title: string) => `report:system:fixture\n${title}`;
+// Fills Alerts to its cap: the named rows first, then P0s.
+const fullAlerts = (rows: ReadonlyArray<readonly [string, string, string]>) =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    yield* TestClock.adjust(Duration.hours(1));
+    for (const [index, [id, severity, dedupeKey]] of rows.entries()) {
+      yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+        VALUES (${id}, ${`1970-01-01T00:0${index + 1}:00.000Z`}, '1970-01-01T00:00:00.000Z', ${severity},
+          'Pending', '{"kind":"agent","threadId":"fixture"}', ${dedupeKey}, ${alerts.id})`;
+    }
+    yield* sql`WITH RECURSIVE fixture(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM fixture WHERE i < ${1000 - rows.length})
+      INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+      SELECT 'p0-' || i, '1970-01-01T00:09:00.000Z', '1970-01-01T00:00:00.000Z', 'critical', 'Pending',
+        '{"kind":"agent","threadId":"fixture"}', 'p0-' || i, ${alerts.id} FROM fixture`;
+    const dismissed = sql<{ id: string }>`SELECT id FROM notifications
+      WHERE channel_id = ${alerts.id} AND dismissed_at IS NOT NULL`;
+    const unacknowledged = service
+      .listChannels()
+      .pipe(
+        Effect.map(
+          (channels) => channels.find((item) => item.id === alerts.id)?.unacknowledgedCount,
+        ),
+      );
+    return { dismissed, unacknowledged };
+  });
+
+it.effect("repeats a pending alert at a full Alerts without displacing it or another alert", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const events = yield* subscribe;
+    yield* Queue.take(events);
+    const { dismissed } = yield* fullAlerts([
+      ["old-p1", "warning", notifyKey("Old P1")],
+      ["script-p1", "warning", scriptKey("Script P1")],
+    ]);
+    const publishesEachIdOnce = Effect.gen(function* () {
+      const ids = (yield* Queue.take(events)).items.map((item) => item.id);
+      assert.strictEqual(new Set(ids).size, ids.length);
+    });
+    // The oldest lowest-priority alert is the one repeated, so it is not its own victim.
+    const repeated = yield* service.raise(raiseInput(agent("fixture"), "Old P1"));
+    assert.strictEqual(repeated.status, "repeat");
+    assert.strictEqual(repeated.notification.id, NotificationId.make("old-p1"));
+    yield* publishesEachIdOnce;
+    const script = yield* service.postChannel(
+      { name: "Alerts", title: "Script P1", importance: "important" },
+      { kind: "system", id: "fixture" },
+    );
+    assert.strictEqual(script.alert?.repeatCount, 1);
+    yield* publishesEachIdOnce;
+    assert.isEmpty(yield* dismissed);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("accepts a P1 repeat of a pending P0 when Alerts holds only P0s", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const { dismissed, unacknowledged } = yield* fullAlerts([
+      ["script-p0", "critical", scriptKey("Script P0")],
+      ["notify-p0", "critical", notifyKey("Notify P0")],
+    ]);
+    yield* service.postChannel(
+      { name: "Alerts", title: "Script P0", importance: "important" },
+      { kind: "system", id: "fixture" },
+    );
+    yield* service.raise(raiseInput(agent("fixture"), "Notify P0"));
+    assert.isEmpty(yield* dismissed);
+    assert.strictEqual(yield* unacknowledged, 1000);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect(
   "reschedules a repeated dismissed alert and advances its revision when the snooze ends",
   () =>

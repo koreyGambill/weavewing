@@ -217,7 +217,7 @@ const make = Effect.gen(function* () {
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
   const channelChanges = yield* PubSub.sliding<ChannelList>(1);
   const mutations = yield* Semaphore.make(1);
-  // Raise times per thread or task. A restart forgets them, which only loosens the limit once.
+  // Post times per channel. A restart forgets them, which only loosens the limit once.
   const postTimes = new Map<string, Array<number>>();
   const failed = (operation: string) => (cause: unknown) =>
     new NotificationError({ operation, cause });
@@ -387,9 +387,10 @@ const make = Effect.gen(function* () {
     return row !== undefined;
   });
 
-  // At the Alerts cap a post displaces the oldest unacknowledged post of the lowest priority, never
-  // one more urgent than itself, so older or less urgent posts cannot shut out a P0 or P1. Other
-  // feeds stay fail-closed. Undefined means room; null means refuse.
+  // At the Alerts cap a post displaces the oldest pending post of the lowest priority, never a more
+  // urgent one, so a full backlog cannot shut out a P0 or P1 (the hourly limit still can). Callers
+  // skip this for a repeat of a pending post, which adds nothing. Other feeds stay fail-closed.
+  // Undefined means room; null means refuse.
   const backlogVictim = Effect.fn("NotificationService.backlogVictim")(function* (
     id: string,
     severity: NotificationSeverity,
@@ -522,19 +523,8 @@ const make = Effect.gen(function* () {
   const raise = Effect.fn("NotificationService.raise")(
     function* (raw: RaiseInput) {
       const input = yield* validate(raw);
-      const victim = yield* backlogVictim(ALERTS_ID, input.severity);
-      if (victim === null) {
-        return yield* new NotificationInvalidError({
-          detail: "Acknowledge existing alerts before posting more.",
-        });
-      }
-      const [alerts] = yield* sql<{
-        posts_per_hour: number;
-      }>`SELECT posts_per_hour FROM channels WHERE id = ${ALERTS_ID}`;
-      yield* reservePost(ALERTS_ID, alerts?.posts_per_hour ?? ALERTS_POSTS_PER_HOUR);
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
-      const displaced = yield* displace(victim, nowIso);
       const windowStart = DateTime.formatIso(
         DateTime.subtract(now, { milliseconds: DEDUPE_WINDOW_MS }),
       );
@@ -544,34 +534,56 @@ const make = Effect.gen(function* () {
         input.verification === undefined
           ? null
           : yield* encodeVerification(input.verification).pipe(Effect.mapError(failed("encode")));
-      const existing = yield* sql<{
-        id: string;
-      }>`SELECT id FROM notifications WHERE dedupe_key = ${dedupeKey} AND channel_id = ${ALERTS_ID} AND created_at > ${windowStart} AND ${delivered} ORDER BY created_at DESC LIMIT 1`;
-      const id = existing[0]?.id ?? `notification:${yield* random.uuidV4()}`;
-      if (existing[0] === undefined) {
-        yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count)
-        VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0)`;
-      } else {
-        // New activity resurfaces a dismissed one but keeps a snooze; unread, it keeps its highest severity.
-        yield* sql`UPDATE notifications SET updated_at = ${nowIso},
-        severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[input.severity]} THEN severity ELSE ${input.severity} END,
-        title = ${input.title}, body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
-        thread_id = ${input.threadId}, project_id = ${input.projectId},
-        read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL, repeat_count = repeat_count + 1 WHERE id = ${id}`;
-      }
-      const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
-      const [notification] = yield* toNotifications(rows);
-      if (notification === undefined) return yield* new NotificationError({ operation: "raise" });
-      yield* publish([notification, ...(yield* toNotifications(displaced))], displaced.length > 0);
-      if (existing[0] !== undefined) yield* scheduleWake;
+      const { notification, displaced, repeated } = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [existing] = yield* sql<{ id: string; pending: number }>`SELECT id,
+            (read_at IS NULL AND dismissed_at IS NULL) AS pending FROM notifications
+            WHERE dedupe_key = ${dedupeKey} AND channel_id = ${ALERTS_ID} AND created_at > ${windowStart} AND ${delivered}
+            ORDER BY created_at DESC LIMIT 1`;
+          const victim =
+            existing?.pending === 1 ? undefined : yield* backlogVictim(ALERTS_ID, input.severity);
+          if (victim === null) {
+            return yield* new NotificationInvalidError({
+              detail: "Acknowledge existing alerts before posting more.",
+            });
+          }
+          const [alerts] = yield* sql<{
+            posts_per_hour: number;
+          }>`SELECT posts_per_hour FROM channels WHERE id = ${ALERTS_ID}`;
+          yield* reservePost(ALERTS_ID, alerts?.posts_per_hour ?? ALERTS_POSTS_PER_HOUR);
+          const displaced = yield* displace(victim, nowIso);
+          const id = existing?.id ?? `notification:${yield* random.uuidV4()}`;
+          if (existing === undefined) {
+            yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count)
+            VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0)`;
+          } else {
+            // New activity resurfaces a dismissed one but keeps a snooze; unread, it keeps its highest severity.
+            yield* sql`UPDATE notifications SET updated_at = ${nowIso},
+            severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[input.severity]} THEN severity ELSE ${input.severity} END,
+            title = ${input.title}, body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
+            thread_id = ${input.threadId}, project_id = ${input.projectId},
+            read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL, repeat_count = repeat_count + 1 WHERE id = ${id}`;
+          }
+          const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
+          const [notification] = yield* toNotifications(rows);
+          if (notification === undefined)
+            return yield* new NotificationError({ operation: "raise" });
+          return {
+            notification,
+            displaced: yield* toNotifications(displaced),
+            repeated: existing !== undefined,
+          };
+        }),
+      );
+      yield* publish([notification, ...displaced], displaced.length > 0);
+      if (repeated) yield* scheduleWake;
       return {
         notification,
-        status:
-          existing[0] !== undefined
-            ? "repeat"
-            : isDelivered(notification.verification)
-              ? "delivered"
-              : "pending_verification",
+        status: repeated
+          ? "repeat"
+          : isDelivered(notification.verification)
+            ? "delivered"
+            : "pending_verification",
       } satisfies RaiseResult;
     },
     Effect.catchTags({ SqlError: raiseFailed }),
@@ -910,8 +922,18 @@ const make = Effect.gen(function* () {
           ) {
             return yield* new ChannelError({ reason: "invalid-input" });
           }
+          const dedupeKey = isAlert ? `${identity}\n${input.dedupeKey ?? input.title}` : id;
+          const [repeat] = isAlert
+            ? yield* sql<{ id: string; pending: number }>`SELECT id,
+                (read_at IS NULL AND dismissed_at IS NULL) AS pending FROM notifications
+                WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey}
+                  AND created_at > ${windowStart} AND ${delivered}
+                ORDER BY created_at DESC LIMIT 1`
+            : [];
           const victim =
-            existing === undefined ? undefined : yield* backlogVictim(existing.id, severity);
+            existing === undefined || repeat?.pending === 1
+              ? undefined
+              : yield* backlogVictim(existing.id, severity);
           if (existing === undefined) yield* requireChannelCapacity();
           else if (victim === null) {
             return yield* new ChannelError({ reason: "unacknowledged-limit" });
@@ -932,13 +954,6 @@ const make = Effect.gen(function* () {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
           }
-          const dedupeKey = isAlert ? `${identity}\n${input.dedupeKey ?? input.title}` : id;
-          const [repeat] = isAlert
-            ? yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
-                WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey}
-                  AND created_at > ${windowStart} AND ${delivered}
-                ORDER BY created_at DESC LIMIT 1`
-            : [];
           const postId = repeat?.id ?? id;
           if (repeat === undefined) {
             yield* sql`INSERT INTO notifications (
