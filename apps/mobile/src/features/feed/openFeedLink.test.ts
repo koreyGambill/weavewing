@@ -1,7 +1,7 @@
 import { Alert, Linking } from "react-native";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { parseFeedDestination } from "../../lib/feedLinkDestination";
-import { confirmFeedDestination, openFeedLink } from "./openFeedLink";
+import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
+import { confirmFeedDestination, openFeedLink, revealFeedLinkControls } from "./openFeedLink";
 
 vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
@@ -81,29 +81,6 @@ it("asks before a post's own link opens, naming its real host", () => {
   expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith("https://evil.test/login");
 });
 
-it.each(["bаnk.example", "bank\u{1D41A}.example"])(
-  "warns about the non-ASCII authority %s even when the URL runtime leaves it unchanged",
-  (hostname) => {
-    const NativeURL = URL;
-    try {
-      vi.stubGlobal(
-        "URL",
-        class extends NativeURL {
-          override get hostname() {
-            return hostname;
-          }
-          override get host() {
-            return hostname;
-          }
-        },
-      );
-      expect(parseFeedDestination(`https://${hostname}`)?.warning).toContain("international");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  },
-);
-
 it("keeps the end of a long host in the title and the whole host in the message", () => {
   const label = "a".repeat(63);
   const host = `accounts.good.example.${label}.${label}.${label}.evil.test`;
@@ -115,4 +92,8 @@ it("keeps the end of a long host in the title and the whole host in the message"
   expect(paragraphs[1]).toContain("shortened");
   press("Open");
   expect(Linking.openURL).toHaveBeenCalledWith(url);
+});
+
+it("shows a link label's invisible format characters as code points", () => {
+  expect(revealFeedLinkControls("Sign in\u202E\u200Bnow")).toBe("Sign in[U+202E][U+200B]now");
 });

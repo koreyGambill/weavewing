@@ -10,6 +10,7 @@ import {
   type ChannelPostsPage,
   type EnvironmentId,
 } from "@weave/contracts";
+import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -24,8 +25,7 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
-import { confirmFeedDestination } from "./openFeedLink";
-import { parseFeedDestination, revealFeedLinkControls } from "../../lib/feedLinkDestination";
+import { confirmFeedDestination, revealFeedLinkControls } from "./openFeedLink";
 import { nextSnoozeWake, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 

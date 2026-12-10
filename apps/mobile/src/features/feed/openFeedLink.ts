@@ -1,8 +1,10 @@
 import { Alert, Linking } from "react-native";
-import { parseFeedDestination, type FeedDestination } from "../../lib/feedLinkDestination";
-
-const SHOWN_URL_LIMIT = 300;
-const TITLE_HOST_LIMIT = 48;
+import {
+  FEED_LINK_SHORTENED_NOTE,
+  feedLinkPrompt,
+  parseFeedDestination,
+  type FeedDestination,
+} from "@weave/shared/feedLinkDestination";
 
 /** Opens an http or https link from a post body after the user confirms its host and URL. */
 export function openFeedLink(value: string) {
@@ -10,25 +12,27 @@ export function openFeedLink(value: string) {
   if (destination) confirmFeedDestination(destination);
 }
 
-function open(url: string) {
-  void Linking.openURL(url).catch(() => Alert.alert("Could not open link"));
-}
-
 /** Opens a post's destination after the user confirms its host and URL. */
-export function confirmFeedDestination({ url, host, warning }: FeedDestination) {
-  // The site that owns a host is named by its last labels, so neither cut may hide them:
-  // the message keeps the whole authority, and a long title keeps the host's end.
-  const head = Math.max(180, url.indexOf("/", url.indexOf("//") + 2) + 1);
-  const shortened = url.length > Math.max(SHOWN_URL_LIMIT, head + 100);
-  const shown = shortened ? `${url.slice(0, head)}…${url.slice(-100)}` : url;
+export function confirmFeedDestination(destination: FeedDestination) {
+  const { title, warning, shown, shortened } = feedLinkPrompt(destination);
   Alert.alert(
-    host.length > TITLE_HOST_LIMIT ? `…${host.slice(1 - TITLE_HOST_LIMIT)}` : host,
-    [warning, shown, shortened ? "The address is shortened here; Open uses all of it." : null]
-      .filter(Boolean)
-      .join("\n\n"),
+    title,
+    [warning, shown, shortened ? FEED_LINK_SHORTENED_NOTE : null].filter(Boolean).join("\n\n"),
     [
       { text: "Cancel", style: "cancel" },
-      { text: "Open", onPress: () => open(url) },
+      { text: "Open", onPress: () => open(destination.url) },
     ],
   );
+}
+
+/** Shows a link label's invisible format characters as code points so it cannot disguise itself. */
+export function revealFeedLinkControls(value: string) {
+  return value.replace(
+    /\p{Cf}/gu,
+    (char) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase()}]`,
+  );
+}
+
+function open(url: string) {
+  void Linking.openURL(url).catch(() => Alert.alert("Could not open link"));
 }
