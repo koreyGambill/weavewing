@@ -89,7 +89,8 @@ function intervalRuns(nextRunAt: number, everyMs: number, from: number, to: numb
 
 /**
  * The runs enabled, time-based automations are scheduled for between `dayStart` and `dayEnd`,
- * from `now` on: past runs are in run history. Event, webhook and wake triggers have no time.
+ * from `now` on: past runs are in run history. Event, webhook and wake triggers have no time, and
+ * agents' wakes are not automations, so none of them show.
  * `timeZone` is the server's zone, which fixed-time schedules follow.
  */
 export function automationAgenda(input: {
@@ -105,7 +106,13 @@ export function automationAgenda(input: {
   const timed: Array<Extract<AutomationAgendaEntry, { kind: "at" }>> = [];
   const repeating: Array<Extract<AutomationAgendaEntry, { kind: "repeating" }>> = [];
   for (const task of input.tasks) {
-    if (!task.enabled || task.blockedByPolicy !== undefined || task.nextRunAt === null) continue;
+    if (
+      !task.enabled ||
+      task.wake === true ||
+      task.blockedByPolicy !== undefined ||
+      task.nextRunAt === null
+    )
+      continue;
     const next = Date.parse(task.nextRunAt);
     const schedule = task.schedule;
     if (schedule.type === "once") {

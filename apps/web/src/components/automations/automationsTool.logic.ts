@@ -5,7 +5,6 @@ import {
   type ScheduledTask,
   type ScheduledTaskSchedule,
   scheduledTaskEventProjectIds,
-  scheduledWakeLabel,
 } from "@weave/contracts";
 
 import { formatRelativeElapsed } from "../../timestampFormat";
@@ -29,34 +28,8 @@ export interface AutomationList {
   readonly rules: ReadonlyArray<AutomationListRow>;
   /** Thread scope only: rules switched off for the open thread. */
   readonly off: ReadonlyArray<AutomationListRow>;
-  /** One-time rules a person made that already ran. */
+  /** One-time rules that already ran. */
   readonly finished: ReadonlyArray<AutomationListRow>;
-  /** Wakes agents set for themselves, kept apart from the rules a person keeps. */
-  readonly oneOffs: ReadonlyArray<AutomationListRow>;
-}
-
-/**
- * Whether an agent set this to wake itself once: a one-time run or a wait for a thread, a task or
- * a landing, made through the agent scheduling tool. People's rules and recurring check-ins are not.
- */
-export function isAgentOneOff(task: Pick<ScheduledTask, "createdBy" | "schedule">): boolean {
-  return (
-    task.createdBy === "agent" &&
-    (task.schedule.type === "once" || scheduledWakeLabel(task.schedule) !== null)
-  );
-}
-
-/** A one-off that can no longer fire: it ran, or its time passed while it was paused. */
-export function isSpentOneOff(
-  task: Pick<ScheduledTask, "schedule" | "enabled" | "nextRunAt" | "lastRunAt" | "lastRunStatus">,
-  nowMs: number,
-): boolean {
-  if (task.lastRunStatus === "running") return false;
-  if (task.schedule.type === "once") {
-    const due = Date.parse(task.schedule.runAt);
-    return task.nextRunAt === null && (task.lastRunAt !== null || (!task.enabled && due < nowMs));
-  }
-  return task.nextRunAt === null && task.lastRunAt !== null;
 }
 
 /** When a rule fires next, as the list sorts and labels it. */
@@ -145,7 +118,8 @@ export function lastRunLabel(
 
 /**
  * Every environment's automations in one list ordered by next firing. A thread scope keeps only
- * the automations that reach that thread, in its own environment.
+ * the automations that reach that thread, in its own environment. Agents' wakes are not automations
+ * and stay out.
  */
 export function automationList(
   entries: ReadonlyArray<AutomationEntry>,
@@ -161,6 +135,7 @@ export function automationList(
 ): AutomationList {
   const byEnvironment = new Map<EnvironmentId, ScheduledTask[]>();
   for (const { environmentId, task } of entries) {
+    if (task.wake === true) continue;
     if (options.thread !== null && options.thread.environmentId !== environmentId) continue;
     const tasks = byEnvironment.get(environmentId) ?? [];
     tasks.push(task);
@@ -169,7 +144,6 @@ export function automationList(
   const rules: AutomationListRow[] = [];
   const off: AutomationListRow[] = [];
   const finished: AutomationListRow[] = [];
-  const oneOffs: AutomationListRow[] = [];
   for (const [environmentId, tasks] of byEnvironment) {
     const sections = automationSections(tasks, {
       thread: options.thread?.context ?? null,
@@ -177,9 +151,7 @@ export function automationList(
       status: options.status,
     });
     const place = (rows: ReadonlyArray<AutomationRowModel>, into: AutomationListRow[]) => {
-      for (const row of rows) {
-        (isAgentOneOff(row.task) ? oneOffs : into).push({ ...row, environmentId });
-      }
+      for (const row of rows) into.push({ ...row, environmentId });
     };
     place(sections.on, rules);
     place(sections.off, off);
@@ -188,12 +160,7 @@ export function automationList(
   rules.sort(compareFiring);
   off.sort(compareFiring);
   finished.sort((a, b) => (b.task.lastRunAt ?? "").localeCompare(a.task.lastRunAt ?? ""));
-  oneOffs.sort((a, b) => {
-    const spent =
-      Number(isSpentOneOff(a.task, options.nowMs)) - Number(isSpentOneOff(b.task, options.nowMs));
-    return spent !== 0 ? spent : compareFiring(a, b);
-  });
-  return { rules, off, finished, oneOffs };
+  return { rules, off, finished };
 }
 
 /** Which threads a rule reaches, in words: a thread, a project, or every project. */

@@ -981,8 +981,10 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
-      tasks: data?.tasks.filter((task) =>
-        matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+      tasks: data?.tasks.filter(
+        (task) =>
+          task.wake !== true &&
+          matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
       ),
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause) : null,
     };

@@ -95,6 +95,7 @@ export function openComposerRowControl(
 /** Leave order: lower numbers leave into ⋯ first. Agents, diff and location never leave. */
 export const COMPOSER_ROW_PRIORITY = {
   automation: 10,
+  wake: 15,
   tools: 20,
   computer: 30,
   pullRequest: 40,

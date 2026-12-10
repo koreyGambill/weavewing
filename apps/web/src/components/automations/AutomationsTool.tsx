@@ -39,16 +39,12 @@ import {
   AutomationRuleRow,
   AutomationSectionRow,
 } from "./AutomationRuleRow";
-import { type AutomationListRow, automationList, isSpentOneOff } from "./automationsTool.logic";
+import { type AutomationListRow, automationList } from "./automationsTool.logic";
 import type { AutomationStatusFilter } from "./automationsView.logic";
-import {
-  useAutomationInventory,
-  useCreatableEnvironments,
-  useDeletableEnvironments,
-} from "./useAutomationInventory";
+import { useAutomationInventory, useCreatableEnvironments } from "./useAutomationInventory";
 import { AutomationsFirstRun, AutomationsThreadEmpty } from "./AutomationsEmpty";
 import type { ScheduledTaskDraftPreset } from "../settings/scheduledTasksSettings.logic";
-import { automationRowKey, useClearAutomations, useThreadContext } from "./useAutomations";
+import { automationRowKey, useThreadContext } from "./useAutomations";
 
 const ScheduledTaskEditorDialog = lazy(async () => ({
   default: (await import("../settings/ScheduledTasksSettings")).ScheduledTaskEditorDialog,
@@ -90,7 +86,6 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<AutomationStatusFilter>("all");
   const [showFinished, setShowFinished] = useState(false);
-  const [showOneOffs, setShowOneOffs] = useState(false);
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
@@ -102,9 +97,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const listRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inventory = useAutomationInventory(connected);
-  const deletable = useDeletableEnvironments(connected);
   const creatable = useCreatableEnvironments(connected);
-  const clear = useClearAutomations();
   const scoped =
     scopeRef !== null && scopeContext !== null
       ? { environmentId: scopeRef.environmentId, context: scopeContext }
@@ -114,12 +107,8 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const canCreate = newEnvironmentId !== undefined && creatable.has(newEnvironmentId);
   const selectedKey =
     selection === null ? null : automationRowKey(selection.environmentId, selection.taskId);
-  const spentOneOffs = list.oneOffs.filter(
-    (row) => isSpentOneOff(row.task, nowMs) && deletable.has(row.environmentId),
-  );
   const filtering = search.trim() !== "" || status !== "all";
   const finishedExpanded = showFinished || search.trim() !== "";
-  const oneOffsExpanded = showOneOffs || search.trim() !== "";
   const multipleEnvironments = connected.length > 1;
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -194,11 +183,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
     />
   );
 
-  const empty =
-    list.rules.length === 0 &&
-    list.off.length === 0 &&
-    list.finished.length === 0 &&
-    list.oneOffs.length === 0;
+  const empty = list.rules.length === 0 && list.off.length === 0 && list.finished.length === 0;
   const loading = inventory.entries.length === 0 && inventory.loading.length > 0;
 
   const rules =
@@ -297,38 +282,6 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
               </AutomationSectionRow>
             ) : null}
             {finishedExpanded ? list.finished.map(row) : null}
-            {list.oneOffs.length > 0 ? (
-              <AutomationSectionRow>
-                <CollapsibleSectionHeader
-                  expanded={oneOffsExpanded}
-                  onClick={() => setShowOneOffs(!oneOffsExpanded)}
-                  disabled={search.trim() !== ""}
-                  accessory={<span>{list.oneOffs.length}</span>}
-                >
-                  One-off wakes from agents
-                </CollapsibleSectionHeader>
-              </AutomationSectionRow>
-            ) : null}
-            {oneOffsExpanded && list.oneOffs.length > 0 ? (
-              <AutomationSectionRow>
-                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                  <span className="min-w-0 flex-1">
-                    Agents set these to wake themselves once. They are not rules you keep.
-                  </span>
-                  {spentOneOffs.length > 0 ? (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={clear.busy}
-                      onClick={() => void clear.run(spentOneOffs)}
-                    >
-                      Clear {spentOneOffs.length} finished
-                    </Button>
-                  ) : null}
-                </div>
-              </AutomationSectionRow>
-            ) : null}
-            {oneOffsExpanded ? list.oneOffs.map(row) : null}
           </SideToolTable>
         )}
       </div>

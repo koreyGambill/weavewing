@@ -151,7 +151,6 @@ vi.mock(import("./useAutomationInventory"), () => ({
     loading: [],
     errors: [],
   })) as never,
-  useDeletableEnvironments: () => new Set([environmentId]),
   useCreatableEnvironments: () => new Set([environmentId]),
 }));
 

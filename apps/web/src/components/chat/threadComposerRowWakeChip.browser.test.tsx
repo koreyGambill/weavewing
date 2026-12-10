@@ -1,0 +1,52 @@
+import { EnvironmentId, ScheduledTaskId, ThreadId } from "@weave/contracts";
+import { createRef } from "react";
+import { page } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+
+const state = vi.hoisted(() => ({ cancelWake: vi.fn() }));
+
+vi.mock(import("../automations/useAutomations"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAutomationActions: (() => ({
+    canOperate: true,
+    busy: false,
+    cancelWake: state.cancelWake,
+  })) as never,
+}));
+vi.mock(import("~/hooks/useSettings"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentSettings: (() => ({ timestampFormat: "24-hour" })) as never,
+}));
+
+import { render } from "../../../test/render";
+import { ComposerRowWakeChip } from "./threadComposerRowChips";
+
+it("shows a thread's wakes with what each waits on, and cancels one", async () => {
+  const deploy = {
+    id: ScheduledTaskId.make("wake:deploy"),
+    title: "Check the deploy",
+    // Far ahead of any clock the test runs under, which the chip's minute tick reads.
+    at: "2099-01-01T00:00:00.000Z",
+    event: null,
+  };
+  const review = {
+    id: ScheduledTaskId.make("wake:review"),
+    title: "Merge after review",
+    at: null,
+    event: "When task review finishes",
+  };
+  await using screen = await render(
+    <ComposerRowWakeChip
+      ref={createRef()}
+      threadRef={{ environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("t") }}
+      wakes={[deploy, review]}
+    />,
+  );
+  const chip = screen.getByRole("button", { name: /^2 wakes: Check the deploy/ });
+  await expect.element(chip).toHaveTextContent(/^2· in \d+/);
+  await chip.click();
+  await page.getByRole("menuitem", { name: /Merge after review/ }).click();
+  await expect.element(page.getByText("When task review finishes").last()).toBeVisible();
+  await page.getByRole("menuitem", { name: "Cancel wake" }).click();
+  expect(state.cancelWake).toHaveBeenCalledWith(review);
+});

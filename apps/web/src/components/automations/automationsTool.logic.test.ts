@@ -1,13 +1,7 @@
 import { EnvironmentId, type ScheduledTask } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  automationList,
-  isAgentOneOff,
-  lastRunLabel,
-  nextFiring,
-  nextFiringLabel,
-} from "./automationsTool.logic";
+import { automationList, lastRunLabel, nextFiring, nextFiringLabel } from "./automationsTool.logic";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 const local = EnvironmentId.make("local");
@@ -82,26 +76,12 @@ describe("automationList", () => {
     ]);
   });
 
-  it("keeps agents' one-off wakes apart from people's rules, spent ones last", () => {
-    const fired = task("fired", {
+  it("leaves agents' wakes out and keeps their recurring rules", () => {
+    const wake = task("wake", {
       createdBy: "agent",
-      schedule: { type: "once", runAt: at(-60) },
-      lastRunAt: at(-60),
-      lastRunStatus: "succeeded",
-    });
-    const missed = task("missed", {
-      createdBy: "agent",
-      enabled: false,
-      schedule: { type: "once", runAt: at(-30) },
-    });
-    const waiting = task("waiting", {
-      createdBy: "agent",
+      wake: true,
       nextRunAt: at(1),
-      schedule: {
-        type: "interval",
-        everyMs: 60_000,
-        wakeWhen: { type: "task_finished", task: "x" },
-      },
+      schedule: { type: "once", runAt: at(1) },
     });
     const reminder = task("reminder", {
       schedule: { type: "once", runAt: at(20) },
@@ -113,14 +93,10 @@ describe("automationList", () => {
       schedule: { type: "interval", everyMs: 1_800_000, idleCheckin: true },
     });
     const list = automationList(
-      [fired, missed, waiting, reminder, checkin].map((entry) => ({
-        environmentId: local,
-        task: entry,
-      })),
+      [wake, reminder, checkin].map((entry) => ({ environmentId: local, task: entry })),
       options,
     );
     expect(ids(list.rules)).toEqual(["reminder", "checkin"]);
-    expect(ids(list.oneOffs)).toEqual(["waiting", "fired", "missed"]);
     expect(list.finished).toEqual([]);
   });
 
@@ -174,12 +150,5 @@ describe("labels", () => {
       tone: "failed",
     });
     expect(lastRunLabel(task("t", { lastRunStatus: "running" }), NOW).tone).toBe("running");
-  });
-
-  it("treats only agents' one-time runs and waits as one-off wakes", () => {
-    const once = { type: "once", runAt: at(5) };
-    expect(isAgentOneOff(task("t", { createdBy: "agent", schedule: once }))).toBe(true);
-    expect(isAgentOneOff(task("t", { createdBy: "user", schedule: once }))).toBe(false);
-    expect(isAgentOneOff(task("t", { createdBy: "agent" }))).toBe(false);
   });
 });

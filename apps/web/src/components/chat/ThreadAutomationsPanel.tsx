@@ -94,7 +94,7 @@ export function ThreadAutomationsPanel(props: {
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.threadId === props.threadId,
+    (task) => task.threadId === props.threadId && task.wake !== true,
   );
 
   const canOfferCheckin =

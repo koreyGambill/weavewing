@@ -64,7 +64,6 @@ vi.mock(import("./useAutomationInventory"), () => ({
     loading: [],
     errors: [],
   })) as never,
-  useDeletableEnvironments: () => new Set([EnvironmentId.make("local")]),
   useCreatableEnvironments: () => new Set([EnvironmentId.make("local")]),
 }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
@@ -134,9 +133,10 @@ function setup() {
     task("Idle check-in", { nextRunAt: iso(18) }),
     task("Wake after landing", {
       createdBy: "agent",
-      schedule: { type: "once", runAt: iso(-60) },
-      lastRunAt: iso(-60),
-      lastRunStatus: "succeeded",
+      wake: true,
+      threadId: "thread",
+      schedule: { type: "once", runAt: iso(60) },
+      nextRunAt: iso(60),
     }),
   ];
   state.runs = [
@@ -182,20 +182,13 @@ const titles = () =>
     (row) => row.querySelector("span")?.textContent,
   );
 
-it("lists rules soonest first and keeps agents' one-off wakes collapsed apart", async () => {
+it("lists rules soonest first and leaves agents' wakes out", async () => {
   using _now = setup();
   await using screen = await render(<Host />);
   await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
   expect(titles()).toEqual(["Idle check-in", "Nightly gate", "Name new threads"]);
   expect(screen.getByText(/^Failed \d+[mhd] ago$/).elements().length).toBeGreaterThan(0);
-
-  await click(screen.getByRole("button", { name: /One-off wakes from agents/ }));
-  expect(titles()).toContain("Wake after landing");
-  await click(screen.getByRole("button", { name: "Clear 1 finished" }));
-  expect(state.remove).toHaveBeenCalledWith({
-    environmentId: "local",
-    input: { id: "Wake after landing" },
-  });
+  expect(document.body.textContent).not.toContain("Wake after landing");
 });
 
 it("pauses, runs, edits and deletes a rule from its row", async () => {

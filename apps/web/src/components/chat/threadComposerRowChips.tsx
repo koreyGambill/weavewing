@@ -8,10 +8,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { Atom } from "effect/reactivity";
-import { ZapIcon } from "lucide-react";
+import { HourglassIcon, ZapIcon } from "lucide-react";
 import { type MouseEvent, type Ref, useImperativeHandle, useRef, useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { formatUpcomingTimestamp } from "~/timestampFormat";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell } from "~/state/entities";
@@ -30,6 +32,9 @@ import {
   MenuItemDetail,
   MenuPopup,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -38,18 +43,23 @@ import { useComposerRowItemPlacement } from "./ComposerRow";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
 import { composerRowPickerBranchAtom } from "./composerRowPickerBranch";
-import { useThreadContext } from "../automations/useAutomations";
+import { useAutomationActions, useThreadContext } from "../automations/useAutomations";
 import {
   automationNextPhrase,
   automationRelationLabel,
   type ComposerRowAutomation,
   resolveComposerRowBranchPullRequest,
   resolveComposerRowPullRequestText,
+  type ComposerRowWake,
   resolveThreadAutomations,
+  resolveThreadWakes,
   summarizeComposerRowAutomations,
+  summarizeComposerRowWakes,
+  wakeWaitsOnPhrase,
 } from "./composerRowChips.logic";
 
 const NO_AUTOMATIONS: ReadonlyArray<ComposerRowAutomation> = [];
+const NO_WAKES: ReadonlyArray<ComposerRowWake> = [];
 const NO_PICKER_BRANCH_ATOM = Atom.make<string | null | undefined>(undefined);
 
 /**
@@ -66,6 +76,14 @@ function useThreadAutomations(
   const thread = useThreadContext(threadRef);
   if (threadRef === null) return NO_AUTOMATIONS;
   return resolveThreadAutomations({ threadId: threadRef.threadId, startedByTaskId, tasks, thread });
+}
+
+function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<ComposerRowWake> {
+  const tasks = useAtomValue(scheduledTaskSummariesByEnvironmentAtom, (byEnvironment) =>
+    threadRef === null ? null : (byEnvironment.get(threadRef.environmentId) ?? null),
+  );
+  if (threadRef === null) return NO_WAKES;
+  return resolveThreadWakes(threadRef.threadId, tasks);
 }
 
 function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
@@ -149,8 +167,81 @@ function ComposerRowAutomationChip({
   );
 }
 
+/** The wakes chip: how many wakes agents set on this thread, and what the soonest waits on. */
+export function ComposerRowWakeChip({
+  ref,
+  ...props
+}: {
+  ref: Ref<AutomationListHandle>;
+  threadRef: ScopedThreadRef;
+  wakes: ReadonlyArray<ComposerRowWake>;
+}) {
+  const rowPlacement = useComposerRowItemPlacement();
+  const [open, setOpen] = useState(false);
+  const nowMs = minuteTickMs(useNowMinute());
+  const { timestampFormat } = useEnvironmentSettings(props.threadRef.environmentId);
+  const actions = useAutomationActions(props.threadRef.environmentId);
+  useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
+  const summary = summarizeComposerRowWakes(props.wakes, nowMs);
+  if (summary === null) return null;
+  return (
+    <Menu open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger render={<span className="flex min-w-0" />}>
+          <MenuTrigger render={<ComposerControl size="xs" aria-label={summary.description} />}>
+            <HourglassIcon aria-hidden />
+            <span className="tabular-nums">{summary.count}</span>
+            <span className="max-w-48 truncate text-muted-foreground">· {summary.next}</span>
+          </MenuTrigger>
+        </TooltipTrigger>
+        <TooltipPopup>{summary.description}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup
+        side="top"
+        align="end"
+        className="w-[min(20rem,calc(100vw-2rem))]"
+        {...composerFloatingLayerProps}
+        {...(rowPlacement?.inMenu
+          ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
+          : {})}
+      >
+        <MenuGroup>
+          <MenuGroupLabel>Wakes on this thread</MenuGroupLabel>
+          {props.wakes.map((wake) => (
+            <MenuSub key={wake.id}>
+              <MenuSubTrigger>
+                <HourglassIcon />
+                <span className="min-w-0 flex-1 truncate">{wake.title}</span>
+                <MenuItemDetail>{wakeWaitsOnPhrase(wake, nowMs).toLowerCase()}</MenuItemDetail>
+              </MenuSubTrigger>
+              <MenuSubPopup className="w-[min(18rem,calc(100vw-2rem))]">
+                <div className="flex flex-col gap-0.5 px-2 py-1.5 text-sm">
+                  <span className="break-words">{wake.title}</span>
+                  <span className="break-words text-muted-foreground text-xs">
+                    {wake.at === null
+                      ? wake.event
+                      : `Wakes ${formatUpcomingTimestamp(wake.at, timestampFormat, nowMs)}`}
+                  </span>
+                </div>
+                <MenuSeparator />
+                <MenuItem
+                  variant="destructive"
+                  disabled={!actions.canOperate || actions.busy}
+                  onClick={() => void actions.cancelWake(wake)}
+                >
+                  Cancel wake
+                </MenuItem>
+              </MenuSubPopup>
+            </MenuSub>
+          ))}
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 /**
- * The pull request and automation chips. Values come from the thread shell, the VCS status the
+ * The pull request, automation and wake chips. Values come from the thread shell, the VCS status the
  * thread view already holds, and the app-level scheduled-task list.
  */
 export function useComposerRowChipItems(input: {
@@ -181,6 +272,8 @@ export function useComposerRowChipItems(input: {
   const openPrLink = useOpenPrLink(threadRef ?? undefined);
   const automations = useThreadAutomations(threadRef, shell?.automationTaskId);
   const automationListRef = useRef<AutomationListHandle>(null);
+  const wakes = useThreadWakes(threadRef);
+  const wakeListRef = useRef<AutomationListHandle>(null);
   const nowMs = minuteTickMs(useNowMinute());
   if (threadRef === null) return [];
 
@@ -193,6 +286,7 @@ export function useComposerRowChipItems(input: {
     if (targetUrl) openPrLink(event, targetUrl);
   };
   const automationSummary = summarizeComposerRowAutomations(automations, nowMs);
+  const wakeSummary = summarizeComposerRowWakes(wakes, nowMs);
 
   return [
     {
@@ -252,6 +346,27 @@ export function useComposerRowChipItems(input: {
               {automationSummary.count === 1
                 ? "Automation"
                 : `${automationSummary.count} automations`}
+            </MenuItemDetail>
+          </MenuItem>
+        ) : null,
+    },
+    {
+      id: "wake",
+      priority: COMPOSER_ROW_PRIORITY.wake,
+      hidden: wakeSummary === null,
+      renderRowItem: () => (
+        <ComposerRowWakeChip ref={wakeListRef} threadRef={threadRef} wakes={wakes} />
+      ),
+      renderMenuRow: ({ openPopover }) =>
+        wakeSummary ? (
+          <MenuItem
+            aria-label={wakeSummary.description}
+            onClick={() => openPopover(() => wakeListRef.current?.open())}
+          >
+            <HourglassIcon />
+            <span className="min-w-0 flex-1 truncate">{wakeSummary.next}</span>
+            <MenuItemDetail>
+              {wakeSummary.count === 1 ? "Wake" : `${wakeSummary.count} wakes`}
             </MenuItemDetail>
           </MenuItem>
         ) : null,

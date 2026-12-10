@@ -11,11 +11,6 @@ const automationListsAtom = environmentAtomList("web-automations-tool-lists", (e
   serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
 );
 
-const deletePermissionsAtom = environmentAtomList(
-  "web-automations-tool-delete-permissions",
-  serverEnvironment.deleteScheduledTask.permissionAtom,
-);
-
 const upsertPermissionsAtom = environmentAtomList(
   "web-automations-tool-upsert-permissions",
   serverEnvironment.upsertScheduledTask.permissionAtom,
@@ -52,14 +47,6 @@ export function useAutomationInventory(
     }
   });
   return { entries, timeZones, loading, errors };
-}
-
-/** The environments among `environmentIds` where this connection may delete automations. */
-export function useDeletableEnvironments(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlySet<EnvironmentId> {
-  const allowed = useAtomValue(deletePermissionsAtom(environmentIdsKey(environmentIds)));
-  return new Set(environmentIds.filter((_id, index) => allowed[index] === true));
 }
 
 /** The environments among `environmentIds` where this connection may create automations. */
