@@ -181,7 +181,10 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   if (!peer || !isLoopbackIpAddress(peer)) {
     return peer;
   }
-  const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1));
+  // An IPv6 zone can be any text of any length, so drop it: the address is stored and keys limits.
+  const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1))
+    ?.split("%")[0]
+    ?.toLowerCase();
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 

@@ -47,6 +47,17 @@ describe("deriveAuthClientMetadata", () => {
     expect(direct.ipAddress).toBe("192.168.1.20");
   });
 
+  it("drops the zone a forwarded IPv6 address carries, however long", () => {
+    const metadata = deriveAuthClientMetadata({
+      request: {
+        headers: { "x-forwarded-for": `FE80::1%${"x".repeat(9_000)}` },
+        source: { remoteAddress: "127.0.0.1" },
+      } as never,
+    });
+
+    expect(metadata.ipAddress).toBe("fe80::1");
+  });
+
   it.each([
     [
       "Edge on Android",
