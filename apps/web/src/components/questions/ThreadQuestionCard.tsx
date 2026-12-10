@@ -13,17 +13,18 @@ import {
   waitingItemDiscussRecord,
 } from "@weave/client-runtime/state/waiting-item-references";
 import {
+  ThreadQuestion,
+  ThreadQuestionSentNote,
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
   threadQuestionRefLabel,
   threadQuestionTitle,
   type ScopedThreadRef,
-  type ThreadQuestion,
-  type ThreadQuestionSentNote,
 } from "@weave/contracts";
+import * as Schema from "effect/Schema";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from "react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -97,21 +98,7 @@ const HELP = {
   sent: "Sent. Edit or cancel the queued message to change it.",
 };
 
-/**
- * One agent question. While open or deferred: its options, one row each, and one box holding the
- * note and the four buttons, so nothing appears or moves as the user chooses. Once closed: one
- * line with the outcome, which expands to the same card, read-only.
- */
-export function ThreadQuestionCard({
-  question,
-  threadRef,
-  actions,
-  inTimeline = false,
-  replaces = null,
-  sentNotes = [],
-  onReveal,
-  onQueued,
-}: {
+interface ThreadQuestionCardProps {
   readonly question: ThreadQuestion;
   readonly threadRef: ScopedThreadRef;
   /** Extra header controls, such as the panel's Show in chat. */
@@ -125,7 +112,42 @@ export function ThreadQuestionCard({
   readonly onReveal?: (questionId: string) => void;
   /** Runs once the answer is in the thread's composer. */
   readonly onQueued?: () => void;
-}) {
+}
+
+const sameQuestion = Schema.toEquivalence(Schema.NullOr(ThreadQuestion));
+const sameSentNotes = Schema.toEquivalence(Schema.Array(ThreadQuestionSentNote));
+
+// Every save or refetch decodes the thread's questions afresh, so a card compares them by value
+// and only the card whose question changed renders again.
+function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCardProps) {
+  return (
+    previous.threadRef.environmentId === next.threadRef.environmentId &&
+    previous.threadRef.threadId === next.threadRef.threadId &&
+    previous.actions === next.actions &&
+    previous.inTimeline === next.inTimeline &&
+    previous.onReveal === next.onReveal &&
+    previous.onQueued === next.onQueued &&
+    sameQuestion(previous.question, next.question) &&
+    sameQuestion(previous.replaces ?? null, next.replaces ?? null) &&
+    sameSentNotes(previous.sentNotes ?? [], next.sentNotes ?? [])
+  );
+}
+
+/**
+ * One agent question. While open or deferred: its options, one row each, and one box holding the
+ * note and the four buttons, so nothing appears or moves as the user chooses. Once closed: one
+ * line with the outcome, which expands to the same card, read-only.
+ */
+export const ThreadQuestionCard = memo(function ThreadQuestionCard({
+  question,
+  threadRef,
+  actions,
+  inTimeline = false,
+  replaces = null,
+  sentNotes = [],
+  onReveal,
+  onQueued,
+}: ThreadQuestionCardProps) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const saveDraft = useSaveQuestionDraft(threadRef, (id, reason) =>
     toastManager.add({
@@ -607,4 +629,4 @@ export function ThreadQuestionCard({
       <QuestionSentNotes threadRef={threadRef} questionId={question.id} notes={sentNotes} />
     </ThreadCard>
   );
-}
+}, sameCardProps);

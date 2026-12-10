@@ -63,6 +63,19 @@ vi.mock(import("../../state/query"), async (original) => {
   return { ...(await original()), useEnvironmentQueryRefresh: () => refresher };
 });
 
+// Each card reads its held images once per render, which counts the card's renders.
+const cardRenders = vi.hoisted(() => vi.fn<(questionId: string) => void>());
+vi.mock(import("./questionNoteImages"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useQuestionNoteImages: (ref, questionId) => {
+      cardRenders(questionId);
+      return actual.useQuestionNoteImages(ref, questionId);
+    },
+  };
+});
+
 // The app's keybindings, which a test can replace to try a custom binding.
 const appKeybindings = vi.hoisted(() => ({
   atom: null as Atom.Writable<ResolvedKeybindingsConfig> | null,
@@ -498,6 +511,42 @@ it("types a note without rewriting its textarea, the option radios or another ca
   await expect
     .element(screen.getByRole("textbox", { name: "Note for Q8" }))
     .toHaveValue("Mac only, please");
+});
+
+it("re-renders only the card whose question changed when the thread's questions come back", async () => {
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  const other: ThreadQuestion = { ...open, id: "Q9", prompt: "Which branch should it use?" };
+  // As a timeline row renders them: every question decoded afresh, each card's notes filtered anew.
+  const cards = (questions: ReadonlyArray<ThreadQuestion>) => (
+    <>
+      {questions.map((question) => (
+        <ThreadQuestionCard
+          key={question.id}
+          question={structuredClone(question)}
+          threadRef={threadRef}
+          sentNotes={[]}
+        />
+      ))}
+    </>
+  );
+  // router: false because the card never navigates.
+  await using screen = await render(cards([open, other]), { router: false });
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q9" })).toBeVisible();
+  cardRenders.mockClear();
+
+  // The workspace a note's save returns: Q8 holds the draft, Q9 is unchanged.
+  await screen.rerender(
+    cards([{ ...open, answer: { chosenOptionIds: [], notes: "Mac", submittedAt: null } }, other]),
+  );
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toHaveValue("Mac");
+  expect(cardRenders).toHaveBeenCalledWith("Q8");
+  expect(cardRenders).not.toHaveBeenCalledWith("Q9");
 });
 
 it("keeps a question the agent withdrew answerable, and says it was withdrawn", async () => {
