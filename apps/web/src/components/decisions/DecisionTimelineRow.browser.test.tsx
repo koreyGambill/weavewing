@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -107,4 +108,51 @@ it("withdraws a confirmed decision from its settled line", async () => {
   );
   await screen.getByRole("button", { name: "Withdraw" }).click();
   await expect.poll(() => server.sent).toEqual([{ command: "withdraw", input: { id: "D-5" } }]);
+});
+
+it("confirms with the agent's date after the user picks a preset and then picks it again", async () => {
+  server.sent.length = 0;
+  const proposed = { kind: "date" as const, at: "2027-03-01T00:00:00.000Z" };
+  server.list = {
+    decisions: [decision({ id: "D-6", text: "Freeze the API.", expiry: proposed })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-6" />,
+    { router: false },
+  );
+  const until = screen.getByRole("combobox", { name: "Until" });
+  await until.click();
+  await page.getByRole("option", { name: "For a week" }).click();
+  await until.click();
+  await page.getByRole("option", { name: /^until / }).click();
+  await screen.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "confirm",
+        input: { id: "D-6", scope: { kind: "thread" }, expiry: proposed },
+      },
+    ]);
+});
+
+it("holds Correct and Save and confirm while a wider scope waits for the user", async () => {
+  server.list = {
+    decisions: [decision({ id: "D-7", text: "Use pnpm." })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-7" />,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project app/ }).click();
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Save and confirm" })).toBeDisabled();
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(screen.getByRole("button", { name: "Correct" })).toBeDisabled();
 });

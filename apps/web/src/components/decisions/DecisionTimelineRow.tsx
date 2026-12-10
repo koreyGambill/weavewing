@@ -198,7 +198,7 @@ function AwaitingDecisionCard({
           label={`Your wording for ${decision.id}`}
           value={correction}
           maxLength={1_000}
-          disabled={busy || correction.trim() === ""}
+          disabled={busy || pending !== undefined || correction.trim() === ""}
           placeholder="Write the decision as you want it recorded"
           submitLabel="Save and confirm"
           onChange={setCorrection}
@@ -259,9 +259,11 @@ function AwaitingDecisionCard({
             value={expiryChoice}
             disabled={!canConfirm || busy}
             onValueChange={(value) => {
-              if (value === null || value === "date") return;
+              if (value === null) return;
               setExpiryChoice(value);
-              setExpiry(decisionExpiryFromChoice(value, Date.now()));
+              setExpiry(
+                value === "date" ? decision.expiry : decisionExpiryFromChoice(value, Date.now()),
+              );
             }}
             items={[
               ...(decision.expiry.kind === "date"
@@ -345,7 +347,7 @@ function AwaitingDecisionCard({
           </HelpButton>
           <HelpButton
             help="Rewrite it in your own words; your wording takes effect when you save."
-            disabled={!canCorrect || busy}
+            disabled={!canCorrect || busy || pending !== undefined}
             onClick={() => setCorrection(decision.text)}
           >
             Correct
