@@ -5,7 +5,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../../test/render";
-import { useChannelSelection } from "../../channels/channelNavigation";
 import { useToolSidebarStore } from "../../../toolSidebarStore";
 import { openInbox } from "../../inbox/openInbox";
 import { SidebarProvider } from "../../ui/sidebar";
@@ -100,7 +99,7 @@ it("shows only waiting threads in the narrow sheet", async () => {
   expect(sheet.query()?.textContent).not.toMatch(/Inbox|Alerts/);
 });
 
-it("replaces the wide thread-list row with a side panel entry point", async () => {
+it("replaces the wide thread-list row with the Waiting tool", async () => {
   await page.viewport(1280, 800);
   await using screen = await render(
     <SidebarProvider defaultOpen>
@@ -109,8 +108,7 @@ it("replaces the wide thread-list row with a side panel entry point", async () =
   );
   expect(screen.container.querySelector("[data-waiting-on-you-row]")).toBeNull();
   expect(openWaitingList()).toBe(true);
-  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
-  expect(useChannelSelection.getState().key).toBe("waiting");
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" });
 });
 
 it("lists waiting threads, then those waiting on the agent, in Waiting", async () => {
