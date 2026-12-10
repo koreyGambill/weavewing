@@ -222,11 +222,12 @@ export default function SideChatPane(props: {
       <div
         className={cn(
           "flex shrink-0 items-center gap-1",
-          inline ? "min-h-7 flex-wrap" : "h-9 border-b border-border pr-1 pl-3",
+          // Controls wrap under the title in a narrow pane rather than running off either edge.
+          inline ? "min-h-7 flex-wrap" : "min-h-9 flex-wrap border-b border-border py-1 pr-1 pl-3",
         )}
       >
         {inline ? null : (
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">
+          <span className="min-w-0 flex-1 basis-24 truncate text-xs font-medium">
             {shell?.title ?? "Side chat"}
           </span>
         )}
