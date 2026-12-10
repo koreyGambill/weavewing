@@ -1,7 +1,6 @@
 import {
   DecisionCreateInput,
   DecisionId,
-  DecisionScopeKind,
   DecisionState,
   OrchestratorMcpFailure,
 } from "@weave/contracts";
@@ -36,16 +35,12 @@ export const DecisionToolkit = Toolkit.make(
   Tool.make("decision_record", {
     ...common,
     description:
-      "Record what the user decided in answering one of your questions, in one or two sentences, as a card the user confirms or corrects. Quote any condition they set word for word in `condition`. It takes effect only once confirmed, so do not act on it before `decision_list` shows it. Returns its id (D-1, ...).",
+      "Record a standing rule or condition the user set in answering one of your questions, one meant to keep applying after this turn, in one or two sentences, as a card the user confirms or corrects. Quote their condition word for word in `condition`. It applies to this thread; only the user can widen it. It takes effect once confirmed, so hold the work that depends on it until `decision_list` shows it. Act on a plain one-off answer directly, without this tool. Returns its id (D-1, ...).",
     parameters: Schema.Struct({
       text: DecisionCreateInput.fields.text,
       condition: DecisionCreateInput.fields.condition,
       questionId: DecisionCreateInput.fields.questionId.annotate({
         description: "The question (Q1, ...) whose answer this records.",
-      }),
-      scope: Schema.optionalKey(DecisionScopeKind).annotate({
-        description:
-          "Where it applies; defaults to thread. Propose wider only when the user said so; they can widen it.",
       }),
       until: Schema.optionalKey(
         Schema.String.check(

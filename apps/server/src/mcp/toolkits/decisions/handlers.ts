@@ -32,7 +32,7 @@ const listed = (decision: Decision): ListedDecision => ({
 });
 
 export const layer = McpToolAccess.toLayer(DecisionToolkit, {
-  decision_record: McpToolAccess.actsAsCaller(({ until, scope, ...input }) =>
+  decision_record: McpToolAccess.actsAsCaller(({ until, ...input }) =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
       const decisions = yield* Decisions.Decisions;
@@ -40,7 +40,6 @@ export const layer = McpToolAccess.toLayer(DecisionToolkit, {
         .create({
           ...input,
           threadId,
-          scope: scope ?? "thread",
           expiry: until === undefined ? { kind: "replaced" } : { kind: "date", at: until },
         })
         .pipe(Effect.mapError(failure));

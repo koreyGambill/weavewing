@@ -34,7 +34,6 @@ const proposal = (threadId: ThreadId): DecisionCreateInput => ({
   threadId,
   text: "The snapshot suite moves to nightly, except changes under ui/.",
   condition: "only if it still runs on anything touching ui/",
-  scope: "thread",
   expiry: { kind: "replaced" },
   questionId: "Q3",
 });
@@ -382,68 +381,75 @@ it("leaves out a decision too large for the block and keeps the ones after it", 
   expect(text).toContain("1 more decision is in force; call decision_list to read them all.");
 });
 
-it.effect("records through MCP for the calling thread and lists only confirmed decisions", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("decision-mcp");
-    yield* createThread(threadId);
-    const decisions = yield* Decisions.Decisions;
-    const server = yield* McpServer.McpServer;
-    const clientInfo = { name: "decision-test", version: "1" };
-    const client = McpSchema.McpServerClient.of({
-      clientId: 1,
-      protocolVersion: "2025-06-18",
-      clientCapabilities: {},
-      clientInfo,
-      initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
-      getClient: Effect.die("unused"),
-    });
-    const call = (name: string, args: Record<string, unknown>) =>
-      server.callTool({ name, arguments: args }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, {
-          environmentId: EnvironmentId.make("test"),
-          requestNamespace: "decision-test",
-          issuedAt: 0,
-          capabilities: new Set(["orchestration" as const, "questions" as const]),
-          client: undefined,
-          thread: {
-            threadId,
-            providerSessionId: "decision-test",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-          },
-        }),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-
-    const recorded = yield* call("decision_record", {
-      text: "Benchmarks run only on the shared runner.",
-      condition: "never on laptops",
-      questionId: "Q1",
-    });
-    expect(recorded.structuredContent).toEqual({ id: "D-1", state: "awaiting" });
-    expect((yield* call("decision_list", {})).structuredContent).toEqual({ decisions: [] });
-    yield* decisions.confirm({ id: "D-1" });
-    expect((yield* call("decision_list", {})).structuredContent).toEqual({
-      decisions: [
-        {
-          id: "D-1",
-          text: "Benchmarks run only on the shared runner.",
-          condition: "never on laptops",
-          appliesTo: "this thread",
-          until: "replaced",
-        },
-      ],
-    });
-  }).pipe(
-    Effect.provide(
-      McpHttpServer.layerDecisionToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+it.effect(
+  "records through MCP for the calling thread alone and lists only confirmed decisions",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("decision-mcp");
+      yield* createThread(threadId);
+      const decisions = yield* Decisions.Decisions;
+      const server = yield* McpServer.McpServer;
+      const clientInfo = { name: "decision-test", version: "1" };
+      const client = McpSchema.McpServerClient.of({
+        clientId: 1,
+        protocolVersion: "2025-06-18",
+        clientCapabilities: {},
+        clientInfo,
+        initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+        getClient: Effect.die("unused"),
+      });
+      const call = (name: string, args: Record<string, unknown>) =>
+        server.callTool({ name, arguments: args }).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("test"),
+            requestNamespace: "decision-test",
+            issuedAt: 0,
+            capabilities: new Set(["orchestration" as const, "questions" as const]),
+            client: undefined,
+            thread: {
+              threadId,
+              providerSessionId: "decision-test",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
           }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+      const proposal = {
+        text: "Benchmarks run only on the shared runner.",
+        condition: "never on laptops",
+        questionId: "Q1",
+      };
+      expect(
+        (yield* Effect.flip(call("decision_record", { ...proposal, scope: "everywhere" }))).message,
+      ).toContain('Unknown argument "scope"');
+      const recorded = yield* call("decision_record", proposal);
+      expect(recorded.structuredContent).toEqual({ id: "D-1", state: "awaiting" });
+      expect((yield* decisions.list({ threadId })).decisions[0]?.scope).toEqual({ kind: "thread" });
+      expect((yield* call("decision_list", {})).structuredContent).toEqual({ decisions: [] });
+      yield* decisions.confirm({ id: "D-1" });
+      expect((yield* call("decision_list", {})).structuredContent).toEqual({
+        decisions: [
+          {
+            id: "D-1",
+            text: "Benchmarks run only on the shared runner.",
+            condition: "never on laptops",
+            appliesTo: "this thread",
+            until: "replaced",
+          },
+        ],
+      });
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerDecisionToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+            }),
+          ),
         ),
       ),
     ),
-  ),
 );

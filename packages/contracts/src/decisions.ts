@@ -90,11 +90,11 @@ const DecisionChoice = {
   expiry: Schema.optionalKey(DecisionExpiry),
 };
 
+/** An agent's proposal always applies to its own thread; only the user widens it. */
 export const DecisionCreateInput = Schema.Struct({
   threadId: ThreadId,
   text: DecisionText,
   condition: Schema.optionalKey(DecisionCondition),
-  scope: DecisionScopeKind,
   expiry: DecisionExpiry,
   questionId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
   replaces: Schema.optionalKey(DecisionId),

@@ -10,7 +10,6 @@ import {
   type DecisionList,
   type DecisionListInput,
   type DecisionScope,
-  type DecisionScopeKind,
   type DecisionScopeOption,
   type DecisionWithdrawInput,
   type ProjectId,
@@ -144,15 +143,6 @@ const make = Effect.gen(function* () {
     return option.scope;
   });
 
-  const proposedScope = Effect.fn("Decisions.proposedScope")(function* (
-    threadId: ThreadId,
-    kind: DecisionScopeKind,
-  ) {
-    const matching = (yield* scopeOptions(threadId)).filter((entry) => entry.scope.kind === kind);
-    if (matching.length !== 1) return yield* failure("scope");
-    return matching[0]!.scope;
-  });
-
   const requireFutureExpiry = Effect.fn("Decisions.requireFutureExpiry")(function* (
     expiry: DecisionExpiry,
     nowMs: number,
@@ -268,7 +258,7 @@ const make = Effect.gen(function* () {
     create: Effect.fn("Decisions.create")(
       function* (input) {
         const { nowMs, now } = yield* clock;
-        const scope = yield* proposedScope(input.threadId, input.scope);
+        yield* requireThread(input.threadId);
         yield* requireFutureExpiry(input.expiry, nowMs);
         if (
           input.replaces !== undefined &&
@@ -279,7 +269,7 @@ const make = Effect.gen(function* () {
           {
             text: input.text,
             ...(input.condition === undefined ? {} : { condition: input.condition }),
-            scope,
+            scope: { kind: "thread" },
             expiry: input.expiry,
             source: {
               threadId: input.threadId,
