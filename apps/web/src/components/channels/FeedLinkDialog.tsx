@@ -16,8 +16,8 @@ import {
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 
-/** Opens a confirmed Feed link outside the app: the desktop shell, or a new browser tab. */
-export function openFeedLink(url: string) {
+// The one way a Feed link leaves the app, reached only from Open in the dialog below.
+function openFeedLink(url: string) {
   void readLocalApi()
     ?.shell.openExternal(url)
     .catch((error: unknown) => {
@@ -29,15 +29,13 @@ export function openFeedLink(url: string) {
     });
 }
 
-/** Names a post link's real destination and opens it only on Open. */
+/** Names a Feed link's real destination and opens it outside the app only on Open. */
 export function FeedLinkDialog({
   destination,
   close,
-  open,
 }: {
   destination: FeedDestination;
   close: () => void;
-  open: (url: string) => void;
 }) {
   const { title, warning, shown, shortened } = feedLinkPrompt(destination);
   return (
@@ -63,7 +61,7 @@ export function FeedLinkDialog({
           <Button
             onClick={() => {
               close();
-              open(destination.url);
+              openFeedLink(destination.url);
             }}
           >
             Open

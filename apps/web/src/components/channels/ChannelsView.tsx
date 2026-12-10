@@ -17,7 +17,6 @@ import {
   type ChannelPostInput,
 } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
-import { readLocalApi } from "../../localApi";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { memo, useRef, useState } from "react";
@@ -861,17 +860,6 @@ const PostMessage = memo(function PostMessage({
     });
   // The post's own link asks first like body links: its label is the poster's to write.
   const link = parseFeedDestination(post.link);
-  const openLink = (url: string) => {
-    void readLocalApi()
-      ?.shell.openExternal(url)
-      .catch((error: unknown) => {
-        toastManager.add({
-          type: "error",
-          title: "Could not open link",
-          ...(error instanceof Error ? { description: error.message } : {}),
-        });
-      });
-  };
   const action = (value: PostAction) =>
     mutate({ type: "channel.post-action", channelId, postId: post.id, action: value });
   const outcome = post.alert
@@ -1073,11 +1061,7 @@ const PostMessage = memo(function PostMessage({
         <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
       ) : null}
       {linkPrompt ? (
-        <FeedLinkDialog
-          destination={linkPrompt}
-          close={() => setLinkPrompt(null)}
-          open={openLink}
-        />
+        <FeedLinkDialog destination={linkPrompt} close={() => setLinkPrompt(null)} />
       ) : null}
       {deleting ? (
         <ConfirmDelete

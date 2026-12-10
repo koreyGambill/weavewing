@@ -2,7 +2,7 @@ import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 
-import { FeedLinkDialog, openFeedLink } from "../channels/FeedLinkDialog";
+import { FeedLinkDialog } from "../channels/FeedLinkDialog";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { Button } from "../ui/button";
 import { resolveProtocolRelativeMediaUrl } from "./mediaContent";
@@ -55,9 +55,7 @@ export function OpenMediaLink(props: {
           <ExternalLinkIcon />
           {label}
         </Button>
-        {prompt ? (
-          <FeedLinkDialog destination={prompt} close={() => setPrompt(null)} open={openFeedLink} />
-        ) : null}
+        {prompt ? <FeedLinkDialog destination={prompt} close={() => setPrompt(null)} /> : null}
       </>
     );
   }
