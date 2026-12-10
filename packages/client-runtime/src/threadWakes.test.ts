@@ -6,7 +6,7 @@ import { resolveThreadWakes, summarizeThreadWakes } from "./threadWakes.ts";
 describe("resolveThreadWakes", () => {
   const NOW = Date.parse("2026-12-09T12:00:00.000Z");
   const threadId = ThreadId.make("thread-a");
-  const inTwoHours = new Date(NOW + 2 * 3_600_000).toISOString();
+  const inTwoHours = "2026-12-09T14:00:00.000Z";
   const deploy = {
     id: ScheduledTaskId.make("deploy"),
     title: "Check the deploy",

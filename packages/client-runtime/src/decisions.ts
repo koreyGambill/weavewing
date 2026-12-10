@@ -7,6 +7,7 @@ import {
   type DecisionScopeOption,
   type DecisionState,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 
 export const DECISION_STATE_LABEL: Record<DecisionState, string> = {
   awaiting: "Awaiting your confirmation",
@@ -84,11 +85,16 @@ export function decisionExpiryFromChoice(
   nowMs: number,
 ): DecisionExpiry {
   if (choice === "replaced") return { kind: "replaced" };
-  return { kind: "date", at: new Date(nowMs + DAYS[choice] * 86_400_000).toISOString() };
+  return {
+    kind: "date",
+    at: DateTime.formatIso(DateTime.makeUnsafe(nowMs + DAYS[choice] * 86_400_000)),
+  };
 }
 
 export function decisionExpiryLabel(expiry: DecisionExpiry): string {
   return expiry.kind === "replaced"
     ? "until replaced"
-    : `until ${new Date(expiry.at).toLocaleDateString(undefined, { dateStyle: "medium" })}`;
+    : // A date in the reader's own locale; DateTime has no locale-aware date style.
+      // @effect-diagnostics-next-line globalDate:off
+      `until ${new Date(expiry.at).toLocaleDateString(undefined, { dateStyle: "medium" })}`;
 }
