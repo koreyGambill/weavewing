@@ -95,7 +95,7 @@ export function ChannelSettings({
   const [name, setName] = useState(channel.name);
   const [historyDays, setHistoryDays] = useState(String(channel.settings.historyDays));
   const [settings, setSettings] = useState(channel.settings);
-  const defaultPostsPerHour = channel.kind === "alerts" ? 10 : 60;
+  const defaultPostsPerHour = channel.kind === "alerts" ? 20 : 100;
   const configuredPostsPerHour = channel.settings.postsPerHour;
   const [postsPerHour, setPostsPerHour] = useState(
     String(configuredPostsPerHour ?? defaultPostsPerHour),
@@ -312,7 +312,7 @@ export function ChannelSettings({
               />
             </label>
             <div className="grid gap-1">
-              <label htmlFor={`${postsPerHourHelpId}-input`}>Posts per hour, per sender</label>
+              <label htmlFor={`${postsPerHourHelpId}-input`}>Posts per hour</label>
               <Input
                 id={`${postsPerHourHelpId}-input`}
                 aria-describedby={postsPerHourHelpId}
@@ -326,8 +326,8 @@ export function ChannelSettings({
                 onChange={(event) => setPostsPerHour(event.currentTarget.value)}
               />
               <p id={postsPerHourHelpId} className="text-xs text-muted-foreground">
-                Each sender can publish this many posts to this channel in an hour. The default is{" "}
-                {defaultPostsPerHour}.
+                All senders together can publish this many posts to this channel in an hour. The
+                default is {defaultPostsPerHour}.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

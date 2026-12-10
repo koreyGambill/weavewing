@@ -2076,9 +2076,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await expect.element(firstPost).not.toBeInTheDocument();
   const feed = await settings();
   await expect.element(feed.getByLabelText("Unread dot")).toHaveTextContent("List only");
-  await expect
-    .element(feed.getByRole("spinbutton", { name: "Posts per hour, per sender" }))
-    .toHaveValue(60);
+  await expect.element(feed.getByRole("spinbutton", { name: "Posts per hour" })).toHaveValue(100);
   await userEvent.keyboard("{Escape}");
   await picker.click();
   await page.getByRole("menuitem", { name: /^Alerts/ }).click();
@@ -2087,13 +2085,13 @@ it("creates an empty channel and shows typed creation failures and list-only def
   expect(alerts.getByRole("button", { name: "Delete channel" }).query()).toBeNull();
 });
 
-it("shows the posting rate limit without discarding a channel draft", async () => {
+it("shows the channel's hourly limit without discarding a channel draft", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),
   );
   const post = vi.fn((_input: ChannelPostInput) =>
-    Effect.fail(new ChannelError({ reason: "rate-limited" })),
+    Effect.fail(new ChannelError({ reason: "rate-limited", channel: "Alerts", postsPerHour: 20 })),
   );
   using _post = answerRpc(WS_METHODS.channelsPost, post);
   const { stack, screen } = await mountApp([threadWithHistory("publish-channel", 1)], 1280);
@@ -2108,7 +2106,7 @@ it("shows the posting rate limit without discarding a channel draft", async () =
   await dialog.getByRole("button", { name: "Publish post" }).click();
   await expect
     .element(dialog.getByRole("alert"))
-    .toHaveTextContent("This author has reached the channel posting rate limit. Try again later.");
+    .toHaveTextContent("Alerts takes at most 20 posts an hour. Try again later.");
   await expect.element(title).toHaveValue("Backups need attention");
   expect(post).toHaveBeenCalledWith(
     expect.objectContaining({ name: "Alerts", importance: "important" }),
@@ -2261,8 +2259,8 @@ it("validates the Alerts posting limit and keeps acknowledgment required", async
   await panel.getByRole("button", { name: "Feed actions" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
-  const limit = dialog.getByRole("spinbutton", { name: "Posts per hour, per sender" });
-  await expect.element(limit).toHaveValue(10);
+  const limit = dialog.getByRole("spinbutton", { name: "Posts per hour" });
+  await expect.element(limit).toHaveValue(20);
   const submit = dialog.getByRole("button", { name: "Save settings" });
   for (const value of ["0", "1.5", "601"]) {
     await limit.fill(value);
