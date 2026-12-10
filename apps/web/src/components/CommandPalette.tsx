@@ -103,7 +103,7 @@ import {
   PinOffIcon,
   SquarePenIcon,
   TextSearchIcon,
-  UserRoundIcon,
+  HourglassIcon,
   CalendarClockIcon,
   CalendarDaysIcon,
   CalendarPlusIcon,
@@ -220,6 +220,7 @@ import { useQueuedRunEditTarget } from "./chat/useQueuedRunEdit";
 import { openTrackedAnswersSection } from "./answers/AnswersSection";
 import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
+import { openWaitingTile } from "./questions/openThreadQuestions";
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
@@ -2248,13 +2249,11 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:questions",
-      title: "Review agent questions",
-      searchTerms: ["questions", "decisions", "answers", "agent questions"],
-      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      title: "Open Waiting on this thread's questions",
+      searchTerms: ["waiting", "questions", "decisions", "answers", "agent questions"],
+      icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useRightPanelStore
-          .getState()
-          .open(scopeThreadRef(activeThread.environmentId, activeThread.id), "questions", "tile-2");
+        openWaitingTile(scopeThreadRef(activeThread.environmentId, activeThread.id));
       },
     });
   }
@@ -2323,7 +2322,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:waiting-on-you",
       title: "Open Waiting",
       searchTerms: ["waiting on you", "questions", "tasks", "notifications", "alerts"],
-      icon: <UserRoundIcon className={ITEM_ICON_CLASS} />,
+      icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "waiting.show",
       run: async () => {
         if (!openWaitingList()) openWaitingView();

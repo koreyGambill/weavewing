@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { focusWaitingThread } from "./waitingToolState";
 
@@ -21,4 +22,10 @@ export function openThreadQuestions(ref: ScopedThreadRef, arriving = false) {
 /** Opens the Waiting tool, which lists what waits on the user across every thread. */
 export function openWaitingTool() {
   useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
+}
+
+/** Opens Waiting as a tile beside the thread's chat, on that thread's first question. */
+export function openWaitingTile(ref: ScopedThreadRef) {
+  focusWaitingThread(scopedThreadKey(ref));
+  useRightPanelStore.getState().open(ref, "questions", "tile-2");
 }
