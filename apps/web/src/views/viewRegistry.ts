@@ -18,6 +18,7 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
+import { WorkmapView } from "./workmap/WorkmapView";
 import type { WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { CalendarTool } from "../components/CalendarTool";
@@ -248,6 +249,22 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     minWidthPx: 280,
     page: "/view/$viewId",
     render: (props) => createElement(WorkView, props),
+  },
+  "thread-map": {
+    id: "thread-map",
+    title: VIEW_TITLES["thread-map"],
+    icon: VIEW_ICONS["thread-map"],
+    about:
+      "Each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, drawn as a canvas or a list from the threads and initiatives this client already holds. Settled threads stay hidden until you show them.",
+    scope: "global",
+    minWidthPx: 280,
+    page: "/view/$viewId",
+    render: () =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES["thread-map"], flush: true },
+        createElement(WorkmapView),
+      ),
   },
   settings: {
     id: "settings",

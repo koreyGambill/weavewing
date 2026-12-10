@@ -52,6 +52,8 @@ export interface WorkmapWorkItem {
 }
 
 export interface WorkmapWait {
+  /** The awaited thread's key, unique among one thread's waits. */
+  readonly key: string;
   /** The awaited thread's key when the map shows it. */
   readonly targetKey: string | null;
   /** The awaited thread's title when this client knows it. */
@@ -350,6 +352,7 @@ export function buildWorkmap(input: {
             const target = entries.get(targetKey)?.input;
             const targetStatus = target ? resolveSidebarThreadStatus(target) : null;
             return {
+              key: targetKey,
               targetKey: resolved.has(targetKey) ? targetKey : null,
               title: target?.title ?? null,
               delegated: awaited.delegated,

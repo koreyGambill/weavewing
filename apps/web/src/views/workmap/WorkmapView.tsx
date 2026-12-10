@@ -1,0 +1,623 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Tabs } from "@base-ui/react/tabs";
+import { Link } from "@tanstack/react-router";
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import { scopedProjectKey, scopeProjectRef } from "@weave/client-runtime/environment";
+import type { EnvironmentProject } from "@weave/client-runtime/state/models";
+import * as Schema from "effect/Schema";
+import {
+  ChevronDownIcon,
+  CircleCheckIcon,
+  CircleIcon,
+  FolderIcon,
+  LayersIcon,
+  MapIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
+
+import { SideToolStrip, SideToolTabs } from "../../components/SideToolFrame";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../../components/ui/empty";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../../components/ui/menu";
+import { Toggle } from "../../components/ui/toggle";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { cn } from "../../lib/utils";
+import { groupProjectionsAtom } from "../../state/groups";
+import { environmentProjects } from "../../state/projects";
+import { environmentThreadShells } from "../../state/threads";
+import {
+  buildWorkmap,
+  WORKMAP_STALL_LIMIT_MS,
+  type WorkmapModel,
+  type WorkmapThread,
+  type WorkmapThreadState,
+  type WorkmapWait,
+} from "./workmap.logic";
+import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
+
+const WorkmapMode = Schema.Literals(["canvas", "list"]);
+type WorkmapMode = typeof WorkmapMode.Type;
+const ALL_PROJECTS = "all";
+
+const STATE_LABELS: Record<WorkmapThreadState, string> = {
+  working: "Working",
+  waiting: "Waiting",
+  "needs-you": "Needs you",
+  idle: "Idle",
+  settled: "Settled",
+};
+
+const STATE_DOTS: Record<WorkmapThreadState, string> = {
+  working: "bg-primary",
+  waiting: "bg-warning",
+  "needs-you": "bg-info",
+  idle: "bg-muted-foreground",
+  settled: "bg-muted-foreground/50",
+};
+
+const STALL_LIMIT_LABEL = `${WORKMAP_STALL_LIMIT_MS / 60_000} minutes`;
+
+function formatAge(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+function waitAge(thread: WorkmapThread, now: number): string | null {
+  return thread.waitingSince === null ? null : formatAge(now - Date.parse(thread.waitingSince));
+}
+
+function waitTargetLabel(wait: WorkmapWait): string {
+  return wait.title ?? (wait.delegated ? "a delegated task" : "a thread");
+}
+
+function projectOptionLabel(
+  project: EnvironmentProject,
+  projects: ReadonlyArray<EnvironmentProject>,
+) {
+  const shared = projects.some((other) => other !== project && other.title === project.title);
+  return shared ? `${project.title} (${project.environmentId})` : project.title;
+}
+
+/** Initiatives as swimlanes of their threads, work items and waits, as a canvas or a list. */
+export function WorkmapView() {
+  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+  const groups = useAtomValue(groupProjectionsAtom);
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const now = minuteTickMs(useNowMinute());
+  const handleNewThread = useNewThreadHandler();
+  const [mode, setMode] = useLocalStorage<WorkmapMode, WorkmapMode>(
+    "weave:workmap:mode:v1",
+    "canvas",
+    WorkmapMode,
+  );
+  const [scopeKey, setScopeKey] = useLocalStorage<string, string>(
+    "weave:workmap:scope:v1",
+    ALL_PROJECTS,
+    Schema.String,
+  );
+  const [showSettled, setShowSettled] = useState(false);
+
+  const listedProjects = projects
+    .filter((project) => project.isScratch !== true)
+    .toSorted((left, right) => left.title.localeCompare(right.title));
+  const scopedProject =
+    listedProjects.find(
+      (project) =>
+        scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === scopeKey,
+    ) ?? null;
+  const model = buildWorkmap({
+    threads,
+    groups,
+    scope: scopedProject
+      ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
+      : null,
+    showSettled,
+    now,
+  });
+  const scopeLabel = scopedProject
+    ? projectOptionLabel(scopedProject, listedProjects)
+    : "All projects";
+
+  const projectPicker = (
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="outline" size="xs" aria-label={`Project: ${scopeLabel}`} />}
+      >
+        {scopedProject ? <FolderIcon /> : <LayersIcon />}
+        <span className="max-w-40 truncate">{scopeLabel}</span>
+        <ChevronDownIcon />
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <MenuRadioGroup
+          value={scopedProject ? scopeKey : ALL_PROJECTS}
+          onValueChange={(value) => setScopeKey(String(value))}
+        >
+          <MenuRadioItem value={ALL_PROJECTS}>All projects</MenuRadioItem>
+          {listedProjects.map((project) => {
+            const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
+            return (
+              <MenuRadioItem key={key} value={key}>
+                {projectOptionLabel(project, listedProjects)}
+              </MenuRadioItem>
+            );
+          })}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+
+  const stalledChip =
+    model.stalledCount > 0 ? (
+      <Tooltip>
+        <TooltipTrigger render={<Badge variant="error" />}>
+          <TriangleAlertIcon aria-hidden />
+          {model.stalledCount} stalled
+        </TooltipTrigger>
+        <TooltipPopup>
+          Threads waiting longer than {STALL_LIMIT_LABEL}, or on a thread that failed
+        </TooltipPopup>
+      </Tooltip>
+    ) : null;
+  const settledLabel = showSettled ? "Hide settled threads" : "Show settled threads";
+
+  return (
+    <Tabs.Root
+      value={mode}
+      onValueChange={(value) => setMode(value === "list" ? "list" : "canvas")}
+      className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col text-xs"
+    >
+      <SideToolStrip
+        name="Workmap"
+        views={
+          <SideToolTabs
+            label="Workmap view"
+            tabs={[
+              { value: "canvas", label: "Canvas" },
+              { value: "list", label: "List" },
+            ]}
+            value={mode}
+            onChange={(value) => setMode(value === "list" ? "list" : "canvas")}
+          />
+        }
+        search={null}
+        filter={
+          <>
+            {projectPicker}
+            {stalledChip}
+          </>
+        }
+        actions={
+          <Toggle
+            size="compact"
+            variant="outline"
+            pressed={showSettled}
+            onPressedChange={setShowSettled}
+            aria-label={settledLabel}
+          >
+            Settled
+            {!showSettled && model.hiddenSettledCount > 0 ? (
+              <span className="tabular-nums opacity-75">{model.hiddenSettledCount}</span>
+            ) : null}
+          </Toggle>
+        }
+        overflowActions={
+          <MenuItem onClick={() => setShowSettled(!showSettled)}>{settledLabel}</MenuItem>
+        }
+      />
+      {model.lanes.length === 0 ? (
+        <WorkmapEmpty
+          scopeLabel={scopedProject ? scopeLabel : null}
+          hiddenSettledCount={model.hiddenSettledCount}
+          onShowSettled={() => setShowSettled(true)}
+          onNewThread={
+            scopedProject
+              ? () =>
+                  void handleNewThread(
+                    scopeProjectRef(scopedProject.environmentId, scopedProject.id),
+                  )
+              : null
+          }
+        />
+      ) : mode === "list" ? (
+        <WorkmapList model={model} now={now} />
+      ) : (
+        <WorkmapCanvas model={model} now={now} />
+      )}
+    </Tabs.Root>
+  );
+}
+
+function WorkmapEmpty({
+  scopeLabel,
+  hiddenSettledCount,
+  onShowSettled,
+  onNewThread,
+}: {
+  scopeLabel: string | null;
+  hiddenSettledCount: number;
+  onShowSettled: () => void;
+  onNewThread: (() => void) | null;
+}) {
+  return (
+    <Empty className="min-h-0 flex-1">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <MapIcon />
+        </EmptyMedia>
+        <EmptyTitle>Nothing to map {scopeLabel ? `in ${scopeLabel}` : ""} yet</EmptyTitle>
+        <EmptyDescription>
+          The workmap draws every thread that is not settled, in a lane for its initiative, with its
+          goals and what it waits on. No thread here is working, waiting or waiting on you.
+        </EmptyDescription>
+      </EmptyHeader>
+      {onNewThread || hiddenSettledCount > 0 ? (
+        <EmptyContent className="flex-row justify-center">
+          {onNewThread ? (
+            <Button size="sm" onClick={onNewThread}>
+              <PlusIcon />
+              New thread
+            </Button>
+          ) : null}
+          {hiddenSettledCount > 0 ? (
+            <Button size="sm" variant="ghost" onClick={onShowSettled}>
+              Show {hiddenSettledCount} settled
+            </Button>
+          ) : null}
+        </EmptyContent>
+      ) : null}
+    </Empty>
+  );
+}
+
+function StateDot({ state, stalled }: { state: WorkmapThreadState; stalled: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn("size-2 shrink-0 rounded-full", stalled ? "bg-destructive" : STATE_DOTS[state])}
+    />
+  );
+}
+
+function threadMeta(thread: WorkmapThread): string | null {
+  const parts = [
+    thread.lead ? "lead" : null,
+    thread.childCount > 0
+      ? `${thread.childCount} ${thread.childCount === 1 ? "subagent" : "subagents"}`
+      : null,
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function ThreadChips({ thread, now }: { thread: WorkmapThread; now: number }) {
+  const age = waitAge(thread, now);
+  return (
+    <>
+      {thread.waits.length === 0 && age !== null ? (
+        <Badge variant={thread.stalled ? "error" : "warning"} size="sm">
+          waits on a thread · {age}
+        </Badge>
+      ) : null}
+      {thread.waits.map((wait) => (
+        <Badge
+          key={wait.key}
+          variant={thread.stalled ? "error" : "warning"}
+          size="sm"
+          className="max-w-48"
+        >
+          <span className="truncate">waits on {waitTargetLabel(wait)}</span>
+          {age ? <span className="shrink-0">· {age}</span> : null}
+        </Badge>
+      ))}
+      {thread.openQuestions > 0 ? (
+        <Badge variant="info" size="sm">
+          {thread.openQuestions} {thread.openQuestions === 1 ? "question" : "questions"}
+        </Badge>
+      ) : null}
+    </>
+  );
+}
+
+/** The thread's full title and state, with what it waits on and for how long. */
+function describeThread(thread: WorkmapThread, now: number): string {
+  const age = waitAge(thread, now);
+  const waits = thread.waits.map(
+    (wait) => `${waitTargetLabel(wait)}${wait.failing ? ", which failed" : ""}`,
+  );
+  return [
+    `${thread.title} · ${STATE_LABELS[thread.state]}`,
+    age === null ? null : `Waiting ${age} on ${waits.join("; ") || "a thread"}`,
+    thread.openQuestions > 0
+      ? `${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
+      : null,
+  ]
+    .filter((line) => line !== null)
+    .join(". ");
+}
+
+function ThreadLink({
+  thread,
+  now,
+  className,
+  style,
+  children,
+}: {
+  thread: WorkmapThread;
+  now: number;
+  className: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Link
+            to="/$environmentId/$threadId"
+            params={thread.ref}
+            className={className}
+            style={style}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup>{describeThread(thread, now)}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      {model.lanes.map((lane) => (
+        <section key={lane.key} aria-label={lane.initiative?.name ?? "No initiative"}>
+          <h3
+            className={cn(
+              "flex items-center gap-2 border-b bg-muted/40 px-3 py-1.5 font-medium",
+              lane.initiative === null && "text-muted-foreground",
+            )}
+          >
+            <span className="truncate">{lane.initiative?.name ?? "No initiative"}</span>
+            <span className="shrink-0 font-normal text-muted-foreground tabular-nums">
+              {lane.threads.length} {lane.threads.length === 1 ? "thread" : "threads"}
+            </span>
+          </h3>
+          <ul>
+            {lane.threads.map((thread) => {
+              const meta = threadMeta(thread);
+              return (
+                <li key={thread.key} className="border-b">
+                  <ThreadLink
+                    thread={thread}
+                    now={now}
+                    className="flex min-w-0 items-center gap-2 py-1.5 pr-3 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring"
+                    style={{ paddingLeft: 12 + thread.depth * 16 }}
+                  >
+                    <StateDot state={thread.state} stalled={thread.stalled} />
+                    <span className="min-w-0 truncate font-medium">{thread.title}</span>
+                    {meta ? <span className="shrink-0 text-muted-foreground">· {meta}</span> : null}
+                    <span className="flex-1" />
+                    <ThreadChips thread={thread} now={now} />
+                    <span className="shrink-0 text-muted-foreground">
+                      {STATE_LABELS[thread.state]}
+                    </span>
+                  </ThreadLink>
+                  {thread.workItems.length > 0 ? (
+                    <ul aria-label={`${thread.title} work items`} className="pb-1">
+                      {thread.workItems.map((item) => (
+                        <li
+                          key={item.key}
+                          className={cn(
+                            "flex min-w-0 items-center gap-1.5 py-0.5 pr-3",
+                            item.done && "text-muted-foreground",
+                          )}
+                          style={{ paddingLeft: 30 + thread.depth * 16 }}
+                        >
+                          {item.done ? (
+                            <CircleCheckIcon aria-label="Done" className="size-3 shrink-0" />
+                          ) : (
+                            <CircleIcon aria-hidden className="size-3 shrink-0" />
+                          )}
+                          <span className="min-w-0 break-words">{item.title}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+const EDGE_CLASSES = {
+  item: "stroke-border",
+  subagent: "stroke-border",
+  waits: "stroke-warning",
+  stalled: "stroke-destructive",
+} as const;
+
+function WorkmapCanvas({ model, now }: { model: WorkmapModel; now: number }) {
+  const layout = layoutWorkmapCanvas(model);
+  const markerId = useId();
+  const c = WORKMAP_CANVAS;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div
+          role="group"
+          aria-label="Workmap canvas"
+          className="relative"
+          style={{ width: layout.width, height: layout.height }}
+        >
+          <span className="absolute top-1 text-muted-foreground" style={{ left: c.threadX }}>
+            Threads
+          </span>
+          <span className="absolute top-1 text-muted-foreground" style={{ left: c.itemX }}>
+            Work items
+          </span>
+          {layout.lanes.map((lane) => (
+            <div
+              key={lane.key}
+              className="absolute inset-x-0 border-t"
+              style={{ top: lane.y, height: lane.height }}
+            >
+              <div
+                className={cn(
+                  "px-3 pt-2.5 font-medium break-words",
+                  lane.muted && "text-muted-foreground",
+                )}
+                style={{ width: c.laneLabelWidth }}
+              >
+                {lane.title}
+              </div>
+            </div>
+          ))}
+          <svg
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            fill="none"
+            width={layout.width}
+            height={layout.height}
+          >
+            <defs>
+              {(["waits", "stalled"] as const).map((kind) => (
+                <marker
+                  key={kind}
+                  id={`${markerId}-${kind}`}
+                  viewBox="0 0 8 8"
+                  refX="7"
+                  refY="4"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path
+                    d="M0 0 8 4 0 8z"
+                    className={kind === "stalled" ? "fill-destructive" : "fill-warning"}
+                  />
+                </marker>
+              ))}
+            </defs>
+            {layout.edges.map((edge) => (
+              <path
+                key={edge.key}
+                d={edge.d}
+                className={EDGE_CLASSES[edge.kind]}
+                strokeWidth={edge.kind === "stalled" ? 2 : 1.25}
+                markerEnd={
+                  edge.kind === "waits" || edge.kind === "stalled"
+                    ? `url(#${markerId}-${edge.kind})`
+                    : undefined
+                }
+              />
+            ))}
+          </svg>
+          {layout.threads.map((node) => {
+            const age = waitAge(node.thread, now);
+            return (
+              <ThreadLink
+                key={node.thread.key}
+                thread={node.thread}
+                now={now}
+                className={cn(
+                  "absolute flex items-center gap-1.5 rounded-md border bg-card px-2 shadow-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                  node.thread.stalled && "border-destructive/60",
+                )}
+                style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+              >
+                <StateDot state={node.thread.state} stalled={node.thread.stalled} />
+                <span className="min-w-0 flex-1 truncate font-medium">{node.thread.title}</span>
+                {node.thread.openQuestions > 0 ? (
+                  <Badge variant="info" size="sm">
+                    {node.thread.openQuestions}
+                  </Badge>
+                ) : null}
+                {age ? (
+                  <Badge variant={node.thread.stalled ? "error" : "warning"} size="sm">
+                    {age}
+                  </Badge>
+                ) : null}
+              </ThreadLink>
+            );
+          })}
+          {layout.items.map((node) => (
+            <Tooltip key={node.key}>
+              <TooltipTrigger
+                render={
+                  <div
+                    className={cn(
+                      "absolute flex items-center gap-1.5 rounded-md border bg-background px-2",
+                      node.item.done && "text-muted-foreground",
+                    )}
+                    style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+                  />
+                }
+              >
+                {node.item.done ? (
+                  <CircleCheckIcon aria-label="Done" className="size-3 shrink-0" />
+                ) : (
+                  <CircleIcon aria-hidden className="size-3 shrink-0" />
+                )}
+                <span className="min-w-0 truncate">{node.item.title}</span>
+              </TooltipTrigger>
+              <TooltipPopup>
+                {node.item.title}
+                {node.item.done ? " · done" : ""}
+              </TooltipPopup>
+            </Tooltip>
+          ))}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-t px-3 py-1.5 text-muted-foreground">
+        <LegendSwatch className="stroke-warning" label="waits on" />
+        <LegendSwatch className="stroke-destructive" label="stalled" wide />
+        <LegendSwatch className="stroke-border" label="subagent or work item" />
+      </div>
+    </div>
+  );
+}
+
+function LegendSwatch({
+  className,
+  label,
+  wide = false,
+}: {
+  className: string;
+  label: string;
+  wide?: boolean;
+}) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <svg aria-hidden viewBox="0 0 24 8" className="h-2 w-6">
+        <path d="M1 4H23" className={className} strokeWidth={wide ? 2.5 : 1.5} />
+      </svg>
+      {label}
+    </span>
+  );
+}

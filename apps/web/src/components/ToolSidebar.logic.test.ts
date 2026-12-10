@@ -219,6 +219,7 @@ describe("side area", () => {
       "calendar",
       "throughput",
       "work-map",
+      "thread-map",
       "usage",
       "settings",
       "shortcut-reference",

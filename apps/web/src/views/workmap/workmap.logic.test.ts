@@ -405,9 +405,27 @@ describe("buildWorkmap waits", () => {
       waitingSince: new Date(now - 60_000).toISOString(),
       stalled: false,
       waits: [
-        { targetKey: "home:shown", title: "shown", delegated: false, failing: false },
-        { targetKey: null, title: "elsewhere", delegated: true, failing: false },
-        { targetKey: null, title: null, delegated: false, failing: false },
+        {
+          key: "home:shown",
+          targetKey: "home:shown",
+          title: "shown",
+          delegated: false,
+          failing: false,
+        },
+        {
+          key: "home:elsewhere",
+          targetKey: null,
+          title: "elsewhere",
+          delegated: true,
+          failing: false,
+        },
+        {
+          key: "home:unknown",
+          targetKey: null,
+          title: null,
+          delegated: false,
+          failing: false,
+        },
       ],
     });
     expect(model.stalledCount).toBe(0);

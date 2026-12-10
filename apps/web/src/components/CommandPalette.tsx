@@ -2070,6 +2070,17 @@ function OpenCommandPaletteDialog(props: {
       useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" });
     },
   });
+  const workmap = viewDefinition("thread-map");
+  actionItems.push({
+    kind: "action",
+    value: "action:workmap",
+    title: workmap.title,
+    searchTerms: ["workmap", "map", "initiatives", "lanes", "canvas", "stalled"],
+    icon: <workmap.icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      useToolSidebarStore.getState().dispatch({ type: "show", view: "thread-map" });
+    },
+  });
   if (canReadWorkActivity) {
     actionItems.push({
       kind: "action",
