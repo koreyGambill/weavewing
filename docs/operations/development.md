@@ -256,14 +256,13 @@ The scan selects the workspace handoff tests (`ThreadHandoffWorkspace.test.ts` a
 than the Git that Ubuntu 24.04 ships, and fail on an older one with a message naming the version.
 
 A browser test file that reports `(0 test)` or a second React copy (`useMemoCache` of null) after
-`optimized dependencies changed. reloading` usually means an earlier run's dependency scan failed.
-Every Vitest run scans all web browser test files, so one bad import anywhere, even in a file the run
-does not select, logs `Failed to run dependency scan` and leaves a partial dependency cache. Later
-runs reuse that cache without scanning and reload whenever a test reaches a dependency it lacks, until
-the cache is rebuilt. After fixing the import, delete the browser tests' dependency cache,
-`apps/web/node_modules/.vite/vitest`, and rerun. A
-cold cache alone is not the cause: a run with that directory deleted scans and pre-bundles every
-dependency before the tests start.
+`optimized dependencies changed. reloading` means that run's dependency scan failed. Every web
+browser-test run scans all browser test files and the source they import, and pre-bundles every
+dependency it finds before the tests start, whatever the cache holds and whichever files the run
+selects. One bad import anywhere, even in a file the run does not select, logs
+`Failed to run dependency scan`, and the run then discovers dependencies as tests reach them and
+reloads. Fix the import named under that message and rerun; the next run scans again, so there is no
+cache to delete.
 
 `xwing app run --command suite -- --suite web` runs one full suite as CI
 does (`web`, `server` or `packages`), when someone needs one, and reports every failing file or package.

@@ -99,8 +99,12 @@ const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 
 
 const browserTestProject = {
   extends: true,
-  // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
+    // A reused cache skips the scan, so a dependency the tree newly imports is found mid-run, and
+    // the reload that adds it drops the browser connection or loads a second React. Rescanning
+    // every run costs a few seconds.
+    force: true,
+    // Pre-bundle lazy browser and worker dependencies the scan cannot see.
     include: [
       "vite-plus/test/browser",
       "@base-ui/react/autocomplete",
