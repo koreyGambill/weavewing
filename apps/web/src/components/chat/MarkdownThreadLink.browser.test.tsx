@@ -11,10 +11,11 @@ const state = vi.hoisted(() => ({
   reply: null as unknown,
   remote: null as unknown,
 }));
-vi.mock(import("../../state/entities"), () => {
+vi.mock(import("../../state/entities"), async (importOriginal) => {
   const useThreadShell = ((ref: { environmentId: string } | null) =>
     ref?.environmentId === "remote" ? state.remote : null) as never;
   return {
+    ...(await importOriginal()),
     useThreadShell,
     useQuietThreadShell: useThreadShell,
     useThreadRefs: (enabled = true) =>
@@ -25,23 +26,27 @@ vi.mock(import("../../state/entities"), () => {
       ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
   };
 });
-vi.mock(import("../../state/environments"), () => ({
+vi.mock(import("../../state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useEnvironmentIdentities: () => [
     { environmentId: EnvironmentId.make("environment"), label: "Here" },
     { environmentId: EnvironmentId.make("remote"), label: "Remote" },
   ],
 }));
-vi.mock(import("../ProjectFavicon"), () => ({
+vi.mock(import("../ProjectFavicon"), async (importOriginal) => ({
+  ...(await importOriginal()),
   ProjectFavicon: () => (
     <span role="img" aria-label="Essays project icon">
       P
     </span>
   ),
 }));
-vi.mock(import("../contextChipParts"), () => ({
+vi.mock(import("../contextChipParts"), async (importOriginal) => ({
+  ...(await importOriginal()),
   UnresolvedChip: ({ label }: { label: string }) => <span>{label}</span>,
 }));
-vi.mock(import("../../state/orchestration"), () => ({
+vi.mock(import("../../state/orchestration"), async (importOriginal) => ({
+  ...(await importOriginal()),
   orchestrationEnvironment: { threadLinkMetadata: () => state.reply } as never,
 }));
 
