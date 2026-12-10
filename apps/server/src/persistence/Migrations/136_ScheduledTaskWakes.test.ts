@@ -8,7 +8,7 @@ import { runMigrations } from "../Migrations.ts";
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 
 layer("136_ScheduledTaskWakes", (it) => {
-  it.effect("turns agents' pending one-offs into wakes and clears spent ones", () =>
+  it.effect("flags agents' pending one-offs as wakes, clears only successful spent ones", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 133 });
@@ -19,28 +19,34 @@ layer("136_ScheduledTaskWakes", (it) => {
         wakeWhen: { type: "task_finished", task: "review" },
       };
       const rows = [
-        ["pending-once", once, "agent", "thread", 1, "2026-12-10T14:00:00.000Z"],
-        ["pending-wait", wait, "agent", "thread", 1, "2026-12-09T10:00:00.000Z"],
-        ["fired-once", once, "agent", "thread", 1, null],
-        ["fired-wait", wait, "agent", "thread", 0, null],
-        ["user-once", once, "user", "thread", 1, null],
-        ["unbound-once", once, "agent", null, 1, null],
-        ["agent-rule", { type: "interval", everyMs: 60_000 }, "agent", "thread", 1, null],
+        // id, schedule, createdBy, threadId, enabled, nextRunAt, lastRunStatus
+        ["pending-once", once, "agent", "thread", 1, "2026-12-10T14:00:00.000Z", "never"],
+        ["pending-wait", wait, "agent", "thread", 1, "2026-12-09T10:00:00.000Z", "never"],
+        ["fired-once", once, "agent", "thread", 1, null, "succeeded"],
+        ["fired-wait", wait, "agent", "thread", 0, null, "succeeded"],
+        ["paused-once", once, "agent", "thread", 0, null, "never"],
+        ["failed-once", once, "agent", "thread", 1, null, "failed"],
+        ["user-once", once, "user", "thread", 1, null, "succeeded"],
+        ["unbound-once", once, "agent", null, 1, null, "succeeded"],
+        ["agent-rule", { type: "interval", everyMs: 60_000 }, "agent", "thread", 1, null, "never"],
       ] as const;
-      for (const [taskId, schedule, createdBy, threadId, enabled, nextRunAt] of rows) {
+      for (const [taskId, schedule, createdBy, threadId, enabled, nextRunAt, status] of rows) {
         yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
             project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode,
             interaction_mode, created_by, creation_source, created_at, updated_at,
-            next_run_at, last_run_status, run_count)
+            next_run_at, last_run_status, run_count, thread_mode)
           VALUES (${taskId}, 't', 'p', ${enabled}, ${JSON.stringify(schedule)}, 'project',
             ${threadId}, '{}', '{}', 'full-access', 'default', ${createdBy}, 'mcp',
-            '2026-12-01', '2026-12-01', ${nextRunAt}, 'never', 0)`;
+            '2026-12-01', '2026-12-01', ${nextRunAt}, ${status}, 0,
+            ${threadId === null ? "new_thread" : "continue"})`;
       }
       yield* runMigrations();
       assert.deepStrictEqual(
         yield* sql`SELECT task_id, wake FROM scheduled_tasks ORDER BY task_id`,
         [
           { task_id: "agent-rule", wake: 0 },
+          { task_id: "failed-once", wake: 0 },
+          { task_id: "paused-once", wake: 0 },
           { task_id: "pending-once", wake: 1 },
           { task_id: "pending-wait", wake: 1 },
           { task_id: "unbound-once", wake: 0 },
