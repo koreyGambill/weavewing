@@ -42,14 +42,19 @@ export const WaitingItemSummary = Schema.Struct({
   userChangedAt: Schema.optional(IsoDateTime),
   /** When the agent asked it. Absent from older servers. */
   since: Schema.optional(IsoDateTime),
-  /** Question only: its design group, whose choices count as one item. */
+  /**
+   * Question only: its design group. Each choice keeps its own row and its own place in the
+   * counts; a client that shows the group as one item collapses its rows itself.
+   */
   group: Schema.optional(TrimmedNonEmptyString),
 });
 export type WaitingItemSummary = typeof WaitingItemSummary.Type;
 
 /**
  * Exact numbers for a thread's waiting items, which stay right when the listed rows are capped.
- * `question` and `task` count items waiting on the user: `open` and not `sent`.
+ * `question` and `task` count items waiting on the user: `open` and not `sent`. Every number
+ * counts rows, one per question even within a design group, because clients show "+N more" as
+ * a count minus the rows they list.
  */
 export const WaitingCounts = Schema.Struct({
   question: NonNegativeInt,
@@ -82,24 +87,14 @@ export const isWaitingItemState = (state: WaitingItemState): boolean =>
 const waitingOnUser = (item: WaitingItemSummary): boolean =>
   item.state === "open" && item.sent !== true;
 
-// A design group counts once in each number any of its choices counts in.
 const waitingItemCounts = (items: ReadonlyArray<WaitingItemSummary>): WaitingCounts => {
   const counts = { question: 0, task: 0, discussing: 0, liveQuestions: 0, live: 0 };
-  const counted = new Set<string>();
-  const count = (item: WaitingItemSummary, key: keyof typeof counts) => {
-    if (item.group !== undefined) {
-      const unit = `${key}:${item.group}`;
-      if (counted.has(unit)) return;
-      counted.add(unit);
-    }
-    counts[key] += 1;
-  };
   for (const item of items) {
     if (!isWaitingItemState(item.state)) continue;
-    count(item, "live");
-    if (waitingOnUser(item)) count(item, item.kind);
-    if (item.state === "discussing") count(item, "discussing");
-    if (item.kind === "question") count(item, "liveQuestions");
+    counts.live += 1;
+    if (waitingOnUser(item)) counts[item.kind] += 1;
+    if (item.state === "discussing") counts.discussing += 1;
+    if (item.kind === "question") counts.liveQuestions += 1;
   }
   return counts;
 };

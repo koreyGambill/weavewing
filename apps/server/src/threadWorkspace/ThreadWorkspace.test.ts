@@ -2940,7 +2940,7 @@ const designChoice = (prompt: string, mockAttachmentId?: string) => ({
   ],
 });
 
-it.effect("asks a design group's choices as questions in one write that Waiting counts once", () =>
+it.effect("asks a design group's choices as questions in one write, each a Waiting row", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     const mock = mockOf("thread-test");
@@ -2996,9 +2996,9 @@ it.effect("asks a design group's choices as questions in one write that Waiting 
       ["Q3", undefined],
     ]);
     expect(waitingMirror(items).waitingCounts).toMatchObject({
-      question: 2,
-      liveQuestions: 2,
-      live: 2,
+      question: 3,
+      liveQuestions: 3,
+      live: 3,
     });
 
     // A pick is an ordinary draft answer, so it goes out like any question's answer.

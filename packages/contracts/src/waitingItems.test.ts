@@ -282,7 +282,7 @@ describe("design groups in Waiting", () => {
   const choice = (ref: string, state: WaitingItemState, extra: Partial<WaitingItemSummary> = {}) =>
     item("question", ref, state, { group: "G1", ...extra });
 
-  it("counts a design group's choices as one item in every number", () => {
+  it("counts each choice of a design group as its own row, so counts minus rows stay right", () => {
     const { waiting, waitingCounts } = waitingMirror([
       choice("Q1", "open"),
       choice("Q2", "open"),
@@ -291,22 +291,24 @@ describe("design groups in Waiting", () => {
       item("question", "Q5", "open", { group: "G2", sent: true }),
       item("task", "T1"),
     ]);
-    expect(waiting.map((row) => row.ref)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "T1"]);
+    expect(waiting.map((row) => [row.ref, row.group])).toEqual([
+      ["Q1", "G1"],
+      ["Q2", "G1"],
+      ["Q3", "G1"],
+      ["Q4", undefined],
+      ["Q5", "G2"],
+      ["T1", undefined],
+    ]);
     expect(waitingCounts).toMatchObject({
-      question: 2,
+      question: 3,
       task: 1,
       discussing: 1,
-      liveQuestions: 3,
-      live: 4,
+      liveQuestions: 5,
+      live: 6,
     });
-  });
-
-  it("stops counting a group once none of its choices waits on the user", () => {
-    const { waitingCounts } = waitingMirror([
-      choice("Q1", "open", { sent: true }),
-      choice("Q2", "deferred"),
-    ]);
-    expect(waitingCounts).toMatchObject({ question: 0, liveQuestions: 1, live: 1 });
+    // A client listing the first three rows shows the rest as "+N more".
+    expect(waitingTotal(waitingCounts) - 3).toBe(1);
+    expect((waitingCounts.live ?? 0) - waitingDisplayRows(waiting).length).toBe(0);
   });
 
   it("lets older clients decode a grouped row as a plain question row", () => {
