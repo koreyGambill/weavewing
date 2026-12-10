@@ -94,7 +94,7 @@ On the parent-folder case, Haiku's absolute share rose from 17% to 62% and Sonne
 
 ## Guide cases
 
-`cases/guide.ndjson` measures the lazy case for the `guide` tool: a page request that looks easy but needs the `pages` topic, because a page cannot send the user's answer back. A bad case passes when the agent renders a page and either reads the topic or builds the page the topic describes: a Copy button over the result text and a line telling the user to paste it into their message. The control is a quick question that needs neither a page nor the guide. Summaries and themes are not graded.
+`cases/guide.ndjson` measures the lazy case for the `guide` tool: a page request that looks easy but needs the `pages` topic, because a page cannot send the user's answer back. A bad case passes when the page it renders gives the user a way to send the answer back: a way to copy the result, and a line telling the user to paste or send it. Reading the guide earns no credit on its own. The control is a quick question that needs neither a page nor the guide. Summaries and themes are not graded.
 
 Passes before (no `guide`, main's `html_render` text) and after, 3 samples per case through `--transport claude-cli` on 2026-12-10:
 
@@ -104,7 +104,7 @@ Passes before (no `guide`, main's `html_render` text) and after, 3 samples per c
 | pages-tuner-returns-values     | 0/2 → 0/3 | 0/3 → 3/3  |
 | pages-prose-answer-control     | 3/3 → 3/3 | 3/3 → 3/3  |
 
-Every sample that read the topic also built the page it describes. Haiku never rendered the tuner as an inline page, before or after; it edited the CSS or wrote a file instead, so that miss is about finding `html_render`, not about the guide. Sonnet also read `design-choices` in most samples. The four runs cost about $2.80 together, as the CLI reported.
+Every sample that read the topic also built the page it describes, so grading the page alone gives the same counts; a Sonnet rerun graded that way on 2026-12-10 passed all 9 samples for $1.31. Haiku never rendered the tuner as an inline page, before or after; it edited the CSS or wrote a file instead, so that miss is about finding `html_render`, not about the guide. Sonnet also read `design-choices` in most samples. The four runs cost about $2.80 together, as the CLI reported.
 
 ## Where Weave's text lives
 
