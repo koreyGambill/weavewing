@@ -330,7 +330,8 @@ export type PlanId = typeof PlanId.Type;
 
 /**
  * Literals that also decode the names they had before the Weave rename, so saved settings and
- * older peers keep decoding. Encoding always writes the current name.
+ * older peers keep decoding. Encoding always writes the current name, so a response field also
+ * needs a mapping in the server's `clientWireCompat.ts` for clients that predate the name.
  */
 export const LiteralsWithLegacy = <const L extends readonly [string, ...string[]]>(
   current: L,

@@ -74,6 +74,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -213,6 +214,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
+import { readClientWireCapabilities, withClientWireCapabilities } from "./clientWireCompat.ts";
 import { terminalMoveGuard, threadCheckoutGuard } from "./terminal/threadCheckoutGuard.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -3871,12 +3873,18 @@ export const layer = Layer.unwrap(
           ];
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
+        const clientWire = readClientWireCapabilities(
+          url.value.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM),
+        );
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+            Effect.provideService(
+              RpcServer.Protocol,
+              withOutputWindow(withClientWireCapabilities(protocol, clientWire)),
+            ),
             Effect.provide(
               Layer.merge(
                 RpcAuthorization.layer(

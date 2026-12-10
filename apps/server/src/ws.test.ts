@@ -27,7 +27,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
   CommandId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
@@ -46,6 +48,7 @@ import {
   ProviderInstanceId,
   RunId,
   SourceControlRepositoryError,
+  WEAVE_WIRE_LITERALS_CAPABILITY,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -1063,6 +1066,90 @@ const layerConfigSources = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+// Serves the real /ws route on a loopback port and returns its ws:// origin.
+const serveWsRoute = (session: {
+  readonly subject: string;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}) =>
+  Effect.gen(function* () {
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ServerBrowser.ServerBrowser)({
+        profileReporter: Effect.succeed(() => Effect.void),
+      }),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+        authenticateWebSocketUpgrade: () =>
+          Effect.succeed({
+            sessionId: AuthSessionId.make("ws-route-test"),
+            subject: session.subject,
+            method: "bearer-access-token",
+            scopes: session.scopes,
+          }),
+      }),
+      Layer.mock(SessionStore.SessionStore)({
+        cookieName: "ws-route-test",
+        legacyCookieNames: [],
+        markConnected: () => Effect.void,
+        markDisconnected: () => Effect.void,
+        awaitInvalidation: () => Effect.never,
+      }),
+      Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: process.cwd(),
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(VcsProcess.VcsProcess)({
+        run: (input) =>
+          Effect.fail(
+            new VcsProcessSpawnError({
+              operation: input.operation,
+              command: input.command,
+              cwd: input.cwd,
+              cause: "No VCS commands in the WebSocket route fixture",
+            }),
+          ),
+      }),
+      ProviderInstallationGate.layer,
+      FetchHttpClient.layer,
+    );
+    const context = yield* Layer.build(
+      HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(NodeHttp.createServer, {
+            host: "127.0.0.1",
+            port: 0,
+            websocket: { perMessageDeflate: true },
+          }),
+        ),
+        Layer.provide(services),
+        Layer.provide(layerConfigSources),
+      ),
+    );
+    const server = Context.get(context, HttpServer.HttpServer);
+    return HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+  });
+
+const openWebSocket = (url: string) =>
+  Effect.gen(function* () {
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => new WebSocket(url, { origin: "weave://app" })),
+      (socket) => Effect.sync(() => socket.terminate()),
+    );
+    yield* Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          socket.once("open", resolve);
+          socket.once("error", reject);
+        }),
+    );
+    return socket;
+  });
+
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "", framed: false },
   { subject: "desktop-bootstrap", extensions: "", framed: true },
@@ -1071,86 +1158,65 @@ it.live.each([
   "negotiates compression for $subject sessions (framed=$framed)",
   ({ subject, extensions, framed }) =>
     Effect.gen(function* () {
-      const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ServerBrowser.ServerBrowser)({
-          profileReporter: Effect.succeed(() => Effect.void),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateWebSocketUpgrade: () =>
-            Effect.succeed({
-              sessionId: AuthSessionId.make("compression-test"),
-              subject,
-              method: "bearer-access-token",
-              scopes: [],
-            }),
-        }),
-        Layer.mock(SessionStore.SessionStore)({
-          cookieName: "compression-test",
-          legacyCookieNames: [],
-          markConnected: () => Effect.void,
-          markDisconnected: () => Effect.void,
-          awaitInvalidation: () => Effect.never,
-        }),
-        Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(VcsProcess.VcsProcess)({
-          run: (input) =>
-            Effect.fail(
-              new VcsProcessSpawnError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                cause: "No VCS commands in the compression fixture",
-              }),
-            ),
-        }),
-        ProviderInstallationGate.layer,
-        FetchHttpClient.layer,
-      );
-      const context = yield* Layer.build(
-        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
-          Layer.provideMerge(
-            NodeHttpServer.layer(NodeHttp.createServer, {
-              host: "127.0.0.1",
-              port: 0,
-              websocket: { perMessageDeflate: true },
-            }),
-          ),
-          Layer.provide(services),
-          Layer.provide(layerConfigSources),
-        ),
-      );
-      const server = Context.get(context, HttpServer.HttpServer);
-      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-      const socket = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new WebSocket(
-              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
-              {
-                origin: "weave://app",
-              },
-            ),
-        ),
-        (socket) => Effect.sync(() => socket.terminate()),
-      );
-      yield* Effect.promise(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            socket.once("open", resolve);
-            socket.once("error", reject);
-          }),
+      const origin = yield* serveWsRoute({ subject, scopes: [] });
+      const socket = yield* openWebSocket(
+        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
       );
       assert.equal(socket.extensions, extensions);
+    }).pipe(Effect.scoped),
+);
+
+// Raw frames, because the current decoder would read `t3` back as `weave`.
+it.live.each([
+  { capabilities: null, worktreeProvider: "t3" },
+  { capabilities: "settingsSecretReferences,automations", worktreeProvider: "t3" },
+  { capabilities: WEAVE_WIRE_LITERALS_CAPABILITY, worktreeProvider: "weave" },
+])(
+  "saves an old worktree provider name and answers in the names the client declared ($capabilities)",
+  ({ capabilities, worktreeProvider }) =>
+    Effect.gen(function* () {
+      const origin = yield* serveWsRoute({
+        subject: "one-time-token",
+        scopes: [AuthSettingsWriteScope],
+      });
+      const declared =
+        capabilities === null
+          ? ""
+          : `&${CLIENT_CAPABILITIES_QUERY_PARAM}=${encodeURIComponent(capabilities)}`;
+      const socket = yield* openWebSocket(
+        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${declared}`,
+      );
+      const exit = yield* Effect.promise(
+        () =>
+          new Promise<{ readonly _tag: string; readonly value?: { worktreeProvider?: string } }>(
+            (resolve) => {
+              socket.on("message", (data) => {
+                const message = JSON.parse(String(data)) as {
+                  readonly _tag: string;
+                  readonly requestId?: string;
+                  readonly exit?: {
+                    readonly _tag: string;
+                    readonly value?: { worktreeProvider?: string };
+                  };
+                };
+                if (message._tag === "Exit" && message.requestId === "1" && message.exit) {
+                  resolve(message.exit);
+                }
+              });
+              socket.send(
+                JSON.stringify({
+                  _tag: "Request",
+                  id: "1",
+                  tag: WS_METHODS.serverUpdateSettings,
+                  payload: { patch: { worktreeProvider: "t3" } },
+                  headers: [],
+                }),
+              );
+            },
+          ),
+      );
+      assert.equal(exit._tag, "Success");
+      assert.equal(exit.value?.worktreeProvider, worktreeProvider);
     }).pipe(Effect.scoped),
 );
 

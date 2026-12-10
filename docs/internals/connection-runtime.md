@@ -161,3 +161,26 @@ follow replacement sessions. After a transport failure they wait for the
 supervisor; an expected domain failure may resubscribe on the same healthy
 session. Reconnection does not automatically replay mutations, whose retry and
 idempotency rules belong to the operation.
+
+## Older clients decode strictly
+
+Installed clients, the mobile app above all, stay on older builds for weeks, and
+they decode every response with the contracts they shipped with. One enum value
+they do not know fails the whole response, and a failed config snapshot leaves the
+client reconnecting in a loop. Renaming a wire literal therefore takes three steps:
+
+- Decode the old name with `LiteralsWithLegacy` in
+  [`baseSchemas.ts`](../../packages/contracts/src/baseSchemas.ts), so older clients
+  can still send it and stored values keep loading.
+- Add a capability to the `clientCapabilities` list in
+  [`compatibility.ts`](../../packages/client-runtime/src/connection/compatibility.ts),
+  or reuse one the change belongs to. Current clients declare every capability
+  when they open the socket.
+- Map the value back for clients that did not declare it in
+  [`clientWireCompat.ts`](../../apps/server/src/clientWireCompat.ts). The map runs on
+  encoded responses at the socket, so services and stored data keep the new name.
+
+A value with no older equivalent maps to the nearest one the older client already
+shows. [`clientWireCompat.test.ts`](../../apps/server/src/clientWireCompat.test.ts)
+holds the literal sets clients built before the Weave rename accept, and fails when
+a guarded field can send a value outside them.

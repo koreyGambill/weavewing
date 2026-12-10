@@ -10,6 +10,7 @@ import {
   SCHEDULED_TASK_SKIPPED_STATUS_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   TERMINAL_WORKSPACE_CHANGED_ERROR_CAPABILITY,
+  WEAVE_WIRE_LITERALS_CAPABILITY,
   type ExecutionEnvironmentDescriptor,
 } from "@weave/contracts";
 
@@ -51,10 +52,7 @@ export function appendOrchestrationProtocol(socketUrl: string): string {
   return url.toString();
 }
 
-/**
- * Every wire shape this client understands, as the `clientCapabilities` value. Current servers ignore
- * it; servers built before upstream compatibility was retired map shapes for clients that omit one.
- */
+/** Every wire shape this client understands, as the `clientCapabilities` value. */
 export const CLIENT_WIRE_CAPABILITIES = [
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   SCHEDULED_TASK_SKIPPED_STATUS_CAPABILITY,
@@ -64,4 +62,5 @@ export const CLIENT_WIRE_CAPABILITIES = [
   ASSISTANT_TEXT_PARTS_CAPABILITY,
   AUTOMATIONS_CLIENT_CAPABILITY,
   BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
+  WEAVE_WIRE_LITERALS_CAPABILITY,
 ].join(",");

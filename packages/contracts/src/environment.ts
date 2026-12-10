@@ -19,7 +19,11 @@ export const ORCHESTRATION_PROTOCOL_HEADER = "x-weave-orchestration-protocol";
 /** The header's name in clients built before the Weave rename; servers accept either. */
 export const LEGACY_ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 
-/** Wire shapes a client understands, comma-separated. Only older servers read it, giving a client that omits one the older shape. */
+/**
+ * Wire shapes a client understands, comma-separated. A client that omits one gets the older shape:
+ * this server maps the ones its `clientWireCompat.ts` reads, and servers built before the Weave
+ * rename map the rest.
+ */
 export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
 /** Secret fields may hold a secret provider reference instead of a string. */
 export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
@@ -35,8 +39,13 @@ export const SCHEDULED_TASK_EVENT_SCHEDULE_CAPABILITY = "scheduledTaskEventSched
 export const AUTOMATIONS_CLIENT_CAPABILITY = "automations";
 /** Older fork servers mark every assistant text part `final_answer` for a client without this. */
 export const ASSISTANT_TEXT_PARTS_CAPABILITY = "assistantTextParts";
-/** The inbox may hold `bookmark` reminders; others never see or change them. */
+/** The inbox may hold `bookmark` reminders; others receive them as `status-source` alerts. */
 export const BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY = "bookmarkReminderNotifications";
+/**
+ * Values renamed or added with the Weave rename: `weave` where `t3` was, `unknown-weave` processes
+ * and `report` alert sources. A client without it receives the older value.
+ */
+export const WEAVE_WIRE_LITERALS_CAPABILITY = "weaveWireLiterals";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
