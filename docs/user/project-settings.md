@@ -97,19 +97,26 @@ without the agent's context growing. To move a one-thread task, pick another
 thread in its project under **Destination**. Moving such a task to another
 project starts a new thread there on its next run.
 
-On web and desktop, open **Calendar** in the side panel. **Agenda** lists the
-chosen day's [calendar](calendar.md) events, then the automation runs scheduled for it; automations that run more often than hourly
-show once with how often they repeat, and event, webhook and wake triggers are
-left out because they have no set time. Choose a run to open its automation.
-Choose **Automations** to browse automations.
-Finished one-time schedules are under **Completed**. Open **History** to
-see runs by server, then choose an automation to see only its runs. On mobile,
+On web and desktop, open **Automations** (the lightning icon) in the side panel.
+**Rules** lists every automation once, the next to fire first, with its trigger,
+the threads it applies to, how its last run went and when it runs next. Use the
+switch to pause or resume one, the play button to run it now, and its menu to
+edit or delete it. Choose a rule to see what it does and its recent runs, and
+**All runs** for the rest. Filter to **Only this thread**, or by on and paused
+rules. Finished one-time schedules are under **Finished**. Wakes that agents
+set for themselves are kept apart under **One-off wakes from agents**, where
+**Clear finished** deletes the ones that already fired or were missed. **Runs**
+lists runs by server; choose an automation to see only its runs. The
+[Calendar](calendar.md) view lists the automation runs scheduled for the chosen
+day under its events; automations that run more often than hourly show once with
+how often they repeat, and event, webhook and wake triggers are left out because
+they have no set time. Choose a run there to open its automation. On mobile,
 tap **Run history** beside an environment in **Settings → Scheduled tasks**, or
 pick it from a task's menu. History covers every project on that environment,
 even when the settings filter names a project. Older servers show one task's
 runs at a time.
 
-On web and desktop, open a main conversation’s **Calendar** view and
+On web and desktop, open a main conversation’s **Details** view and
 choose **Enable idle work check-in**. Manage it here in Scheduled tasks. Every
 30 minutes it checks whether that thread is idle with at most one working
 subagent. Busy checks are skipped. Check-ins also skip the model turn when the
@@ -124,8 +131,8 @@ delegated tasks finishes, or when a commit or branch lands on a repository’s l
 main branch. It can save a one-shot wake condition and end its turn. Thread and
 task wakes fire as soon as that thread or task finishes; landing wakes are checked
 at the saved interval. Each queues one message saying what fired. Git conditions track the commit selected when the wake was saved, so they
-still work after the source branch is deleted. View and cancel wakes in the
-thread’s Calendar view or **Settings → Scheduled tasks**. Pausing or deleting
+still work after the source branch is deleted. View and cancel wakes under
+**One-off wakes from agents** in Automations, or in **Settings → Scheduled tasks**. Pausing or deleting
 the task cancels its pending wake.
 
 Choose **Event** under Schedule to run a task when a turn ends or a thread is created or

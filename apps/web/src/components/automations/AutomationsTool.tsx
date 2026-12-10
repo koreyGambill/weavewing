@@ -48,8 +48,6 @@ const ScheduledTaskEditorDialog = lazy(async () => ({
   default: (await import("../settings/ScheduledTasksSettings")).ScheduledTaskEditorDialog,
 }));
 
-type AutomationsTab = "rules" | "runs";
-
 const STATUS_LABELS: Record<AutomationStatusFilter, string> = {
   all: "All rules",
   active: "On",
@@ -80,7 +78,8 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const { environments } = useEnvironments();
   const projects = useProjects();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<AutomationsTab>("rules");
+  const tab = useThreadContextSidebarStore((state) => state.automationTab);
+  const setTab = useThreadContextSidebarStore((state) => state.setAutomationTab);
   const [runsFor, setRunsFor] = useState<{ environmentId: string; taskId: string } | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<AutomationStatusFilter>("all");

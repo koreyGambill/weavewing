@@ -17,15 +17,19 @@ function everyLabel(everyMs: number) {
   return minutes >= 1 ? `Every ${minutes} min` : `Every ${Math.round(everyMs / 1000)} sec`;
 }
 
+function showRuns() {
+  const sidebar = useThreadContextSidebarStore.getState();
+  sidebar.setAutomationTab("runs");
+  sidebar.show("automations");
+}
+
 /** The automation runs each connected server has scheduled for one day, under the day's events. */
 export function AutomationDayAgenda({
   day,
   environmentIds,
-  onShowHistory,
 }: {
   day: Date;
   environmentIds: ReadonlyArray<EnvironmentId>;
-  onShowHistory: () => void;
 }) {
   // Runs before the next scheduled one never show, so a stale `now` hides nothing still due.
   const [now] = useState(Date.now);
@@ -37,8 +41,8 @@ export function AutomationDayAgenda({
       {dayEnd <= now ? (
         <p className="text-muted-foreground">
           Runs that already happened are in{" "}
-          <Button size="xs" variant="link" onClick={onShowHistory}>
-            History
+          <Button size="xs" variant="link" onClick={showRuns}>
+            Automations
           </Button>
           .
         </p>
@@ -97,11 +101,14 @@ function EnvironmentRuns(props: {
                 type="button"
                 data-automation-row={automationRowKey(props.environmentId, entry.task.id)}
                 className="-mx-1.5 flex w-[calc(100%+0.75rem)] min-w-0 items-baseline gap-2 rounded-md px-1.5 py-1 text-left outline-hidden ring-ring hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset"
-                onClick={() =>
-                  useThreadContextSidebarStore
-                    .getState()
-                    .selectAutomation({ environmentId: props.environmentId, taskId: entry.task.id })
-                }
+                onClick={() => {
+                  const sidebar = useThreadContextSidebarStore.getState();
+                  sidebar.selectAutomation({
+                    environmentId: props.environmentId,
+                    taskId: entry.task.id,
+                  });
+                  sidebar.show("automations");
+                }}
               >
                 <span className="w-16 shrink-0 text-muted-foreground tabular-nums">
                   {entry.kind === "at" ? TIME.format(entry.at) : everyLabel(entry.everyMs)}

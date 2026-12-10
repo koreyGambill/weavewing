@@ -6,7 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { MapPinIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { calendarAgenda, calendarRefresh, calendarSubscriptions } from "../state/calendar";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -69,13 +69,8 @@ function timeLabel(event: CalendarEvent, dayKey: string): string {
   }
 }
 
-/** Lists each day's scheduled automation runs under its events. */
-interface DayAutomations {
-  readonly environmentIds: ReadonlyArray<EnvironmentId>;
-  readonly onShowHistory: () => void;
-}
-
-export function CalendarTool({ automations }: { automations?: DayAutomations }) {
+/** Each day's events, then the automation runs scheduled that day. */
+export function CalendarTool() {
   const environmentId = usePrimaryEnvironmentId();
   if (environmentId === null) {
     return (
@@ -84,22 +79,10 @@ export function CalendarTool({ automations }: { automations?: DayAutomations }) 
       </p>
     );
   }
-  return (
-    <EnvironmentCalendar
-      key={environmentId}
-      environmentId={environmentId}
-      automations={automations}
-    />
-  );
+  return <EnvironmentCalendar key={environmentId} environmentId={environmentId} />;
 }
 
-function EnvironmentCalendar({
-  environmentId,
-  automations,
-}: {
-  environmentId: EnvironmentId;
-  automations: DayAutomations | undefined;
-}) {
+function EnvironmentCalendar({ environmentId }: { environmentId: EnvironmentId }) {
   const supported = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.calendarSubscriptions === true,
@@ -112,16 +95,11 @@ function EnvironmentCalendar({
       </p>
     );
   }
-  return <CalendarBody environmentId={environmentId} automations={automations} />;
+  return <CalendarBody environmentId={environmentId} />;
 }
 
-function CalendarBody({
-  environmentId,
-  automations,
-}: {
-  environmentId: EnvironmentId;
-  automations: DayAutomations | undefined;
-}) {
+function CalendarBody({ environmentId }: { environmentId: EnvironmentId }) {
+  const connected = useConnectedEnvironmentIds();
   const [day, setDay] = useState(() => new Date());
   const [month, setMonth] = useState(day);
   const range = monthGridRange(month);
@@ -287,13 +265,7 @@ function CalendarBody({
             ))}
           </ul>
         )}
-        {automations ? (
-          <AutomationDayAgenda
-            day={day}
-            environmentIds={automations.environmentIds}
-            onShowHistory={automations.onShowHistory}
-          />
-        ) : null}
+        <AutomationDayAgenda day={day} environmentIds={connected} />
       </section>
     </div>
   );

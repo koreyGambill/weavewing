@@ -17,7 +17,7 @@ export function SidebarAutomationMarker(props: {
     event.stopPropagation();
     const sidebar = useThreadContextSidebarStore.getState();
     sidebar.selectAutomation({ environmentId: props.environmentId, taskId: props.taskId });
-    sidebar.show("calendar");
+    sidebar.show("automations");
   };
   return (
     <Tooltip>

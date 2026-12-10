@@ -57,7 +57,7 @@ function useThreadAutomations(
 function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
   const sidebar = useThreadContextSidebarStore.getState();
   sidebar.selectAutomation({ environmentId, taskId });
-  sidebar.show("calendar");
+  sidebar.show("automations");
 }
 
 interface AutomationListHandle {

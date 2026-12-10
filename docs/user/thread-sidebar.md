@@ -120,7 +120,7 @@ The thread's views open in the side panel on the right:
 - **Details**: workspace, branch, scripts and automations, then its environments, then
   context and token use with file reads.
 
-Inbox, Calendar, Throughput and Work span threads and open in
+Inbox, Automations, Calendar, Throughput and Work span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -141,7 +141,7 @@ follow the thread you select. **Lock to thread** keeps showing one thread while
 you select others; the panel names the locked thread, and unlocking returns it to
 following. **Checklist** in a conversation's title menu shows that conversation;
 when the panel follows another thread, such as a focused side chat, it locks to the
-conversation and names it. **Calendar** opened from a thread lists that thread's
+conversation and names it. **Automations** opened from a thread lists that thread's
 automations; remove the **This thread** chip to list them all. Drag the panel's left edge to resize it; double-click the edge to
 reset it. On narrow screens the panel opens over the conversation.
 
@@ -170,7 +170,7 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
-Calendar, Throughput and Work also open as full pages beside the thread list. Work's
+Automations, Calendar, Throughput and Work also open as full pages beside the thread list. Work's
 **Pull requests** tab opens full size on the Pull requests page at `/pull-requests`.
 **Maximize side panel** expands any view below the title bar. Calendar also has an
 **Open as page** button, and the command palette offers **Open Calendar as a page** and

@@ -1,8 +1,8 @@
 # Calendar
 
 The **Calendar** view in the side panel shows your agenda for a day, merged from calendars you
-subscribe to by their iCal (`.ics`) link, followed by the automation runs scheduled that day. Its
-**Automations** and **History** tabs list your automations and their past runs; see
+subscribe to by their iCal (`.ics`) link, followed by the automation runs scheduled that day.
+Manage the automations themselves, and see their past runs, in the **Automations** view; see
 [Project settings](project-settings.md). Days with events get a dot in the month grid. Calendars
 are read-only: Weavewing never changes them. The view is in the web and desktop apps; the mobile app
 does not show calendars yet.

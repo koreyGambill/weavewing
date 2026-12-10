@@ -171,7 +171,7 @@ export function SectionHeading({ children }: { children: ReactNode }) {
   return <h3 className="text-xs font-medium text-muted-foreground">{children}</h3>;
 }
 
-export function ToolFilterInput({
+function ToolFilterInput({
   label,
   value,
   onChange,

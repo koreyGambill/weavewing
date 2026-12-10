@@ -20,7 +20,7 @@ import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
 import type { WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
-import { AutomationsView } from "../components/automations/AutomationsView";
+import { CalendarTool } from "../components/CalendarTool";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
@@ -200,15 +200,15 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.calendar,
     icon: VIEW_ICONS.calendar,
     about:
-      "Each day's events from the iCal calendars this environment subscribes to and its scheduled automation runs, then the automations themselves: agents that run on a schedule, a webhook or an event. Switch them on or off for a thread, a project or the whole server, and open a run's thread from its history. Add or remove calendars under Settings → Calendar.",
+      "Each day's events from the iCal calendars this environment subscribes to, with the automation runs scheduled that day. Manage the automations themselves in Automations, and add or remove calendars under Settings → Calendar.",
     scope: "global",
     minWidthPx: 280,
     page: "/view/$viewId",
-    render: ({ target }) =>
+    render: () =>
       createElement(
         GlobalViewBody,
         { title: VIEW_TITLES.calendar, flush: true },
-        createElement(AutomationsView, { threadRef: target.threadRef }),
+        createElement(CalendarTool),
       ),
   },
   throughput: {

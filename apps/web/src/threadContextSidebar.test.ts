@@ -277,10 +277,10 @@ describe("thread views store", () => {
     ["palette: open inbox", "inbox", {}, lockedElsewhere, { view: "inbox", locked: child }, {}],
     [
       "palette: open automations",
-      "calendar",
+      "automations",
       { thread: owner },
       lockedElsewhere,
-      { view: "calendar", locked: child },
+      { view: "automations", locked: child },
       { automationThread: owner },
     ],
     [
@@ -301,13 +301,20 @@ describe("thread views store", () => {
     ],
     [
       "title menu: automations, another thread",
-      "calendar",
+      "automations",
       { thread: child },
       {},
-      { view: "calendar", locked: null },
+      { view: "automations", locked: null },
       { automationThread: child },
     ],
-    ["automation marker", "calendar", {}, {}, { view: "calendar" }, { automationThread: null }],
+    [
+      "automation marker",
+      "automations",
+      {},
+      {},
+      { view: "automations" },
+      { automationThread: null },
+    ],
     [
       "review reminder, from another thread",
       "artifacts",

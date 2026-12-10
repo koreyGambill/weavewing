@@ -207,7 +207,7 @@ export function useThreadActionMenu(input: {
         case "automations": {
           useThreadContextSidebarStore
             .getState()
-            .show(action === "todos" ? "checklist" : "calendar", { thread: threadRef });
+            .show(action === "todos" ? "checklist" : "automations", { thread: threadRef });
           return;
         }
         case "changes":

@@ -40,6 +40,9 @@ interface ThreadContextSidebarState {
   automationSelection: AutomationSelection | null;
   /** The thread Automations lists only the automations of; null lists every automation. */
   automationThread: ScopedThreadRef | null;
+  /** Whether Automations shows its rules or their run history. */
+  automationTab: "rules" | "runs";
+  setAutomationTab: (tab: "rules" | "runs") => void;
   setAutomationThread: (thread: ScopedThreadRef | null) => void;
   selectAutomation: (selection: AutomationSelection | null) => void;
   /** Sections of merged views the viewer collapsed; every other section is expanded. */
@@ -65,6 +68,8 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
       automationSelection: null,
       automationThread: null,
       setAutomationThread: (automationThread) => set({ automationThread }),
+      automationTab: "rules",
+      setAutomationTab: (automationTab) => set({ automationTab }),
       collapsedSections: [],
       toggleSection: (section) =>
         set((state) => ({
@@ -72,7 +77,13 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
             ? state.collapsedSections.filter((entry) => entry !== section)
             : [...state.collapsedSections, section],
         })),
-      selectAutomation: (automationSelection) => set({ automationSelection }),
+      // Opening one automation shows it among the rules, not the run history.
+      selectAutomation: (automationSelection) =>
+        set(
+          automationSelection === null
+            ? { automationSelection }
+            : { automationSelection, automationTab: "rules" },
+        ),
       show: (view, target = {}) => {
         const { section } = target;
         set((state) => ({
@@ -81,9 +92,7 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                 collapsedSections: state.collapsedSections.filter((entry) => entry !== section),
               }
             : {}),
-          ...(view === "calendar" || view === "automations"
-            ? { automationThread: target.thread ?? null }
-            : {}),
+          ...(view === "automations" ? { automationThread: target.thread ?? null } : {}),
           ...(view === "artifacts"
             ? {
                 artifactSelection: target.artifactId
