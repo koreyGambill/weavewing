@@ -104,6 +104,20 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
   };
 }
 
+/** Fields a new automation's editor can start from, such as a starter's trigger. */
+export type ScheduledTaskDraftPreset = Partial<
+  Pick<
+    DraftState,
+    | "scheduleMode"
+    | "eventKind"
+    | "eventEveryTurns"
+    | "timeOfDay"
+    | "weekdays"
+    | "threadId"
+    | "threadMode"
+  >
+>;
+
 export type ScheduleMode = "fixed" | "once" | "interval" | "webhook" | "idle_checkin" | "event";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 

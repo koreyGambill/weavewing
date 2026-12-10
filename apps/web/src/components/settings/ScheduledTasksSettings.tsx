@@ -122,6 +122,7 @@ import {
   unbindDraftFromThread,
   type DraftState,
   type ScheduleMode,
+  type ScheduledTaskDraftPreset,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
@@ -1593,10 +1594,13 @@ function WebhookEndpointField({
 export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
+  preset,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
+  /** Starting values for a new automation, such as a starter's trigger. */
+  readonly preset?: ScheduledTaskDraftPreset | undefined;
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -1619,6 +1623,7 @@ export function ScheduledTaskEditorDialog({
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
+          preset={preset}
           saving={saving}
           onSavingChange={setSaving}
           onClose={onClose}
@@ -1795,12 +1800,14 @@ function ScheduledTaskDestination({
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
+  preset,
   saving,
   onSavingChange: setSaving,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
+  readonly preset?: ScheduledTaskDraftPreset | undefined;
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
@@ -1847,6 +1854,7 @@ function ScheduledTaskEditorForm({
       : {
           ...EMPTY_DRAFT,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
+          ...preset,
         },
   );
   const boundThread = useScheduledTaskThread(

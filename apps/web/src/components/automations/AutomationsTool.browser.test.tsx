@@ -39,7 +39,10 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   useProjects: () => [],
   useProject: () => null,
   useThreadShell: () => null,
-  useQuietThreadShell: () => null,
+  useQuietThreadShell: ((ref: unknown) =>
+    ref === null
+      ? null
+      : { id: "thread:x", environmentId: "local", projectId: "project", lineage: {} }) as never,
   useQuietThreadShells: () => [],
 }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -62,6 +65,7 @@ vi.mock(import("./useAutomationInventory"), () => ({
     errors: [],
   })) as never,
   useDeletableEnvironments: () => new Set([EnvironmentId.make("local")]),
+  useCreatableEnvironments: () => new Set([EnvironmentId.make("local")]),
 }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
   const { serverEnvironment } = await import("../../state/server");
@@ -78,9 +82,21 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
   };
 });
 vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
-  ScheduledTaskEditorDialog: (({ task }: { task: ScheduledTask | null }) => (
+  ScheduledTaskEditorDialog: (({
+    task,
+    preset,
+  }: {
+    task: ScheduledTask | null;
+    preset?: Record<string, unknown>;
+  }) => (
     <div role="dialog" aria-label="Automation editor">
       {task === null ? "New automation" : `Editing ${task.title}`}
+      {preset === undefined
+        ? ""
+        : ` from ${["scheduleMode", "eventKind", "eventEveryTurns", "threadId", "threadMode"]
+            .map((key) => preset[key])
+            .filter((value) => value !== undefined)
+            .join(" ")}`}
     </div>
   )) as never,
 }));
@@ -140,7 +156,11 @@ function setup() {
   for (const spy of [state.toggle, state.run, state.remove, state.other]) {
     spy.mockReset().mockResolvedValue({ _tag: "Success" });
   }
-  useThreadContextSidebarStore.setState({ automationSelection: null, automationThread: null });
+  useThreadContextSidebarStore.setState({
+    automationSelection: null,
+    automationThread: null,
+    automationTab: "rules",
+  });
   return vi.spyOn(Date, "now").mockReturnValue(NOW);
 }
 
@@ -218,4 +238,39 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
   await expect
     .element(screen.getByRole("combobox", { name: "Filter runs by automation" }))
     .toHaveTextContent("Idle check-in");
+});
+
+it("offers starters when there are no automations", async () => {
+  using _now = setup();
+  state.tasks = [];
+  await using screen = await render(<Host />);
+  await expect.element(screen.getByText("No automations yet")).toBeInTheDocument();
+  await click(screen.getByRole("button", { name: "New automation: Every N turns" }));
+  await expect
+    .element(page.getByRole("dialog", { name: "Automation editor" }))
+    .toHaveTextContent("New automation from event run_ended 5");
+});
+
+it("says when no automation reaches the scoped thread and offers a way out", async () => {
+  using _now = setup();
+  state.tasks = (state.tasks as ScheduledTask[]).filter(
+    (candidate) => candidate.schedule.type !== "event" && candidate.createdBy === "user",
+  );
+  useThreadContextSidebarStore.setState({
+    automationThread: {
+      environmentId: EnvironmentId.make("local"),
+      threadId: ThreadId.make("thread:x"),
+    },
+  });
+  await using screen = await render(<Host />);
+  await expect.element(screen.getByText("No automations apply to this thread")).toBeInTheDocument();
+  await expect
+    .element(screen.getByText("2 automations apply to other threads and projects."))
+    .toBeInTheDocument();
+  await click(screen.getByRole("button", { name: "New for this thread" }));
+  await expect
+    .element(page.getByRole("dialog", { name: "Automation editor" }))
+    .toHaveTextContent("New automation from thread:x continue");
+  await click(screen.getByRole("button", { name: "Show all threads" }));
+  await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
 });

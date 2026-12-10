@@ -33,7 +33,8 @@ export const AUTOMATION_COLUMNS = {
   actions: <span className="sr-only">Actions</span>,
 } as const;
 
-const AUTOMATION_COLUMN_COUNT = Object.keys(AUTOMATION_COLUMNS).length;
+// Columns a narrow table hides; a spanning row adds a cell for each so it spans every width.
+const FOLDING_COLUMNS = ["trigger", "scope", "last", "next"] as const;
 
 /** Below 560 px the trigger, scope and run columns fold under each title. */
 export const AUTOMATION_TABLE_CLASS =
@@ -239,13 +240,23 @@ export function AutomationRuleRow({
   );
 }
 
-/** A heading row that spans the table, for the sections below the rules. */
+/**
+ * A heading row that spans the table, for the sections below the rules. A colSpan wider than the
+ * visible columns would add empty columns to the fixed layout, so it spans the columns that always
+ * show and leaves one empty cell for each column that folds away.
+ */
 export function AutomationSectionRow({ children }: { children: ReactNode }) {
   return (
     <tr>
-      <td colSpan={AUTOMATION_COLUMN_COUNT} className="pt-3">
+      <td
+        colSpan={Object.keys(AUTOMATION_COLUMNS).length - FOLDING_COLUMNS.length}
+        className="pt-3"
+      >
         {children}
       </td>
+      {FOLDING_COLUMNS.map((column) => (
+        <td key={column} data-column={column} />
+      ))}
     </tr>
   );
 }

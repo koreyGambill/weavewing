@@ -41,7 +41,13 @@ import {
 } from "./AutomationRuleRow";
 import { type AutomationListRow, automationList, isSpentOneOff } from "./automationsTool.logic";
 import type { AutomationStatusFilter } from "./automationsView.logic";
-import { useAutomationInventory, useDeletableEnvironments } from "./useAutomationInventory";
+import {
+  useAutomationInventory,
+  useCreatableEnvironments,
+  useDeletableEnvironments,
+} from "./useAutomationInventory";
+import { AutomationsFirstRun, AutomationsThreadEmpty } from "./AutomationsEmpty";
+import type { ScheduledTaskDraftPreset } from "../settings/scheduledTasksSettings.logic";
 import { automationRowKey, useClearAutomations, useThreadContext } from "./useAutomations";
 
 const ScheduledTaskEditorDialog = lazy(async () => ({
@@ -88,6 +94,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
+    preset?: ScheduledTaskDraftPreset;
   } | null>(null);
   const utc = useSideToolPreferences((preferences) => preferences.utc);
   const setUtc = useSideToolPreferences((preferences) => preferences.setUtc);
@@ -95,6 +102,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const listRef = useRef<HTMLDivElement>(null);
   const inventory = useAutomationInventory(connected);
   const deletable = useDeletableEnvironments(connected);
+  const creatable = useCreatableEnvironments(connected);
   const clear = useClearAutomations();
   const scoped =
     scopeRef !== null && scopeContext !== null
@@ -102,6 +110,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       : null;
   const list = automationList(inventory.entries, { thread: scoped, filter: search, status, nowMs });
   const newEnvironmentId = threadRef?.environmentId ?? connected[0];
+  const canCreate = newEnvironmentId !== undefined && creatable.has(newEnvironmentId);
   const selectedKey =
     selection === null ? null : automationRowKey(selection.environmentId, selection.taskId);
   const spentOneOffs = list.oneOffs.filter(
@@ -132,8 +141,17 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [selectedKey, tab]);
 
-  const openNew = () => {
-    if (newEnvironmentId !== undefined) setEditor({ environmentId: newEnvironmentId, task: null });
+  const openNew = (preset?: ScheduledTaskDraftPreset) => {
+    if (newEnvironmentId === undefined) return;
+    setEditor({ environmentId: newEnvironmentId, task: null, ...(preset ? { preset } : {}) });
+  };
+  const openNewForThread = () => {
+    if (scopeRef === null) return;
+    setEditor({
+      environmentId: scopeRef.environmentId,
+      task: null,
+      preset: { threadId: scopeRef.threadId, threadMode: "continue" },
+    });
   };
   const openSettings = () =>
     void navigate({
@@ -236,13 +254,20 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
           </SideToolEmpty>
         ) : loading ? (
           <SideToolEmpty>Loading automations…</SideToolEmpty>
-        ) : empty && (filtering || scopeRef !== null) ? (
+        ) : empty && filtering ? (
           <SideToolEmpty>No automations match.</SideToolEmpty>
+        ) : empty && scopeRef !== null ? (
+          <AutomationsThreadEmpty
+            elsewhere={
+              automationList(inventory.entries, { thread: null, filter: "", status: "all", nowMs })
+                .rules.length
+            }
+            disabled={!creatable.has(scopeRef.environmentId)}
+            onShowAll={() => setScope(false)}
+            onNewForThread={openNewForThread}
+          />
         ) : empty ? (
-          <SideToolEmpty icon={<ZapIcon />}>
-            No automations yet. An automation is a rule you keep: a trigger, and what runs when it
-            fires.
-          </SideToolEmpty>
+          <AutomationsFirstRun disabled={!canCreate} onNew={openNew} />
         ) : (
           <SideToolTable
             label="Automations"
@@ -386,12 +411,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
               </TooltipTrigger>
               <TooltipPopup>Open automations in Settings</TooltipPopup>
             </Tooltip>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={newEnvironmentId === undefined}
-              onClick={openNew}
-            >
+            <Button variant="outline" size="sm" disabled={!canCreate} onClick={() => openNew()}>
               <PlusIcon />
               New
             </Button>
@@ -399,7 +419,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         }
         overflowActions={
           <>
-            <MenuItem disabled={newEnvironmentId === undefined} onClick={openNew}>
+            <MenuItem disabled={!canCreate} onClick={() => openNew()}>
               New automation
             </MenuItem>
             <MenuCheckboxItem checked={utc} onCheckedChange={setUtc}>
@@ -432,6 +452,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
             initialEnvironmentId={editor.environmentId}
             task={editor.task}
+            preset={editor.preset}
             onClose={() => setEditor(null)}
           />
         </Suspense>

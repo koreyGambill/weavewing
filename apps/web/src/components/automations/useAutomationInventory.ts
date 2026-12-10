@@ -16,6 +16,11 @@ const deletePermissionsAtom = environmentAtomList(
   serverEnvironment.deleteScheduledTask.permissionAtom,
 );
 
+const upsertPermissionsAtom = environmentAtomList(
+  "web-automations-tool-upsert-permissions",
+  serverEnvironment.upsertScheduledTask.permissionAtom,
+);
+
 export interface AutomationInventory {
   readonly entries: ReadonlyArray<AutomationEntry>;
   readonly timeZones: ReadonlyMap<EnvironmentId, string | undefined>;
@@ -54,5 +59,13 @@ export function useDeletableEnvironments(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): ReadonlySet<EnvironmentId> {
   const allowed = useAtomValue(deletePermissionsAtom(environmentIdsKey(environmentIds)));
+  return new Set(environmentIds.filter((_id, index) => allowed[index] === true));
+}
+
+/** The environments among `environmentIds` where this connection may create automations. */
+export function useCreatableEnvironments(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlySet<EnvironmentId> {
+  const allowed = useAtomValue(upsertPermissionsAtom(environmentIdsKey(environmentIds)));
   return new Set(environmentIds.filter((_id, index) => allowed[index] === true));
 }
