@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
+import BackfillSlidingSessionExpiry from "./140_BackfillSlidingSessionExpiry.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 
@@ -48,8 +49,7 @@ layer("140_BackfillSlidingSessionExpiry", (it) => {
 
       yield* runMigrations();
       // Rerunning the backfill changes nothing.
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 140`;
-      yield* runMigrations();
+      yield* BackfillSlidingSessionExpiry;
 
       assert.deepStrictEqual(
         yield* sql`SELECT session_id, extends_on_use FROM auth_sessions ORDER BY session_id`,
