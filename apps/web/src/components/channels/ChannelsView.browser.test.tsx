@@ -310,6 +310,76 @@ it("reads only a few post bounds when the scrollback scrolls", async () => {
   expect(postReads()).toBeLessThan(60);
 });
 
+describe("a filter that shrinks the posts", () => {
+  const acknowledging: Channel = { ...feed, settings: { ...feed.settings, mustAcknowledge: true } };
+  // Three pages of posts, every tenth of them selected by the filter.
+  const selected = (id: number) => id % 10 === 0;
+  const selectedIds = Array.from({ length: 12 }, (_, index) => (index + 1) * 10);
+  const renderedIds = (feedRegion: Locator) =>
+    [...feedRegion.element().querySelectorAll<HTMLElement>("[data-channel-post]")].map((row) =>
+      Number(row.dataset.channelPost),
+    );
+
+  it.each([
+    ["Flagged", (id: number) => ({ flagged: selected(id) })],
+    [
+      "Unacknowledged",
+      (id: number) =>
+        selected(id)
+          ? {}
+          : { acknowledgedAt: "2026-12-01T11:00:00.000Z", acknowledgedBy: "local-user" },
+    ],
+  ] as const)("shows only the %s posts of a channel with older pages", async (label, fields) => {
+    const posts = Array.from({ length: 120 }, (_, index) => post(index + 1, fields(index + 1)));
+    const mounted = await mountFeed([acknowledging], posts);
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
+    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+    await page.getByRole("menuitemradio", { name: label }).click();
+    await vi.waitFor(() => expect(renderedIds(mounted.feed)).toEqual(selectedIds));
+    expect(mounted.feed.getByRole("button", { name: "Load older posts" }).query()).toBeNull();
+    expect(mounted.postQueries).toHaveLength(2);
+  });
+
+  it("says nothing matches when the filter leaves no posts", async () => {
+    const posts = Array.from({ length: 120 }, (_, index) => post(index + 1));
+    const mounted = await mountFeed([feed], posts);
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
+    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+    await page.getByRole("menuitemradio", { name: "Flagged" }).click();
+    await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
+    expect(renderedIds(mounted.feed)).toEqual([]);
+    expect(mounted.postQueries).toHaveLength(2);
+  });
+
+  it("drops loaded history when a filter applies while scrolled back", async () => {
+    const posts = Array.from({ length: 120 }, (_, index) =>
+      post(index + 1, { flagged: selected(index + 1) }),
+    );
+    const mounted = await mountFeed([feed], posts);
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
+    const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
+    // Scroll instead of clicking Load older: the click scrolls it into view, which loads every page.
+    await act(() => {
+      viewport.scrollTop = 0;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await expect
+      .element(mounted.feed.getByText("Backup report 30", { exact: true }))
+      .toBeInTheDocument();
+    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+    await page.getByRole("menuitemradio", { name: "Flagged" }).click();
+    await vi.waitFor(() => expect(renderedIds(mounted.feed)).toEqual(selectedIds));
+    expect(mounted.postQueries.map(({ before, flagged }) => ({ before, flagged }))).toEqual([
+      { before: undefined, flagged: undefined },
+      { before: 71, flagged: undefined },
+      { before: undefined, flagged: true },
+    ]);
+  });
+});
+
 it("shows Feed post tables without the chat table copy button", async () => {
   const body = "| Task | Status |\n| --- | --- |\n| Build | Passed |\n";
   const mounted = await mountFeed([feed], [post(1, { title: "Build table", body })]);
