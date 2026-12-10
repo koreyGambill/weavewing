@@ -893,6 +893,73 @@ it.effect("a turn end replayed after another thread's turn is not counted again"
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("prunes a thread's counted turn after the retention window, keeping recent ones", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    for (const thread of ["thread:a", "thread:b", "thread:c", "thread:d", "thread:e"]) {
+      yield* insertThread(thread);
+    }
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* service.upsert(yield* decode({ ...input, schedule: everyTurns(5) }));
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* counted(1);
+        yield* TestClock.adjust("25 hours");
+        // A counted turn, not only a fire, prunes rows older than the retention window.
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* counted(2);
+        const subjects = yield* sql<{ subject: string }>`
+          SELECT subject FROM scheduled_task_event_subjects ORDER BY subject`;
+        expect(subjects.map((row) => row.subject)).toEqual(["thread:b"]);
+        // The kept row still catches a replay: had b1 counted again, d1 would be the fifth turn.
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* f.publish(yield* runEnded("run:c1", "thread:c"));
+        yield* f.publish(yield* runEnded("run:d1", "thread:d"));
+        yield* f.publish(yield* runEnded("run:e1", "thread:e"));
+        yield* queued("thread:e", "run:run:e1");
+        yield* f.tick;
+        const launches = yield* Ref.get(f.launches);
+        expect(launches).toHaveLength(1);
+        expect(launches[0]).toContain("on thread thread:e.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a fire settling after its thread counted a later turn keeps that turn's dedupe", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    for (const thread of ["thread:a", "thread:b", "thread:x"]) yield* insertThread(thread);
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        yield* service.upsert(
+          yield* decode({ ...input, schedule: { ...everyTurns(2), coalesceSeconds: 60 } }),
+        );
+        yield* f.publish(yield* runEnded("run:x1", "thread:x"));
+        yield* counted(1);
+        // a1 is the second turn: its fire waits out the coalescing window.
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* queued("thread:a", "run:run:a1");
+        yield* f.publish(yield* runEnded("run:a2", "thread:a", "message:run:a2", { ordinal: 2 }));
+        yield* counted(1);
+        yield* TestClock.adjust("60 seconds");
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(1);
+        // Had settling a1 forgotten a2, its replay would be the second turn, queued on thread A.
+        yield* f.publish(yield* runEnded("run:a2", "thread:a", "message:run:a2", { ordinal: 2 }));
+        yield* f.publish(yield* runEnded("run:b1", "thread:b"));
+        yield* queued("thread:b", "run:run:b1");
+        yield* TestClock.adjust("60 seconds");
+        yield* f.tick;
+        const launches = yield* Ref.get(f.launches);
+        expect(launches).toHaveLength(2);
+        expect(launches[1]).toContain("on thread thread:b.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("an every-N-turns count survives a restart", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

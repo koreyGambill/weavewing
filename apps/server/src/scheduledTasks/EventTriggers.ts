@@ -154,6 +154,19 @@ const loadThreadContext = Effect.fn("ScheduledTaskEventTriggers.loadThreadContex
   };
 });
 
+/**
+ * Drops a task's idle subject rows once both their last fire and last counted turn are older than
+ * the retention window. The later of the two counts, so a recent turn's dedupe survives an old fire.
+ */
+const pruneSubjects = Effect.fnUntraced(function* (task: CandidateTask, nowIso: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const retention = Math.max(SUBJECT_RETENTION_MS, eventCooldownSeconds(task.schedule) * 1_000);
+  yield* sql`DELETE FROM scheduled_task_event_subjects
+    WHERE task_id = ${task.id} AND owned = 0 AND due_at IS NULL
+      AND MAX(COALESCE(last_fired_at, ''), COALESCE(last_event_at, ''))
+        < ${isoAfter(nowIso, -retention)}`;
+});
+
 export interface CandidateTask {
   readonly id: ScheduledTaskId;
   readonly schedule: ScheduledTaskEventSchedule;
@@ -231,9 +244,14 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
           yield* sql`UPDATE scheduled_tasks
             SET turn_count = ${counted >= everyTurns ? 0 : counted} WHERE task_id = ${task.id}`;
           if (counted < everyTurns) {
-            yield* sql`INSERT INTO scheduled_task_event_subjects (task_id, subject, last_event_key)
-              VALUES (${task.id}, ${fact.subject}, ${fact.key})
-              ON CONFLICT (task_id, subject) DO UPDATE SET last_event_key = excluded.last_event_key`;
+            // last_event_at dates the row for pruning and tells a pending fire's settle that a
+            // later turn's key now holds last_event_key.
+            yield* sql`INSERT INTO scheduled_task_event_subjects
+                (task_id, subject, last_event_key, last_event_at)
+              VALUES (${task.id}, ${fact.subject}, ${fact.key}, ${nowIso})
+              ON CONFLICT (task_id, subject) DO UPDATE SET
+                last_event_key = excluded.last_event_key, last_event_at = excluded.last_event_at`;
+            yield* pruneSubjects(task, nowIso);
             return true;
           }
         }
@@ -249,17 +267,12 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
           VALUES (${task.id}, ${fact.subject}, ${dueAt}, ${fact.key}, ${event}, 1)
           ON CONFLICT (task_id, subject) DO UPDATE SET
             due_at = excluded.due_at, event_key = excluded.event_key,
-            event_json = excluded.event_json, event_count = event_count + 1`;
+            event_json = excluded.event_json, event_count = event_count + 1,
+            last_event_at = NULL`;
         yield* sql`UPDATE scheduled_tasks SET next_run_at = ${dueAt}
           WHERE task_id = ${task.id} AND enabled = 1
             AND (next_run_at IS NULL OR next_run_at > ${dueAt})`;
-        const retention = Math.max(
-          SUBJECT_RETENTION_MS,
-          eventCooldownSeconds(task.schedule) * 1_000,
-        );
-        yield* sql`DELETE FROM scheduled_task_event_subjects
-          WHERE task_id = ${task.id} AND owned = 0 AND due_at IS NULL
-            AND last_fired_at < ${isoAfter(nowIso, -retention)}`;
+        yield* pruneSubjects(task, nowIso);
         return true;
       }),
     );
@@ -381,7 +394,9 @@ export const settleEventFire = Effect.fn("ScheduledTaskEventTriggers.settleEvent
       event_json = CASE WHEN event_key = ${fire.key} THEN NULL ELSE event_json END,
       event_count = CASE WHEN event_key = ${fire.key} THEN 0 ELSE event_count END,
       event_key = CASE WHEN event_key = ${fire.key} THEN NULL ELSE event_key END,
-      last_event_key = ${fire.key}, last_fired_at = ${nowIso}
+      -- A turn counted after this fire was queued holds the newer key; keep it.
+      last_event_key = CASE WHEN last_event_at IS NULL THEN ${fire.key} ELSE last_event_key END,
+      last_fired_at = ${nowIso}
     WHERE task_id = ${taskId} AND subject = ${fire.subject}`;
 });
 
