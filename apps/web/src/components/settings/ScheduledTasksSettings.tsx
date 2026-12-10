@@ -95,7 +95,11 @@ import { resolvePastedPath } from "@weave/shared/path";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
-import { useSettingsScope } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
@@ -1591,6 +1595,8 @@ function WebhookEndpointField({
   );
 }
 
+const noScopeChange = () => {};
+
 export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
@@ -1604,6 +1610,17 @@ export function ScheduledTaskEditorDialog({
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
+  const inSettings = useOptionalSettingsScope() !== null;
+  const form = (
+    <ScheduledTaskEditorForm
+      initialEnvironmentId={initialEnvironmentId}
+      task={task}
+      preset={preset}
+      saving={saving}
+      onSavingChange={setSaving}
+      onClose={onClose}
+    />
+  );
   return (
     <Dialog
       open
@@ -1620,14 +1637,14 @@ export function ScheduledTaskEditorDialog({
           return name === null;
         }}
       >
-        <ScheduledTaskEditorForm
-          initialEnvironmentId={initialEnvironmentId}
-          task={task}
-          preset={preset}
-          saving={saving}
-          onSavingChange={setSaving}
-          onClose={onClose}
-        />
+        {inSettings ? (
+          form
+        ) : (
+          // Opened outside Settings, from Automations: the unscoped view, every environment.
+          <SettingsScopeProvider search={{}} onChange={noScopeChange}>
+            {form}
+          </SettingsScopeProvider>
+        )}
       </DialogPopup>
     </Dialog>
   );

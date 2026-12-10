@@ -1,0 +1,216 @@
+import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
+import {
+  DEFAULT_UNIFIED_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  ServerProvider,
+  type ScheduledTask,
+} from "@weave/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { CODEX_PROVIDER } from "../../../test/fakeEnvironment";
+import { render } from "../../../test/render";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { AutomationsTool } from "./AutomationsTool";
+
+// The tool opens the real Settings editor. Nothing here provides a Settings scope, as in the
+// side panel, a tile or the full-page view, so the editor must work without one.
+
+const environmentId = EnvironmentId.make("laptop");
+const projectId = ProjectId.make("project");
+const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
+
+const existing: ScheduledTask = {
+  id: ScheduledTaskId.make("nightly"),
+  title: "Review issues",
+  prompt: "Review open issues",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 3_600_000 },
+  projectId,
+  threadId: null,
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: "2026-09-17T00:00:00.000Z",
+  updatedAt: "2026-09-17T00:00:00.000Z",
+  nextRunAt: null,
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+};
+
+const state = vi.hoisted(() => ({
+  tasks: [] as unknown[],
+  upsert: vi.fn(),
+}));
+
+function environment() {
+  return {
+    environmentId,
+    label: "Laptop",
+    connection: { phase: "connected" },
+    serverConfig: {
+      environment: {
+        platform: "linux",
+        capabilities: {
+          oneTimeSchedules: true,
+          automations: true,
+          eventTriggers: true,
+          scheduledTaskThreadModes: true,
+        },
+      },
+    },
+    entry: { target: { _tag: "PrimaryConnectionTarget" } },
+  };
+}
+
+vi.mock(import("@tanstack/react-router"), async (original) => ({
+  ...(await original()),
+  useNavigate: () => vi.fn(),
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  const allowed = Atom.make(true);
+  const providers = Atom.make<ReadonlyArray<ServerProvider>>(() => [
+    decodeServerProvider(CODEX_PROVIDER),
+  ]);
+  const permitted = <T extends object>(command: T) => ({
+    ...command,
+    permissionAtom: () => allowed,
+  });
+  const environment = actual.serverEnvironment;
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...environment,
+      providersValueAtom: () => providers,
+      upsertScheduledTask: { ...permitted(environment.upsertScheduledTask), run: state.upsert },
+      deleteScheduledTask: permitted(environment.deleteScheduledTask),
+      setScheduledTaskEnabled: permitted(environment.setScheduledTaskEnabled),
+      setScheduledTaskThreadEnabled: permitted(environment.setScheduledTaskThreadEnabled),
+      runScheduledTaskNow: permitted(environment.runScheduledTaskNow),
+    },
+  };
+});
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((request: unknown) => ({
+    data: request === null ? null : { tasks: state.tasks, runs: [], refs: [], hasMore: false },
+    error: null,
+    isPending: false,
+    refresh: vi.fn(),
+  })) as never,
+}));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useConnectedEnvironmentIds: () => [environmentId],
+  useEnvironment: (() => environment()) as never,
+  useEnvironments: (() => ({ environments: [environment()] })) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: (() => [
+    {
+      id: projectId,
+      environmentId,
+      title: "Project",
+      workspaceRoot: "/work/project",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-09-17T00:00:00.000Z",
+      updatedAt: "2026-09-17T00:00:00.000Z",
+      scripts: [],
+    },
+  ]) as never,
+  useProject: () => null,
+  useThreadShell: () => null,
+  useQuietThreadShell: () => null,
+  useQuietThreadShells: () => [],
+}));
+vi.mock(import("../../hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useEnvironmentSettings: (() => DEFAULT_UNIFIED_SETTINGS) as never,
+}));
+vi.mock(import("./useAutomationInventory"), () => ({
+  useAutomationInventory: (() => ({
+    entries: state.tasks.map((task) => ({ environmentId, task })),
+    timeZones: new Map(),
+    loading: [],
+    errors: [],
+  })) as never,
+  useDeletableEnvironments: () => new Set([environmentId]),
+  useCreatableEnvironments: () => new Set([environmentId]),
+}));
+
+function setup(tasks: ReadonlyArray<ScheduledTask>) {
+  state.tasks = [...tasks];
+  state.upsert.mockReset().mockResolvedValue({ _tag: "Success", value: { task: existing } });
+  useThreadContextSidebarStore.setState({
+    automationSelection: null,
+    automationThread: null,
+    automationTab: "rules",
+  });
+}
+
+const editor = () => page.getByRole("dialog");
+
+const ENTRY_POINTS = [
+  "New automation: Every N turns",
+  "New automation: On new thread",
+  "New automation: Daily at a time",
+  "Start from scratch",
+] as const;
+
+it.each(ENTRY_POINTS)(
+  'opens a new automation\'s editor from "%s" without a Settings scope',
+  async (entry) => {
+    setup([]);
+    await using screen = await render(<AutomationsTool threadRef={null} />);
+    await userEvent.click(screen.getByRole("button", { name: entry }));
+    await expect.element(editor().getByRole("heading", { name: "New task" })).toBeVisible();
+    if (entry === "New automation: Every N turns") {
+      await expect.element(editor().getByRole("spinbutton", { name: /^Every/ })).toHaveValue(5);
+    }
+  },
+);
+
+it("opens a new automation's editor from New without a Settings scope", async () => {
+  setup([existing]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
+  await expect.element(editor().getByRole("heading", { name: "New task" })).toBeVisible();
+});
+
+it("edits and saves an automation without a Settings scope", async () => {
+  setup([existing]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+  const name = editor().getByRole("textbox", { name: "Name" });
+  await expect.element(name).toHaveValue("Review issues");
+  await userEvent.fill(name, "Review stale issues");
+  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await vi.waitFor(() =>
+    expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        environmentId,
+        input: expect.objectContaining({ id: existing.id, title: "Review stale issues" }),
+      },
+      undefined,
+    ),
+  );
+});
