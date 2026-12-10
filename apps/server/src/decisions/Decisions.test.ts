@@ -23,6 +23,7 @@ import { listedDecision } from "../mcp/toolkits/decisions/tools.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import RetireReplacedDecisions from "../persistence/Migrations/141_RetireReplacedDecisions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Decisions from "./Decisions.ts";
 import {
@@ -340,6 +341,31 @@ it.effect("marks a withdrawn decision replaced once its replacement is confirmed
       "replaced",
     ]);
     expect(yield* decisions.restore({ id: second.id })).toMatchObject({ state: "confirmed" });
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([second.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses to restore a withdrawn decision stored before its replacement retired it", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("decision-legacy-withdrawn");
+    yield* createThread(threadId);
+    const first = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id: first.id });
+    const second = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
+    const withdrawn = yield* decisions.withdraw({ id: first.id });
+    yield* decisions.confirm({ id: second.id });
+    yield* sql`
+      UPDATE decisions SET state = 'withdrawn', payload_json = ${JSON.stringify(withdrawn)}
+      WHERE number = ${Number(first.id.slice(2))}
+    `;
+
+    yield* RetireReplacedDecisions;
+    expect(yield* restoreRefusal(decisions.restore({ id: first.id }))).toEqual([
+      "restore",
+      "replaced",
+    ]);
     expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([second.id]);
   }).pipe(Effect.provide(layer)),
 );
