@@ -1004,6 +1004,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         ),
     );
 
+    it.effect("names the session when its proof-bound token arrives as a bearer token", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const { access_token: token } = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          ["orchestration:read"],
+          requestMetadata,
+          { proofKeyThumbprint: makeDpopKey().thumbprint },
+        );
+        const session = yield* sessions.verify(token);
+
+        yield* Effect.flip(
+          serverAuth.authenticateHttpRequest({
+            method: "GET",
+            url: "/api/auth/session",
+            cookies: {},
+            headers: { host: "192.168.1.50:3773", authorization: `Bearer ${token}` },
+          } as never),
+        );
+
+        expect((yield* listAttempts).attempts).toMatchObject([
+          {
+            outcome: "invalid_dpop_proof",
+            detail: "DPoP-bound access token requires DPoP authorization.",
+            sessionId: session.sessionId,
+          },
+        ]);
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
     it.effect("rejects a replayed proof on a bound RPC socket ticket", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -1037,6 +1070,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         if (replayed._tag === "ServerAuthInvalidCredentialError") {
           expect(replayed.dpopFailureReason).toBe("replay");
         }
+        expect((yield* listAttempts).attempts).toMatchObject([
+          { outcome: "invalid_dpop_proof", status: 401, sessionId: session.sessionId },
+        ]);
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
