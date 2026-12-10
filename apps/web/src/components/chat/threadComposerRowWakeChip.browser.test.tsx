@@ -22,6 +22,7 @@ import { render } from "../../../test/render";
 import { ComposerRowWakeChip } from "./threadComposerRowChips";
 
 it("shows a thread's wakes with what each waits on, and cancels one", async () => {
+  state.cancelWake.mockReset();
   const deploy = {
     id: ScheduledTaskId.make("wake:deploy"),
     title: "Check the deploy",
@@ -51,10 +52,11 @@ it("shows a thread's wakes with what each waits on, and cancels one", async () =
   await page.getByRole("menuitem", { name: /Merge after review/ }).click();
   await expect.element(page.getByText("When task review finishes").last()).toBeVisible();
   await page.getByRole("menuitem", { name: "Cancel wake" }).click();
-  expect(state.cancelWake).toHaveBeenCalledWith(review);
+  expect(state.cancelWake.mock.calls).toEqual([[review]]);
 });
 
 it("shows why a wake failed and dismisses it", async () => {
+  state.cancelWake.mockReset();
   const failed = {
     id: ScheduledTaskId.make("wake:failed"),
     title: "Check the deploy",
@@ -74,5 +76,5 @@ it("shows why a wake failed and dismisses it", async () => {
   await page.getByRole("menuitem", { name: /Check the deploy/ }).click();
   await expect.element(page.getByText("Provider unavailable")).toBeVisible();
   await page.getByRole("menuitem", { name: "Dismiss" }).click();
-  expect(state.cancelWake).toHaveBeenCalledWith(failed);
+  expect(state.cancelWake.mock.calls).toEqual([[failed]]);
 });
