@@ -3,6 +3,7 @@ import {
   type AuthClientPresentationMetadata,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
   type ClientConnectionMethod,
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
@@ -14,6 +15,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { CLIENT_WIRE_CAPABILITIES } from "../connection/compatibility.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
@@ -149,6 +152,14 @@ export const fetchRemoteSessionState = Effect.fn(
   );
 });
 
+/**
+ * A connection learns here that the environment refused its session. Declaring capabilities lets
+ * the server name an expired session, which it hides from clients that cannot decode the reason.
+ */
+const declareClientCapabilities = HttpClient.mapRequest(
+  HttpClientRequest.setUrlParam(CLIENT_CAPABILITIES_QUERY_PARAM, CLIENT_WIRE_CAPABILITIES),
+);
+
 const webSocketTicketPath = (use: AuthWebSocketTicketUse | undefined) =>
   use === undefined ? "/api/auth/websocket-ticket" : `/api/auth/websocket-ticket/${use}`;
 
@@ -181,7 +192,9 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   readonly use?: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth").pipe(
+    Effect.updateService(HttpClient.HttpClient, declareClientCapabilities),
+  );
   const headers = { authorization: `Bearer ${input.bearerToken}` };
   return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
     executeEnvironmentHttpRequest(

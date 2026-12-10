@@ -59,11 +59,18 @@ export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 
 export const ConnectionBlockedReason = Schema.Literals([
   "authentication",
+  // The environment signed this device's session and it has expired; pairing again restores it.
+  "session-expired",
   "configuration",
   "permission",
   "unsupported",
 ]);
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
+
+/** The environment refused this device's credential, so only new credentials can reconnect it. */
+export function isCredentialRejectedReason(reason: string | undefined): boolean {
+  return reason === "authentication" || reason === "session-expired";
+}
 
 /** A part of the path to an environment: this device, or the app on the host. */
 export const ConnectionHop = Schema.Literals(["device", "server"]);

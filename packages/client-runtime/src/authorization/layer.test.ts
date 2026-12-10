@@ -263,7 +263,7 @@ describe("RemoteEnvironmentAuthorization", () => {
       });
       expect(
         harness.fetch.calls.filter(([url]) =>
-          String(url).endsWith("/api/auth/websocket-ticket/rpc"),
+          new URL(String(url)).pathname.endsWith("/api/auth/websocket-ticket/rpc"),
         ),
       ).toHaveLength(1);
     }),
@@ -296,12 +296,12 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(second.socketUrl).toContain("wsTicket=second-ticket");
       expect(
         harness.fetch.calls.filter(([url]) =>
-          String(url).endsWith("/.well-known/weave/environment"),
+          new URL(String(url)).pathname.endsWith("/.well-known/weave/environment"),
         ),
       ).toHaveLength(2);
       expect(
         harness.fetch.calls.filter(([url]) =>
-          String(url).endsWith("/api/auth/websocket-ticket/rpc"),
+          new URL(String(url)).pathname.endsWith("/api/auth/websocket-ticket/rpc"),
         ),
       ).toHaveLength(2);
     }),

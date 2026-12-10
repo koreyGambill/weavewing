@@ -49,6 +49,12 @@ Replacing a healthy socket for HTTP renewal would interrupt conversations and
 change the transport generation without a transport failure. Refresh failure
 belongs to the HTTP operation.
 
+A refused credential blocks the connection until new credentials arrive. An
+expired session has its own blocked reason, `session-expired`, which clients
+show as "Session expired" with an action to pair again; every other refusal is
+`authentication`. Pairing again replaces the stored credential and retries
+either kind at once.
+
 The server closes a socket when its session is revoked or expires. When a DPoP
 access token is about to expire, the driver renews a live socket's token in its
 last minute. The server then moves the socket to the newer session for the same
@@ -179,6 +185,13 @@ client reconnecting in a loop. Renaming a wire literal therefore takes three ste
 - Map the value back for clients that did not declare it in
   [`clientWireCompat.ts`](../../apps/server/src/clientWireCompat.ts). The map runs on
   encoded responses at the socket, so services and stored data keep the new name.
+
+HTTP auth failures follow the same rule. A client declares its capabilities on
+the WebSocket-ticket request with the same `clientCapabilities` query parameter,
+and the server maps `expired_credential` back to `invalid_credential` for a
+request that did not declare `expiredCredentialReason`
+([`failEnvironmentAuthInvalid`](../../apps/server/src/auth/http.ts)). Other HTTP
+requests do not declare it, so their failures keep the older reason.
 
 A value with no older equivalent maps to the nearest one the older client already
 shows. Removing a key an older client requires is the same problem: keep it on the

@@ -37,12 +37,19 @@ export function mapRemoteEnvironmentError(
 ): ConnectionAttemptError {
   switch (error._tag) {
     case "EnvironmentAuthInvalidError":
-      return new ConnectionBlockedError({
-        reason: "authentication",
-        detail: "The environment credential is invalid.",
-        traceId: error.traceId,
-        hop: "server",
-      });
+      return error.reason === "expired_credential"
+        ? new ConnectionBlockedError({
+            reason: "session-expired",
+            detail: "This device's session expired. Pair this device again.",
+            traceId: error.traceId,
+            hop: "server",
+          })
+        : new ConnectionBlockedError({
+            reason: "authentication",
+            detail: "The environment credential is invalid.",
+            traceId: error.traceId,
+            hop: "server",
+          });
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({

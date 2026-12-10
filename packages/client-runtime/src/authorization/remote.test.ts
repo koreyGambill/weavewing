@@ -10,6 +10,7 @@ import {
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { CLIENT_WIRE_CAPABILITIES } from "../connection/compatibility.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -101,14 +102,14 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("revives declared typed errors from remote auth failures", () =>
+  it.effect("declares its capabilities and revives declared typed errors from auth failures", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
         Response.json(
           {
             _tag: "EnvironmentAuthInvalidError",
             code: "auth_invalid",
-            reason: "missing_credential",
+            reason: "expired_credential",
             traceId: "trace-auth-test",
           },
           { status: 401 },
@@ -120,9 +121,13 @@ describe("remote environment authorization", () => {
         bearerToken: "expired-token",
       }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.flip);
 
+      // The server names an expired session only to clients that declare they can decode it.
+      expect(
+        new URL(String(fetch.calls[0]?.[0])).searchParams.get("clientCapabilities")?.split(","),
+      ).toContain("expiredCredentialReason");
       expect(isEnvironmentAuthInvalidError(error)).toBe(true);
       if (isEnvironmentAuthInvalidError(error)) {
-        expect(error.reason).toBe("missing_credential");
+        expect(error.reason).toBe("expired_credential");
         expect(error.traceId).toBe("trace-auth-test");
       }
     }),
@@ -174,12 +179,12 @@ describe("remote environment authorization", () => {
         bearerToken: "bearer-token",
       }).pipe(provideRemoteHttp(fetch.fetchFn));
 
-      expect(fetch.calls.map(([target]) => String(target))).toEqual([
-        "https://remote.example.com/api/auth/websocket-ticket/rpc",
-        "https://remote.example.com/api/auth/websocket-ticket",
+      expect(fetch.calls.map(([target]) => new URL(String(target)).pathname)).toEqual([
+        "/api/auth/websocket-ticket/rpc",
+        "/api/auth/websocket-ticket",
       ]);
       expectFetchCall(fetch.calls, 2, {
-        url: "https://remote.example.com/api/auth/websocket-ticket",
+        url: `https://remote.example.com/api/auth/websocket-ticket?clientCapabilities=${encodeURIComponent(CLIENT_WIRE_CAPABILITIES)}`,
         method: "POST",
         headers: { authorization: "Bearer bearer-token" },
       });

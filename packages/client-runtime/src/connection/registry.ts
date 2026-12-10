@@ -33,7 +33,7 @@ import type {
   PersistedConnectionTarget,
   SupervisorConnectionState,
 } from "./model.ts";
-import { ConnectionBlockedError } from "./model.ts";
+import { ConnectionBlockedError, isCredentialRejectedReason } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -722,7 +722,7 @@ export const make = Effect.gen(function* () {
                 state.phase === "backoff" ||
                 (state.phase === "blocked" &&
                   state.lastFailure?._tag === "ConnectionBlockedError" &&
-                  state.lastFailure.reason === "authentication")
+                  isCredentialRejectedReason(state.lastFailure.reason))
               ) {
                 yield* scope.supervisor.retryNow;
               } else if (state.phase === "connected") {

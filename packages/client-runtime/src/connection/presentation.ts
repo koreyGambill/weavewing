@@ -12,6 +12,7 @@ export type EnvironmentConnectionPhase =
   | "reconnecting"
   | "connected"
   | "error"
+  | "session-expired"
   | "unsupported";
 
 export interface EnvironmentConnectionPresentation {
@@ -57,7 +58,12 @@ export function presentConnectionState(
       };
     case "blocked":
       return {
-        phase: state.lastFailure?.reason === "unsupported" ? "unsupported" : "error",
+        phase:
+          state.lastFailure?.reason === "unsupported"
+            ? "unsupported"
+            : state.lastFailure?.reason === "session-expired"
+              ? "session-expired"
+              : "error",
         error: state.lastFailure?.message ?? null,
         traceId: state.lastFailure?.traceId ?? null,
       };
@@ -80,6 +86,8 @@ export function connectionStatusText(connection: EnvironmentConnectionPresentati
       return "Connected";
     case "unsupported":
       return "Client not supported";
+    case "session-expired":
+      return "Session expired";
     case "error":
       return connection.error
         ? `Connection failed. Reason: ${connection.error}`
