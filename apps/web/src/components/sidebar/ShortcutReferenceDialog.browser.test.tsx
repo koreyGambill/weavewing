@@ -23,6 +23,8 @@ vi.mock(import("../settings/SettingsScopeContext"), async (original) => {
     { key: "ctrl+alt+h", command: "workspace.tile.focusLeft" },
     { key: "ctrl+shift+x", command: "workspace.tile.maximize" },
     { key: "mod+n", command: "chat.new" },
+    { key: "leader arrowright", command: "workspace.tile.focusRight" },
+    { key: "ctrl+alt+shift+pagedown", command: "workspace.tile.focusRight" },
   ]);
   const environments = ["env-a", "env-b"].map((environmentId) => ({
     environmentId,
@@ -43,7 +45,7 @@ vi.mock(import("../settings/SettingsScopeContext"), async (original) => {
   };
 });
 
-import { ShortcutReferenceDialog } from "./ShortcutReferenceDialog";
+import { ShortcutReference, ShortcutReferenceDialog } from "./ShortcutReferenceDialog";
 
 function setup() {
   mocks.command.mockReset();
@@ -136,4 +138,25 @@ it("explains the leader and changes the leader key from the reference", async ()
     [{ environmentId: "env-a", input }],
     [{ environmentId: "env-b", input }],
   ]);
+});
+
+it("names keys as people read them and keeps long shortcuts inside a 300 px panel", async () => {
+  setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const container = document.createElement("div");
+  container.style.width = "300px";
+  // The reference has no navigation.
+  await using screen = await render(<ShortcutReference />, { container, router: false });
+  const pills = screen.getByRole("button", { name: /^Edit shortcut for Focus Tile Right:/ });
+  await expect.element(pills.first()).toBeVisible();
+  const leader = pills.elements().find((pill) => pill.textContent?.includes("then"));
+  expect(leader?.textContent).toMatch(/then\s*Right$/);
+  expect(container.textContent).not.toMatch(/ARROW|arrow|pagedown/);
+  expect(container.textContent).toContain("PageDown");
+  const panel = container.getBoundingClientRect();
+  for (const pill of pills.elements()) {
+    const box = pill.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(panel.left);
+    expect(box.right).toBeLessThanOrEqual(panel.right);
+  }
 });

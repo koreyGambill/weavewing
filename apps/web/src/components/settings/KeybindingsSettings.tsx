@@ -43,7 +43,7 @@ import {
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
-import { formatShortcutLabel } from "../../keybindings";
+import { formatShortcutKeyLabel, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -100,7 +100,7 @@ function KeybindingPill({
         <Badge variant="outline">Leader</Badge>
         <KeybindingPill value={leaderKey} />
         <span className="text-xs text-muted-foreground">then</span>
-        <Kbd>{value.slice(7) === "space" ? "Space" : value.slice(7).toUpperCase()}</Kbd>
+        <Kbd>{formatShortcutKeyLabel(value.slice(7))}</Kbd>
       </KbdGroup>
     );
   // Keys dedupe repeated parts; a literal "+" in a shortcut splits into empty strings.
@@ -128,9 +128,7 @@ function KeybindingPill({
                   ? navigator.platform.toLowerCase().includes("mac")
                     ? "⌃"
                     : "Ctrl"
-                  : part.length === 1
-                    ? part.toUpperCase()
-                    : part}
+                  : formatShortcutKeyLabel(part)}
         </Kbd>
       ))}
     </KbdGroup>
@@ -878,7 +876,7 @@ function KeybindingKeyControl({
           ref={pillRef}
           type="button"
           onClick={() => setDraft({ isRecording: true })}
-          aria-label={`Edit shortcut for ${commandLabel(row.command)}: ${row.binding.shortcut.leader ? `${leaderKey ?? "ctrl+a"} then ${row.key.slice(7)}` : formatShortcutLabel(row.binding.shortcut)}`}
+          aria-label={`Edit shortcut for ${commandLabel(row.command)}: ${row.binding.shortcut.leader ? `${leaderKey ?? "ctrl+a"} then ${formatShortcutKeyLabel(row.key.slice(7))}` : formatShortcutLabel(row.binding.shortcut)}`}
           className={cn(
             "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24",
             pillClassName,
