@@ -119,7 +119,7 @@ export function ThreadDetailsSlot({
       ref={detailsRef}
       className="@container group/details-destination mx-auto w-full max-w-4xl py-1"
     >
-      <div className="px-2.5 text-xs group-has-[[data-context-thread-details]]/details-destination:hidden">
+      <div className="px-2.5 text-xs [:where([class~='group/details-destination']):has([data-context-thread-details])_&]:hidden">
         <ThreadSummary threadRef={threadRef} />
         <DetailsElsewhere threadRef={threadRef} host={host} />
       </div>

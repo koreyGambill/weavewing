@@ -283,7 +283,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
 
           {visible.cost && props.usage.cost ? <ThreadDetailsCost cost={props.usage.cost} /> : null}
 
-          <div className="p-2 group-has-[>section>:last-child:not(:empty)]/details-items:hidden">
+          <div className="p-2 [:where([class~='group/details-items']):has(>section>:last-child:not(:empty))_&]:hidden">
             <ThreadDetailsControl
               size="xs"
               variant="ghost"

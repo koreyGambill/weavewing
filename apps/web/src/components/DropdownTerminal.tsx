@@ -872,7 +872,7 @@ function DropdownWorkspaceTabs({
                     <span
                       aria-hidden
                       className={cn(
-                        "pointer-events-none absolute text-xs text-muted-foreground group-hover/workspace-tab:opacity-0 group-focus-within/workspace-tab:opacity-0 group-has-[[data-popup-open]]/workspace-tab:opacity-0 pointer-coarse:opacity-0",
+                        "pointer-events-none absolute text-xs text-muted-foreground group-hover/workspace-tab:opacity-0 group-focus-within/workspace-tab:opacity-0 [:where([class~='group/workspace-tab']):has([data-popup-open])_&]:opacity-0 pointer-coarse:opacity-0",
                         fit === "number" && "hidden",
                       )}
                     >
@@ -980,7 +980,7 @@ function DropdownWorkspaceTabs({
                       "max-w-24 truncate",
                       fit === "number" &&
                         selected &&
-                        "group-hover/workspace-tab:opacity-0 group-focus-within/workspace-tab:opacity-0 group-has-[[data-popup-open]]/workspace-tab:opacity-0 pointer-coarse:opacity-0",
+                        "group-hover/workspace-tab:opacity-0 group-focus-within/workspace-tab:opacity-0 [:where([class~='group/workspace-tab']):has([data-popup-open])_&]:opacity-0 pointer-coarse:opacity-0",
                     )}
                   >
                     {fit === "number" ? index + 1 : fit === "short" ? shortLabel : label}
