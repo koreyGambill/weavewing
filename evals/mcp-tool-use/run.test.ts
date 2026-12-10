@@ -882,6 +882,42 @@ it("answers decision_record as Weave does and lists the case's decisions in forc
   });
 });
 
+it("points delivered decisions to decision_list only where the question tools show it", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const now = "2026-12-09T00:00:00.000Z";
+  const decisions = Array.from({ length: 40 }, (_, index) => ({
+    id: `D-${index + 1}`,
+    text: `Decision number ${index + 1} keeps a sentence of ordinary length so the block fills up.`,
+    scope: { kind: "thread" as const },
+    expiry: { kind: "replaced" as const },
+    source: { threadId: ThreadId.make("thread-many") },
+    state: "confirmed" as const,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const pointer = "call decision_list to read them all";
+  const prompt = (questions: McpToolUseCase["setup"]["questions"]) =>
+    JSON.stringify(
+      buildMessages(
+        makeSample(
+          {
+            ...childCase,
+            setup: {
+              ...childCase.setup,
+              role: "top",
+              decisions,
+              ...(questions === undefined ? {} : { questions }),
+            },
+          },
+          base,
+        ),
+      ),
+    );
+  expect(prompt(undefined)).toContain("- D-1 (applies to this thread");
+  expect(prompt(undefined)).not.toContain(pointer);
+  expect(prompt([])).toContain(pointer);
+});
+
 it("gives each launched thread its own id, and reading it back shows that thread's brief", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const sample = makeSample(childCase, base);

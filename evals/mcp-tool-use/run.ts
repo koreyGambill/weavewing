@@ -1580,7 +1580,9 @@ export const buildMessages = (sample: Sample) => {
           owedAnswers: testCase.setup.owedAnswers,
         })
       : "",
-    renderDecisions(testCase.setup.decisions ?? [], { canList: role === "top" }),
+    renderDecisions(testCase.setup.decisions ?? [], {
+      canList: role === "top" && testCase.setup.questions !== undefined,
+    }),
   ]
     .filter((part) => part !== "")
     .join("\n\n");
