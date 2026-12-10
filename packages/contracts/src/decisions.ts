@@ -74,10 +74,14 @@ export type DecisionScopeOption = typeof DecisionScopeOption.Type;
 export const DecisionListInput = Schema.Struct({ threadId: ThreadId });
 export type DecisionListInput = typeof DecisionListInput.Type;
 
-/** The decisions a thread recorded, and the scopes its decisions can take. */
+/**
+ * The decisions a thread recorded, the scopes its decisions can take, and the decisions they
+ * replace, which may come from other threads.
+ */
 export const DecisionList = Schema.Struct({
   decisions: Schema.Array(Decision),
   scopes: Schema.Array(DecisionScopeOption),
+  replaced: Schema.Array(Decision),
 });
 export type DecisionList = typeof DecisionList.Type;
 
@@ -129,7 +133,7 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
       case "not_found":
         return "The thread or decision is unavailable.";
       case "state":
-        return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, and only a confirmed one can be replaced.";
+        return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, and a new decision can replace only one in force for its thread.";
       case "scope":
         return "That scope is unavailable to this thread. A group scope needs the thread to belong to exactly one group.";
       case "expiry":

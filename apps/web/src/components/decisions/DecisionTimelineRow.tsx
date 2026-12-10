@@ -67,6 +67,7 @@ export function DecisionTimelineRow({
             key={decision.updatedAt}
             decision={decision}
             scopes={query.data.scopes}
+            replaces={query.data.replaced.find(({ id }) => id === decision.replaces)}
             threadRef={threadRef}
             onChanged={query.refresh}
           />
@@ -128,11 +129,14 @@ function DecisionFields({ children }: { children: ReactNode }) {
 function AwaitingDecisionCard({
   decision,
   scopes,
+  replaces,
   threadRef,
   onChanged,
 }: {
   readonly decision: Decision;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
+  /** The decision this one replaces once confirmed. */
+  readonly replaces: Decision | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
@@ -279,6 +283,15 @@ function AwaitingDecisionCard({
             </SelectPopup>
           </Select>
         </dd>
+        {decision.replaces === undefined ? null : (
+          <>
+            <dt>Replaces</dt>
+            <dd className="break-words">
+              {decision.replaces}
+              {replaces === undefined ? null : `: ${replaces.text}`}
+            </dd>
+          </>
+        )}
         <dt>From</dt>
         <dd>
           <DecisionSource decision={decision} threadRef={threadRef} />

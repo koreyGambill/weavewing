@@ -97,7 +97,10 @@ it.effect("takes effect only once confirmed, and then reaches the threads its sc
     expect(confirmed).toMatchObject({ state: "confirmed", scope: project });
     expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual(["D-1"]);
     expect(yield* decisions.inForce(elsewhere)).toEqual([]);
-    expect((yield* decisions.list({ threadId: source })).decisions).toEqual([confirmed]);
+    expect(yield* decisions.list({ threadId: source })).toMatchObject({
+      decisions: [confirmed],
+      replaced: [],
+    });
     expect((yield* decisions.create(proposal(sibling))).id).toBe("D-2");
   }).pipe(Effect.provide(layer)),
 );
@@ -126,6 +129,41 @@ it.effect("marks the replaced decision once its replacement is confirmed", () =>
       [third.id, "confirmed", undefined],
     ]);
     expect(third.replaces).toBe(proposed.id);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("replaces only a decision in force for the recording thread, and lists it", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const recorder = ThreadId.make("decision-recorder");
+    const sibling = ThreadId.make("decision-recorder-sibling");
+    const outside = ThreadId.make("decision-recorder-outside");
+    yield* createThread(recorder);
+    yield* createThread(sibling);
+    yield* createThread(outside, "other-project");
+    const code = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
+      Effect.flip(effect).pipe(Effect.map((error) => error.code));
+
+    const elsewhere = yield* decisions.confirm({
+      id: (yield* decisions.create(proposal(outside))).id,
+    });
+    expect(yield* code(decisions.create({ ...proposal(recorder), replaces: elsewhere.id }))).toBe(
+      "state",
+    );
+    const awaiting = yield* decisions.create(proposal(sibling));
+    expect(yield* code(decisions.create({ ...proposal(recorder), replaces: awaiting.id }))).toBe(
+      "state",
+    );
+
+    const projectScope = (yield* decisions.list({ threadId: sibling })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!.scope;
+    const shared = yield* decisions.confirm({ id: awaiting.id, scope: projectScope });
+    const replacement = yield* decisions.create({ ...proposal(recorder), replaces: shared.id });
+    expect(replacement.replaces).toBe(shared.id);
+    const listed = yield* decisions.list({ threadId: recorder });
+    expect(listed.decisions.map(({ id }) => id)).toEqual([replacement.id]);
+    expect(listed.replaced).toEqual([shared]);
   }).pipe(Effect.provide(layer)),
 );
 

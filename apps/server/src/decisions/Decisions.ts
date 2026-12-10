@@ -291,11 +291,11 @@ const make = Effect.gen(function* () {
         const { nowMs, now } = yield* clock;
         const scope = yield* proposedScope(input.threadId, input.scope);
         yield* requireFutureExpiry(input.expiry, nowMs);
-        if (input.replaces !== undefined) {
-          const previous = yield* load(input.replaces, nowMs);
-          if (previous.state !== "confirmed" && previous.state !== "expired")
-            return yield* failure("state");
-        }
+        if (
+          input.replaces !== undefined &&
+          !(yield* inForce(input.threadId)).some(({ id }) => id === input.replaces)
+        )
+          return yield* failure("state");
         return yield* insert(
           {
             text: input.text,
@@ -352,7 +352,21 @@ const make = Effect.gen(function* () {
         SELECT number, payload_json FROM decisions
         WHERE source_thread_id = ${threadId} ORDER BY number
       `.pipe(Effect.mapError(storage));
-      return { decisions: yield* decodeRows(rows, nowMs), scopes };
+      const decisions = yield* decodeRows(rows, nowMs);
+      const replacedNumbers = decisions.flatMap(({ replaces }) =>
+        replaces === undefined ? [] : [numberOf(replaces)],
+      );
+      const replaced =
+        replacedNumbers.length === 0
+          ? []
+          : yield* decodeRows(
+              yield* sql<Row>`
+                SELECT number, payload_json FROM decisions
+                WHERE number IN ${sql.in(replacedNumbers)} ORDER BY number
+              `.pipe(Effect.mapError(storage)),
+              nowMs,
+            );
+      return { decisions, scopes, replaced };
     }),
     inForce,
     promptDelivery: Effect.fn("Decisions.promptDelivery")(function* ({
