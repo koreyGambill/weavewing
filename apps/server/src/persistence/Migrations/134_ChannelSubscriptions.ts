@@ -8,6 +8,4 @@ export default Effect.gen(function* () {
   yield* sql`ALTER TABLE channels ADD COLUMN subscriptions_json TEXT`;
   yield* sql`ALTER TABLE notifications ADD COLUMN event_json TEXT`;
   yield* sql`CREATE TABLE standard_channels (slug TEXT PRIMARY KEY, created_at TEXT NOT NULL)`;
-  yield* sql`CREATE INDEX idx_notifications_channel_thread
-    ON notifications(channel_id, thread_id, channel_sequence)`;
 });
