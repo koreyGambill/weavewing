@@ -1,0 +1,122 @@
+import {
+  threadDesignGroup,
+  threadQuestionAnswerable,
+  type ThreadDesignGroup,
+  type ThreadQuestion,
+  type ThreadWorkspace,
+} from "@weave/contracts";
+
+/** What a timeline row shows for its question ids, in order. */
+export type QuestionRowUnit =
+  | { readonly kind: "question"; readonly id: string; readonly question: ThreadQuestion }
+  | {
+      readonly kind: "design";
+      readonly id: string;
+      readonly group: ThreadDesignGroup;
+      readonly questions: ReadonlyArray<ThreadQuestion>;
+    }
+  | { readonly kind: "missing"; readonly id: string };
+
+/**
+ * The cards a row of question ids shows: one design card per group, where its first id sits,
+ * holding every current choice of the group, and a plain card for any other question. A question
+ * whose group is unknown, as after a handoff, or that is no longer one of its group's choices,
+ * shows as a plain card.
+ */
+export function questionRowUnits(
+  questionIds: ReadonlyArray<string>,
+  workspace: Pick<ThreadWorkspace, "designGroups" | "questions"> | null,
+): ReadonlyArray<QuestionRowUnit> {
+  const shownGroups = new Set<string>();
+  return questionIds.flatMap((id): ReadonlyArray<QuestionRowUnit> => {
+    const question = workspace?.questions.find((entry) => entry.id === id);
+    if (workspace == null || question === undefined) return [{ kind: "missing", id }];
+    const groupId = question.design?.groupId;
+    const design = groupId === undefined ? undefined : threadDesignGroup(workspace, groupId);
+    if (design === undefined || !design.questions.some((entry) => entry.id === id))
+      return [{ kind: "question", id, question }];
+    if (shownGroups.has(design.group.id)) return [];
+    shownGroups.add(design.group.id);
+    return [
+      { kind: "design", id: design.group.id, group: design.group, questions: design.questions },
+    ];
+  });
+}
+
+/** Whether the user has picked an option for this choice, saved or sent. */
+export const designChoicePicked = (question: Pick<ThreadQuestion, "answer">): boolean =>
+  (question.answer?.chosenOptionIds.length ?? 0) > 0;
+
+/** The choice a design card opens on: the first still waiting without a pick, else the first. */
+export function designStartIndex(questions: ReadonlyArray<ThreadQuestion>): number {
+  const index = questions.findIndex(
+    (question) =>
+      threadQuestionAnswerable(question) &&
+      question.sentInMessageId === undefined &&
+      !designChoicePicked(question),
+  );
+  return Math.max(0, index);
+}
+
+/** The stepper over a group's choices, with `index` kept inside the list. */
+export function designStep(count: number, index: number) {
+  const current = Math.min(Math.max(0, index), Math.max(0, count - 1));
+  return {
+    index: current,
+    label: `${current + 1} of ${count}`,
+    previous: current > 0 ? current - 1 : null,
+    next: current < count - 1 ? current + 1 : null,
+  };
+}
+
+/** One option of a design choice, from the question's option and its design fields. */
+export interface DesignOptionView {
+  readonly id: string;
+  readonly title: string;
+  readonly what: string;
+  readonly cost: string | null;
+  readonly why: string | null;
+  readonly marks: ReadonlyArray<string>;
+  readonly recommended: boolean;
+  readonly mockAttachmentId: string | null;
+}
+
+export function designOptions(
+  question: Pick<ThreadQuestion, "options" | "recommendedOptionIds" | "design">,
+): ReadonlyArray<DesignOptionView> {
+  return question.options.map((option) => {
+    const design = question.design?.options.find((entry) => entry.optionId === option.id);
+    return {
+      id: option.id,
+      title: option.label,
+      what: option.description ?? "",
+      cost: design?.cost || null,
+      why: design?.why || null,
+      marks: design?.marks ?? [],
+      recommended: question.recommendedOptionIds.includes(option.id),
+      mockAttachmentId: design?.mockAttachmentId ?? null,
+    };
+  });
+}
+
+/** The option a choice shows first: its pick, else the agent's recommendation, else the first. */
+export function designDefaultOptionId(
+  question: Pick<ThreadQuestion, "options" | "recommendedOptionIds" | "answer">,
+): string | null {
+  return (
+    question.answer?.chosenOptionIds[0] ??
+    question.recommendedOptionIds.find((id) => question.options.some((o) => o.id === id)) ??
+    question.options[0]?.id ??
+    null
+  );
+}
+
+/** What choosing `optionId` makes of the pick: a toggle for many, a single pick or none for one. */
+export function designToggledPick(
+  chosen: ReadonlyArray<string>,
+  optionId: string,
+  multiSelect: boolean,
+): ReadonlyArray<string> {
+  if (chosen.includes(optionId)) return chosen.filter((id) => id !== optionId);
+  return multiSelect ? [...chosen, optionId] : [optionId];
+}

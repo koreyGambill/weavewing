@@ -112,6 +112,15 @@ interface ThreadQuestionCardProps {
   readonly onReveal?: (questionId: string) => void;
   /** Runs once the answer is in the thread's composer. */
   readonly onQueued?: () => void;
+  /** Shows the options in place of the radio or checkbox list, as a design choice does. */
+  readonly renderOptions?: (input: QuestionOptionsSlot) => ReactNode;
+}
+
+/** What a card hands its `renderOptions`: the pick it shows and how to change it. */
+export interface QuestionOptionsSlot {
+  readonly chosenOptionIds: ReadonlyArray<string>;
+  readonly disabled: boolean;
+  readonly onChoose: (chosenOptionIds: ReadonlyArray<string>) => void;
 }
 
 const sameQuestion = Schema.toEquivalence(Schema.NullOr(ThreadQuestion));
@@ -127,6 +136,7 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
     previous.inTimeline === next.inTimeline &&
     previous.onReveal === next.onReveal &&
     previous.onQueued === next.onQueued &&
+    previous.renderOptions === next.renderOptions &&
     sameQuestion(previous.question, next.question) &&
     sameQuestion(previous.replaces ?? null, next.replaces ?? null) &&
     sameSentNotes(previous.sentNotes ?? [], next.sentNotes ?? [])
@@ -147,6 +157,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   sentNotes = [],
   onReveal,
   onQueued,
+  renderOptions,
 }: ThreadQuestionCardProps) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const saveDraft = useSaveQuestionDraft(threadRef, (id, reason) =>
@@ -408,7 +419,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {closed ? null : <CardAge since={question.createdAt} verb="Asked" />}
           {statusControl}
           {nextReference}
-          {question.options.some((option) => option.description) ? (
+          {renderOptions === undefined && question.options.some((option) => option.description) ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -441,7 +452,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           <ChatMarkdown text={question.details} cwd={undefined} threadRef={threadRef} />
         </div>
       ) : null}
-      {question.options.length > 0 ? (
+      {question.options.length > 0 && renderOptions !== undefined ? (
+        renderOptions({
+          chosenOptionIds: shown.chosenOptionIds,
+          disabled: closed || !canAct || !editable,
+          onChoose: choose,
+        })
+      ) : question.options.length > 0 ? (
         <QuestionOptions
           question={question}
           chosenOptionIds={shown.chosenOptionIds}

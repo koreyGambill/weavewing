@@ -2,10 +2,15 @@ import { threadQuestionReplaced } from "@weave/client-runtime/state/thread-quest
 import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import { DesignGroupCard } from "./DesignGroupCard";
+import { questionRowUnits } from "./designGroup.logic";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { threadQuestionElementId } from "./questionReveal";
 
-/** The cards of the questions one `question_ask` call created, where the agent asked them. */
+/**
+ * The cards of the questions one `question_ask` or `design_ask` call created, where the agent
+ * asked them; a design group's choices share one card.
+ */
 export function ThreadQuestionsTimelineRow({
   threadRef,
   questionIds,
@@ -16,28 +21,39 @@ export function ThreadQuestionsTimelineRow({
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
   return (
     <div className="flex min-w-0 flex-col gap-2 px-1 py-0.5">
-      {questionIds.map((id) => {
-        const question = workspace?.questions.find((entry) => entry.id === id);
-        return question ? (
-          <ThreadQuestionCard
-            key={id}
-            question={question}
+      {questionRowUnits(questionIds, workspace ?? null).map((unit) =>
+        unit.kind === "design" && workspace != null ? (
+          <DesignGroupCard
+            key={`group:${unit.id}`}
             threadRef={threadRef}
-            replaces={threadQuestionReplaced(workspace?.questions ?? [], id)}
-            sentNotes={sentNotes.filter((entry) => entry.questionId === id)}
+            workspace={workspace}
+            group={unit.group}
+            questions={unit.questions}
+            sentNotes={sentNotes}
+            inTimeline
+          />
+        ) : unit.kind === "question" ? (
+          <ThreadQuestionCard
+            key={unit.id}
+            question={unit.question}
+            threadRef={threadRef}
+            replaces={threadQuestionReplaced(workspace?.questions ?? [], unit.id)}
+            sentNotes={sentNotes.filter((entry) => entry.questionId === unit.id)}
             inTimeline
           />
         ) : (
           <p
-            key={id}
-            id={threadQuestionElementId(id)}
+            key={unit.id}
+            id={threadQuestionElementId(unit.id)}
             role="status"
             className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
           >
-            {workspace === null ? (error ?? `Loading ${id}…`) : `${id} is no longer available.`}
+            {workspace == null
+              ? (error ?? `Loading ${unit.id}…`)
+              : `${unit.id} is no longer available.`}
           </p>
-        );
-      })}
+        ),
+      )}
     </div>
   );
 }
