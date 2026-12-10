@@ -7,6 +7,7 @@ import {
   type ChannelPostsInput,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { feedLinkPrompt, parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
@@ -620,4 +621,48 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
       settings: expect.objectContaining({ subscriptions: [{ event: "goal-finished" }] }),
     }),
   );
+});
+
+describe("a post video's original", () => {
+  // A missing file on the test server fails to load without the network, which shows Open original.
+  const src = `${window.location.origin}/missing-clip.mp4`;
+  const destination = parseFeedDestination(src)!;
+  const linkDialog = () => page.getByRole("dialog", { name: feedLinkPrompt(destination).title });
+
+  async function failVideo() {
+    const mounted = await mountFeed([feed], [post(1, { title: "Clip", body: `![clip](${src})` })]);
+    await mounted.feed.getByRole("button", { name: `Load video from ${destination.host}` }).click();
+    const original = mounted.feed.getByRole("button", { name: "Open original" });
+    await expect.element(original).toBeVisible();
+    return { ...mounted, original };
+  }
+
+  it.each([
+    ["a click", (link: Locator) => link.click()],
+    ["a Ctrl click", (link: Locator) => link.click({ modifiers: ["Control"] })],
+    ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
+    ["a middle click", (link: Locator) => link.click({ button: "middle" })],
+    [
+      "Enter on the focused button",
+      async (link: Locator) => {
+        (link.element() as HTMLElement).focus();
+        await userEvent.keyboard("{Enter}");
+      },
+    ],
+  ])("asks before %s on Open original opens it", async (_name, activate) => {
+    const mounted = await failVideo();
+    await using _app = mounted.stack;
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    expect(mounted.original.element().closest("a[href]")).toBeNull();
+    await activate(mounted.original);
+    await expect.element(linkDialog()).toBeVisible();
+    expect(linkDialog().element().textContent).toContain(src);
+    expect(opened).not.toHaveBeenCalled();
+    await linkDialog().getByRole("button", { name: "Cancel" }).click();
+    await expect.element(linkDialog()).not.toBeInTheDocument();
+    expect(opened).not.toHaveBeenCalled();
+    await activate(mounted.original);
+    await linkDialog().getByRole("button", { name: "Open" }).click();
+    expect(opened).toHaveBeenCalledExactlyOnceWith(src, "_blank", "noopener,noreferrer");
+  });
 });

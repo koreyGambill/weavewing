@@ -4,6 +4,7 @@ import {
   type FeedDestination,
 } from "@weave/shared/feedLinkDestination";
 
+import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -13,6 +14,20 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { toastManager } from "../ui/toast";
+
+/** Opens a confirmed Feed link outside the app: the desktop shell, or a new browser tab. */
+export function openFeedLink(url: string) {
+  void readLocalApi()
+    ?.shell.openExternal(url)
+    .catch((error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: "Could not open link",
+        ...(error instanceof Error ? { description: error.message } : {}),
+      });
+    });
+}
 
 /** Names a post link's real destination and opens it only on Open. */
 export function FeedLinkDialog({

@@ -9,6 +9,7 @@ import { act, render } from "../../../test/render";
 import { useCommandPalettePopupMount } from "../../commandPaletteStore";
 import type { ComposerImageAttachment } from "../../composerDraftStore";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
+import { UntrustedMediaContext } from "../media/OpenMediaLink";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
 const PIXEL =
@@ -47,6 +48,47 @@ function PalettePopupMarker() {
 }
 
 describe("ExpandedImageDialog", () => {
+  // Open original shows when the image cannot load, so these previews have no source.
+  const unloadable = (
+    <ExpandedImageDialog
+      preview={{
+        images: [{ src: null, name: "chart.png", originalUrl: "https://media.example/chart.png" }],
+        index: 0,
+      }}
+      onClose={() => undefined}
+    />
+  );
+
+  it("links a chat image's original straight to a new tab", async () => {
+    await using _screen = await render(unloadable, { router: false });
+    const original = page.getByRole("link", { name: "Open original" });
+    await expect.element(original).toHaveAttribute("href", "https://media.example/chart.png");
+    await expect.element(original).toHaveAttribute("target", "_blank");
+  });
+
+  it("asks before an untrusted image's original opens", async () => {
+    await using _screen = await render(
+      <UntrustedMediaContext value>{unloadable}</UntrustedMediaContext>,
+      { router: false },
+    );
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const original = page.getByRole("button", { name: "Open original" });
+    expect(original.element().closest("a[href]")).toBeNull();
+    const prompt = page.getByRole("dialog", { name: "media.example" });
+    await original.click({ button: "middle" });
+    await expect.element(prompt).toBeVisible();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(prompt).not.toBeInTheDocument();
+    await original.click({ modifiers: ["Control"] });
+    expect(opened).not.toHaveBeenCalled();
+    await prompt.getByRole("button", { name: "Open" }).click();
+    expect(opened).toHaveBeenCalledExactlyOnceWith(
+      "https://media.example/chart.png",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
   it.each([
     { opener: "mouse", focusVisible: false },
     { opener: "keyboard", focusVisible: true },

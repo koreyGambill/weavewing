@@ -108,6 +108,7 @@ import {
   type ExpandedImagePreview,
 } from "./chat/ExpandedImagePreview";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { UntrustedMediaContext } from "./media/OpenMediaLink";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
@@ -2075,31 +2076,33 @@ function ChatMarkdown({
       data-streaming={componentState.isStreaming ? "" : undefined}
       onCopy={handleCopy}
     >
-      <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-          <Fragment key={index}>
-            {markBlocks && index > 0 ? (
-              <span hidden data-markdown-block={firstBlockIndex + index} />
-            ) : null}
-            <MarkdownSource
-              text={source}
-              remarkPlugins={remarkPlugins}
-              rehypePlugins={
-                parseRawHtml && !props.untrustedContent
-                  ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
-                  : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
-              }
-              shared={!uncachedPlugins}
-              // Every block before the last is finished, so its parse can be reused.
-              cache={!props.isStreaming || index < blocks.length - 1}
-            />
-          </Fragment>
-        ))}
-      </ChatMarkdownRendererContext>
-      {localMediaPreview ? (
-        <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
-      ) : null}
+      <UntrustedMediaContext value={props.untrustedContent === true}>
+        <ChatMarkdownRendererContext value={componentState}>
+          {blocks.map((source, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
+            <Fragment key={index}>
+              {markBlocks && index > 0 ? (
+                <span hidden data-markdown-block={firstBlockIndex + index} />
+              ) : null}
+              <MarkdownSource
+                text={source}
+                remarkPlugins={remarkPlugins}
+                rehypePlugins={
+                  parseRawHtml && !props.untrustedContent
+                    ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
+                    : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
+                }
+                shared={!uncachedPlugins}
+                // Every block before the last is finished, so its parse can be reused.
+                cache={!props.isStreaming || index < blocks.length - 1}
+              />
+            </Fragment>
+          ))}
+        </ChatMarkdownRendererContext>
+        {localMediaPreview ? (
+          <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
+        ) : null}
+      </UntrustedMediaContext>
     </Root>
   );
 }
