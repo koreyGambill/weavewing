@@ -164,6 +164,15 @@ function buildTreeEntries(
   return { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths };
 }
 
+// Blurring would drop focus to the page, where typing reaches the chat composer.
+function focusTreeOrPanel(panel: HTMLElement | null) {
+  if (!panel) return;
+  const row = panel
+    .querySelector(FILE_TREE_TAG_NAME)
+    ?.shadowRoot?.querySelector<HTMLElement>('[data-item-path][tabindex="0"], [data-item-path]');
+  (row ?? panel).focus({ preventScroll: true });
+}
+
 export default function FileBrowserPanel({
   environmentId,
   cwd,
@@ -384,15 +393,21 @@ export default function FileBrowserPanel({
     );
   };
   const panelRef = useRef<HTMLDivElement>(null);
+  const focusTreeAfterSearchRef = useRef(false);
   const closeSearch = () => {
     setQuery("");
     search.close();
-    // Blurring would drop focus to the page, where typing reaches the chat composer.
-    panelRef.current
-      ?.querySelector(FILE_TREE_TAG_NAME)
-      ?.shadowRoot?.querySelector<HTMLElement>('[data-item-path][tabindex="0"], [data-item-path]')
-      ?.focus({ preventScroll: true });
+    // A search with no matches has unmounted the tree, so focus waits for it to remount.
+    if (hasNoSearchMatches) focusTreeAfterSearchRef.current = true;
+    else focusTreeOrPanel(panelRef.current);
   };
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus into the tree once closing a matchless search has remounted it
+  useEffect(() => {
+    if (hasNoSearchMatches || !focusTreeAfterSearchRef.current) return;
+    focusTreeAfterSearchRef.current = false;
+    // FileTree renders its rows only after a second commit that stores its host element.
+    queueMicrotask(() => focusTreeOrPanel(panelRef.current));
+  }, [hasNoSearchMatches]);
   useImperativeHandle(ref, () => ({
     selectedFolder: () =>
       newFilesTabRoot({
@@ -593,7 +608,8 @@ export default function FileBrowserPanel({
   return (
     <div
       ref={panelRef}
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col bg-background outline-none"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {

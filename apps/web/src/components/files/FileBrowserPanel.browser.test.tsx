@@ -296,6 +296,31 @@ describe("FileBrowserPanel", () => {
     });
   });
 
+  it("Escape in a file search with no matches returns focus to the tree once it remounts", async () => {
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+
+    await userEvent.click(page.getByRole("searchbox", { name: "Search repo files" }));
+    await userEvent.keyboard("zzzz");
+    await expect.element(page.getByText("No matching files.")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await vi.waitFor(() => {
+      const host = document.activeElement;
+      expect(host?.shadowRoot?.activeElement?.hasAttribute("data-item-path")).toBe(true);
+    });
+  });
+
   it("keeps expanded folders when the panel remounts", async () => {
     const panel = () => (
       <FileBrowserPanel
