@@ -2,6 +2,7 @@ import { createRef } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
 import { act, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
@@ -117,5 +118,73 @@ describe("dialog initial focus", () => {
     });
 
     await expect.element(page.getByRole("dialog")).toHaveFocus();
+  });
+});
+
+describe("dialog stacking", () => {
+  const layer = (element: Element | null) =>
+    Number(
+      getComputedStyle(
+        element!.closest('[data-slot="dialog-viewport"], [role="presentation"]') ?? element!,
+      ).zIndex,
+    );
+  // Outer dialogs turn aria-hidden once a nested one opens, so viewports are found by title text.
+  const viewportOf = (title: string) =>
+    [...document.querySelectorAll('[data-slot="dialog-viewport"]')].find(
+      (viewport) => viewport.querySelector('[data-slot="dialog-title"]')?.textContent === title,
+    ) ?? null;
+  const backdropBefore = (viewport: Element | null) => {
+    let node = viewport?.previousElementSibling ?? null;
+    while (node && node.getAttribute("data-slot") !== "dialog-backdrop")
+      node = node.previousElementSibling;
+    return node;
+  };
+
+  it("keeps a dialog inside Settings below a root confirmation", async () => {
+    resetConfirmDialogForTests();
+    await using _screen = await render(
+      <>
+        <Dialog open>
+          <DialogPopup>
+            <DialogTitle>Settings</DialogTitle>
+            <Dialog open>
+              <DialogPopup>
+                <DialogTitle>Edit task</DialogTitle>
+              </DialogPopup>
+            </Dialog>
+          </DialogPopup>
+        </Dialog>
+        <ConfirmDialogHost />
+      </>,
+    );
+    await expect.element(page.getByText("Edit task")).toBeVisible();
+    await act(() => {
+      void requestConfirmDialog("Rotate the secret?");
+    });
+    const confirm = page.getByRole("alertdialog");
+    await expect.element(confirm).toBeVisible();
+    const nested = viewportOf("Edit task");
+    expect(layer(nested)).toBeLessThanOrEqual(layer(confirm.element()));
+    expect(layer(backdropBefore(nested))).toBeLessThanOrEqual(layer(confirm.element()));
+  });
+
+  it("raises a dialog opened inside the media viewer above it, backdrop and all", async () => {
+    await using _screen = await render(
+      <Dialog open>
+        <DialogPopup variant="media">
+          <DialogTitle>Image</DialogTitle>
+          <Dialog open>
+            <DialogPopup>
+              <DialogTitle>Open link?</DialogTitle>
+            </DialogPopup>
+          </Dialog>
+        </DialogPopup>
+      </Dialog>,
+    );
+    await expect.element(page.getByText("Open link?")).toBeVisible();
+    const media = viewportOf("Image");
+    const nested = viewportOf("Open link?");
+    expect(layer(nested)).toBeGreaterThan(layer(media));
+    expect(layer(backdropBefore(nested))).toBeGreaterThan(layer(media));
   });
 });
