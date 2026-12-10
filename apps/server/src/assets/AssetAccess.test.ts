@@ -938,6 +938,46 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("versions a workspace preview by its own file, not by its sibling assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-workspace-revision-" });
+      const htmlPath = path.join(root, "report.html");
+      const cssPath = path.join(root, "report.css");
+      const imagePath = path.join(root, "chart.png");
+      yield* fs.writeFileString(htmlPath, '<link rel="stylesheet" href="report.css">');
+      yield* fs.writeFileString(cssPath, "body { color: red; }");
+      yield* fs.writeFileString(imagePath, "image bytes");
+      for (const filePath of [htmlPath, cssPath, imagePath]) {
+        yield* Effect.promise(() => NodeFSP.utimes(filePath, 1_000, 1_000));
+      }
+      const issue = (filePath: string) =>
+        issueAssetUrl({
+          resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: filePath },
+          workspaceRoot: root,
+        });
+      const html = yield* issue(htmlPath);
+      const image = yield* issue(imagePath);
+      expect(html.fileRevision).toEqual(expect.any(String));
+      expect(image.fileRevision).toEqual(expect.any(String));
+
+      yield* TestClock.adjust("1 minute");
+      const renewed = yield* issue(htmlPath);
+      expect(renewed.relativeUrl).not.toBe(html.relativeUrl);
+      expect(renewed.fileRevision).toBe(html.fileRevision);
+
+      yield* fs.writeFileString(cssPath, "body { color: blue; }");
+      yield* Effect.promise(() => NodeFSP.utimes(cssPath, 2_000, 2_000));
+      expect((yield* issue(htmlPath)).fileRevision).toBe(html.fileRevision);
+
+      yield* fs.writeFileString(htmlPath, "<p>Edited</p>");
+      yield* Effect.promise(() => NodeFSP.utimes(htmlPath, 2_000, 2_000));
+      expect((yield* issue(htmlPath)).fileRevision).not.toBe(html.fileRevision);
+      expect((yield* issue(imagePath)).fileRevision).toBe(image.fileRevision);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps in-place edits readable but requires a new URL after atomic replacement", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

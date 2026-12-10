@@ -57,7 +57,13 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { mediaFileReference } from "@weave/client-runtime/media-reference";
-import { FolderTree, Globe2, SquareArrowOutUpRightIcon, WrapTextIcon } from "lucide-react";
+import {
+  FolderTree,
+  Globe2,
+  RotateCwIcon,
+  SquareArrowOutUpRightIcon,
+  WrapTextIcon,
+} from "lucide-react";
 import { OutsideEditAccess } from "./OutsideEditAccess";
 import { hostEditState } from "./OutsideEditAccess.logic";
 import * as Schema from "effect/Schema";
@@ -293,6 +299,8 @@ export function WorkspaceBrowserPreview(props: {
   readonly workspaceRoot: string;
   readonly title: string;
   readonly workspaceMutationId: string | null;
+  /** Bumped by Reload page, since a page's sibling CSS or JS can change without its revision. */
+  readonly refreshRevision?: number;
 }) {
   const pdf = isPdfPreviewFile(props.absolutePath);
   const resource = workspaceAssetResource({
@@ -343,7 +351,7 @@ export function WorkspaceBrowserPreview(props: {
   return (
     <BrowserDocumentFrame
       src={`${assetUrl.url}${revisionSuffix}`}
-      documentKey={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}:${revision}`}
+      documentKey={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}:${revision}:${props.refreshRevision ?? 0}`}
       documentId={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`}
       title={props.title}
       pdf={pdf}
@@ -1663,6 +1671,7 @@ export default function FilePreviewPanel({
     headerActions.find !== null ||
     (canToggleRendered && renderedMode !== null) ||
     showsRawText ||
+    (renderBrowserFile && isHtml) ||
     canOpenInBrowser;
   const explorerShown = explorerOpen && headerActions.explorer?.disabledReason === null;
   const { copyToClipboard: copyPath, isCopied: pathCopied } = useCopyToClipboard({
@@ -1971,6 +1980,14 @@ export default function FilePreviewPanel({
               )}
             </FileSurfaceAction>
           ) : null}
+          {renderBrowserFile && isHtml ? (
+            <FileSurfaceAction
+              label="Reload page"
+              onPress={() => setFileRefreshRevision((value) => value + 1)}
+            >
+              <RotateCwIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction label="Open file in preview browser" onPress={handleOpenInBrowser}>
               <Globe2 className="size-3.5" />
@@ -2120,6 +2137,7 @@ export default function FilePreviewPanel({
               workspaceRoot={cwd}
               title={relativePath}
               workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview

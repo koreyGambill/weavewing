@@ -848,6 +848,7 @@ function htmlPreview(
   url: string,
   fileRevision: string,
   waiting = false,
+  path = "/home/reader/mock.html",
 ) {
   state.assetUrl = {
     _tag: "Success",
@@ -856,7 +857,7 @@ function htmlPreview(
     fileRevision,
     ...(waiting ? { waiting: true } : {}),
   };
-  return filePreview("/home/reader/mock.html", workspaceMutationId);
+  return filePreview(path, workspaceMutationId);
 }
 
 async function probeFrame(frame: HTMLIFrameElement, message: object = {}) {
@@ -877,29 +878,37 @@ async function probeFrame(frame: HTMLIFrameElement, message: object = {}) {
 }
 
 describe("HTML file previews", () => {
-  it("keeps an unchanged page loaded and scrolled while the thread changes the workspace", async () => {
-    using _settings = setup();
-    const opened = htmlPageUrl();
-    await using screen = await render(htmlPreview("mutation-1", opened, "revision-1"));
-    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
-    const frame = screen.container.querySelector("iframe")!;
-    const loaded = await probeFrame(frame, { scrollTo: 1500 });
-    expect((await probeFrame(frame)).scrollY).toBe(1500);
+  it.each([
+    ["outside the project", "/home/reader/mock.html"],
+    ["inside the project", "reports/mock.html"],
+  ])(
+    "keeps an unchanged page %s loaded and scrolled while the thread changes the workspace",
+    async (_where, path) => {
+      using _settings = setup();
+      const opened = htmlPageUrl();
+      const preview = (mutation: string, url: string, waiting = false) =>
+        htmlPreview(mutation, url, "revision-1", waiting, path);
+      await using screen = await render(preview("mutation-1", opened));
+      await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+      const frame = screen.container.querySelector("iframe")!;
+      const loaded = await probeFrame(frame, { scrollTo: 1500 });
+      expect((await probeFrame(frame)).scrollY).toBe(1500);
 
-    // An agent finishes a command elsewhere: the URL is re-minted for the same file revision.
-    await screen.rerender(htmlPreview("mutation-2", opened, "revision-1", true));
-    await screen.rerender(htmlPreview("mutation-2", htmlPageUrl(" "), "revision-1"));
-    await screen.rerender(htmlPreview("mutation-3", htmlPageUrl("  "), "revision-1"));
+      // An agent finishes a command elsewhere: the URL is re-minted for the same file revision.
+      await screen.rerender(preview("mutation-2", opened, true));
+      await screen.rerender(preview("mutation-2", htmlPageUrl(" ")));
+      await screen.rerender(preview("mutation-3", htmlPageUrl("  ")));
 
-    expect(screen.container.querySelector("iframe"), "the unchanged page was remounted").toBe(
-      frame,
-    );
-    expect(frame.getAttribute("src")?.startsWith(opened)).toBe(true);
-    expect(await probeFrame(frame), "the unchanged page reloaded").toEqual({
-      ...loaded,
-      scrollY: 1500,
-    });
-  });
+      expect(screen.container.querySelector("iframe"), "the unchanged page was remounted").toBe(
+        frame,
+      );
+      expect(frame.getAttribute("src")?.startsWith(opened)).toBe(true);
+      expect(await probeFrame(frame), "the unchanged page reloaded").toEqual({
+        ...loaded,
+        scrollY: 1500,
+      });
+    },
+  );
 
   it("loads the new page when the file itself changes", async () => {
     using _settings = setup();
@@ -913,6 +922,23 @@ describe("HTML file previews", () => {
       expect(
         screen.container.querySelector("iframe")?.getAttribute("src")?.startsWith(edited),
       ).toBe(true),
+    );
+  });
+
+  it("reloads an unchanged page on request, for edits to the assets beside it", async () => {
+    using _settings = setup();
+    await using screen = await render(
+      htmlPreview("mutation-1", htmlPageUrl(), "revision-1", false, "reports/mock.html"),
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+    const loaded = await probeFrame(screen.container.querySelector("iframe")!);
+
+    await userEvent.click(screen.getByRole("button", { name: "Reload page" }));
+
+    await vi.waitFor(async () =>
+      expect((await probeFrame(screen.container.querySelector("iframe")!)).loadId).not.toBe(
+        loaded.loadId,
+      ),
     );
   });
 });
