@@ -38,6 +38,7 @@ const composer = (prompt: string) =>
     threadContexts: [],
     environmentContexts: [],
     waitingItems: [],
+    pageAnswers: [],
     artifactAnswers: [],
     replyTo: null,
     modelSelectionByProvider: {},

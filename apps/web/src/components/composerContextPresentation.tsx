@@ -6,6 +6,7 @@ import type {
   EnvironmentContextRecord,
   ArtifactAnswerContextRecord,
   WaitingItemContextRecord,
+  PageAnswerContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
 } from "@weave/contracts";
@@ -39,6 +40,7 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { WaitingItemChip } from "./waiting/WaitingItemChip";
+import { PageAnswerChip } from "./chat/PageAnswerChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -70,6 +72,7 @@ export type ComposerDraftContextRecord =
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord }
   | { kind: "waiting-item"; record: WaitingItemContextRecord }
+  | { kind: "page-answer"; record: PageAnswerContextRecord }
   | { kind: "artifact-answer"; record: ArtifactAnswerContextRecord };
 
 export {
@@ -97,6 +100,7 @@ export function composerContextRecordsFromDraft(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   waitingItems?: ReadonlyArray<WaitingItemContextRecord>;
+  pageAnswers?: ReadonlyArray<PageAnswerContextRecord>;
   artifactAnswers?: ReadonlyArray<ArtifactAnswerContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
@@ -139,6 +143,9 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.waitingItems ?? []) {
     records.set(record.contextId, { kind: "waiting-item", record });
+  }
+  for (const record of input.pageAnswers ?? []) {
+    records.set(record.contextId, { kind: "page-answer", record });
   }
   for (const record of input.artifactAnswers ?? []) {
     records.set(record.contextId, { kind: "artifact-answer", record });
@@ -392,6 +399,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "environment",
     "artifact-answer",
     "waiting-item",
+    "page-answer",
   ],
   handlers: [
     {
@@ -400,6 +408,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "waiting-item" ? (
           <WaitingItemChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "page-answer",
+      canRender: (entry) => entry.kind === "page-answer",
+      render: (entry, context) =>
+        entry.kind === "page-answer" ? (
+          <PageAnswerChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

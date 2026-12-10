@@ -12,6 +12,7 @@ import { observeResize } from "~/lib/observeResize";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useStagePageAnswer } from "./pageAnswerComposer";
 
 export function HtmlRenderDialog(props: {
   readonly src: string;
@@ -20,6 +21,7 @@ export function HtmlRenderDialog(props: {
   readonly onClose: () => void;
 }) {
   const { title } = props.htmlRender;
+  const stageAnswer = useStagePageAnswer(props.threadRef, props.htmlRender);
   const [zoom, setZoom] = useState(1);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
@@ -66,6 +68,7 @@ export function HtmlRenderDialog(props: {
                   threadRef={props.threadRef}
                   className="block size-full"
                   onContentHeight={setContentHeight}
+                  onAnswer={stageAnswer}
                 />
               </div>
             </div>

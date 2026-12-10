@@ -596,7 +596,7 @@ function ComposerContextReferenceNodeView({ node, deleteNode }: NodeViewProps) {
         label={label}
       />
       {/* Answer and Discuss chips are easy to miss as text, so they carry their own way out. */}
-      {kind === "artifact-answer" || kind === "waiting-item" ? (
+      {kind === "artifact-answer" || kind === "waiting-item" || kind === "page-answer" ? (
         <Button
           size="icon-micro"
           variant="ghost-muted"

@@ -407,6 +407,11 @@ export function htmlRenderResult(id: string | number) {
   return { jsonrpc: "2.0", id, result: {} } as const;
 }
 
+/** A refused request; the page's `weave.answer` promise rejects with `message`. */
+export function htmlRenderError(id: string | number, message: string) {
+  return { jsonrpc: "2.0", id, error: { code: -32000, message } } as const;
+}
+
 const THEME_FRAGMENT_KEY = "weave-theme";
 
 export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {

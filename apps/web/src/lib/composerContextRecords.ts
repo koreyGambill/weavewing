@@ -11,6 +11,7 @@ import type {
   EnvironmentContextRecord,
   WaitingItemContextRecord,
   ArtifactAnswerContextRecord,
+  PageAnswerContextRecord,
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
@@ -232,6 +233,27 @@ export function waitingItemReference(record: WaitingItemContextRecord): Composer
   return { kind: "waiting-item", contextId: record.contextId, label: record.label };
 }
 
+export function pageAnswerReference(record: PageAnswerContextRecord): ComposerContextReference {
+  return { kind: "page-answer", contextId: record.contextId, label: record.label };
+}
+
+/** Keyed by the page, so a page's next answer replaces its last one in the composer. */
+export function pageAnswerContextRecord(input: {
+  readonly pageAttachmentId: string;
+  readonly title: string;
+  readonly text: string;
+}): PageAnswerContextRecord {
+  return {
+    version: 1,
+    kind: "page-answer",
+    contextId: toKindScopedComposerContextId("page-answer", input.pageAttachmentId),
+    label: sanitizeComposerContextLabel(input.title, "page-answer"),
+    pageAttachmentId: input.pageAttachmentId,
+    title: input.title,
+    text: input.text,
+  };
+}
+
 export function artifactAnswerReference(
   record: ArtifactAnswerContextRecord,
 ): ComposerContextReference {
@@ -399,6 +421,7 @@ export function buildMessageContext(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   waitingItems?: ReadonlyArray<WaitingItemContextRecord>;
+  pageAnswers?: ReadonlyArray<PageAnswerContextRecord>;
   artifactAnswers?: ReadonlyArray<ArtifactAnswerContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
@@ -416,6 +439,7 @@ export function buildMessageContext(input: {
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.waitingItems ?? []),
+    ...(input.pageAnswers ?? []),
     ...(input.artifactAnswers ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>

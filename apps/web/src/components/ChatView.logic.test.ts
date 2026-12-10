@@ -134,6 +134,7 @@ describe("deriveComposerSendState", () => {
       threadContexts: [],
       environmentContexts: [],
       waitingItems: [],
+      pageAnswers: [],
       artifactAnswers: [],
     };
     const state = (artifactAnswers: ReadonlyArray<unknown>) =>
@@ -1285,6 +1286,7 @@ describe("snapshotComposerSend", () => {
       threadContexts: [],
       environmentContexts: [],
       waitingItems: [],
+      pageAnswers: [],
       artifactAnswers: answers,
       replyTo: null,
     });
@@ -1325,6 +1327,7 @@ describe("snapshotComposerSend", () => {
       threadContexts: [],
       environmentContexts: [],
       waitingItems: [],
+      pageAnswers: [],
       artifactAnswers: [],
       replyTo,
     });

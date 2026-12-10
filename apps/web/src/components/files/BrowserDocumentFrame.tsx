@@ -8,10 +8,12 @@ import {
 } from "@weave/contracts";
 import {
   type HtmlRenderShortcut,
+  htmlRenderError,
   htmlRenderShortcutsMessage,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderResult,
+  readHtmlRenderAnswerRequest,
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
@@ -38,6 +40,7 @@ import type { PdfViewState } from "./PdfViewer";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import type { StagePageAnswer } from "~/components/chat/pageAnswerComposer";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
@@ -51,7 +54,7 @@ import { AGENT_HTML_SANDBOX } from "@weave/shared/weavewingOutbound";
  * so only commands that change what the reader sees are here, never one that
  * changes a thread.
  */
-const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+export const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "commandPalette.toggle",
   "search.toggle",
   "filePicker.toggle",
@@ -198,6 +201,8 @@ export function HtmlRenderDocument(props: {
   readonly onContentHeight?: (height: number) => void;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /** Takes the page's `weave.answer` text; only a frame that knows its thread passes it. */
+  readonly onAnswer?: StagePageAnswer | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -289,6 +294,21 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
+  const lastAnswerAt = useRef(Number.NEGATIVE_INFINITY);
+  // A page stages text only from the reader's own click in it, at most once a second.
+  const answerRefusal = (
+    frame: HTMLIFrameElement,
+    answer: NonNullable<ReturnType<typeof readHtmlRenderAnswerRequest>>,
+  ): string | null => {
+    if (props.onAnswer === undefined) return "Adding to the composer is not available here.";
+    if (document.activeElement !== frame || navigator.userActivation?.isActive !== true)
+      return "weave.answer works only from a click on the page.";
+    const now = Date.now();
+    if (now - lastAnswerAt.current < 1_000) return "Wait a second before adding again.";
+    const refusal = props.onAnswer("rejected" in answer ? answer : { text: answer.text });
+    if (refusal === null) lastAnswerAt.current = now;
+    return refusal;
+  };
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
@@ -296,6 +316,15 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      return;
+    }
+    const answer = readHtmlRenderAnswerRequest(event.data);
+    if (answer !== undefined) {
+      const refusal = answerRefusal(frame, answer);
+      frame.contentWindow?.postMessage(
+        refusal === null ? htmlRenderResult(answer.id) : htmlRenderError(answer.id, refusal),
+        "*",
+      );
       return;
     }
     if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;

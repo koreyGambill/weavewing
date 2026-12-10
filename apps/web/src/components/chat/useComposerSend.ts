@@ -615,6 +615,7 @@ export function useComposerSend(input: ComposerSendInput) {
                   threadContexts: context.threadContexts,
                   environmentContexts: context.environmentContexts,
                   waitingItems: discussRecordsForSend(context.waitingItems),
+                  pageAnswers: context.pageAnswers,
                   artifactAnswers: context.artifactAnswers,
                   attachments: [],
                   trackedAnswer: { text: promptAtSend, draft: answerDraft },
@@ -673,6 +674,7 @@ export function useComposerSend(input: ComposerSendInput) {
         sendCtx.threadContexts.length > 0 ||
         sendCtx.environmentContexts.length > 0 ||
         sendCtx.waitingItems.length > 0 ||
+        sendCtx.pageAnswers.length > 0 ||
         sendCtx.artifactAnswers.length > 0 ||
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo
       ) {
@@ -762,6 +764,7 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
       waitingItems: draftWaitingItems,
+      pageAnswers: composerPageAnswers,
       artifactAnswers: composerArtifactAnswers,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
@@ -840,6 +843,7 @@ export function useComposerSend(input: ComposerSendInput) {
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
           waitingItems: composerWaitingItems,
+          pageAnswers: composerPageAnswers,
           artifactAnswers: composerArtifactAnswers,
           replyTo,
         },
@@ -863,6 +867,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
         waitingItems: composerWaitingItems,
+        pageAnswers: composerPageAnswers,
         artifactAnswers: composerArtifactAnswers,
       }),
     });
@@ -876,6 +881,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       composerWaitingItems.length === 0 &&
+      composerPageAnswers.length === 0 &&
       composerArtifactAnswers.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
@@ -934,6 +940,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       composerWaitingItems.length === 0 &&
+      composerPageAnswers.length === 0 &&
       composerArtifactAnswers.length === 0 &&
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
@@ -983,6 +990,7 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
       waitingItems: composerWaitingItems,
+      pageAnswers: composerPageAnswers,
       artifactAnswers: composerArtifactAnswers,
       replyTo,
     });
@@ -995,6 +1003,7 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
       waitingItems: composerWaitingItemsSnapshot,
+      pageAnswers: composerPageAnswersSnapshot,
       artifactAnswers: composerArtifactAnswersSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
@@ -1037,6 +1046,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         waitingItems: composerWaitingItemsSnapshot,
+        pageAnswers: composerPageAnswersSnapshot,
         artifactAnswers: composerArtifactAnswersSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({

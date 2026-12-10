@@ -27,6 +27,7 @@ import {
   EnvironmentContextRecord,
   ArtifactAnswerContextRecord,
   WaitingItemContextRecord,
+  PageAnswerContextRecord,
   TrackedAskId,
   TrackedQuestion,
   type OrchestrationV2ContextCarry,
@@ -105,6 +106,7 @@ import {
   environmentContextReference,
   artifactAnswerReference,
   waitingItemReference,
+  pageAnswerReference,
 } from "./lib/composerContextRecords";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
@@ -127,6 +129,7 @@ const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 const isWaitingItemContextRecord = Schema.is(WaitingItemContextRecord);
+const isPageAnswerContextRecord = Schema.is(PageAnswerContextRecord);
 const isArtifactAnswerContextRecord = Schema.is(ArtifactAnswerContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
@@ -483,6 +486,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   waitingItems: Schema.optionalKey(Schema.Array(WaitingItemContextRecord)),
+  pageAnswers: Schema.optionalKey(Schema.Array(PageAnswerContextRecord)),
   trackedAnswer: Schema.optionalKey(TrackedAnswerDraft),
   artifactAnswers: Schema.optionalKey(Schema.Array(ArtifactAnswerContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
@@ -620,6 +624,8 @@ export interface ComposerThreadDraftState {
   environmentContexts: EnvironmentContextRecord[];
   /** Discuss references to items waiting on the user, such as a question or task. */
   waitingItems: WaitingItemContextRecord[];
+  /** Text pages shown with `html_render` handed to the composer, one per page. */
+  pageAnswers: PageAnswerContextRecord[];
   trackedAnswer?: TrackedAnswerDraft | undefined;
   artifactAnswers: ArtifactAnswerContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
@@ -653,6 +659,7 @@ export function composerDraftHasUserContent(
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
     draft.waitingItems.length > 0 ||
+    draft.pageAnswers.length > 0 ||
     (draft.trackedAnswer?.discuss.length ?? 0) > 0 ||
     draft.artifactAnswers.length > 0 ||
     draft.replyTo !== null
@@ -941,6 +948,10 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<WaitingItemContextRecord>,
   ) => void;
+  setPageAnswers: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<PageAnswerContextRecord>,
+  ) => void;
   setTrackedAnswer: (
     threadRef: ComposerThreadTarget,
     tracking: TrackedAnswerDraft | undefined,
@@ -1068,6 +1079,7 @@ const EMPTY_REVIEW_COMMENTS: ReviewCommentContext[] = [];
 const EMPTY_THREAD_CONTEXTS: ThreadContextRecord[] = [];
 const EMPTY_ENVIRONMENT_CONTEXTS: EnvironmentContextRecord[] = [];
 const EMPTY_WAITING_ITEMS: WaitingItemContextRecord[] = [];
+const EMPTY_PAGE_ANSWERS: PageAnswerContextRecord[] = [];
 const EMPTY_ARTIFACT_ANSWERS: ArtifactAnswerContextRecord[] = [];
 Object.freeze(EMPTY_IMAGES);
 Object.freeze(EMPTY_FILES);
@@ -1078,6 +1090,7 @@ Object.freeze(EMPTY_REVIEW_COMMENTS);
 Object.freeze(EMPTY_THREAD_CONTEXTS);
 Object.freeze(EMPTY_ENVIRONMENT_CONTEXTS);
 Object.freeze(EMPTY_WAITING_ITEMS);
+Object.freeze(EMPTY_PAGE_ANSWERS);
 Object.freeze(EMPTY_ARTIFACT_ANSWERS);
 const EMPTY_MODEL_SELECTION_BY_PROVIDER: Partial<Record<ProviderDriverKind, ModelSelection>> =
   Object.freeze({});
@@ -1099,6 +1112,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   threadContexts: EMPTY_THREAD_CONTEXTS,
   environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
   waitingItems: EMPTY_WAITING_ITEMS,
+  pageAnswers: EMPTY_PAGE_ANSWERS,
   artifactAnswers: EMPTY_ARTIFACT_ANSWERS,
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
@@ -1120,6 +1134,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     threadContexts: [],
     environmentContexts: [],
     waitingItems: [],
+    pageAnswers: [],
     trackedAnswer: undefined,
     artifactAnswers: [],
     replyTo: null,
@@ -1238,6 +1253,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
     draft.waitingItems.length === 0 &&
+    draft.pageAnswers.length === 0 &&
     draft.trackedAnswer === undefined &&
     draft.artifactAnswers.length === 0 &&
     draft.replyTo === null &&
@@ -2512,6 +2528,9 @@ function normalizePersistedDraftsByThreadId(
     const waitingItems = Array.isArray(draftCandidate.waitingItems)
       ? draftCandidate.waitingItems.filter(isWaitingItemContextRecord)
       : [];
+    const pageAnswers = Array.isArray(draftCandidate.pageAnswers)
+      ? draftCandidate.pageAnswers.filter(isPageAnswerContextRecord)
+      : [];
     const trackedAnswer = Option.getOrUndefined(
       decodeTrackedAnswerDraft(draftCandidate.trackedAnswer),
     );
@@ -2637,6 +2656,7 @@ function normalizePersistedDraftsByThreadId(
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(waitingItems.length > 0 ? { waitingItems } : {}),
+      ...(pageAnswers.length > 0 ? { pageAnswers } : {}),
       ...(trackedAnswer
         ? { trackedAnswer: { ...trackedAnswer, discuss: [...trackedAnswer.discuss] } }
         : {}),
@@ -2682,6 +2702,7 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.threadContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
     (draft.waitingItems?.length ?? 0) > 0 ||
+    (draft.pageAnswers?.length ?? 0) > 0 ||
     (draft.trackedAnswer?.discuss.length ?? 0) > 0 ||
     (draft.artifactAnswers?.length ?? 0) > 0 ||
     draft.replyTo !== undefined
@@ -2823,6 +2844,9 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.waitingItems.length > 0
         ? { waitingItems: draft.waitingItems.map((record) => ({ ...record })) }
+        : {}),
+      ...(draft.pageAnswers.length > 0
+        ? { pageAnswers: draft.pageAnswers.map((record) => ({ ...record })) }
         : {}),
       ...(draft.trackedAnswer
         ? {
@@ -3106,6 +3130,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
       ...(persistedDraft.waitingItems ?? []).map(waitingItemReference),
+      ...(persistedDraft.pageAnswers ?? []).map(pageAnswerReference),
       ...(persistedDraft.artifactAnswers ?? []).map(artifactAnswerReference),
       ...files.map(fileContextReference),
     ]),
@@ -3124,6 +3149,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     waitingItems: persistedDraft.waitingItems?.map((record) => ({ ...record })) ?? [],
+    pageAnswers: persistedDraft.pageAnswers?.map((record) => ({ ...record })) ?? [],
     trackedAnswer: persistedDraft.trackedAnswer,
     artifactAnswers: persistedDraft.artifactAnswers?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
@@ -4831,6 +4857,28 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        setPageAnswers: (threadRef, records) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const pageAnswers = records
+            .filter(isPageAnswerContextRecord)
+            .map((record) => ({ ...record }));
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const retainedIds = new Set(pageAnswers.map((record) => record.contextId));
+            let prompt = existing.prompt;
+            for (const previous of existing.pageAnswers) {
+              if (retainedIds.has(previous.contextId)) continue;
+              prompt = removeInlineContextReference(prompt, previous.contextId).prompt;
+            }
+            prompt = ensureInlineContextReferences(prompt, pageAnswers.map(pageAnswerReference));
+            const nextDraft = { ...existing, prompt, pageAnswers };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
+            else nextDraftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
 
         addArtifactAnswers: (threadRef, records, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
@@ -5030,6 +5078,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.threadContexts.map(threadContextReference),
                 ...current.environmentContexts.map(environmentContextReference),
                 ...current.waitingItems.map(waitingItemReference),
+                ...current.pageAnswers.map(pageAnswerReference),
                 ...current.artifactAnswers.map(artifactAnswerReference),
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
               ]),

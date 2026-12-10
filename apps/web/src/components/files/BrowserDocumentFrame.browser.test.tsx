@@ -5,7 +5,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 
-import { HtmlRenderDocument } from "./BrowserDocumentFrame";
+import { HTML_RENDER_SHORTCUT_COMMANDS, HtmlRenderDocument } from "./BrowserDocumentFrame";
 
 const sizeChanged = (height: number) => ({
   jsonrpc: "2.0",
@@ -14,6 +14,20 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it("never forwards a page's keys to a command that sends or changes a message", () => {
+    expect(
+      [...HTML_RENDER_SHORTCUT_COMMANDS].filter(
+        (command) =>
+          command.startsWith("composer.") ||
+          command === "thread.stop" ||
+          command === "thread.steerQueuedMessage" ||
+          command === "thread.editQueuedMessage" ||
+          command === "chat.new" ||
+          command === "chat.newLocal",
+      ),
+    ).toEqual([]);
+  });
+
   it("reports the page's first height and ignores messages from other windows", async () => {
     using pageUrl = (() => {
       const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;

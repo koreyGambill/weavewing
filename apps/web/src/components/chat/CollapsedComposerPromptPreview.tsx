@@ -4,6 +4,7 @@ import { assistantCitationLabel } from "@weave/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@weave/shared/inlineSkills";
 import { fileBasename } from "@weave/shared/path";
 import {
+  AppWindowIcon,
   CircleDashedIcon,
   ImageIcon,
   MessageCircleIcon,
@@ -40,6 +41,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   "artifact-answer": () => <MessageCircleIcon />,
   "waiting-item": () => <MessageCircleIcon />,
+  "page-answer": () => <AppWindowIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
 };
@@ -100,7 +102,9 @@ export function CollapsedComposerPromptPreview(props: {
           <ContextChipShell
             key={key}
             kind={
-              entry.kind === "artifact-answer" || entry.kind === "waiting-item"
+              entry.kind === "artifact-answer" ||
+              entry.kind === "waiting-item" ||
+              entry.kind === "page-answer"
                 ? "neutral"
                 : entry.kind
             }

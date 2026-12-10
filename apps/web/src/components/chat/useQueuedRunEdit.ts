@@ -9,6 +9,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentContextRecord,
   type WaitingItemContextRecord,
+  type PageAnswerContextRecord,
   type ArtifactAnswerContextRecord,
   type ResponseContextRecord,
   type EnvironmentId,
@@ -104,12 +105,16 @@ interface QueuedRunEditContent {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly waitingItems?: ReadonlyArray<WaitingItemContextRecord>;
+  readonly pageAnswers?: ReadonlyArray<PageAnswerContextRecord>;
   readonly artifactAnswers: ReadonlyArray<ArtifactAnswerContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment" || record.kind === "waiting-item";
+  record.kind === "thread" ||
+  record.kind === "environment" ||
+  record.kind === "waiting-item" ||
+  record.kind === "page-answer";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -170,6 +175,7 @@ async function submitQueuedRunEdit(input: {
       threadContexts: content.threadContexts,
       environmentContexts: content.environmentContexts,
       waitingItems: content.waitingItems ?? [],
+      pageAnswers: content.pageAnswers ?? [],
       artifactAnswers: content.artifactAnswers,
       replyTo: content.replyTo ?? null,
       attachments: newAttachments.map((attachment, index) => ({
@@ -293,6 +299,10 @@ export function useQueuedRunEdit(input: {
       records.filter(
         (record): record is WaitingItemContextRecord => record.kind === "waiting-item",
       ),
+    );
+    store.setPageAnswers(
+      target,
+      records.filter((record): record is PageAnswerContextRecord => record.kind === "page-answer"),
     );
     if (reply) store.setReplyTo(target, reply);
     restoreTrackedAnswerDraft(target, context, serverProjection?.thread.trackedAsks ?? []);

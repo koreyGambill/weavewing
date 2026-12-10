@@ -32,6 +32,7 @@ import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { WaitingItemChip } from "../waiting/WaitingItemChip";
+import { PageAnswerChip } from "./PageAnswerChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
@@ -315,6 +316,14 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "waiting-item",
       render: (record) =>
         record.kind === "waiting-item" ? <WaitingItemChip record={record} /> : null,
+    },
+    {
+      kind: "page-answer",
+      canRender: (record) => record.kind === "page-answer",
+      render: (record, context) =>
+        record.kind === "page-answer" ? (
+          <PageAnswerChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : null,
     },
     {
       kind: "artifact-answer",
