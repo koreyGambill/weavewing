@@ -10,11 +10,8 @@ import type {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import {
-  parseThreadSegmentFromAttachmentId,
-  resolveAttachmentPath,
-  toSafeThreadAttachmentSegment,
-} from "../attachmentStore.ts";
+import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { citedDiscussNotes, type DiscussNote } from "../threadWorkspace/questionDelivery.ts";
@@ -82,13 +79,12 @@ function withOwnPageAnswers(
   threadId: string | undefined,
   context: OrchestrationMessageContext,
 ): OrchestrationMessageContext {
-  const segment = threadId === undefined ? null : toSafeThreadAttachmentSegment(threadId);
   const records = context.records.filter(
     (record) =>
       record.kind !== "page-answer" ||
       ("pageAttachmentId" in record &&
-        segment !== null &&
-        parseThreadSegmentFromAttachmentId(record.pageAttachmentId) === segment),
+        threadId !== undefined &&
+        pageAnswerBelongsToThread(record.pageAttachmentId, threadId)),
   );
   return records.length === context.records.length ? context : { ...context, records };
 }
