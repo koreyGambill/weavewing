@@ -23,6 +23,7 @@ import { cn } from "../../lib/cn";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatMessageTimestamp } from "./messageTimestamp";
 
@@ -36,7 +37,12 @@ export function ThreadWakesRow(props: { readonly threadRef: ScopedThreadRef }) {
   const canRead = useAtomValue(summaries.permissionAtom(environmentId));
   const query = useEnvironmentQuery(canRead ? summaries({ environmentId, input: {} }) : null);
   const nowMs = useNowMinuteMs();
-  const wakes = resolveThreadWakes(threadId, query.data?.tasks ?? null);
+  const threads = useAtomValue(environmentThreadShells.environmentThreadIndexAtom(environmentId));
+  const wakes = resolveThreadWakes(
+    threadId,
+    query.data?.tasks ?? null,
+    (watchedId) => threads.get(watchedId)?.title ?? null,
+  );
   const summary = summarizeThreadWakes(wakes, nowMs);
   if (summary === null) return null;
   return <WakesRow threadRef={props.threadRef} wakes={wakes} summary={summary} nowMs={nowMs} />;

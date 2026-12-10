@@ -15,6 +15,7 @@ const harness = vi.hoisted(() => ({
   allowed: new Set<string>(),
   tasks: null as ReadonlyArray<unknown> | null,
   removed: [] as unknown[],
+  threads: new Map<string, { title: string }>(),
 }));
 
 vi.mock("react-native", () => ({
@@ -31,7 +32,8 @@ vi.mock("react-native", () => ({
   ),
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (permission: string) => harness.allowed.has(permission),
+  useAtomValue: (atom: string) =>
+    atom === "threads" ? harness.threads : harness.allowed.has(atom),
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -79,6 +81,9 @@ vi.mock("../../state/server", () => ({
     deleteScheduledTask: { permissionAtom: () => "delete" },
   },
 }));
+vi.mock("../../state/threads", () => ({
+  environmentThreadShells: { environmentThreadIndexAtom: () => "threads" },
+}));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => async (value: { input: unknown }) => {
     harness.removed.push(value.input);
@@ -117,6 +122,7 @@ beforeEach(() => {
   harness.allowed = new Set(["summaries", "delete"]);
   harness.tasks = null;
   harness.removed = [];
+  harness.threads = new Map();
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -170,4 +176,22 @@ it("closes the sheet when the last wake goes, so a later wake does not reopen it
   harness.tasks = [wake("Merge")];
   await render();
   expect(container.querySelector('section[aria-label="Wakes on this thread"]')).toBeNull();
+});
+
+it("names the thread a wake waits on, and falls back to its id when the thread is unknown", async () => {
+  const waiting = wake("Follow up", {
+    schedule: {
+      type: "interval",
+      everyMs: 60_000,
+      wakeWhen: { type: "thread_finished", threadId: ThreadId.make("thread-2") },
+    },
+  });
+  harness.tasks = [waiting];
+  await render();
+  const withoutTitle = container.innerHTML;
+  expect(withoutTitle).not.toContain("Payments review");
+
+  harness.threads = new Map([["thread-2", { title: "Payments review" }]]);
+  await render();
+  expect(container.innerHTML).toContain("Payments review");
 });
