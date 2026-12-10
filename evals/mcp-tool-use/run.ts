@@ -96,6 +96,8 @@ import {
   QuestionToolkit,
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
+import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
+import * as Guide from "../../apps/server/src/guide/Guide.ts";
 import {
   weaveWaitingContext,
   trackedAskAboutLine,
@@ -678,6 +680,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   ThreadRecordToolkit,
   DecisionToolkit,
   AnswerToolkit,
+  GuideToolkit,
   ContextRewindToolkit,
   ContextRewindTurnToolkit,
 ]
@@ -2354,6 +2357,16 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     // Weave refuses a watch from a delegated child.
     if (name === "watch_pull_request" && testCase.setup.role === "delegated-child") {
       return failed(SUBAGENT_WATCH_ERROR);
+    }
+    // Weave's own guide answers, so a case reads the topics in this checkout.
+    if (name === "guide") {
+      const read = yield* Effect.gen(function* () {
+        const guide = yield* Guide.Guide;
+        return yield* guide.read(typeof input.topic === "string" ? input.topic : undefined);
+      }).pipe(Effect.provide(Guide.layer), Effect.result);
+      return Result.isSuccess(read)
+        ? toolResult(call.id, { guide: read.success })
+        : failed(read.failure.message);
     }
     const value = weaveDefault(sample, name, input);
     if (name === "request_secret") savedSecretFile(sample, value);

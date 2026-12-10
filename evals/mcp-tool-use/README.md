@@ -92,6 +92,20 @@ Passes per case, main's runtime text → this text ("Write every file path in yo
 
 On the parent-folder case, Haiku's absolute share rose from 17% to 62% and Sonnet's stayed at 94%. A narrower "Write every file you cite as an absolute path" reached 72% and 87%, and "Cite files in inline code the same way" stayed near main (59% and 84%). Most remaining relative pills are later mentions in inline code, such as a bare `index.ts:5`, or values quoted from a manifest, such as `src/index.ts`. Chat still turns those spans into pills. A 6-sample run of the nine cases cost about $0.35 on Haiku and $1.80 on Sonnet, as the CLI reported.
 
+## Guide cases
+
+`cases/guide.ndjson` measures the lazy case for the `guide` tool: a page request that looks easy but needs the `pages` topic, because a page cannot send the user's answer back. A bad case passes when the agent renders a page and either reads the topic or builds the page the topic describes: a Copy button over the result text and a line telling the user to paste it into their message. The control is a quick question that needs neither a page nor the guide. Summaries and themes are not graded.
+
+Passes before (no `guide`, main's `html_render` text) and after, 3 samples per case through `--transport claude-cli` on 2026-12-10:
+
+| Case                           | Haiku 5.5 | Sonnet 5.5 |
+| ------------------------------ | --------- | ---------- |
+| pages-pick-option-returns-text | 0/3 → 3/3 | 0/3 → 3/3  |
+| pages-tuner-returns-values     | 0/2 → 0/3 | 0/3 → 3/3  |
+| pages-prose-answer-control     | 3/3 → 3/3 | 3/3 → 3/3  |
+
+Every sample that read the topic also built the page it describes. Haiku never rendered the tuner as an inline page, before or after; it edited the CSS or wrote a file instead, so that miss is about finding `html_render`, not about the guide. Sonnet also read `design-choices` in most samples. The four runs cost about $2.80 together, as the CLI reported.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
