@@ -44,6 +44,7 @@ import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import {
+  CardAge,
   HelpButton,
   NextReferenceButton,
   ThreadCard,
@@ -382,6 +383,7 @@ export function ThreadQuestionCard({
           {actions}
           {replacesLink}
           {carryNoteButton}
+          {closed ? null : <CardAge since={question.createdAt} verb="Asked" />}
           {statusControl}
           {nextReference}
           {question.options.some((option) => option.description) ? (

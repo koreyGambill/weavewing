@@ -186,6 +186,22 @@ it("keeps a keystroke in an open card's note from re-rendering the other rows", 
   expect(rowRender).toHaveBeenCalledTimes(before);
 });
 
+it("shows an open row's age once, in its question card's header", async () => {
+  setup();
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  const card = screen.getByRole("region", { name: /^Q1:/ });
+  await expect.element(card).toBeVisible();
+  const ages = document.querySelectorAll(
+    '[data-waiting-detail] time[datetime="2026-12-09T10:00:00.000Z"]',
+  );
+  expect(ages).toHaveLength(1);
+  expect(card.element().contains(ages[0] ?? null)).toBe(true);
+});
+
 it("answers another thread's question into that thread's composer and opens it there", async () => {
   setup();
   await using screen = await render(

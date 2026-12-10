@@ -12,7 +12,6 @@ import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react"
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -45,6 +44,7 @@ import { keepWaitingOpenOn } from "./openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
+import { CardAge } from "./ThreadCardShell";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
 import { useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
@@ -409,7 +409,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
         <span className="shrink-0 font-semibold tabular-nums text-info-foreground">{row.ref}</span>
         <span className="min-w-0 flex-1 truncate">{row.title}</span>
         {row.since ? (
-          <RowAge since={row.since} verb={row.tab === "answers" ? "Answered" : "Asked"} />
+          <CardAge since={row.since} verb={row.tab === "answers" ? "Answered" : "Asked"} compact />
         ) : null}
         {row.blocksThread ? (
           <Badge variant="warning" size="sm" className="shrink-0">
@@ -424,26 +424,6 @@ const WaitingRowLine = memo(function WaitingRowLine({
     </button>
   );
 });
-
-/** How long a row has waited, which ticks on its own so the row around it never re-renders. */
-function RowAge({ since, verb }: { readonly since: string; readonly verb: string }) {
-  const relative = useRelativeTimeState(since);
-  if (relative.status !== "relative") return null;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <time dateTime={since} className="shrink-0 text-xs tabular-nums text-muted-foreground" />
-        }
-      >
-        {relative.value}
-      </TooltipTrigger>
-      <TooltipPopup>
-        {verb} {new Date(since).toLocaleString()}
-      </TooltipPopup>
-    </Tooltip>
-  );
-}
 
 /** Opens a thread, keeping Waiting open beside it on the same tab and row. */
 function useGoToThread() {
@@ -619,17 +599,14 @@ function QuestionDetail({
     return () => detailKeys(null);
   });
   return (
-    <div className="space-y-1.5">
-      <WaitedFor since={question.createdAt} verb="Asked" />
-      <ThreadQuestionCard
-        question={question}
-        threadRef={row.thread}
-        replaces={threadQuestionReplaced(allQuestions, question.id)}
-        sentNotes={sentNotes}
-        onQueued={onQueued}
-        actions={actions}
-      />
-    </div>
+    <ThreadQuestionCard
+      question={question}
+      threadRef={row.thread}
+      replaces={threadQuestionReplaced(allQuestions, question.id)}
+      sentNotes={sentNotes}
+      onQueued={onQueued}
+      actions={actions}
+    />
   );
 }
 

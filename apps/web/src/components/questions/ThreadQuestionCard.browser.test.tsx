@@ -9,7 +9,7 @@ import {
 import type { Atom } from "effect/reactivity";
 import { Profiler, useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
@@ -138,6 +138,39 @@ it("moves a closed question's controls under its title on a phone-width card", a
   expect(
     screen.getByText("Which machine should agents drive?").element().clientWidth,
   ).toBeGreaterThan(100);
+});
+
+it("shows how long an open question has waited, with the exact time on hover", async () => {
+  const createdAt = "2026-11-24T12:00:00.000Z";
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    createdAt,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(<ThreadQuestionCard question={open} threadRef={threadRef} />, {
+    router: false,
+  });
+  const card = screen.getByRole("region", { name: /^Q8:/ });
+  // Asked weeks before any run, so it reads in days.
+  const age = card.getByText(/^\d+d ago$/);
+  await expect.element(age).toBeVisible();
+  expect(age.element().closest("time")?.getAttribute("dateTime")).toBe(createdAt);
+  await userEvent.hover(age);
+  await expect.element(page.getByText(/^Asked \S/)).toBeVisible();
+});
+
+it("leaves the age off a closed question's line", async () => {
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={answered} threadRef={threadRef} />,
+    { router: false },
+  );
+  await expect.element(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
+  expect(document.querySelector("time")).toBeNull();
 });
 
 const longDescription =

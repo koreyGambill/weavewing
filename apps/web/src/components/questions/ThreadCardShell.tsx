@@ -8,7 +8,10 @@ import type { MessageId } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
 import { use, useState, type ReactNode, type Ref } from "react";
 
+import { useClientSettings } from "~/hooks/useSettings";
+import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { cn } from "~/lib/utils";
+import { formatFullTimestamp } from "~/timestampFormat";
 import { revealItemReference } from "../chat/questionReferenceReveal";
 import { TimelineRowCtx, type TimelineRowSharedState } from "../chat/timelineRowContext";
 import { Button } from "../ui/button";
@@ -46,6 +49,42 @@ export function HelpButton({
       </TooltipTrigger>
       <TooltipPopup side="top" className="max-w-72">
         {help}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/**
+ * How long ago an item was raised, such as "5m ago", with `verb` and the exact time on hover. It
+ * ticks on its own, so the card around it never re-renders for the clock. `compact` drops "ago".
+ */
+export function CardAge({
+  since,
+  verb,
+  compact = false,
+}: {
+  readonly since: string;
+  /** What happened at `since`, such as "Asked". */
+  readonly verb: string;
+  readonly compact?: boolean;
+}) {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const relative = useRelativeTimeState(since);
+  if (relative.status !== "relative") return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <time
+            dateTime={since}
+            className="shrink-0 text-xs leading-6 tabular-nums text-muted-foreground"
+          />
+        }
+      >
+        {relative.suffix && !compact ? `${relative.value} ${relative.suffix}` : relative.value}
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        {verb} {formatFullTimestamp(since, timestampFormat)}
       </TooltipPopup>
     </Tooltip>
   );
