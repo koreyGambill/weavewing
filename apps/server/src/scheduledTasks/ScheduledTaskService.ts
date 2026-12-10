@@ -2647,13 +2647,18 @@ export const layer = Layer.effect(
         webhook,
         detachFromThread,
       );
-      if (task.wake === true && existingTask === null) {
+      // A new wake, or a replay that re-arms a spent one, takes a place under the cap.
+      if (
+        task.wake === true &&
+        task.nextRunAt !== null &&
+        (existingTask === null || existingTask.nextRunAt === null)
+      ) {
         // Counted and saved in one transaction, so two wakes set at once cannot both take the
         // last place.
         yield* Effect.gen(function* () {
           const [pending] = yield* sql<{ count: number }>`
             SELECT COUNT(*) AS count FROM scheduled_tasks
-            WHERE wake = 1 AND thread_id = ${task.threadId}
+            WHERE wake = 1 AND thread_id = ${task.threadId} AND task_id != ${id}
               AND (next_run_at IS NOT NULL OR last_run_status = 'running')
           `;
           if ((pending?.count ?? 0) >= MAX_PENDING_WAKES_PER_THREAD) {

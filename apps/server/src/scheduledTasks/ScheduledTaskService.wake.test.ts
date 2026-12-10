@@ -534,6 +534,31 @@ it.effect("lets only one of two wakes set at once take a thread's last place", (
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("counts a replay that re-arms a spent wake under the cap, but not an identical one", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const wake = (commandId: string, runAt: string) =>
+        Effect.flatMap(
+          decode({ ...input, commandId, schedule: { type: "once", runAt } }),
+          (decoded) => service.upsert(decoded, { wake: true }),
+        );
+      yield* Ref.set(f.sendFails, true);
+      yield* wake("spent", "1970-01-01T00:01:00Z");
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      yield* Effect.forEach(
+        Array.from({ length: 20 }, (_, n) => n),
+        (n) => wake(`held-${n}`, "1970-01-01T00:10:00Z"),
+      );
+      const rearmed = yield* wake("spent", "1970-01-01T00:20:00Z").pipe(Effect.flip);
+      expect(rearmed.message).toContain("20 pending wakes");
+      yield* wake("held-0", "1970-01-01T00:10:00Z");
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("keeps a fired one-time automation that is not a wake", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
