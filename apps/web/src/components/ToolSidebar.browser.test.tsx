@@ -1167,7 +1167,7 @@ it("keeps groups in order in the More menu, with each label and break", async ()
     return label ? [`# ${label.textContent}`] : [];
   });
   // The cut falls inside Plans, so the menu repeats its label over Work.
-  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Questions"]);
+  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Waiting"]);
   expect(rows.filter((row) => row === "|")).toHaveLength(1);
 });
 
