@@ -74,7 +74,8 @@ export function importPastedComposerText(
   const fragment = importContextFragment ? readPastedComposerContext(clipboardData) : null;
   const rewrittenIds =
     fragment && fragment.records.length > 0 ? importContextFragment!(fragment) : null;
-  if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
+  const hasPageAnswer = fragment?.records.some((record) => record.kind === "page-answer") ?? false;
+  if (!rewrittenIds || (rewrittenIds.size === 0 && !hasPageAnswer)) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);
     return id ? ComposerContextId.make(id) : undefined;
@@ -87,7 +88,9 @@ export function importPastedComposerText(
           contextId,
           kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
         })
-      : occurrence.source;
+      : occurrence.kind === "page-answer"
+        ? ""
+        : occurrence.source;
   });
   // A thread the import refused, on a machine this agent cannot read, stays the link it was.
   return threadLinkContextReferences(text, fragment?.records ?? [], threadTitle, (record) =>

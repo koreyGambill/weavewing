@@ -1,5 +1,10 @@
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
-import { type ComposerContextClipboardFragment, EnvironmentId, ThreadId } from "@weave/contracts";
+import {
+  ComposerContextId,
+  type ComposerContextClipboardFragment,
+  EnvironmentId,
+  ThreadId,
+} from "@weave/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
@@ -48,6 +53,30 @@ describe("importPastedComposerText", () => {
       importAll([]),
     );
     expect(text).toBe(chip("Login"));
+  });
+
+  it("drops a page answer's link when the composer does not take the answer", () => {
+    const answer = {
+      version: 1 as const,
+      kind: "page-answer" as const,
+      contextId: ComposerContextId.make("page-answer_thread-page"),
+      label: "Palette",
+      pageAttachmentId: "thread-page",
+      title: "Palette",
+      text: "Palette: Harbor",
+    };
+    const text = importPastedComposerText(
+      clipboard({
+        "text/plain": `Use [Palette](weave-context://v1/page-answer/${answer.contextId}) please`,
+        [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment({
+          version: 1,
+          source: { environmentId: thread.environmentId, threadId: thread.threadId },
+          records: [answer],
+        })!,
+      }),
+      () => new Map(),
+    );
+    expect(text).toBe("Use  please");
   });
 
   it("keeps the link when the composer cannot take the thread", () => {

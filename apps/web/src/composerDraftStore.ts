@@ -951,6 +951,7 @@ interface ComposerDraftStoreState {
   setPageAnswers: (
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<PageAnswerContextRecord>,
+    options?: Pick<ComposerContextAddOptions, "appendReference">,
   ) => void;
   setTrackedAnswer: (
     threadRef: ComposerThreadTarget,
@@ -4857,7 +4858,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
-        setPageAnswers: (threadRef, records) => {
+        setPageAnswers: (threadRef, records, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
           const pageAnswers = records
@@ -4871,7 +4872,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               if (retainedIds.has(previous.contextId)) continue;
               prompt = removeInlineContextReference(prompt, previous.contextId).prompt;
             }
-            prompt = ensureInlineContextReferences(prompt, pageAnswers.map(pageAnswerReference));
+            if (options?.appendReference !== false)
+              prompt = ensureInlineContextReferences(prompt, pageAnswers.map(pageAnswerReference));
             const nextDraft = { ...existing, prompt, pageAnswers };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];

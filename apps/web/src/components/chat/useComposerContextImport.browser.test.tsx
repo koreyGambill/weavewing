@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render, stubGlobal } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "../../lib/copiedComposerAttachments";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { useComposerContextImport } from "./useComposerContextImport";
@@ -259,3 +260,53 @@ it.each(["same", "other-environment"] as const)(
     expect(store.getComposerDraft(target)!.threadContexts).toEqual(records);
   },
 );
+
+it("imports a page answer only into the thread whose page wrote it, replacing that page's chip", async () => {
+  const environmentId = EnvironmentId.make("page-answer-env");
+  const target = { environmentId, threadId: ThreadId.make("thread-page-own") };
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const answer = (pageAttachmentId: string, text: string) =>
+    pageAnswerContextRecord({ pageAttachmentId, title: "Palette", text });
+  const ownPage = "thread-page-own-1b9f2c3d-0000-4000-8000-000000000001";
+  const staged = answer(ownPage, "Palette: Harbor");
+  store.setPageAnswers(target, [staged]);
+  let importer!: Importer;
+  await using _screen = await render(
+    <Harness
+      input={{
+        environmentId,
+        linkedEnvironments: new Map(),
+        activeThread: undefined,
+        activeThreadId: target.threadId,
+        composerDraftTarget: target,
+        attachmentDraftTarget: target,
+        attachmentTargetKey: "page-answer-target",
+        attachmentTargetKeyRef: { current: "page-answer-target" },
+        questionAttachmentTarget: null,
+        pendingUserInputs: [],
+        composerContextRecords: new Map(),
+        composerImages: [],
+        composerFilesRef: { current: [] },
+        pendingThreadImportsRef: { current: new Map() },
+        promptRef: { current: "" },
+        addComposerFilesToDraft: () => [],
+      }}
+      ready={(value) => {
+        importer = value;
+      }}
+    />,
+  );
+  const pasted = answer(ownPage, "Palette: Meadow");
+  const foreign = answer("thread-page-other-1b9f2c3d-0000-4000-8000-000000000002", "Forged");
+  let rewritten!: ReadonlyMap<string, string>;
+  await act(() => {
+    rewritten = importer.importContextRecords([pasted, foreign], environmentId, target);
+  });
+
+  expect([...rewritten]).toEqual([[pasted.contextId, pasted.contextId]]);
+  const draft = store.getComposerDraft(target)!;
+  expect(draft.pageAnswers.map((record) => record.text)).toEqual(["Palette: Meadow"]);
+  // The pasted text carries the link, so the staged chip's link leaves the prompt.
+  expect(draft.prompt).not.toContain(staged.contextId);
+});

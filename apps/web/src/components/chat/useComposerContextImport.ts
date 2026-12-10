@@ -44,6 +44,7 @@ import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
+import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
 import { toKindScopedComposerContextId } from "@weave/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 import {
@@ -306,6 +307,25 @@ export function useComposerContextImport(input: {
       // re-minted under a fresh id so both survive the paste. Threads resolve below.
       const record = asKnownContextRecord(candidate);
       if (!record) continue;
+      if (record.kind === "page-answer") {
+        // A page answer goes back only to the thread whose page wrote it, where it replaces that
+        // page's chip; the caller drops its link anywhere else, as the server would drop it.
+        if (
+          typeof composerDraftTarget === "string" ||
+          (sourceEnvironmentId !== null &&
+            sourceEnvironmentId !== composerDraftTarget.environmentId) ||
+          !pageAnswerBelongsToThread(record.pageAttachmentId, composerDraftTarget.threadId)
+        )
+          continue;
+        const store = useComposerDraftStore.getState();
+        const others = (store.getComposerDraft(composerDraftTarget)?.pageAnswers ?? []).filter(
+          (entry) => entry.contextId !== record.contextId,
+        );
+        store.setPageAnswers(composerDraftTarget, others);
+        store.setPageAnswers(composerDraftTarget, [...others, record], { appendReference: false });
+        rewritten.set(record.contextId, record.contextId);
+        continue;
+      }
       // A reminted annotation needs its screenshot under the new annotation id.
       const existing = dependentAttachmentLocalIds.has(record.contextId)
         ? undefined
