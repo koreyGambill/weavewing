@@ -371,6 +371,18 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
   );
 }
 
+function ComposerPageAnswerChip(props: { record: PageAnswerContextRecord }) {
+  const { editPageAnswer } = use(ComposerContextActionsContext);
+  return (
+    <PageAnswerChip
+      record={props.record}
+      onTextChange={
+        editPageAnswer ? (text) => editPageAnswer(props.record.contextId, text) : undefined
+      }
+    />
+  );
+}
+
 function UnresolvedContextChip(props: { label: string }) {
   return (
     <UnresolvedChip
@@ -417,7 +429,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === "page-answer",
       render: (entry, context) =>
         entry.kind === "page-answer" ? (
-          <PageAnswerChip record={entry.record} />
+          <ComposerPageAnswerChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

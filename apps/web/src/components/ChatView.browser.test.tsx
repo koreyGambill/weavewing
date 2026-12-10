@@ -35,7 +35,7 @@ import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { environmentContextRecord } from "~/lib/composerContextRecords";
+import { environmentContextRecord, pageAnswerContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -589,6 +589,67 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await vi.waitFor(() => expect(editor.element().textContent).toContain("Check"));
   expect(editor.element().textContent).not.toContain("[package.json](package.json)");
   await expect.element(chip).toBeVisible();
+});
+
+it("sends a page answer as edited in its chip, and drops a deleted one", async () => {
+  const thread = threadWithHistory("page-answer-edit", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const answer = (answerId: string, text: string) =>
+    pageAnswerContextRecord({
+      answerId,
+      pageAttachmentId: `${thread.id}-1b9f2c3d-0000-4000-8000-000000000001`,
+      title: "Palette",
+      text,
+    });
+  const drafts = useComposerDraftStore.getState();
+  drafts.setPrompt(threadRef, "Go with ");
+  drafts.setPageAnswers(threadRef, [answer("kept", "Palette: Harbor"), answer("gone", "Meadow")]);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  // Deleting a chip removes its link from the prompt, so its answer is not sent.
+  const meadow = page.getByText("“Meadow” · Palette");
+  await expect.element(meadow).toBeVisible();
+  const prompt = drafts.getComposerDraft(threadRef)!.prompt;
+  await act(() =>
+    drafts.setPrompt(threadRef, prompt.replace(/\[[^\]]*\]\([^)]*page-answer_gone\)/, "")),
+  );
+  await expect.element(meadow).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: /^Page answer from Palette: Palette: Harbor/ }).click();
+  const field = page.getByRole("textbox", { name: "Edit the answer from Palette" });
+  await expect.element(field).toHaveValue("Palette: Harbor");
+  await field.fill("Palette: Harbor, warmer greys");
+  // Enter in the answer is a new line, not the composer's Send.
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).toHaveValue("Palette: Harbor, warmer greys\n");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).not.toBeInTheDocument();
+  await expect.element(page.getByText("“Palette: Harbor, warmer greys” · Palette")).toBeVisible();
+
+  await page.getByRole("button", { name: "Submit message" }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  const sent = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  expect(
+    sent && "context" in sent
+      ? sent.context?.records.filter((record) => record.kind === "page-answer")
+      : [],
+  ).toEqual([expect.objectContaining({ text: "Palette: Harbor, warmer greys\n" })]);
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {

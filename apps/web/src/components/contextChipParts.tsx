@@ -13,6 +13,7 @@ import { documentChipKindForFileName } from "~/pierre-icons";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
 import type { PullRequestContextDisplayState } from "~/lib/composerContextRecords";
+import { composerFloatingLayerProps } from "./chat/composerEventScope";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { middleTruncateAttachmentName } from "./composerInlineChip";
 import { PullRequestContextDetails } from "./PullRequestContextDetails";
@@ -69,6 +70,8 @@ export function ContextChipPopover(props: {
   accessibleLabel: string;
   /** Overrides the kind's accent color. */
   accent?: string | undefined;
+  /** Marks the popup as the composer's own layer, for a popup with controls of its own. */
+  composerLayer?: boolean | undefined;
   children: ReactNode;
 }) {
   return (
@@ -91,7 +94,12 @@ export function ContextChipPopover(props: {
         {props.icon}
         <ContextChipLabel>{props.label}</ContextChipLabel>
       </PopoverTrigger>
-      <PopoverPopup side="top" width="lg" padding="compact">
+      <PopoverPopup
+        side="top"
+        width="lg"
+        padding="compact"
+        {...(props.composerLayer ? composerFloatingLayerProps : {})}
+      >
         <PopoverTitle className="sr-only">{props.accessibleLabel}</PopoverTitle>
         {props.children}
       </PopoverPopup>

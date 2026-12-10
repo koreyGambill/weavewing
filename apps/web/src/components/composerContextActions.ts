@@ -10,6 +10,8 @@ export interface ComposerContextActions {
   openFile: (fileId: string) => void;
   openMention: (path: string) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
+  /** Replaces a staged page answer's text; absent where the chip cannot be edited. */
+  editPageAnswer?: ((contextId: string, text: string) => void) | undefined;
 }
 
 export const ComposerContextActionsContext = createContext<ComposerContextActions>({

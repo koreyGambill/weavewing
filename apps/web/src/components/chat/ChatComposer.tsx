@@ -777,6 +777,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const composerContextActions = {
     environmentId,
+    editPageAnswer: (contextId: string, text: string) => {
+      const store = useComposerDraftStore.getState();
+      const answers = store.getComposerDraft(composerDraftTarget)?.pageAnswers ?? [];
+      store.setPageAnswers(
+        composerDraftTarget,
+        answers.map((record) => (record.contextId === contextId ? { ...record, text } : record)),
+        { appendReference: false },
+      );
+    },
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     expandImage: previewDraftImage,
