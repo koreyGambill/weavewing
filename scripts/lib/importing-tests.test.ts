@@ -27,6 +27,8 @@ const WORKSPACE: Record<string, string> = {
   "packages/lib/src/widgets/explicit.test.ts": 'import { widget } from "./index";\n',
   "packages/lib/src/widgets/deep/deep.test.ts": 'import { widget } from "..";\n',
   "packages/lib/src/slash.test.ts": 'import { widget } from "./widgets/";\n',
+  "packages/lib/src/widgets/typed.test.ts": 'import { widget } from "./index.ts";\n',
+  "packages/lib/src/compiled.test.ts": 'import { widget } from "./widgets/index.js";\n',
   "apps/app/package.json": JSON.stringify({ name: "@x/app" }),
   "apps/app/src/entry.test.ts": 'import { leaf } from "@x/lib";\n',
   "apps/app/src/subpath.test.ts": 'import { leaf } from "@x/lib/leaf";\n',
@@ -88,13 +90,15 @@ describe("importingTests", () => {
       });
     }));
 
-  it("finds an index imported as '.', '..', './index' or with a trailing slash", () =>
+  it("finds an index imported as '.', '..', './index', with a trailing slash or by extension", () =>
     withWorkspace((root) => {
       expect(select(root, ["packages/lib/src/widgets/index.ts"]).tests).toEqual([
+        "packages/lib/src/compiled.test.ts",
         "packages/lib/src/slash.test.ts",
         "packages/lib/src/widgets/deep/deep.test.ts",
         "packages/lib/src/widgets/explicit.test.ts",
         "packages/lib/src/widgets/inner.test.ts",
+        "packages/lib/src/widgets/typed.test.ts",
       ]);
     }));
 
@@ -121,4 +125,18 @@ describe("importingTests", () => {
     withWorkspace((root) => {
       expect(() => select(root, ["packages/lib/src/leaf.ts"])).toThrow(/not a git repository/);
     }, false));
+
+  it("scans its own root when a git hook has exported GIT_DIR", () =>
+    withWorkspace((other) =>
+      withWorkspace((root) => {
+        const before = process.env.GIT_DIR;
+        process.env.GIT_DIR = NodePath.join(other, ".git");
+        try {
+          expect(() => select(root, ["packages/lib/src/leaf.ts"])).toThrow(/not a git repository/);
+        } finally {
+          if (before === undefined) delete process.env.GIT_DIR;
+          else process.env.GIT_DIR = before;
+        }
+      }, false),
+    ));
 });

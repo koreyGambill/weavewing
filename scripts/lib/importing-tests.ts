@@ -63,7 +63,15 @@ const grep = (root: string, needles: ReadonlyArray<string>, pathspecs: ReadonlyA
       "-F",
       ...needles.flatMap((needle) => ["-e", needle]),
     ].concat("--", ...pathspecs),
-    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    // A git hook exports GIT_DIR, which would point this scan at another repository.
+    {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+      ),
+    },
   );
   if (result.error) throw result.error;
   // git grep exits 1 when nothing matches.
@@ -127,7 +135,8 @@ export const importingTests = (input: {
       for (const index of targets.filter((file) => stem(file) === "index")) {
         const dir = path.dirname(index);
         const names = [path.basename(dir), `${path.basename(dir)}/`, "index"];
-        add(QUOTES.flatMap((quote) => names.map((name) => name + quote)));
+        // "/index." finds an index named with its extension, such as "./index.ts".
+        add([...QUOTES.flatMap((quote) => names.map((name) => name + quote)), "/index."]);
         // ".", "./", ".." and "../" name an index only from inside its directory.
         add(
           QUOTES.flatMap((quote) => [`.${quote}`, `./${quote}`]),
