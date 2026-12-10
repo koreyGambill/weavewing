@@ -55,6 +55,7 @@ import {
   type OrchestratorMcpCancelWakeInput,
   type OrchestratorMcpCancelWakeResult,
   type OrchestratorMcpSetWakeInput,
+  type OrchestratorMcpSetWakeResult,
   type OrchestratorMcpWake,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
@@ -311,7 +312,7 @@ export interface OrchestratorMcpServiceShape {
   readonly setWake: (
     scope: McpInvocationScope,
     input: OrchestratorMcpSetWakeInput,
-  ) => Effect.Effect<OrchestratorMcpWake, OrchestratorMcpFailure>;
+  ) => Effect.Effect<OrchestratorMcpSetWakeResult, OrchestratorMcpFailure>;
   readonly cancelWake: (
     scope: McpInvocationScope,
     input: OrchestratorMcpCancelWakeInput,
@@ -421,6 +422,22 @@ function wakeSummary(task: ScheduledTask): OrchestratorMcpWake {
       ? { when: schedule.wakeWhen }
       : {}),
   };
+}
+
+/** A wake that can still fire: one with a run ahead, or one running now. */
+function isPendingWake(task: ScheduledTask, threadId: ThreadId): boolean {
+  return (
+    task.wake === true &&
+    task.threadId === threadId &&
+    (task.nextRunAt !== null || task.lastRunStatus === "running")
+  );
+}
+
+/** How a refusal names a wake, so the agent can pick the one it meant. */
+function describeWake(task: ScheduledTask): string {
+  const { at, when } = wakeSummary(task);
+  const trigger = at ?? (when === undefined ? undefined : JSON.stringify(when));
+  return `${task.id} "${task.title}"${trigger === undefined ? "" : ` (${trigger})`}`;
 }
 
 /** The first line of a prompt, as a title for a task saved without one. */
@@ -3163,7 +3180,20 @@ const make = Effect.gen(function* () {
             failure("orchestration_error", `Could not set wake: ${error.message}`),
           ),
         );
-      return wakeSummary(task);
+      const { tasks } = yield* scheduledTasks
+        .list()
+        .pipe(
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not load wakes: ${error.message}`),
+          ),
+        );
+      const pending = tasks.filter(
+        (other) => other.id !== task.id && isPendingWake(other, parent.thread.id),
+      );
+      return {
+        ...wakeSummary(task),
+        pending: pending.map((other) => ({ wakeId: other.id, title: other.title })),
+      };
     }),
     cancelWake: Effect.fn("OrchestratorMcpService.cancelWake")(function* (scope, input) {
       const { parent } = yield* loadThreadCaller(scope, "cancel_wake");
@@ -3181,9 +3211,16 @@ const make = Effect.gen(function* () {
           (input.wakeId === undefined || task.id === input.wakeId),
       );
       if (input.wakeId !== undefined && wakes.length === 0) {
+        const left = tasks.filter(
+          (task) => task.wake === true && task.threadId === parent.thread.id,
+        );
         return yield* failure(
           "task_not_found",
-          `Wake ${input.wakeId} is not pending on this thread. It may have fired already.`,
+          `Wake ${input.wakeId} is not on this thread; it may have fired already. ${
+            left.length === 0
+              ? "This thread has no wakes."
+              : `This thread's wakes: ${left.map(describeWake).join("; ")}.`
+          }`,
         );
       }
       yield* Effect.forEach(

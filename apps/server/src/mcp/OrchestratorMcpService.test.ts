@@ -6383,6 +6383,31 @@ describe("OrchestratorMcpService wakes", () => {
     }),
   );
 
+  it.effect("shows the agent its pending wakes when it sets or misnames one", () =>
+    Effect.gen(function* () {
+      const pending = stored("wake:pending", { title: "Check the deploy" });
+      const fired = stored("wake:fired", { nextRunAt: null, lastRunStatus: "failed" });
+      const elsewhere = stored("wake:elsewhere", { threadId: ThreadId.make("thread:other") });
+      const { result } = yield* run([pending, fired, elsewhere], (mcp) =>
+        Effect.all([
+          mcp.setWake(scope, { prompt: "Merge after review", at: "2026-12-10T15:00:00Z" }),
+          mcp.cancelWake(scope, { wakeId: ScheduledTaskId.make("wake:typo") }).pipe(Effect.flip),
+        ]),
+      );
+      assert.isTrue(Exit.isSuccess(result));
+      if (!Exit.isSuccess(result)) return;
+      const [set, refused] = result.value;
+      assert.deepEqual(set.pending, [{ wakeId: pending.id, title: "Check the deploy" }]);
+      assert.equal(refused.code, "task_not_found");
+      assert.include(
+        refused.message,
+        `${pending.id} "Check the deploy" (2026-12-10T14:00:00.000Z)`,
+      );
+      assert.include(refused.message, fired.id);
+      assert.notInclude(refused.message, elsewhere.id);
+    }),
+  );
+
   it.effect("keeps wakes out of scheduled tasks and cancels only this thread's", () =>
     Effect.gen(function* () {
       const first = stored("wake:first", {});

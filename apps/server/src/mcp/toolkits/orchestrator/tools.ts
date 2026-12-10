@@ -30,7 +30,7 @@ import {
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
   OrchestratorMcpSetWakeInput,
-  OrchestratorMcpWake,
+  OrchestratorMcpSetWakeResult,
   OrchestratorMcpTaskCancelInput,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpTaskStatusInput,
@@ -236,7 +236,7 @@ const SetWakeTool = Tool.make("set_wake", {
   description:
     "Wake this thread once, to check back or resume after a wait: `at` a time, or `when` a thread, your delegated task or a ref landing on local main finishes. `prompt` is the message you get then. Not an automation: deleted once it fires. Report when it fires.",
   parameters: OrchestratorMcpSetWakeInput,
-  success: OrchestratorMcpWake,
+  success: OrchestratorMcpSetWakeResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,

@@ -1222,6 +1222,14 @@ export const OrchestratorMcpWake = Schema.Struct({
 });
 export type OrchestratorMcpWake = typeof OrchestratorMcpWake.Type;
 
+export const OrchestratorMcpSetWakeResult = Schema.Struct({
+  ...OrchestratorMcpWake.fields,
+  pending: Schema.Array(Schema.Struct({ wakeId: ScheduledTaskId, title: Schema.String })).annotate({
+    description: "This thread's other pending wakes.",
+  }),
+});
+export type OrchestratorMcpSetWakeResult = typeof OrchestratorMcpSetWakeResult.Type;
+
 export const OrchestratorMcpCancelWakeInput = Schema.Struct({
   wakeId: Schema.optional(ScheduledTaskId).annotate({
     description: "Omitted: all.",
