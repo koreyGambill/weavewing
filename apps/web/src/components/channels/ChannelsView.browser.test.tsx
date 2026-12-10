@@ -9,7 +9,6 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -21,12 +20,19 @@ import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   answerRpc,
+  answerStream,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { openChannels, useChannelSelection } from "./channelNavigation";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+
+vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => {
+  const actual = await original();
+  return { ...actual, useCopyToClipboard: vi.fn(actual.useCopyToClipboard) };
+});
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -80,12 +86,10 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
   const stack = new AsyncDisposableStack();
   try {
     const dispatched: ChannelDispatchInput[] = [];
+    const emitChannels = (next: readonly Channel[]) => act(() => channelStream.emit(next));
     const postQueries: ChannelPostsInput[] = [];
-    stack.use(
-      answerRpc(WS_METHODS.channelsSubscribe, () =>
-        Stream.concat(Stream.make(channels), Stream.never),
-      ),
-    );
+    const channelStream = stack.use(answerStream<readonly Channel[]>(WS_METHODS.channelsSubscribe));
+    await channelStream.emit(channels);
     stack.use(
       answerRpc(WS_METHODS.channelsPosts, (input: ChannelPostsInput) =>
         Effect.sync(() => {
@@ -131,7 +135,7 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
       useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
     });
     const feedRegion = page.getByRole("region", { name: "Feed" });
-    return { stack: stack.move(), dispatched, postQueries, feed: feedRegion };
+    return { stack: stack.move(), dispatched, postQueries, emitChannels, feed: feedRegion };
   } finally {
     await stack.disposeAsync();
   }
@@ -235,4 +239,28 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     );
     expect(actions).toEqual(["acknowledge", "snooze"]);
   });
+});
+
+it("keeps rendered posts when an unrelated channel list update arrives", async () => {
+  const other: Channel = {
+    ...feed,
+    id: "00000000-0000-4000-8000-000000000005" as Channel["id"],
+    slug: "builds",
+    name: "Builds",
+  };
+  const posts = Array.from({ length: 20 }, (_, index) => post(index + 1));
+  const mounted = await mountFeed([feed, other], posts);
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Backup report 20")).toBeVisible();
+  // Each post render calls the post copy hook once.
+  const postRenders = () =>
+    vi.mocked(useCopyToClipboard).mock.calls.filter(([options]) => options?.target === "post")
+      .length;
+  expect(postRenders()).toBeGreaterThanOrEqual(20);
+  const before = postRenders();
+  await mounted.emitChannels([{ ...feed }, { ...other, unreadCount: 3 }]);
+  await expect
+    .element(mounted.feed.getByRole("button", { name: "Builds Unread posts" }))
+    .toBeVisible();
+  expect(postRenders()).toBe(before);
 });

@@ -680,7 +680,9 @@ function PostList({
       ) : null}
       {post.id === newId ? <NewLine /> : null}
       <PostMessage
-        entry={props.entry}
+        environmentId={props.entry.environmentId}
+        channelId={props.entry.channel.id}
+        mustAcknowledge={props.entry.channel.settings.mustAcknowledge}
         canWrite={props.canWrite}
         mutate={props.mutate}
         post={post}
@@ -759,14 +761,22 @@ function ChannelPostTarget({
   );
 }
 
+// Takes channel fields rather than the entry, which each channel list update replaces.
 const PostMessage = memo(function PostMessage({
-  entry,
+  environmentId,
+  channelId,
+  mustAcknowledge,
   post,
   snoozed,
   canWrite,
   mutate,
-}: Pick<PostListProps, "entry" | "canWrite" | "mutate"> & { post: ChannelPost; snoozed: boolean }) {
-  const { channel, environmentId } = entry;
+}: Pick<PostListProps, "canWrite" | "mutate"> & {
+  environmentId: Entry["environmentId"];
+  channelId: Entry["channel"]["id"];
+  mustAcknowledge: boolean;
+  post: ChannelPost;
+  snoozed: boolean;
+}) {
   const preview = channelMarkdownPreview(post.body);
   const longPost = preview !== post.body;
   const [collapsed, setCollapsed] = useState(longPost);
@@ -795,7 +805,7 @@ const PostMessage = memo(function PostMessage({
       });
   };
   const action = (value: PostAction) =>
-    mutate({ type: "channel.post-action", channelId: channel.id, postId: post.id, action: value });
+    mutate({ type: "channel.post-action", channelId, postId: post.id, action: value });
   const outcome = post.alert
     ? post.alert.importance === "urgent"
       ? "P0"
@@ -803,7 +813,7 @@ const PostMessage = memo(function PostMessage({
     : post.outcome === "none"
       ? null
       : post.outcome;
-  const needsAck = channel.settings.mustAcknowledge && post.acknowledgedAt === null;
+  const needsAck = mustAcknowledge && post.acknowledgedAt === null;
   const refreshPresets = () =>
     setPresets(
       resolveSnoozePresets(new Date(), {
