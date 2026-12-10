@@ -48,6 +48,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { THREAD_SIDEBAR_MIN_WIDTH } from "./threadSidebarWidth";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { groupProjectionsAtom } from "../state/groups";
@@ -617,6 +618,75 @@ it("keeps thread titles readable across grouping, display, and shelf combination
       }
     }
   }
+});
+
+it("fits dense rows and the search field inside the narrowest sidebar", async () => {
+  const activeProject = project("Project with a long workspace name");
+  // Dense rows put a status where the time goes; Input is the widest a row commonly shows.
+  const threads = [0, 1, 2].map((index) => ({
+    ...threadShell(activeProject.id, index),
+    title: `Late billing hold ${index}: close the mid-heartbeat gap`,
+    hasPendingUserInput: index === 1,
+  }));
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  using restore = new DisposableStack();
+  const previousSettings = getClientSettings();
+  restore.defer(() => __setClientSettingsForTests(previousSettings));
+  const previousGroupBy = localStorage.getItem("weave:sidebar:group-by");
+  restore.defer(() => {
+    if (previousGroupBy === null) localStorage.removeItem("weave:sidebar:group-by");
+    else localStorage.setItem("weave:sidebar:group-by", previousGroupBy);
+  });
+  localStorage.setItem("weave:sidebar:group-by", JSON.stringify("none"));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadDenseRows: true });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <style>{appCss}</style>
+      <SidebarProvider
+        style={
+          {
+            height: 700,
+            minHeight: 700,
+            "--sidebar-width": `${THREAD_SIDEBAR_MIN_WIDTH}px`,
+          } as React.CSSProperties
+        }
+      >
+        <SidebarFrame collapsible="none">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarFrame>
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByText(threads[2]!.title, { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Input", { exact: true })).toBeInTheDocument();
+  for (const thread of threads) {
+    const row = screen
+      .getByText(thread.title, { exact: true })
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!;
+    expect.soft(row, thread.title).toHaveAttribute("data-testid", "sidebar-row-folder");
+    const edge = row.getBoundingClientRect().right;
+    for (const element of row.querySelectorAll<HTMLElement>("*")) {
+      const box = element.getBoundingClientRect();
+      if (box.width === 0) continue;
+      expect
+        .soft(box.right, `${thread.title}: ${element.tagName} ${element.className}`)
+        .toBeLessThanOrEqual(edge + 0.5);
+    }
+  }
+  const search = screen
+    .getByRole("combobox", { name: "Search threads" })
+    .element() as HTMLInputElement;
+  const probe = document.createElement("span");
+  probe.style.font = getComputedStyle(search).font;
+  probe.style.whiteSpace = "pre";
+  probe.textContent = search.placeholder;
+  document.body.append(probe);
+  restore.defer(() => probe.remove());
+  expect(probe.getBoundingClientRect().width).toBeLessThanOrEqual(search.clientWidth);
 });
 
 it("lays wrapped snoozed and settled titles out in standard thread cards", async () => {

@@ -100,9 +100,11 @@ export function SidebarThreadHeader({
           </SidebarHeaderIconButton>
         </div>
       </div>
-      <div className="flex items-center gap-1">
+      <div className="@container/thread-header flex items-center gap-1">
         <SidebarSearchField
           inputRef={searchInputRef}
+          // In the narrowest sidebar the placeholder needs the icon's room to read "Search" whole.
+          className="@max-[10rem]/thread-header:[&>svg:first-child]:hidden"
           value={searchQuery}
           onValueChange={onSearchQueryChange}
           onKeyDown={onSearchKeyDown}

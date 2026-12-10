@@ -1214,7 +1214,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "min-w-0 flex-1 text-start transition-opacity motion-reduce:transition-none",
         smallText ? "text-xs" : "text-sm",
         variant === "card" && "min-w-12",
-        "@max-[15rem]/thread-list:min-w-16",
+        // At the narrowest sidebar the title gives way first, so the time and markers stay inside.
+        "@max-[15rem]/thread-list:min-w-16 @max-[11rem]/thread-list:min-w-8",
         shouldRecede ? "font-normal" : "font-medium",
         variant !== "slim"
           ? cn(
@@ -1689,7 +1690,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         )}
                       >
                         <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                        {topStatus.label}
+                        {/* The narrowest sidebar keeps the icon; the word stays for screen readers. */}
+                        <span className="@max-[11rem]/thread-list:sr-only">{topStatus.label}</span>
                       </span>
                     ) : rowVisibility.activityTime !== "hidden" ? (
                       <span className="text-xs">
