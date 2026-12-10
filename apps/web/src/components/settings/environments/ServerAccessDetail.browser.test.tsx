@@ -10,12 +10,13 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { render } from "../../../../test/render";
 import {
   buildReachModel,
+  planSquareChange,
   type ReachServerInput,
   serverPartyId,
   squareKey,
 } from "./reachModel.logic";
 import { AccessLine } from "./ServerAccessDetail";
-import { useSquareChange } from "./useSquareChange";
+import { type SquareChangeState, useSquareChange } from "./useSquareChange";
 
 const WSL = EnvironmentId.make("detail-wsl");
 const MAC = EnvironmentId.make("detail-mac");
@@ -64,6 +65,11 @@ const expiredLink: PeerLinkSummary = {
   status: "expired",
 };
 
+const NOW_MS = Date.UTC(2026, 11, 10);
+const DAY_MS = 86_400_000;
+// Its last status still says it works, but its expiry has passed on this clock.
+const lapsedLink: PeerLinkSummary = { ...expiredLink, status: "reachable" };
+
 function setup(link: PeerLinkSummary = expiredLink) {
   state.mint.mockReset();
   state.link.mockReset();
@@ -72,6 +78,7 @@ function setup(link: PeerLinkSummary = expiredLink) {
       server({ environmentId: WSL, label: "WSL" }),
       server({ environmentId: MAC, label: "Mac mini", links: [link] }),
     ],
+    now: DateTime.makeUnsafe(NOW_MS),
   });
   return model.squares.get(squareKey(serverPartyId(MAC), serverPartyId(WSL)))!;
 }
@@ -82,36 +89,45 @@ function Line({ square }: { readonly square: ReturnType<typeof setup> }) {
 }
 
 describe("AccessLine", () => {
-  it("renews an expired link at its own level, after confirming, with a fresh code from the server it reaches", async () => {
-    const square = setup();
-    state.mint.mockResolvedValue(Result.succeed("fresh-code"));
-    state.link.mockResolvedValue({ _tag: "Success" });
-    await using _screen = await render(<Line square={square} />);
+  it.each([
+    ["an expired link", expiredLink],
+    ["a link expired on this clock", lapsedLink],
+  ])(
+    "renews %s at its own level, after confirming, with a fresh code from the server it reaches",
+    async (_name, link) => {
+      const square = setup(link);
+      state.mint.mockResolvedValue(Result.succeed("fresh-code"));
+      state.link.mockResolvedValue({ _tag: "Success" });
+      await using _screen = await render(<Line square={square} />);
 
-    await userEvent.click(page.getByRole("button", { name: "Renew" }));
-    await expect
-      .element(page.getByText("Mac mini gets Full access on WSL again.", { exact: false }))
-      .toBeVisible();
-    expect(state.mint).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+      await userEvent.click(page.getByRole("button", { name: "Renew" }));
+      await expect
+        .element(page.getByText("Mac mini gets Full access on WSL again.", { exact: false }))
+        .toBeVisible();
+      expect(state.mint).not.toHaveBeenCalled();
+      await userEvent.click(page.getByRole("button", { name: "Confirm" }));
 
-    await vi.waitFor(() =>
-      expect(state.link).toHaveBeenCalledWith({
-        environmentId: MAC,
-        input: expect.objectContaining({
-          url: "https://wsl.example.test",
-          expectedEnvironmentId: WSL,
-          pairingCode: "fresh-code",
-          access: "full-access",
+      await vi.waitFor(() =>
+        expect(state.link).toHaveBeenCalledWith({
+          environmentId: MAC,
+          input: expect.objectContaining({
+            url: "https://wsl.example.test",
+            expectedEnvironmentId: WSL,
+            pairingCode: "fresh-code",
+            access: "full-access",
+          }),
         }),
-      }),
-    );
-    expect(state.mint).toHaveBeenCalledWith(WSL, "full-access");
-    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-  });
+      );
+      expect(state.mint).toHaveBeenCalledWith(WSL, "full-access");
+      await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
-  it("says why a renew failed and that the expired link still grants nothing", async () => {
-    const square = setup();
+  it.each([
+    ["an expired link", expiredLink],
+    ["a link expired on this clock", lapsedLink],
+  ])("says why renewing %s failed and that it still grants nothing", async (_name, link) => {
+    const square = setup(link);
     state.mint.mockResolvedValue(
       Result.fail({ _tag: "PeerPairingCodeError", message: "WSL refused to issue a code." }),
     );
@@ -142,24 +158,66 @@ describe("AccessLine", () => {
     expect(state.mint).toHaveBeenCalledTimes(1);
   });
 
-  it("tags a link expired on this clock though its last status still says it works", async () => {
-    const square = setup({ ...expiredLink, status: "reachable" });
-    await using _screen = await render(<Line square={square} />);
-
-    await expect.element(page.getByText("expired", { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Renew" })).toBeVisible();
-  });
-
-  it("offers only Link again once a renew may have changed the other side", async () => {
-    const square = setup();
+  it("offers only Link again, and no expiry, once a renew may have changed the other side", async () => {
+    const square = setup({
+      ...expiredLink,
+      status: "reachable",
+      expiresAt: DateTime.makeUnsafe(NOW_MS + 2 * DAY_MS),
+    });
     state.mint.mockResolvedValue(Result.succeed("fresh-code"));
     state.link.mockResolvedValue({ _tag: "Failure", cause: Cause.fail(new Error("Disk full.")) });
+    await using _screen = await render(<Line square={square} />);
+    await expect.element(page.getByText("expires in 2 days")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Renew" }));
+
+    await expect.element(page.getByRole("button", { name: "Link again" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Renew" })).not.toBeInTheDocument();
+    await expect.element(page.getByText("expires in 2 days")).not.toBeInTheDocument();
+  });
+
+  it("clears the busy state when a renew throws", async () => {
+    const square = setup();
+    state.mint.mockRejectedValue(new Error("Socket closed."));
     await using _screen = await render(<Line square={square} />);
 
     await userEvent.click(page.getByRole("button", { name: "Renew" }));
     await userEvent.click(page.getByRole("button", { name: "Confirm" }));
 
-    await expect.element(page.getByRole("button", { name: "Link again" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Renew" })).not.toBeInTheDocument();
+    await expect.element(page.getByText("Socket closed.")).toBeVisible();
+    await expect.element(page.getByText("Working…")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Link again" })).toBeEnabled();
+  });
+
+  it("disables Confirm and Link again while any change is running", async () => {
+    const square = setup();
+    const key = squareKey(square.from.id, square.to.id);
+    const busy = (over: Partial<SquareChangeState>): SquareChangeState => ({
+      pending: null,
+      busyKey: "another-line",
+      errors: new Map(),
+      request: vi.fn(),
+      confirm: vi.fn(),
+      cancel: vi.fn(),
+      applyNow: vi.fn(),
+      uncertain: new Set(),
+      linkAgain: vi.fn(),
+      ...over,
+    });
+    const plan = planSquareChange(square, "renew");
+    if (plan.kind === "blocked") throw new Error("renew is blocked");
+    await using screen = await render(
+      <AccessLine square={square} name="Mac mini" change={busy({ pending: { key, plan } })} />,
+    );
+    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+
+    await screen.rerender(
+      <AccessLine
+        square={square}
+        name="Mac mini"
+        change={busy({ errors: new Map([[key, "Uncertain."]]), uncertain: new Set([key]) })}
+      />,
+    );
+    await expect.element(page.getByRole("button", { name: "Link again" })).toBeDisabled();
   });
 });

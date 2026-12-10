@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { offersLinkedEnvironments } from "@weave/client-runtime/link-request";
 import {
   type AuthAccessSnapshot,
@@ -6,6 +7,7 @@ import {
   AuthAccessWriteScope,
   type EnvironmentId,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { useContext } from "react";
 
@@ -16,6 +18,7 @@ import {
 } from "~/connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "~/connection/useDesktopLocalBootstraps";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { authEnvironment } from "~/state/auth";
 import { desktopNetworkAccessStateAtom } from "~/state/desktopNetworkAccess";
 import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
@@ -67,6 +70,7 @@ export function useReachModel(): ReachData {
   const registry = useContext(RegistryContext);
   const { environments, isReady } = useEnvironments();
   const bootstraps = useDesktopLocalBootstraps();
+  const nowMinute = useNowMinute();
   const isDesktop = window.desktopBridge !== undefined;
   const listed = environments.filter(
     (environment) => environment.connection.phase !== "unsupported",
@@ -162,7 +166,10 @@ export function useReachModel(): ReachData {
     ? (primary?.serverConfig?.hostname ?? primary?.label ?? "This computer")
     : null;
   return {
-    model: buildReachModel({ servers: servers.map((server) => server.input) }),
+    model: buildReachModel({
+      servers: servers.map((server) => server.input),
+      now: DateTime.makeUnsafe(minuteTickMs(nowMinute)),
+    }),
     servers,
     thisComputer,
     loading:

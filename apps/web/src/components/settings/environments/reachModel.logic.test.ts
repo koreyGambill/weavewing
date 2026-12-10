@@ -20,8 +20,6 @@ import {
   describeDevice,
   accessHolders,
   deviceParties,
-  expiredUnnoticed,
-  expiresInDays,
   isRaise,
   planSquareChange,
   renewOffer,
@@ -143,11 +141,13 @@ describe("buildReachModel", () => {
       kind: "level",
       level: "auto",
       broken: null,
+      expiresInDays: null,
     });
     expect(state(model, serverPartyId(WINDOWS), MAC).state).toEqual({
       kind: "level",
       level: "can-change",
       broken: null,
+      expiresInDays: null,
     });
     expect(state(model, serverPartyId(WINDOWS), MAC).arrivedVia).toBeNull();
   });
@@ -741,7 +741,7 @@ describe("planSquareChange", () => {
       kind: "blocked",
       reason: "Renew it from a device with full access to Mac mini.",
     });
-    expect(renewOffer(square, DateTime.makeUnsafe(0))).toEqual({
+    expect(renewOffer(square)).toEqual({
       kind: "elsewhere",
       advice: "Renew it from a device with full access to Mac mini.",
     });
@@ -775,33 +775,49 @@ describe("renewOffer", () => {
           server({ environmentId: WSL, label: "WSL", links: [link(MAC, "Mac mini", overrides)] }),
           server({ environmentId: MAC, label: "Mac mini" }),
         ],
+        now: DateTime.makeUnsafe(0),
       }),
       serverPartyId(WSL),
       MAC,
     );
-  const now = DateTime.makeUnsafe(0);
 
   it("offers renewal for a broken link or one about to expire, and nothing for a fresh one", () => {
-    expect(renewOffer(linked({ status: "expired" }), now)).toEqual({ kind: "renew" });
-    expect(renewOffer(linked({ status: "unauthorized" }), now)).toEqual({ kind: "renew" });
+    expect(renewOffer(linked({ status: "expired" }))).toEqual({ kind: "renew" });
+    expect(renewOffer(linked({ status: "unauthorized" }))).toEqual({ kind: "renew" });
     const soon = linked({ expiresAt: DateTime.makeUnsafe(3 * DAY_MS - 1) });
-    expect(renewOffer(soon, now)).toEqual({ kind: "renew" });
-    expect(expiresInDays(soon, now)).toBe(3);
+    expect(renewOffer(soon)).toEqual({ kind: "renew" });
+    expect(soon.state).toMatchObject({ broken: null, expiresInDays: 3 });
     const fresh = linked({ expiresAt: DateTime.makeUnsafe(20 * DAY_MS) });
-    expect(renewOffer(fresh, now)).toBeNull();
-    expect(expiresInDays(fresh, now)).toBeNull();
+    expect(renewOffer(fresh)).toBeNull();
+    expect(fresh.state).toMatchObject({ expiresInDays: null });
   });
 
-  it("treats a link past its expiry as due even before its status says so", () => {
-    const lapsed = linked({ expiresAt: DateTime.makeUnsafe(DAY_MS) });
-    expect(renewOffer(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toEqual({ kind: "renew" });
-    expect(expiresInDays(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toBeNull();
-  });
+  it("reads a link past its expiry on this clock as expired everywhere, before its status says so", () => {
+    const model = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL", links: [link(MAC, "Mac mini")] }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [link(WSL, "WSL", { expiresAt: DateTime.makeUnsafe(DAY_MS) })],
+        }),
+      ],
+      now: DateTime.makeUnsafe(2 * DAY_MS),
+    });
+    const lapsed = state(model, serverPartyId(MAC), WSL);
 
-  it("flags a link expired only by this clock, which nothing else on the line shows", () => {
-    const lapsed = linked({ expiresAt: DateTime.makeUnsafe(DAY_MS) });
-    expect(expiredUnnoticed(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toBe(true);
-    expect(expiredUnnoticed(lapsed, now)).toBe(false);
-    expect(expiredUnnoticed(linked({ status: "expired" }), now)).toBe(false);
+    expect(lapsed.state).toEqual({
+      kind: "level",
+      level: "full-access",
+      broken: "expired",
+      expiresInDays: null,
+    });
+    expect(model.trusted).toEqual([]);
+    expect(renewOffer(lapsed)).toEqual({ kind: "renew" });
+    expect(planSquareChange(lapsed, "renew")).toMatchObject({
+      kind: "confirm",
+      target: "full-access",
+    });
+    expect(planSquareChange(lapsed, "full-access")).toMatchObject({ kind: "confirm" });
   });
 });

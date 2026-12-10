@@ -1,6 +1,7 @@
 import { linkableMachines, linkRequestFailureMessage } from "@weave/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import type { AuthMcpClientAccess, EnvironmentId } from "@weave/contracts";
@@ -165,12 +166,21 @@ export function useSquareChange(): SquareChangeState {
     const key = keyOf(square);
     setBusyKey(key);
     setError(key, null);
-    const outcome: RelinkOutcome =
+    const settled = await settlePromise((): Promise<RelinkOutcome> =>
       plan.action === "relink"
-        ? await relink(square, plan.target)
-        : await remove(square).then((message) =>
+        ? relink(square, plan.target)
+        : remove(square).then((message) =>
             message === null ? { kind: "done" } : { kind: "unchanged", message },
-          );
+          ),
+    );
+    // A relink that threw may have stopped after the target changed, so it is left uncertain.
+    const outcome: RelinkOutcome =
+      settled._tag === "Success"
+        ? settled.value
+        : {
+            kind: plan.action === "relink" ? "uncertain" : "unchanged",
+            message: failureText(settled),
+          };
     const target = plan.action === "relink" ? plan.target : null;
     setUncertain((current) => settleUncertain(current, key, outcome.kind, { square, target }));
     inFlight.current = false;
@@ -183,6 +193,7 @@ export function useSquareChange(): SquareChangeState {
   // The square stays in hand until its confirm click, so the confirm acts on what was shown.
   const [pendingSquare, setPendingSquare] = useState<ReachSquare | null>(null);
   const request = (square: ReachSquare, target: SquareTarget) => {
+    if (inFlight.current) return;
     const plan = planSquareChange(square, target);
     const key = keyOf(square);
     if (plan.kind === "blocked") {

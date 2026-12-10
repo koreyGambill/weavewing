@@ -15,15 +15,9 @@ import {
   SquareChangeStatus,
   SquareGlyph,
   squareSentence,
-  useRenewal,
+  renewalOf,
 } from "./LevelControls";
-import {
-  notAnswering,
-  type ReachModel,
-  type ReachParty,
-  type ReachSquare,
-  squareKey,
-} from "./reachModel.logic";
+import { type ReachModel, type ReachParty, type ReachSquare, squareKey } from "./reachModel.logic";
 import type { SquareChangeState } from "./useSquareChange";
 
 type Focus =
@@ -424,6 +418,7 @@ function PopupBody({
           square={square}
           change={change}
           unconnected={model.unconnected.has(square.to.id)}
+          offline={model.offline.has(square.to.id)}
         />
       ) : null}
       {popup.pinned &&
@@ -441,16 +436,17 @@ function PinnedControls({
   square,
   change,
   unconnected,
+  offline,
 }: {
   readonly square: ReachSquare;
   readonly change: SquareChangeState;
   readonly unconnected: boolean;
+  readonly offline: boolean;
 }) {
   const { state, changes } = square;
-  const { offer, daysLeft, expired } = useRenewal(square);
+  const { offer, daysLeft } = renewalOf(square, change);
   const renewal = (
     <>
-      {expired ? <p className="text-destructive">The link has expired.</p> : null}
       {daysLeft !== null ? (
         <p className="text-warning-foreground">The link {expiryText(daysLeft)}.</p>
       ) : null}
@@ -491,8 +487,8 @@ function PinnedControls({
           <LockIcon aria-hidden className="mr-1 inline size-3" />
           {unconnected
             ? `${square.to.label} is not connected to this app, so only ${square.from.label}'s side of the link shows here.`
-            : changes.lockedReason === notAnswering(square.to)
-              ? `${notAnswering(square.to)}, so this app cannot change its access now.`
+            : offline
+              ? `${square.to.label} is not answering, so this app cannot change its access now.`
               : `${square.to.label} decides this. This app does not have full access to it.`}
         </p>
         {renewal}

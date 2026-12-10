@@ -110,6 +110,8 @@ export type SquareState =
       readonly level: ReachLevel;
       /** Expired or refused: the link exists but cannot be used until it is renewed. */
       readonly broken: "expired" | "unauthorized" | null;
+      /** Days left on a working link close to its end. */
+      readonly expiresInDays: number | null;
     }
   | { readonly kind: "none" }
   | { readonly kind: "no-path" }
@@ -154,6 +156,8 @@ export interface ReachModel {
   readonly manageable: ReadonlySet<string>;
   /** Columns for servers this app is not connected to, known only as a server's link target. */
   readonly unconnected: ReadonlySet<string>;
+  /** Columns for connected servers that are not answering now. */
+  readonly offline: ReadonlySet<string>;
   /** The one session behind each device or agent row. */
   readonly deviceSessions: ReadonlyMap<string, AuthClientSession>;
 }
@@ -303,8 +307,25 @@ function sessionArrival(
     : { arrivedVia: null, arrivedFrom: null };
 }
 
-const linkBroken = (link: PeerLinkSummary) =>
-  link.status === "expired" || link.status === "unauthorized" ? link.status : null;
+const HEALTHY = { broken: null, expiresInDays: null } as const;
+
+/**
+ * Whether a link works, as of this app's clock: one past its expiry is expired even while its
+ * last status says it works. Without a clock only its status counts.
+ */
+function linkHealth(
+  link: PeerLinkSummary,
+  now: DateTime.Utc | null,
+): Pick<Extract<SquareState, { kind: "level" }>, "broken" | "expiresInDays"> {
+  if (link.status === "unauthorized" || link.status === "expired") {
+    return { broken: link.status, expiresInDays: null };
+  }
+  if (now === null) return HEALTHY;
+  const health = peerLinkHealth(link, now);
+  return health.kind === "expired"
+    ? { broken: "expired", expiresInDays: null }
+    : { broken: null, expiresInDays: health.kind === "reachable" ? health.expiresInDays : null };
+}
 
 const arrivalFromUrl = (url: string | undefined) =>
   url === undefined ? null : arrivalFromHost(hostOf(url));
@@ -313,18 +334,16 @@ const arrivalFromUrl = (url: string | undefined) =>
 const manages = (server: ReachServerInput | undefined): server is ReachServerInput =>
   server !== undefined && server.canManage && server.appScopes !== null;
 
-/** Why a known server's access cannot be read or changed while it is offline. */
-export const notAnswering = (party: ReachParty) => `${party.label} is not answering`;
-
 const lockedReason = (to: ReachParty, server: ReachServerInput | undefined) =>
   server !== undefined && server.appScopes === null
-    ? notAnswering(to)
+    ? `${to.label} is not answering`
     : manages(server)
       ? null
       : `Set on ${to.label}`;
 
 interface BuildContext {
   readonly byId: ReadonlyMap<EnvironmentId, ReachServerInput>;
+  readonly now: DateTime.Utc | null;
 }
 
 function noPathBetween(
@@ -364,9 +383,7 @@ function serverSquare(
     : fromServer === undefined || fromServer.appScopes === null
       ? [
           `This app does not reach ${from.label}`,
-          fromServer === undefined
-            ? `Renew it from a device connected to ${from.label}.`
-            : `Renew it once ${from.label} answers again.`,
+          fromServer === undefined ? null : `Renew it once ${from.label} answers again.`,
         ]
       : !fromServer.canManage
         ? [
@@ -402,7 +419,7 @@ function serverSquare(
       state: {
         kind: "level",
         level: link.access,
-        broken: linkBroken(link),
+        ...linkHealth(link, context.now),
       },
       arrivedVia: arrivalFromUrl(link.urls[0]),
       arrivedFrom: link.urls[0] ?? null,
@@ -414,7 +431,7 @@ function serverSquare(
   if (fromServer?.links == null && linkSession !== undefined) {
     return {
       ...base,
-      state: { kind: "level", level: linkSessionLevel(linkSession), broken: null },
+      state: { kind: "level", level: linkSessionLevel(linkSession), ...HEALTHY },
       // Two servers of this desktop share its loopback; any other loopback address is a proxy.
       ...sessionArrival(linkSession, from.onThisComputer && to.onThisComputer),
       changes: changes(true),
@@ -468,7 +485,7 @@ function appSquare(app: ReachParty, to: ReachParty, server: ReachServerInput): R
     state:
       server.appScopes === null
         ? { kind: "unknown", reason: `This app is not connected to ${to.label}.` }
-        : { kind: "level", level: deviceLevel(server.appScopes), broken: null },
+        : { kind: "level", level: deviceLevel(server.appScopes), ...HEALTHY },
   };
 }
 
@@ -510,7 +527,7 @@ function deviceSquare(
     ...(sessions[0] ? sessionArrival(sessions[0], false) : { arrivedVia: null, arrivedFrom: null }),
     state:
       strongest !== undefined
-        ? { kind: "level", level: strongest, broken: null }
+        ? { kind: "level", level: strongest, ...HEALTHY }
         : server.reachableFromOthers === false
           ? { kind: "no-path" }
           : { kind: "none" },
@@ -528,6 +545,7 @@ function unconnectedLinkSquare(
   to: ReachParty,
   link: PeerLinkSummary,
   server: ReachServerInput,
+  now: DateTime.Utc | null,
 ): ReachSquare {
   return {
     from,
@@ -536,7 +554,7 @@ function unconnectedLinkSquare(
     sessionIds: [],
     arrivedVia: arrivalFromUrl(link.urls[0]),
     arrivedFrom: link.urls[0] ?? null,
-    state: { kind: "level", level: link.access, broken: linkBroken(link) },
+    state: { kind: "level", level: link.access, ...linkHealth(link, now) },
     changes: {
       lockedReason: notConnected(to),
       canRemove: manages(server),
@@ -644,12 +662,14 @@ function maximalGroups(
 
 export function buildReachModel(input: {
   readonly servers: ReadonlyArray<ReachServerInput>;
+  /** This app's clock, so a link past its expiry reads as expired before its status says so. */
+  readonly now?: DateTime.Utc;
 }): ReachModel {
   const servers = input.servers.toSorted(
     (left, right) => Number(right.onThisComputer) - Number(left.onThisComputer),
   );
   const byId = new Map(servers.map((server) => [server.environmentId, server]));
-  const context: BuildContext = { byId };
+  const context: BuildContext = { byId, now: input.now ?? null };
   const columns: ReachParty[] = servers.map((server) => ({
     id: serverPartyId(server.environmentId),
     kind: "server",
@@ -787,7 +807,7 @@ export function buildReachModel(input: {
         from.id === to.id
           ? { ...unconnectedUnknownSquare(from, to), state: { kind: "self" } }
           : fromServer !== undefined && link !== undefined
-            ? unconnectedLinkSquare(from, to, link, fromServer)
+            ? unconnectedLinkSquare(from, to, link, fromServer, context.now)
             : unconnectedUnknownSquare(from, to),
       );
     }
@@ -810,6 +830,11 @@ export function buildReachModel(input: {
     // The reverse of a link target is unknown, so it never joins a trusted group above.
     columns: [...columns, ...linkTargets.values()],
     unconnected: new Set([...linkTargets.values()].map((party) => party.id)),
+    offline: new Set(
+      servers
+        .filter((server) => server.appScopes === null)
+        .map((server) => serverPartyId(server.environmentId)),
+    ),
     rows,
     squares,
     trusted,
@@ -923,40 +948,12 @@ export type RenewOffer =
  * Whether a link needs renewing, because it is expired, refused or near its end, and whether
  * this app can renew it or must say where to instead. Null when it needs nothing.
  */
-export function renewOffer(square: ReachSquare, now: DateTime.Utc): RenewOffer | null {
+export function renewOffer(square: ReachSquare): RenewOffer | null {
   const { link, state, changes } = square;
   if (link === null || state.kind !== "level") return null;
-  const health = peerLinkHealth(link, now);
-  const due =
-    state.broken !== null ||
-    health.kind === "expired" ||
-    (health.kind === "reachable" && health.expiresInDays !== null);
-  if (!due) return null;
+  if (state.broken === null && state.expiresInDays === null) return null;
   if (changes.canRelink) return { kind: "renew" };
   return changes.renewElsewhere === null
     ? null
     : { kind: "elsewhere", advice: changes.renewElsewhere };
-}
-
-/**
- * A link whose expiry has passed on this clock while its last known status still says it works,
- * so nothing else on the line says it has expired.
- */
-export function expiredUnnoticed(square: ReachSquare, now: DateTime.Utc): boolean {
-  const { link, state } = square;
-  return (
-    link !== null &&
-    state.kind === "level" &&
-    state.broken === null &&
-    peerLinkHealth(link, now).kind === "expired"
-  );
-}
-
-/** Days left on a working link that is close to expiring; null for any other line. */
-export function expiresInDays(square: ReachSquare, now: DateTime.Utc): number | null {
-  if (square.link === null || square.state.kind !== "level" || square.state.broken !== null) {
-    return null;
-  }
-  const health = peerLinkHealth(square.link, now);
-  return health.kind === "reachable" ? health.expiresInDays : null;
 }

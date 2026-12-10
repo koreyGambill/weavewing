@@ -122,7 +122,7 @@ describe("ReachGrid", () => {
     );
   });
 
-  it("says a link has expired when only this clock knows it", async () => {
+  it("shows a link expired on this clock as expired in its cell and offers Renew", async () => {
     const { change } = setup();
     const model = buildReachModel({
       servers: [
@@ -145,13 +145,53 @@ describe("ReachGrid", () => {
           ],
         }),
       ],
+      now: DateTime.makeUnsafe(20_000),
     });
     await using _screen = await render(<ReachGrid model={model} change={change} />);
 
-    await userEvent.click(page.getByRole("button", { name: "From Mac mini to WSL: Full access" }));
+    await userEvent.click(
+      page.getByRole("button", { name: "From Mac mini to WSL: Full access (expired)" }),
+    );
 
-    await expect.element(page.getByText("The link has expired.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Renew" })).toBeVisible();
+  });
+
+  it("shows no expiry or renewal in the popup of an uncertain line", async () => {
+    const { change: base } = setup();
+    const model = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL" }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [
+            {
+              environmentId: WSL,
+              label: "WSL",
+              urls: ["https://wsl.example.test"],
+              access: "full-access",
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(2 * 86_400_000),
+              lastReachedAt: null,
+              lastError: null,
+              status: "reachable",
+            },
+          ],
+        }),
+      ],
+      now: DateTime.makeUnsafe(0),
+    });
+    const key = [...model.squares.entries()].find(
+      ([, square]) => square.from.label === "Mac mini" && square.to.label === "WSL",
+    )![0];
+    const change = { ...base, uncertain: new Set([key]) };
+    await using _screen = await render(<ReachGrid model={model} change={change} />);
+
+    await userEvent.click(page.getByRole("button", { name: "From Mac mini to WSL: Uncertain" }));
+
+    await expect.element(page.getByText("From Mac mini to WSL: Uncertain")).toBeVisible();
+    await expect.element(page.getByText("The link expires in 2 days.")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Renew" })).not.toBeInTheDocument();
   });
 
   it("says a receiving server is offline, not that this app lacks access, before saying to wait for it", async () => {

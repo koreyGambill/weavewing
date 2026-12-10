@@ -28,7 +28,7 @@ import {
   expiryText,
   RenewButton,
   SquareChangeStatus,
-  useRenewal,
+  renewalOf,
 } from "./LevelControls";
 import {
   accessHolders,
@@ -74,7 +74,7 @@ export function AccessLine({
   const level = state.kind === "level" ? state.level : null;
   const choice = LINK_LEVEL_CHOICES.find((candidate) => candidate === level) ?? null;
   const busy = change.busyKey !== null;
-  const { offer, daysLeft, expired } = useRenewal(square);
+  const { offer, daysLeft } = renewalOf(square, change);
   return (
     <div className="py-1">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -84,11 +84,6 @@ export function AccessLine({
           {daysLeft !== null ? (
             <Badge size="sm" variant="warning">
               {expiryText(daysLeft)}
-            </Badge>
-          ) : null}
-          {expired ? (
-            <Badge size="sm" variant="error">
-              expired
             </Badge>
           ) : null}
         </span>

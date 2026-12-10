@@ -1,16 +1,11 @@
-import { minuteTickMs } from "@weave/client-runtime/clock";
-import * as DateTime from "effect/DateTime";
 import { LockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import {
   ARRIVAL_LABELS,
-  expiredUnnoticed,
-  expiresInDays,
   LINK_LEVEL_CHOICES,
   REACH_LEVEL_LABELS,
   type ReachLevel,
@@ -136,7 +131,13 @@ export function SquareChangeStatus({
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs" role="status">
         <span className="basis-full text-warning-foreground">{change.pending.plan.sentence}</span>
-        <Button size="xs" variant="default" onClick={change.confirm} autoFocus>
+        <Button
+          size="xs"
+          variant="default"
+          disabled={change.busyKey !== null}
+          onClick={change.confirm}
+          autoFocus
+        >
           Confirm
         </Button>
         <Button size="xs" variant="outline" onClick={change.cancel}>
@@ -158,7 +159,12 @@ export function SquareChangeStatus({
     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs" role="alert">
       <span className="basis-full text-destructive">{error}</span>
       {change.uncertain.has(key) ? (
-        <Button size="xs" variant="default" onClick={() => change.linkAgain(key)}>
+        <Button
+          size="xs"
+          variant="default"
+          disabled={change.busyKey !== null}
+          onClick={() => change.linkAgain(key)}
+        >
           Link again
         </Button>
       ) : null}
@@ -207,24 +213,20 @@ export function LevelChoices({
 }
 
 /**
- * Whether a line needs renewing, the days left on one about to expire, and whether it has expired
- * though its last known status says it works, as of this minute.
+ * Whether a line needs renewing and the days left on one about to expire. An uncertain line
+ * offers neither, since Link again is its way out.
  */
-export function useRenewal(square: ReachSquare) {
-  const now = DateTime.makeUnsafe(minuteTickMs(useNowMinute()));
-  return {
-    offer: renewOffer(square, now),
-    daysLeft: expiresInDays(square, now),
-    expired: expiredUnnoticed(square, now),
-  };
+export function renewalOf(square: ReachSquare, change: SquareChangeState) {
+  const { state } = square;
+  if (state.kind !== "level" || change.uncertain.has(squareKey(square.from.id, square.to.id))) {
+    return { offer: null, daysLeft: null };
+  }
+  return { offer: renewOffer(square), daysLeft: state.expiresInDays };
 }
 
 export const expiryText = (days: number) => `expires in ${days} ${days === 1 ? "day" : "days"}`;
 
-/**
- * Links again at the line's own level, with a fresh code from the receiving server. Hidden while
- * the line is uncertain, where Link again is the way out.
- */
+/** Links again at the line's own level, with a fresh code from the receiving server. */
 export function RenewButton({
   change,
   square,
@@ -232,7 +234,6 @@ export function RenewButton({
   readonly change: SquareChangeState;
   readonly square: ReachSquare;
 }) {
-  if (change.uncertain.has(squareKey(square.from.id, square.to.id))) return null;
   return (
     <Button
       size="xs"
