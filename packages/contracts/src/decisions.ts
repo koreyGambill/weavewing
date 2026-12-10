@@ -27,9 +27,14 @@ export const DecisionScope = Schema.Union([
 ]);
 export type DecisionScope = typeof DecisionScope.Type;
 
+/** An ISO date and time with a UTC offset, on one line. */
+export const DecisionDate = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/),
+);
+
 export const DecisionExpiry = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("replaced") }),
-  Schema.Struct({ kind: Schema.Literal("date"), at: IsoDateTime }),
+  Schema.Struct({ kind: Schema.Literal("date"), at: DecisionDate }),
 ]);
 export type DecisionExpiry = typeof DecisionExpiry.Type;
 

@@ -17,7 +17,7 @@ const oneLine = (text: string) => text.replaceAll(/\s+/g, " ").trim();
 function renderDecision(decision: Decision) {
   const appliesTo =
     decision.scope.kind === "thread" ? "this thread" : decisionScopeLabel(decision.scope);
-  const until = decision.expiry.kind === "date" ? decision.expiry.at : "replaced";
+  const until = decision.expiry.kind === "date" ? oneLine(decision.expiry.at) : "replaced";
   const condition =
     decision.condition === undefined
       ? ""

@@ -1,5 +1,6 @@
 import {
   DecisionCreateInput,
+  DecisionDate,
   DecisionId,
   DecisionState,
   OrchestratorMcpFailure,
@@ -42,11 +43,9 @@ export const DecisionToolkit = Toolkit.make(
       questionId: DecisionCreateInput.fields.questionId.annotate({
         description: "The question (Q1, ...) whose answer this records.",
       }),
-      until: Schema.optionalKey(
-        Schema.String.check(
-          Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/),
-        ),
-      ).annotate({ description: "When it lapses, if the user gave a date; else until replaced." }),
+      until: Schema.optionalKey(DecisionDate).annotate({
+        description: "When it lapses, if the user gave a date; else until replaced.",
+      }),
       replaces: Schema.optionalKey(DecisionId),
     }),
     success: Schema.Struct({ id: DecisionId, state: DecisionState }),
