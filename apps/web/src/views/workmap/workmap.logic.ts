@@ -1,0 +1,414 @@
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type {
+  EnvironmentId,
+  Group,
+  GroupProjection,
+  ProjectId,
+  ScopedThreadRef,
+} from "@weave/contracts";
+
+import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
+
+/** A wait older than this marks its thread stalled. */
+export const WORKMAP_STALL_LIMIT_MS = 60 * 60 * 1000;
+
+export type WorkmapThreadInput = Pick<
+  EnvironmentThreadShell,
+  | "environmentId"
+  | "id"
+  | "projectId"
+  | "title"
+  | "lineage"
+  | "delegatedFrom"
+  | "runtime"
+  | "blockedOnThreadWait"
+  | "awaitedThreads"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingSubagentRequest"
+  | "waiting"
+  | "waitingCounts"
+  | "goal"
+  | "createdAt"
+  | "archivedAt"
+  | "deletedAt"
+  | "settledOverride"
+>;
+
+/** One project, or every project when null. */
+export interface WorkmapScope {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+export type WorkmapThreadState = "working" | "waiting" | "needs-you" | "idle" | "settled";
+
+/** A goal the thread works toward: an initiative goal it belongs to, or its provider goal. */
+export interface WorkmapWorkItem {
+  readonly key: string;
+  readonly title: string;
+  readonly done: boolean;
+}
+
+export interface WorkmapWait {
+  /** The awaited thread's key when the map shows it. */
+  readonly targetKey: string | null;
+  /** The awaited thread's title when this client knows it. */
+  readonly title: string | null;
+  /** The thread delegated the awaited work. */
+  readonly delegated: boolean;
+  /** The awaited thread failed, so the wait cannot end on its own. */
+  readonly failing: boolean;
+}
+
+export interface WorkmapThread {
+  readonly key: string;
+  readonly ref: ScopedThreadRef;
+  readonly title: string;
+  readonly state: WorkmapThreadState;
+  /** The initiative's lead thread. */
+  readonly lead: boolean;
+  /** The parent this subagent or delegated thread sits under, when the map shows it. */
+  readonly parentKey: string | null;
+  readonly depth: number;
+  readonly workItems: ReadonlyArray<WorkmapWorkItem>;
+  readonly waits: ReadonlyArray<WorkmapWait>;
+  /**
+   * When the blocking wait began, approximated by the runtime's last change, which is never
+   * earlier than the wait; null when the thread is not blocked.
+   */
+  readonly waitingSince: string | null;
+  readonly stalled: boolean;
+  readonly openQuestions: number;
+  /** Subagents and delegated threads under this one on the map. */
+  readonly childCount: number;
+}
+
+export interface WorkmapLane {
+  readonly key: string;
+  /** Null for the lane of threads in no initiative. */
+  readonly initiative: Pick<Group, "id" | "name" | "status"> | null;
+  /** Parents first, each followed by its subagents and delegated threads. */
+  readonly threads: ReadonlyArray<WorkmapThread>;
+}
+
+export interface WorkmapModel {
+  readonly lanes: ReadonlyArray<WorkmapLane>;
+  readonly stalledCount: number;
+  /** Settled threads in scope that the map leaves out. */
+  readonly hiddenSettledCount: number;
+}
+
+export const NO_INITIATIVE_LANE_KEY = "no-initiative";
+
+interface ThreadEntry {
+  readonly input: WorkmapThreadInput;
+  readonly key: string;
+  readonly parentKey: string | null;
+}
+
+interface ResolvedThread {
+  readonly entry: ThreadEntry;
+  /** The lane of the thread's root, which its subagents and delegated threads share. */
+  readonly placement: Placement | undefined;
+  readonly shown: Omit<WorkmapThread, "parentKey" | "depth" | "childCount" | "stalled" | "waits">;
+}
+
+interface Placement {
+  readonly initiative: Group;
+  readonly lead: boolean;
+  readonly order: number;
+}
+
+const groupKey = (environmentId: EnvironmentId, id: Group["id"]) => `${environmentId}:${id}`;
+
+function threadKeyOf(thread: Pick<WorkmapThreadInput, "environmentId" | "id">): string {
+  return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+}
+
+function parentKeyOf(thread: WorkmapThreadInput): string | null {
+  if (thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId) {
+    return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId));
+  }
+  if (thread.delegatedFrom) {
+    return scopedThreadKey(
+      scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId),
+    );
+  }
+  return null;
+}
+
+function openQuestionCount(thread: WorkmapThreadInput): number {
+  if (thread.waitingCounts) return thread.waitingCounts.question;
+  return (thread.waiting ?? []).filter(
+    (item) => item.kind === "question" && item.state === "open" && item.sent !== true,
+  ).length;
+}
+
+function resolveState(thread: WorkmapThreadInput, openQuestions: number): WorkmapThreadState {
+  if (thread.settledOverride === "settled") return "settled";
+  switch (resolveSidebarThreadStatus(thread)) {
+    case "approval":
+    case "input":
+    case "failed":
+    case "limited":
+      return "needs-you";
+    case "waiting":
+      return "waiting";
+    case "preparing":
+    case "working":
+      return "working";
+    case "ready":
+      return openQuestions > 0 ? "needs-you" : "idle";
+  }
+}
+
+function compareGroups(left: Group, right: Group): number {
+  return (
+    left.order - right.order ||
+    left.name.localeCompare(right.name) ||
+    left.id.localeCompare(right.id) ||
+    left.homeProject.environmentId.localeCompare(right.homeProject.environmentId)
+  );
+}
+
+function compareThreads(left: WorkmapThreadInput, right: WorkmapThreadInput): number {
+  return (
+    left.createdAt.localeCompare(right.createdAt) ||
+    left.id.localeCompare(right.id) ||
+    left.environmentId.localeCompare(right.environmentId)
+  );
+}
+
+/** The nearest initiative at or above a group, guarding against a malformed parent cycle. */
+function initiativeOf(group: Group, byKey: ReadonlyMap<string, Group>): Group | null {
+  const environmentId = group.homeProject.environmentId;
+  const seen = new Set<string>();
+  let current: Group | undefined = group;
+  while (current && !seen.has(current.id)) {
+    if (current.kind === "initiative") return current;
+    seen.add(current.id);
+    current =
+      current.parentId === null ? undefined : byKey.get(groupKey(environmentId, current.parentId));
+  }
+  return null;
+}
+
+function better(candidate: Placement, current: Placement | undefined): boolean {
+  if (current === undefined) return true;
+  const byInitiative = compareGroups(candidate.initiative, current.initiative);
+  if (byInitiative !== 0) return byInitiative < 0;
+  if (candidate.lead !== current.lead) return candidate.lead;
+  return candidate.order < current.order;
+}
+
+/**
+ * Builds the workmap from client state: one lane per initiative with threads in scope, then a
+ * lane for threads in none. Subagents and delegated threads sit under their parent in the
+ * parent's lane. The same input always yields the same order.
+ */
+export function buildWorkmap(input: {
+  readonly threads: ReadonlyArray<WorkmapThreadInput>;
+  readonly groups: ReadonlyMap<EnvironmentId, Pick<GroupProjection, "groups" | "memberships">>;
+  readonly scope: WorkmapScope | null;
+  readonly showSettled: boolean;
+  readonly now: number;
+}): WorkmapModel {
+  const entries = new Map<string, ThreadEntry>();
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
+    if (thread.lineage.sideChat === true) continue;
+    const key = threadKeyOf(thread);
+    entries.set(key, { input: thread, key, parentKey: parentKeyOf(thread) });
+  }
+  const parentOf = (entry: ThreadEntry) =>
+    entry.parentKey === null ? undefined : entries.get(entry.parentKey);
+  const rootOf = (entry: ThreadEntry) => {
+    const seen = new Set<string>([entry.key]);
+    let current = entry;
+    for (let parent = parentOf(current); parent && !seen.has(parent.key);) {
+      seen.add(parent.key);
+      current = parent;
+      parent = parentOf(current);
+    }
+    return current;
+  };
+
+  const groupsByKey = new Map<string, Group>();
+  for (const [environmentId, projection] of input.groups) {
+    for (const group of projection.groups)
+      groupsByKey.set(groupKey(environmentId, group.id), group);
+  }
+  const placements = new Map<string, Placement>();
+  const goalsByThread = new Map<string, Group[]>();
+  const place = (threadKey: string, placement: Placement) => {
+    if (better(placement, placements.get(threadKey))) placements.set(threadKey, placement);
+  };
+  for (const [environmentId, projection] of input.groups) {
+    for (const group of projection.groups) {
+      if (group.kind !== "initiative" || group.leadThread === null) continue;
+      place(scopedThreadKey(group.leadThread), { initiative: group, lead: true, order: -1 });
+    }
+    for (const membership of projection.memberships) {
+      if (membership.relation !== "member") continue;
+      const group = groupsByKey.get(groupKey(environmentId, membership.groupId));
+      if (!group) continue;
+      const threadKey = scopedThreadKey(membership.thread);
+      if (group.kind === "goal") {
+        goalsByThread.set(threadKey, [...(goalsByThread.get(threadKey) ?? []), group]);
+      }
+      const initiative = initiativeOf(group, groupsByKey);
+      if (initiative) place(threadKey, { initiative, lead: false, order: membership.order });
+    }
+  }
+
+  const inScope = (thread: WorkmapThreadInput) =>
+    input.scope === null ||
+    (thread.environmentId === input.scope.environmentId &&
+      thread.projectId === input.scope.projectId);
+
+  const resolved = new Map<string, ResolvedThread>();
+  let hiddenSettledCount = 0;
+  for (const entry of entries.values()) {
+    const root = rootOf(entry);
+    if (!inScope(root.input)) continue;
+    const thread = entry.input;
+    const openQuestions = openQuestionCount(thread);
+    const state = resolveState(thread, openQuestions);
+    if (state === "settled" && !input.showSettled) {
+      hiddenSettledCount += 1;
+      continue;
+    }
+    const goals = (goalsByThread.get(entry.key) ?? []).toSorted(compareGroups);
+    const workItems: WorkmapWorkItem[] = goals.map((goal) => ({
+      key: `goal:${goal.id}`,
+      title: goal.name,
+      done: goal.status === "done" || goal.status === "dropped",
+    }));
+    if (thread.goal) {
+      workItems.push({
+        key: "provider-goal",
+        title: thread.goal.objective,
+        done: thread.goal.status === "complete",
+      });
+    }
+    const blocked = thread.runtime?.status === "running" && thread.blockedOnThreadWait === true;
+    const placement = placements.get(root.key);
+    resolved.set(entry.key, {
+      entry,
+      placement,
+      shown: {
+        key: entry.key,
+        ref: scopeThreadRef(thread.environmentId, thread.id),
+        title: thread.title,
+        state,
+        lead: placement?.lead === true && root === entry,
+        workItems,
+        waitingSince: blocked ? (thread.runtime?.updatedAt ?? null) : null,
+        openQuestions,
+      },
+    });
+  }
+
+  const shownParentOf = (entry: ThreadEntry): ResolvedThread | null => {
+    const seen = new Set<string>([entry.key]);
+    for (let parent = parentOf(entry); parent && !seen.has(parent.key); parent = parentOf(parent)) {
+      const shown = resolved.get(parent.key);
+      if (shown) return shown;
+      seen.add(parent.key);
+    }
+    return null;
+  };
+  const roots: ResolvedThread[] = [];
+  const children = new Map<string, ResolvedThread[]>();
+  for (const thread of resolved.values()) {
+    const parent = shownParentOf(thread.entry);
+    if (parent === null) roots.push(thread);
+    else children.set(parent.entry.key, [...(children.get(parent.entry.key) ?? []), thread]);
+  }
+  const byCreation = (left: ResolvedThread, right: ResolvedThread) =>
+    compareThreads(left.entry.input, right.entry.input);
+
+  let stalledCount = 0;
+  const lanes = new Map<string, { initiative: Group | null; threads: WorkmapThread[] }>();
+  const visit = (
+    thread: ResolvedThread,
+    depth: number,
+    parentKey: string | null,
+    lane: WorkmapThread[],
+  ) => {
+    const shell = thread.entry.input;
+    const waits: WorkmapWait[] =
+      thread.shown.waitingSince === null
+        ? []
+        : (shell.awaitedThreads ?? []).map((awaited) => {
+            const targetKey = threadKeyOf({
+              environmentId: shell.environmentId,
+              id: awaited.threadId,
+            });
+            const target = entries.get(targetKey)?.input;
+            const targetStatus = target ? resolveSidebarThreadStatus(target) : null;
+            return {
+              targetKey: resolved.has(targetKey) ? targetKey : null,
+              title: target?.title ?? null,
+              delegated: awaited.delegated,
+              failing: targetStatus === "failed" || targetStatus === "limited",
+            };
+          });
+    const since = thread.shown.waitingSince;
+    const stalled =
+      since !== null &&
+      (input.now - Date.parse(since) > WORKMAP_STALL_LIMIT_MS ||
+        waits.some((wait) => wait.failing));
+    if (stalled) stalledCount += 1;
+    const childThreads = (children.get(thread.entry.key) ?? []).toSorted(byCreation);
+    lane.push({
+      ...thread.shown,
+      parentKey,
+      depth,
+      waits,
+      stalled,
+      childCount: childThreads.length,
+    });
+    for (const child of childThreads) visit(child, depth + 1, thread.entry.key, lane);
+  };
+
+  roots.sort((left, right) => {
+    const leftPlacement = left.placement;
+    const rightPlacement = right.placement;
+    if (leftPlacement && rightPlacement) {
+      const byLane = compareGroups(leftPlacement.initiative, rightPlacement.initiative);
+      if (byLane !== 0) return byLane;
+      if (leftPlacement.lead !== rightPlacement.lead) return leftPlacement.lead ? -1 : 1;
+      const byOrder = leftPlacement.order - rightPlacement.order;
+      if (byOrder !== 0) return byOrder;
+    } else if (leftPlacement || rightPlacement) {
+      return leftPlacement ? -1 : 1;
+    }
+    return byCreation(left, right);
+  });
+  for (const root of roots) {
+    const laneKey = root.placement
+      ? groupKey(root.placement.initiative.homeProject.environmentId, root.placement.initiative.id)
+      : NO_INITIATIVE_LANE_KEY;
+    const lane = lanes.get(laneKey) ?? {
+      initiative: root.placement?.initiative ?? null,
+      threads: [],
+    };
+    lanes.set(laneKey, lane);
+    visit(root, 0, null, lane.threads);
+  }
+
+  return {
+    lanes: [...lanes].map(([key, lane]) => ({
+      key,
+      initiative: lane.initiative
+        ? { id: lane.initiative.id, name: lane.initiative.name, status: lane.initiative.status }
+        : null,
+      threads: lane.threads,
+    })),
+    stalledCount,
+    hiddenSettledCount,
+  };
+}

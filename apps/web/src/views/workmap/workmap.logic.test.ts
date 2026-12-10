@@ -1,0 +1,440 @@
+import {
+  EnvironmentId,
+  GroupId,
+  GroupMembershipId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type Group,
+  type GroupMembership,
+  type GroupProjection,
+} from "@weave/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildWorkmap,
+  NO_INITIATIVE_LANE_KEY,
+  WORKMAP_STALL_LIMIT_MS,
+  type WorkmapModel,
+  type WorkmapThreadInput,
+} from "./workmap.logic";
+
+const home = EnvironmentId.make("home");
+const remote = EnvironmentId.make("remote");
+const project = ProjectId.make("project");
+const otherProject = ProjectId.make("other");
+const time = "2026-01-01T00:00:00.000Z";
+const now = Date.parse("2026-01-01T12:00:00.000Z");
+
+function uuid(n: number) {
+  return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+}
+
+function runtime(
+  status: NonNullable<WorkmapThreadInput["runtime"]>["status"],
+  updatedAt = time,
+  extra: Partial<NonNullable<WorkmapThreadInput["runtime"]>> = {},
+): NonNullable<WorkmapThreadInput["runtime"]> {
+  return {
+    status,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: null,
+    lastError: null,
+    updatedAt,
+    ...extra,
+  };
+}
+
+function thread(id: string, overrides: Partial<WorkmapThreadInput> = {}): WorkmapThreadInput {
+  return {
+    environmentId: home,
+    id: ThreadId.make(id),
+    projectId: project,
+    title: id,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
+    delegatedFrom: null,
+    runtime: runtime("running"),
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    goal: null,
+    createdAt: time,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    ...overrides,
+  };
+}
+
+function subagentOf(parent: string, id: string, overrides: Partial<WorkmapThreadInput> = {}) {
+  return thread(id, {
+    lineage: {
+      parentThreadId: ThreadId.make(parent),
+      relationshipToParent: "subagent",
+      rootThreadId: ThreadId.make(parent),
+    },
+    ...overrides,
+  });
+}
+
+function group(n: number, overrides: Partial<Group> = {}): Group {
+  return {
+    id: GroupId.make(uuid(n)),
+    name: `Group ${n}`,
+    homeProject: { environmentId: home, projectId: project },
+    parentId: null,
+    kind: "initiative",
+    order: n,
+    notes: "",
+    notesEditedAt: null,
+    status: "active",
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: time,
+    updatedAt: time,
+    ...overrides,
+  };
+}
+
+let membershipSeed = 0;
+function member(
+  target: Group,
+  threadId: string,
+  order = 0,
+  relation: GroupMembership["relation"] = "member",
+): GroupMembership {
+  membershipSeed += 1;
+  return {
+    id: GroupMembershipId.make(uuid(1000 + membershipSeed)),
+    groupId: target.id,
+    thread: { environmentId: home, threadId: ThreadId.make(threadId) },
+    relation,
+    order,
+    addedBy: { kind: "user" },
+    createdAt: time,
+    updatedAt: time,
+  };
+}
+
+function projection(
+  groups: ReadonlyArray<Group>,
+  memberships: ReadonlyArray<GroupMembership>,
+): ReadonlyMap<EnvironmentId, Pick<GroupProjection, "groups" | "memberships">> {
+  return new Map([[home, { groups, memberships }]]);
+}
+
+function build(
+  threads: ReadonlyArray<WorkmapThreadInput>,
+  options: Partial<Parameters<typeof buildWorkmap>[0]> = {},
+): WorkmapModel {
+  return buildWorkmap({
+    threads,
+    groups: new Map(),
+    scope: null,
+    showSettled: false,
+    now,
+    ...options,
+  });
+}
+
+/** Each lane as its name and its rows, indented by depth. */
+function outline(model: WorkmapModel) {
+  return model.lanes.map((lane) => [
+    lane.initiative?.name ?? "No initiative",
+    lane.threads.map((entry) => `${"  ".repeat(entry.depth)}${entry.title}`),
+  ]);
+}
+
+function row(model: WorkmapModel, title: string) {
+  const found = model.lanes.flatMap((lane) => lane.threads).find((entry) => entry.title === title);
+  if (!found) throw new Error(`no row ${title}`);
+  return found;
+}
+
+describe("buildWorkmap lanes", () => {
+  it("puts each initiative's threads in its own lane, in initiative order, before threads in none", () => {
+    const ci = group(2, {
+      name: "Faster CI",
+      leadThread: { environmentId: home, threadId: ThreadId.make("lead") },
+    });
+    const design = group(1, { name: "Workflow design" });
+    const model = build(
+      [
+        thread("loose", { createdAt: "2026-01-01T00:00:01.000Z" }),
+        thread("second", { createdAt: "2026-01-01T00:00:00.500Z" }),
+        thread("first", { createdAt: "2026-01-01T00:00:03.000Z" }),
+        thread("lead", { createdAt: "2026-01-01T00:00:09.000Z" }),
+        thread("cards"),
+      ],
+      {
+        groups: projection(
+          [ci, design],
+          [
+            member(ci, "second", 2),
+            member(ci, "first", 1),
+            member(ci, "lead", 5),
+            member(design, "cards"),
+          ],
+        ),
+      },
+    );
+    expect(outline(model)).toEqual([
+      ["Workflow design", ["cards"]],
+      ["Faster CI", ["lead", "first", "second"]],
+      ["No initiative", ["loose"]],
+    ]);
+    expect(model.lanes.at(-1)?.key).toBe(NO_INITIATIVE_LANE_KEY);
+    expect(row(model, "lead").lead).toBe(true);
+    expect(row(model, "first").lead).toBe(false);
+  });
+
+  it("places a goal's members in the goal's initiative and lists their goals as work items", () => {
+    const initiative = group(1, { name: "Faster CI" });
+    const warm = group(2, { kind: "goal", parentId: initiative.id, name: "Warm cache", order: 2 });
+    const measure = group(3, {
+      kind: "goal",
+      parentId: initiative.id,
+      name: "Measure cold start",
+      order: 1,
+      status: "done",
+    });
+    const model = build(
+      [
+        thread("cache", {
+          goal: { objective: "Cut setup to 30s", status: "active" },
+        }),
+      ],
+      {
+        groups: projection(
+          [initiative, warm, measure],
+          [member(warm, "cache"), member(measure, "cache")],
+        ),
+      },
+    );
+    expect(outline(model)).toEqual([["Faster CI", ["cache"]]]);
+    expect(row(model, "cache").workItems).toEqual([
+      { key: `goal:${measure.id}`, title: "Measure cold start", done: true },
+      { key: `goal:${warm.id}`, title: "Warm cache", done: false },
+      { key: "provider-goal", title: "Cut setup to 30s", done: false },
+    ]);
+  });
+
+  it("ignores watches and plain groups outside any initiative, and survives a parent cycle", () => {
+    const initiative = group(1, { name: "Faster CI" });
+    const folder = group(2, { kind: "group", name: "Folder" });
+    const loopA = group(3, { kind: "group" });
+    const loopB = group(4, { kind: "group", parentId: loopA.id });
+    const cyclic = { ...loopA, parentId: loopB.id };
+    const model = build([thread("watcher"), thread("filed"), thread("looped")], {
+      groups: projection(
+        [initiative, folder, cyclic, loopB],
+        [
+          member(initiative, "watcher", 0, "watches"),
+          member(folder, "filed"),
+          member(cyclic, "looped"),
+        ],
+      ),
+    });
+    expect(outline(model)).toEqual([["No initiative", ["filed", "looped", "watcher"]]]);
+  });
+
+  it("nests subagents and delegated threads under their parent, in the parent's lane", () => {
+    const initiative = group(1, { name: "Faster CI" });
+    const model = build(
+      [
+        subagentOf("lead", "bench", { createdAt: "2026-01-01T00:00:02.000Z" }),
+        subagentOf("bench", "probe"),
+        thread("lead"),
+        thread("reviewer", {
+          environmentId: remote,
+          projectId: otherProject,
+          createdAt: "2026-01-01T00:00:01.000Z",
+          delegatedFrom: { environmentId: home, threadId: ThreadId.make("lead"), title: "lead" },
+        }),
+        thread("orphan", {
+          lineage: {
+            parentThreadId: ThreadId.make("gone"),
+            relationshipToParent: "subagent",
+            rootThreadId: ThreadId.make("gone"),
+          },
+        }),
+      ],
+      { groups: projection([initiative], [member(initiative, "lead")]) },
+    );
+    expect(outline(model)).toEqual([
+      ["Faster CI", ["lead", "  reviewer", "  bench", "    probe"]],
+      ["No initiative", ["orphan"]],
+    ]);
+    expect(row(model, "bench")).toMatchObject({ parentKey: "home:lead", childCount: 1 });
+    expect(row(model, "lead").childCount).toBe(2);
+  });
+
+  it("gives the same rows and order whatever order the threads arrive in", () => {
+    const initiative = group(1);
+    const a = thread("a", { createdAt: "2026-01-01T00:00:03.000Z" });
+    const b = thread("b", { createdAt: "2026-01-01T00:00:01.000Z" });
+    const c = subagentOf("a", "c");
+    const d = subagentOf("a", "d");
+    const e = thread("e");
+    const groups = projection([initiative], [member(initiative, "a"), member(initiative, "e")]);
+    const forward = build([a, b, c, d, e], { groups });
+    expect(build([e, d, c, b, a], { groups })).toEqual(forward);
+    expect(build([c, a, e, b, d], { groups })).toEqual(forward);
+  });
+});
+
+describe("buildWorkmap scope and visibility", () => {
+  it("keeps one project's threads and the delegated threads under them", () => {
+    const model = build(
+      [
+        thread("mine"),
+        thread("theirs", { projectId: otherProject }),
+        thread("helper", {
+          environmentId: remote,
+          projectId: otherProject,
+          delegatedFrom: { environmentId: home, threadId: ThreadId.make("mine"), title: "mine" },
+        }),
+      ],
+      { scope: { environmentId: home, projectId: project } },
+    );
+    expect(outline(model)).toEqual([["No initiative", ["mine", "  helper"]]]);
+  });
+
+  it("leaves out archived, deleted and side-chat threads", () => {
+    const model = build([
+      thread("kept"),
+      thread("archived", { archivedAt: time }),
+      thread("deleted", { deletedAt: time }),
+      thread("aside", {
+        lineage: {
+          parentThreadId: ThreadId.make("kept"),
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("kept"),
+          sideChat: true,
+        },
+      }),
+    ]);
+    expect(outline(model)).toEqual([["No initiative", ["kept"]]]);
+  });
+
+  it("hides settled threads by default, counts them, and lifts their children to the top level", () => {
+    const threads = [
+      thread("done", { settledOverride: "settled" }),
+      subagentOf("done", "still-going"),
+    ];
+    const hidden = build(threads);
+    expect(outline(hidden)).toEqual([["No initiative", ["still-going"]]]);
+    expect(hidden.hiddenSettledCount).toBe(1);
+    const shown = build(threads, { showSettled: true });
+    expect(outline(shown)).toEqual([["No initiative", ["done", "  still-going"]]]);
+    expect(row(shown, "done").state).toBe("settled");
+    expect(shown.hiddenSettledCount).toBe(0);
+  });
+
+  it("returns no lanes when nothing is in scope", () => {
+    expect(
+      build([thread("elsewhere", { projectId: otherProject })], {
+        scope: { environmentId: home, projectId: project },
+      }),
+    ).toEqual({ lanes: [], stalledCount: 0, hiddenSettledCount: 0 });
+  });
+});
+
+describe("buildWorkmap thread state", () => {
+  it.each([
+    ["a running turn", thread("t"), "working"],
+    ["a run blocked on another thread", thread("t", { blockedOnThreadWait: true }), "waiting"],
+    ["a pending approval", thread("t", { hasPendingApprovals: true }), "needs-you"],
+    [
+      "a pending question form",
+      thread("t", { hasPendingUserInput: true, runtime: null }),
+      "needs-you",
+    ],
+    ["a failed run", thread("t", { runtime: runtime("failed") }), "needs-you"],
+    [
+      "an idle thread with an open question",
+      thread("t", {
+        runtime: runtime("completed"),
+        waitingCounts: { question: 1, task: 0 },
+      }),
+      "needs-you",
+    ],
+    ["an idle thread with nothing open", thread("t", { runtime: runtime("completed") }), "idle"],
+  ] as const)("reads %s as %s", (_name, input, state) => {
+    expect(row(build([input]), "t").state).toBe(state);
+  });
+
+  it("counts open questions from the rows when the server sent no counts", () => {
+    const model = build([
+      thread("t", {
+        waiting: [
+          { kind: "question", ref: "Q1", key: "q1", title: "Which cache?", state: "open" },
+          { kind: "question", ref: "Q2", key: "q2", title: "Answered", state: "open", sent: true },
+          { kind: "question", ref: "Q3", key: "q3", title: "Old", state: "settled" },
+          { kind: "task", ref: "T1", key: "t1", title: "Sign in", state: "open" },
+        ],
+      }),
+    ]);
+    expect(row(model, "t").openQuestions).toBe(1);
+  });
+});
+
+describe("buildWorkmap waits", () => {
+  const blockedSince = (ms: number) => runtime("running", new Date(now - ms).toISOString());
+
+  it("names the threads a blocked run waits on and links the ones on the map", () => {
+    const model = build(
+      [
+        thread("waiter", {
+          blockedOnThreadWait: true,
+          runtime: blockedSince(60_000),
+          awaitedThreads: [
+            { threadId: ThreadId.make("shown"), delegated: false },
+            { threadId: ThreadId.make("elsewhere"), delegated: true },
+            { threadId: ThreadId.make("unknown"), delegated: false },
+          ],
+        }),
+        thread("shown"),
+        thread("elsewhere", { projectId: otherProject }),
+      ],
+      { scope: { environmentId: home, projectId: project } },
+    );
+    expect(row(model, "waiter")).toMatchObject({
+      waitingSince: new Date(now - 60_000).toISOString(),
+      stalled: false,
+      waits: [
+        { targetKey: "home:shown", title: "shown", delegated: false, failing: false },
+        { targetKey: null, title: "elsewhere", delegated: true, failing: false },
+        { targetKey: null, title: null, delegated: false, failing: false },
+      ],
+    });
+    expect(model.stalledCount).toBe(0);
+  });
+
+  it("marks a wait stalled once it passes the limit or its target fails", () => {
+    const model = build([
+      thread("old", {
+        blockedOnThreadWait: true,
+        runtime: blockedSince(WORKMAP_STALL_LIMIT_MS + 1),
+      }),
+      thread("at-limit", {
+        blockedOnThreadWait: true,
+        runtime: blockedSince(WORKMAP_STALL_LIMIT_MS),
+      }),
+      thread("on-failure", {
+        blockedOnThreadWait: true,
+        runtime: blockedSince(1_000),
+        awaitedThreads: [{ threadId: ThreadId.make("broken"), delegated: false }],
+      }),
+      thread("broken", { runtime: runtime("failed") }),
+      thread("idle-old", { runtime: runtime("completed", new Date(0).toISOString()) }),
+    ]);
+    expect(row(model, "old").stalled).toBe(true);
+    expect(row(model, "at-limit").stalled).toBe(false);
+    expect(row(model, "on-failure")).toMatchObject({ stalled: true, waits: [{ failing: true }] });
+    expect(row(model, "idle-old")).toMatchObject({ stalled: false, waitingSince: null, waits: [] });
+    expect(model.stalledCount).toBe(2);
+  });
+});
