@@ -21,6 +21,7 @@ import {
   buildMessageContext,
   composerContextImportLookupIds,
   isSameComposerContextPayload,
+  pageAnswerContextRecord,
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
   pullRequestContextKindLabel,
@@ -227,6 +228,16 @@ describe("composerContextRecords", () => {
       comment: `${"a".repeat(46)}😀 and make the button bigger`,
     });
     expect(record.label).toBe(`${"a".repeat(46)}…`);
+  });
+
+  it("keeps a page answer's title to one visible line", () => {
+    const record = pageAnswerContextRecord({
+      pageAttachmentId: "thread-1-page",
+      title: "Pick\u200b a\r\ntext:\u{e0041}\n  palette",
+      text: "Harbor",
+    });
+    expect(record.title).toBe("Pick a text: palette");
+    expect(record.label).toBe("Pick a text: palette");
   });
 
   it("shortens a long reply label without splitting an emoji", () => {

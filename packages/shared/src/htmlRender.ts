@@ -278,9 +278,20 @@ export function readHtmlRenderLinkRequest(data: unknown):
     : undefined;
 }
 
-// Keeps tabs and line breaks; drops other control characters and invisible bidi overrides.
+// Keeps tabs, line breaks and the joiners emoji and scripts need (U+200C, U+200D); drops other
+// control characters and characters that hide or reorder text: bidi marks and overrides, zero-width
+// spaces, soft hyphens, line and paragraph separators, and Unicode tag characters.
 const ANSWER_STRIPPED_CHARACTERS =
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** A page's text with the characters above removed and blank-line runs collapsed to one. */
+export function stripHtmlRenderAnswerText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(ANSWER_STRIPPED_CHARACTERS, "")
+    .replace(/\n(?:[ \t]*\n){2,}/g, "\n\n")
+    .trim();
+}
 
 /**
  * A page's `weave.answer(text)` call. `text` is what the composer would hold, or `rejected`
@@ -302,7 +313,7 @@ export function readHtmlRenderAnswerRequest(
   // Bounds the cleanup work; stripping can only shorten the text by what it removes.
   if (raw.length > COMPOSER_CONTEXT_PAGE_ANSWER_TEXT_MAX_CHARS * 4)
     return { id, rejected: "too-long" };
-  const text = raw.replace(/\r\n?/g, "\n").replace(ANSWER_STRIPPED_CHARACTERS, "").trim();
+  const text = stripHtmlRenderAnswerText(raw);
   if (text.length === 0) return { id, rejected: "empty" };
   if (text.length > COMPOSER_CONTEXT_PAGE_ANSWER_TEXT_MAX_CHARS)
     return { id, rejected: "too-long" };

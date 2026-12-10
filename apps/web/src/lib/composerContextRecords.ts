@@ -28,6 +28,7 @@ import type {
 } from "@weave/contracts";
 import { upgradeLegacyContextMessage } from "@weave/shared/composerContextLegacy";
 import { encodeComposerContextFragment } from "@weave/shared/composerContextClipboard";
+import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
@@ -243,13 +244,14 @@ export function pageAnswerContextRecord(input: {
   readonly title: string;
   readonly text: string;
 }): PageAnswerContextRecord {
+  const title = stripHtmlRenderAnswerText(input.title).replace(/\s+/g, " ");
   return {
     version: 1,
     kind: "page-answer",
     contextId: toKindScopedComposerContextId("page-answer", input.pageAttachmentId),
-    label: sanitizeComposerContextLabel(input.title, "page-answer"),
+    label: sanitizeComposerContextLabel(title, "page-answer"),
     pageAttachmentId: input.pageAttachmentId,
-    title: input.title,
+    title,
     text: input.text,
   };
 }

@@ -130,6 +130,34 @@ describe("readHtmlRenderAnswerRequest", () => {
     ).toEqual({ id: "weave-answer-1", text: "Palette:\tHarbor\nNote: warmgreys" });
   });
 
+  it("strips invisible and hidden-text characters but keeps emoji joiners", () => {
+    const hidden = [
+      "­",
+      "؜",
+      "​",
+      "‎",
+      "‏",
+      " ",
+      " ",
+      "⁠",
+      "﻿",
+      "\u{e0001}",
+      "\u{e0041}",
+      "\u{e007f}",
+    ].join("");
+    expect(readHtmlRenderAnswerRequest(answer(`Use${hidden} Harbor 👩‍💻 ‌`))).toEqual({
+      id: "weave-answer-1",
+      text: "Use Harbor 👩‍💻 ‌",
+    });
+  });
+
+  it("collapses runs of blank lines to one", () => {
+    expect(readHtmlRenderAnswerRequest(answer("Harbor\n\n\n\nwarm\n \t\n\ngreys\n\nend"))).toEqual({
+      id: "weave-answer-1",
+      text: "Harbor\n\nwarm\n\ngreys\n\nend",
+    });
+  });
+
   it("refuses text over 4,000 characters instead of truncating it", () => {
     expect(readHtmlRenderAnswerRequest(answer("x".repeat(4_000)))).toEqual({
       id: "weave-answer-1",
