@@ -492,6 +492,8 @@ export const ScheduledTaskSummary = Schema.Struct({
     Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
   ),
   wake: Schema.optional(Schema.Boolean),
+  /** Why a wake could not fire. It stays, with this error, until it is cancelled. */
+  wakeError: Schema.optional(Schema.String),
 });
 export type ScheduledTaskSummary = typeof ScheduledTaskSummary.Type;
 

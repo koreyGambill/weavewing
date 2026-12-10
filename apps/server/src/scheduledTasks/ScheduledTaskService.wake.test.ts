@@ -62,6 +62,8 @@ const fixture = Effect.gen(function* () {
   const tick = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const sends = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
   const landed = yield* Ref.make(false);
+  const sendFails = yield* Ref.make(false);
+  const outcomeReads = yield* Ref.make(0);
   const scheduler: Scheduler.Scheduler["Service"] = {
     register: <E, R>(name: string, run: Effect.Effect<void, E, R>) =>
       Effect.gen(function* () {
@@ -92,8 +94,16 @@ const fixture = Effect.gen(function* () {
           deletedAt: null,
         } as never),
       getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+      getProjectThreadRecords: () =>
+        Ref.update(outcomeReads, (n) => n + 1).pipe(Effect.as({ runs: [] } as never)),
       sendToThread: (message) =>
-        Ref.update(sends, (all) => [...all, message]).pipe(Effect.as({} as never)),
+        Ref.get(sendFails).pipe(
+          Effect.flatMap((fails) =>
+            fails
+              ? Effect.fail(new Error("provider unavailable") as never)
+              : Ref.update(sends, (all) => [...all, message]).pipe(Effect.as({} as never)),
+          ),
+        ),
     }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
@@ -120,6 +130,8 @@ const fixture = Effect.gen(function* () {
     sends,
     publish,
     landed,
+    sendFails,
+    outcomeReads,
     layer: ScheduledTaskService.layer.pipe(Layer.provide(dependencies)),
   };
 });
@@ -255,6 +267,49 @@ it.effect("keeps a wake a single run in its thread and lets no client make or re
           nextRunAt: "1970-01-01T00:05:00.000Z",
         }),
       ]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("keeps a wake that failed to fire, with its error, and follows only kept runs", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const at = (minutes: number) => ({
+        type: "once" as const,
+        runAt: `1970-01-01T00:0${minutes}:00Z`,
+      });
+      yield* Ref.set(f.sendFails, true);
+      const { task: failing } = yield* service.upsert(
+        yield* decode({ ...input, commandId: "failing", schedule: at(1) }),
+        { wake: true },
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      const [kept] = (yield* service.list()).tasks;
+      expect(kept).toMatchObject({ id: failing.id, lastRunStatus: "failed", nextRunAt: null });
+      const summaries = Option.getOrThrow(yield* service.subscribeSummaries().pipe(Stream.runHead));
+      expect(summaries.tasks).toEqual([
+        expect.objectContaining({ id: failing.id, wakeError: expect.any(String) }),
+      ]);
+
+      yield* Ref.set(f.sendFails, false);
+      yield* service.upsert(yield* decode({ ...input, commandId: "firing", schedule: at(3) }), {
+        wake: true,
+      });
+      yield* TestClock.adjust("2 minutes");
+      yield* f.tick;
+      yield* TestClock.adjust("1 second");
+      expect((yield* service.list()).tasks.map((task) => task.id)).toEqual([failing.id]);
+      expect(yield* Ref.get(f.outcomeReads)).toBe(0);
+
+      // An automation's run is followed to its outcome, so the probe above can see one.
+      yield* service.upsert(yield* decode({ ...input, commandId: "rule", schedule: at(5) }));
+      yield* TestClock.adjust("2 minutes");
+      yield* f.tick;
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(f.outcomeReads)).toBeGreaterThan(0);
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

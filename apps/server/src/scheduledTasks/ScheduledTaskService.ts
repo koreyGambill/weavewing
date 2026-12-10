@@ -309,6 +309,7 @@ function sameSummaries(
         task.nextRunAt === other.nextRunAt &&
         task.turnCount === other.turnCount &&
         task.wake === other.wake &&
+        task.wakeError === other.wakeError &&
         JSON.stringify(task.schedule) === JSON.stringify(other.schedule) &&
         (task.disabledThreadIds ?? []).join("\n") === (other.disabledThreadIds ?? []).join("\n")
       );
@@ -1896,7 +1897,7 @@ export const layer = Layer.effect(
             lastRunError,
             runCount: scheduleSource.runCount + 1,
           };
-          if (current === null) return { recorded: completed, written: false };
+          if (current === null) return { recorded: completed, written: false, fired: false };
           // startedAtIso in the guard ensures this writes only to the row this
           // run marked as running — a task deleted mid-run and recreated with
           // the same id (idempotent commandId replay) must not be stamped.
@@ -1925,14 +1926,14 @@ export const layer = Layer.effect(
               if (counted.length > 0) written = yield* completion;
             }
           }
-          // A wake that can no longer fire is done; nothing of it stays to clear.
-          if (written && completed.wake === true && completed.nextRunAt === null) {
-            yield* sql`DELETE FROM scheduled_tasks WHERE task_id = ${task.id}`;
-          }
+          // A wake that fired is done. One that failed stays, with its error, until cancelled.
+          const fired =
+            written && runSucceeded && completed.wake === true && completed.nextRunAt === null;
+          if (fired) yield* sql`DELETE FROM scheduled_tasks WHERE task_id = ${task.id}`;
           // A row recreated mid-run is not this run's, so report what is stored.
-          return { recorded: written ? completed : current, written };
+          return { recorded: written ? completed : current, written, fired };
         });
-        const { recorded, written } = yield* sql
+        const { recorded, written, fired } = yield* sql
           .withTransaction(record)
           .pipe(
             Effect.mapError((cause) =>
@@ -1947,7 +1948,8 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
-        if (threadId !== null) {
+        // A fired wake took its run history with it, so there is no outcome to record.
+        if (threadId !== null && !fired) {
           yield* followRunOutcome(active.id, startedAtIso, threadId, messageId, historyId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
@@ -2247,10 +2249,12 @@ export const layer = Layer.effect(
         readonly next_run_at: string | null;
         readonly turn_count: number;
         readonly wake: number;
+        readonly last_run_status: string;
+        readonly last_run_error: string | null;
         readonly disabled_thread_ids_json: string | null;
       }>`
         SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at, turn_count, wake,
-          disabled_thread_ids_json
+          last_run_status, last_run_error, disabled_thread_ids_json
         FROM scheduled_tasks
         ORDER BY created_at DESC, task_id ASC
       `.pipe(
@@ -2279,6 +2283,9 @@ export const layer = Layer.effect(
                     : {}),
                   ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
                   ...(row.wake === 1 ? { wake: true } : {}),
+                  ...(row.wake === 1 && row.last_run_status === "failed"
+                    ? { wakeError: row.last_run_error ?? "The wake could not fire." }
+                    : {}),
                 };
               }),
             ),
