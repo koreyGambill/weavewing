@@ -425,8 +425,11 @@ function DropdownTerminalSessionPicker(props: {
   if (!props.activeTab) return null;
   const activeTab = props.activeTab;
   const typedName = query.trim();
+  // Enter picks the first matching session when there is one, so it only creates when none match.
   const newSessionKeys = typedName
-    ? "Enter"
+    ? sessions.length === 0
+      ? "Enter"
+      : null
     : shortcutLabelForCommand(props.keybindings, "terminal.dropdownNewSession");
   const newSessionItem = (machine: DropdownTerminalMachine, label: ReactNode) => (
     <UnavailableReason key={machine.target.environmentId} reason={machine.unavailable}>
@@ -660,7 +663,7 @@ function DropdownTerminalSessionPicker(props: {
             {props.machines.map((machine) => newSessionItem(machine, machine.target.label))}
           </MenuGroup>
         ) : null}
-        <MenuSeparator />
+        {props.machines.length > 0 && <MenuSeparator />}
         <MenuItem onClick={props.onAddConnection}>
           <Plus />
           Add connection

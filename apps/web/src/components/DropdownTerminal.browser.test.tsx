@@ -690,8 +690,14 @@ it("starts sessions on each of two environments on this computer", async () => {
   await pressMod("2");
   await expect.element(picker).toHaveAccessibleName(/^Terminal session: WSL/);
   await picker.click();
-  await page.getByRole("textbox", { name: "Filter sessions" }).fill("deploy");
+  const filter = page.getByRole("textbox", { name: "Filter sessions" });
+  // Enter picks the first match while one exists, so no row may promise that Enter creates.
+  await filter.fill("WSL");
+  await expect.element(page.getByText("Create “WSL” on", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Enter", { exact: true })).not.toBeInTheDocument();
+  await filter.fill("deploy");
   await expect.element(page.getByText("Create “deploy” on", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Enter", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.element(picker).toHaveAccessibleName("Terminal session: WSL | deploy");
   expect(tabs().find(({ name }) => name === "deploy")!.target?.environmentId).toBe(wsl);
