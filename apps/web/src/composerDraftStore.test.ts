@@ -105,6 +105,8 @@ import {
   clearSentTrackedAnswer,
   composerDraftHasUserContent,
   DraftId,
+  selectComposerArtifactAnswers,
+  selectComposerWaitingItems,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
@@ -1045,6 +1047,23 @@ describe("composerDraftStore thread contexts", () => {
       attached,
     ]);
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt).toBe(draft?.prompt);
+  });
+});
+
+describe("composerDraftStore answer and Discuss selectors", () => {
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-with-cards"));
+
+  beforeEach(resetComposerDraftStore);
+
+  it("return the same empty lists before and after the first typed character creates a draft", () => {
+    const before = useComposerDraftStore.getState();
+    const answers = selectComposerArtifactAnswers(before, threadRef);
+    const items = selectComposerWaitingItems(before, threadRef);
+    before.setPrompt(threadRef, "T");
+    const after = useComposerDraftStore.getState();
+    expect(after.getComposerDraft(threadRef)?.prompt).toBe("T");
+    expect(selectComposerArtifactAnswers(after, threadRef)).toBe(answers);
+    expect(selectComposerWaitingItems(after, threadRef)).toBe(items);
   });
 });
 

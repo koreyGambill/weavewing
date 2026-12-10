@@ -22,7 +22,7 @@ import {
   type ThreadQuestionSentNote,
 } from "@weave/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -35,10 +35,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { ComposerImageThumbnail } from "../chat/ComposerImageThumbnail";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionNoteBox } from "./QuestionNoteBox";
+import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
@@ -80,6 +80,7 @@ import {
 } from "../waiting/waitingItemComposer";
 
 const NOTE_SAVE_DELAY_MS = 600;
+const NO_CHOICE: ReadonlyArray<string> = [];
 
 const HELP = {
   defer:
@@ -129,7 +130,9 @@ export function ThreadQuestionCard({
       description: `${reason} What you typed stays on the card.`,
     }),
   );
-  const writer = questionDraftWriter(scopedThreadKey(threadRef));
+  // Looked up where it is used: a writer held through the render reads as mutable to the
+  // compiler, which then rebuilds every handler on each keystroke.
+  const writer = () => questionDraftWriter(scopedThreadKey(threadRef));
   const update = useAtomCommand(threadQuestionUpdate);
   // The composer holds this question's answer, or a Discuss reference to it, or both.
   const answerInComposer = useQuestionsInComposer(threadRef).get(question.id) === "answer";
@@ -140,7 +143,7 @@ export function ThreadQuestionCard({
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [descriptionsCollapsed, setDescriptionsCollapsed] = useState(false);
-  const chosenOptionIds = pendingChoice ?? question.answer?.chosenOptionIds ?? [];
+  const chosenOptionIds = pendingChoice ?? question.answer?.chosenOptionIds ?? NO_CHOICE;
   const notes = pendingNotes ?? question.answer?.notes ?? "";
   const status = threadQuestionStatus(
     question,
@@ -164,7 +167,7 @@ export function ThreadQuestionCard({
   });
 
   const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
-    void writer
+    void writer()
       .edit(
         question.id,
         {
@@ -182,6 +185,10 @@ export function ThreadQuestionCard({
         setPendingChoice((current) => (current === change.chosenOptionIds ? null : current));
         setPendingNotes((current) => (current === change.notes ? null : current));
       });
+  const choose = (next: ReadonlyArray<string>) => {
+    setPendingChoice(next);
+    edit({ chosenOptionIds: next });
+  };
   const changeNotes = (next: string, delayMs?: number) => {
     setPendingNotes(next);
     edit({ notes: next }, delayMs);
@@ -212,13 +219,34 @@ export function ThreadQuestionCard({
     });
     if (error !== null) toastManager.add({ type: "error", title: error });
   };
+  // Named, so the compiler keeps them stable and a keystroke does not render the note field.
+  const flushNote = () => void writer().flush(question.id, saveDraft);
+  const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) =>
+    changeNotes(event.target.value, NOTE_SAVE_DELAY_MS);
+  const pasteIntoNote = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = [...event.clipboardData.files];
+    if (!transferHasImage(files)) return;
+    event.preventDefault();
+    void attachImages(event.currentTarget, files);
+  };
+  const dragOverNote = (event: DragEvent<HTMLTextAreaElement>) => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  };
+  const dropOnNote = (event: DragEvent<HTMLTextAreaElement>) => {
+    const files = [...event.dataTransfer.files];
+    if (!transferHasImage(files)) return;
+    // The chat's own drop target would put the image straight in the composer.
+    event.preventDefault();
+    event.stopPropagation();
+    void attachImages(event.currentTarget, files);
+  };
   const removeImage = (imageId: string, number: number) => {
     dropQuestionNoteImages(threadRef, question.id, [imageId]);
     changeNotes(withoutThreadQuestionImageMarkers(question.id, notes, new Set([number])));
   };
   const changeState = async (state: "open" | "deferred" | "withdrawn") => {
     setBusy(true);
-    await writer.flush(question.id, saveDraft);
+    await writer().flush(question.id, saveDraft);
     const result = await update({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, id: question.id, state },
@@ -231,7 +259,7 @@ export function ThreadQuestionCard({
   const toComposer = async () => {
     setBusy(true);
     // Notes still waiting or in flight are part of what the user means to queue.
-    const flushed = await writer.flush(question.id, saveDraft);
+    const flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
     const record = questionAnswerForComposer(threadRef.threadId, question, flushed);
     if (record !== null) addQuestionAnswersToComposer(threadRef, [record]);
@@ -391,10 +419,7 @@ export function ThreadQuestionCard({
           chosenOptionIds={shown.chosenOptionIds}
           disabled={closed || !canAct || !editable}
           collapsed={descriptionsCollapsed}
-          onChoose={(next) => {
-            setPendingChoice(next);
-            edit({ chosenOptionIds: next });
-          }}
+          onChoose={choose}
         />
       ) : null}
       {agentWithdrew ? (
@@ -431,7 +456,7 @@ export function ThreadQuestionCard({
         <QuestionNoteBox
           text={notes || (question.options.length > 0 ? "Add a note…" : "Your answer…")}
           note={
-            <Textarea
+            <QuestionNoteField
               unstyled
               size="sm"
               rows={1}
@@ -441,25 +466,11 @@ export function ThreadQuestionCard({
               value={notes}
               disabled={!canAct || !editable}
               className="w-full"
-              onBlur={() => void writer.flush(question.id, saveDraft)}
-              onChange={(event) => changeNotes(event.target.value, NOTE_SAVE_DELAY_MS)}
-              onPaste={(event) => {
-                const files = [...event.clipboardData.files];
-                if (!transferHasImage(files)) return;
-                event.preventDefault();
-                void attachImages(event.currentTarget, files);
-              }}
-              onDragOver={(event) => {
-                if (event.dataTransfer.types.includes("Files")) event.preventDefault();
-              }}
-              onDrop={(event) => {
-                const files = [...event.dataTransfer.files];
-                if (!transferHasImage(files)) return;
-                // The chat's own drop target would put the image straight in the composer.
-                event.preventDefault();
-                event.stopPropagation();
-                void attachImages(event.currentTarget, files);
-              }}
+              onBlur={flushNote}
+              onChange={typeNote}
+              onPaste={pasteIntoNote}
+              onDragOver={dragOverNote}
+              onDrop={dropOnNote}
             />
           }
           actions={

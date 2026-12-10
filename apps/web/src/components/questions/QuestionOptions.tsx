@@ -1,4 +1,5 @@
 import type { ArtifactQuestion } from "@weave/contracts";
+import { memo } from "react";
 
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
@@ -12,7 +13,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  * in full on hover. Choosing the chosen option again clears it. Shown only, it is `disabled` and
  * takes no `onChoose`.
  */
-export function QuestionOptions({
+// Memoized: each render rewrites the radios' name and type, which restyles the whole page.
+export const QuestionOptions = memo(function QuestionOptions({
   question,
   chosenOptionIds,
   disabled,
@@ -118,4 +120,4 @@ export function QuestionOptions({
       {options}
     </RadioGroup>
   );
-}
+});

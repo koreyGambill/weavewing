@@ -5285,25 +5285,39 @@ export function clearSentTrackedAnswer(target: ComposerThreadTarget, sent: Track
     store.setTrackedAnswer(target, undefined);
 }
 
+/**
+ * The thread composer's answer records. While it holds none this is one shared empty list, so the
+ * draft that the first typed character creates does not render every question card.
+ */
+export function selectComposerArtifactAnswers(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+  threadRef: ComposerThreadTarget | null,
+): ReadonlyArray<ArtifactAnswerContextRecord> {
+  const answers =
+    threadRef === null ? null : getComposerDraftState(state, threadRef)?.artifactAnswers;
+  return answers && answers.length > 0 ? answers : EMPTY_ARTIFACT_ANSWERS;
+}
+
+/** The thread composer's Discuss references, with the same shared empty list. */
+export function selectComposerWaitingItems(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+  threadRef: ComposerThreadTarget | null,
+): ReadonlyArray<WaitingItemContextRecord> {
+  const items = threadRef === null ? null : getComposerDraftState(state, threadRef)?.waitingItems;
+  return items && items.length > 0 ? items : EMPTY_WAITING_ITEMS;
+}
+
 /** The thread composer's answer records; stable while only the prompt text changes. */
 export function useComposerArtifactAnswers(
   threadRef: ComposerThreadTarget | null,
 ): ReadonlyArray<ArtifactAnswerContextRecord> {
-  return useComposerDraftStore((state) =>
-    threadRef === null
-      ? EMPTY_ARTIFACT_ANSWERS
-      : (getComposerDraftState(state, threadRef)?.artifactAnswers ?? EMPTY_ARTIFACT_ANSWERS),
-  );
+  return useComposerDraftStore((state) => selectComposerArtifactAnswers(state, threadRef));
 }
 
 export function useComposerWaitingItems(
   threadRef: ComposerThreadTarget | null,
 ): ReadonlyArray<WaitingItemContextRecord> {
-  return useComposerDraftStore((state) =>
-    threadRef === null
-      ? EMPTY_WAITING_ITEMS
-      : (getComposerDraftState(state, threadRef)?.waitingItems ?? EMPTY_WAITING_ITEMS),
-  );
+  return useComposerDraftStore((state) => selectComposerWaitingItems(state, threadRef));
 }
 
 export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef): boolean {

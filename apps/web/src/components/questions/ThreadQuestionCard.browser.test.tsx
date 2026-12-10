@@ -7,7 +7,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
-import { useSyncExternalStore } from "react";
+import { Profiler, useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import {
@@ -28,20 +28,19 @@ const writes = vi.hoisted(() => ({
   sent: [] as unknown[],
   refreshes: 0,
 }));
+// One function for every caller, as the app's memoized hooks return.
 vi.mock(import("../../state/use-atom-command"), async () => {
   const Cause = await import("effect/Cause");
-  return {
-    useAtomCommand: (() =>
-      async ({ input }: { input: unknown }) => {
-        writes.sent.push(input);
-        const reason = writes.refuseNext;
-        if (reason !== null) {
-          writes.refuseNext = null;
-          return { _tag: "Failure", cause: Cause.fail(new Error(reason)) };
-        }
-        return { _tag: "Success", value: { revision: 1, questions: [] } };
-      }) as never,
+  const command = async ({ input }: { input: unknown }) => {
+    writes.sent.push(input);
+    const reason = writes.refuseNext;
+    if (reason !== null) {
+      writes.refuseNext = null;
+      return { _tag: "Failure", cause: Cause.fail(new Error(reason)) };
+    }
+    return { _tag: "Success", value: { revision: 1, questions: [] } };
   };
+  return { useAtomCommand: (() => command) as never };
 });
 vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -54,15 +53,15 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQueryRefresh: () => ({
+vi.mock(import("../../state/query"), async (original) => {
+  const refresher = {
     refresh: () => {
       writes.refreshes += 1;
     },
     isPending: () => false,
-  }),
-}));
+  };
+  return { ...(await original()), useEnvironmentQueryRefresh: () => refresher };
+});
 
 // The app's keybindings, which a test can replace to try a custom binding.
 const appKeybindings = vi.hoisted(() => ({
@@ -403,6 +402,69 @@ it("keeps what was typed, on the card and once it closes, when the server refuse
   await expect
     .element(screen.getByRole("paragraph"))
     .toHaveTextContent("Unsent note: Still needed");
+});
+
+it("types a note without rewriting its textarea, the option radios or another card", async () => {
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  const other: ThreadQuestion = { ...open, id: "Q9", prompt: "Which branch should it use?" };
+  const otherRenders = vi.fn();
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <>
+      <ThreadQuestionCard question={open} threadRef={threadRef} />
+      <Profiler id="Q9" onRender={otherRenders}>
+        <ThreadQuestionCard question={other} threadRef={threadRef} />
+      </Profiler>
+    </>,
+    { router: false },
+  );
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  // The first character enables Answer, which is a real change; the rest change only the note.
+  await userEvent.type(note, "M");
+  otherRenders.mockClear();
+  // React writes a controlled textarea's text as its child node, and a radio's name and type,
+  // on each render; through the app's :has() rules either restyles the whole page.
+  const rewrites: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const { target, type, attributeName } of records)
+      if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement)
+        rewrites.push(
+          `${target.tagName} ${target.getAttribute("aria-label")} ${type} ${attributeName}`,
+        );
+  });
+  using _observer = { [Symbol.dispose]: () => observer.disconnect() };
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+  await userEvent.type(note, "ac only, please");
+  await expect.element(note).toHaveValue("Mac only, please");
+  expect(rewrites).toEqual([]);
+  expect(otherRenders).not.toHaveBeenCalled();
+
+  await userEvent.tab();
+  await vi.waitFor(() =>
+    expect(writes.sent.at(-1)).toMatchObject({
+      answers: { Q8: { chosenOptionIds: [], notes: "Mac only, please" } },
+    }),
+  );
+  // A card mounted again shows the saved draft.
+  await screen.rerender(
+    <ThreadQuestionCard
+      key="again"
+      question={{
+        ...open,
+        answer: { chosenOptionIds: [], notes: "Mac only, please", submittedAt: null },
+      }}
+      threadRef={threadRef}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("textbox", { name: "Note for Q8" }))
+    .toHaveValue("Mac only, please");
 });
 
 it("keeps a question the agent withdrew answerable, and says it was withdrawn", async () => {
