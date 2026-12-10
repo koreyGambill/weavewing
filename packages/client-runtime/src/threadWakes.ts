@@ -58,10 +58,19 @@ export function resolveThreadWakes(
 }
 
 /** What a wake waits on, in words: `In 2h` for a timed one, or its event. */
-export function wakeWaitsOnPhrase(wake: ThreadWake, nowMs: number): string {
+function wakeWaitsOnPhrase(wake: ThreadWake, nowMs: number): string {
   if (wake.failed !== null) return "Failed";
   if (wake.at !== null) return untilLabel(Date.parse(wake.at), nowMs);
   return wake.event ?? "Waiting";
+}
+
+/**
+ * The same phrase as it reads after a title, such as `in 2h` or `when task Review finishes`.
+ * Only the first letter drops its capital, so task names and refs keep their own case.
+ */
+export function wakeWaitsOnDetail(wake: ThreadWake, nowMs: number): string {
+  const phrase = wakeWaitsOnPhrase(wake, nowMs);
+  return phrase.charAt(0).toLowerCase() + phrase.slice(1);
 }
 
 /** How many wakes, what the soonest waits on, and a description that lists them all. */
@@ -71,11 +80,10 @@ export function summarizeThreadWakes(
 ): { readonly count: number; readonly next: string; readonly description: string } | null {
   const [first] = wakes;
   if (first === undefined) return null;
-  const next = wakeWaitsOnPhrase(first, nowMs);
   const list = wakes.map((wake) => `${wake.title} (${wakeWaitsOnPhrase(wake, nowMs)})`);
   return {
     count: wakes.length,
-    next: next.charAt(0).toLowerCase() + next.slice(1),
+    next: wakeWaitsOnDetail(first, nowMs),
     description: `${wakes.length === 1 ? "Wake" : `${wakes.length} wakes`}: ${list.join(", ")}`,
   };
 }

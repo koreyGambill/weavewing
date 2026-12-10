@@ -3,6 +3,8 @@ import { createRef } from "react";
 import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
+
 const state = vi.hoisted(() => ({ cancelWake: vi.fn() }));
 
 vi.mock(import("../automations/useAutomations"), async (importOriginal) => ({
@@ -77,4 +79,43 @@ it("shows why a wake failed and dismisses it", async () => {
   await expect.element(page.getByText("Provider unavailable")).toBeVisible();
   await page.getByRole("menuitem", { name: "Dismiss" }).click();
   expect(state.cancelWake.mock.calls).toEqual([[failed]]);
+});
+
+it("fits a conditional wake's title and condition inside the popover", async () => {
+  const timed = {
+    id: ScheduledTaskId.make("wake:timed"),
+    title: "By-eye check of the wakes popover after the fix lands",
+    at: "2099-01-01T00:00:00.000Z",
+    event: null,
+    failed: null,
+  };
+  const conditional = {
+    id: ScheduledTaskId.make("wake:conditional"),
+    title: "Link expiry investigation done",
+    at: null,
+    event: "When task Investigate: same-computer link expired after the pairing refresh finishes",
+    failed: null,
+  };
+  await using screen = await render(
+    <ComposerRowWakeChip
+      ref={createRef()}
+      threadRef={{ environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("t") }}
+      wakes={[timed, conditional]}
+    />,
+  );
+  await screen.getByRole("button", { name: /^2 wakes:/ }).click();
+  const row = page.getByRole("menuitem", { name: /Link expiry investigation done/ });
+  await expect.element(row).toBeVisible();
+  const rowBox = row.element().getBoundingClientRect();
+  const title = row.getByText("Link expiry investigation done").element();
+  const condition = row.getByText(/^when task Investigate: same-computer/).element();
+  expect(title.getBoundingClientRect().width).toBeGreaterThan(40);
+  expect(condition.getBoundingClientRect().left).toBeGreaterThan(
+    title.getBoundingClientRect().left,
+  );
+  for (const child of row.element().children) {
+    expect(child.getBoundingClientRect().right).toBeLessThanOrEqual(rowBox.right);
+  }
+  expect(condition.scrollWidth).toBeGreaterThan(condition.clientWidth);
+  expect(getComputedStyle(condition).textOverflow).toBe("ellipsis");
 });

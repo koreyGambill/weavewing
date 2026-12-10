@@ -48,7 +48,7 @@ import {
   resolveThreadWakes,
   summarizeThreadWakes,
   type ThreadWake,
-  wakeWaitsOnPhrase,
+  wakeWaitsOnDetail,
 } from "@weave/client-runtime/thread-wakes";
 import {
   automationNextPhrase,
@@ -214,7 +214,7 @@ export function ComposerRowWakeChip({
               <MenuSubTrigger>
                 <HourglassIcon />
                 <span className="min-w-0 flex-1 truncate">{wake.title}</span>
-                <MenuItemDetail>{wakeWaitsOnPhrase(wake, nowMs).toLowerCase()}</MenuItemDetail>
+                <MenuItemDetail truncate>{wakeWaitsOnDetail(wake, nowMs)}</MenuItemDetail>
               </MenuSubTrigger>
               <MenuSubPopup className="w-[min(18rem,calc(100vw-2rem))]">
                 <div className="flex flex-col gap-0.5 px-2 py-1.5 text-sm">

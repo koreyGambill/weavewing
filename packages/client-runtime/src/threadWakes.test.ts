@@ -1,7 +1,7 @@
 import { ScheduledTaskId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadWakes, summarizeThreadWakes } from "./threadWakes.ts";
+import { resolveThreadWakes, summarizeThreadWakes, wakeWaitsOnDetail } from "./threadWakes.ts";
 
 describe("resolveThreadWakes", () => {
   const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -25,7 +25,7 @@ describe("resolveThreadWakes", () => {
     schedule: {
       type: "interval" as const,
       everyMs: 60_000,
-      wakeWhen: { type: "task_finished" as const, task: "review" },
+      wakeWhen: { type: "task_finished" as const, task: "Review: auth" },
     },
   };
   const elsewhere = { ...deploy, id: ScheduledTaskId.make("other"), threadId: ThreadId.make("b") };
@@ -38,8 +38,12 @@ describe("resolveThreadWakes", () => {
       count: 2,
       next: "in 2h",
       description:
-        "2 wakes: Check the deploy (In 2h), Merge after review (When task review finishes)",
+        "2 wakes: Check the deploy (In 2h), Merge after review (When task Review: auth finishes)",
     });
+    expect(wakes.map((wake) => wakeWaitsOnDetail(wake, NOW))).toEqual([
+      "in 2h",
+      "when task Review: auth finishes",
+    ]);
     expect(resolveThreadWakes(threadId, null)).toEqual([]);
     expect(summarizeThreadWakes([], NOW)).toBeNull();
   });

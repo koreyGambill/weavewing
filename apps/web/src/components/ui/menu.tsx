@@ -311,10 +311,20 @@ function MenuShortcut({ className, ...props }: React.ComponentProps<"kbd">) {
 
 // Trailing value on a menu row, such as the time a snooze preset wakes at.
 // Reads as text at the row's size; MenuShortcut is only for key chords.
-function MenuItemDetail({ className, ...props }: React.ComponentProps<"span">) {
+// `truncate` is for free-form values that can outgrow the row: the value takes at most half the
+// row and ends in an ellipsis, so the label before it stays readable.
+function MenuItemDetail({
+  className,
+  truncate = false,
+  ...props
+}: React.ComponentProps<"span"> & { truncate?: boolean }) {
   return (
     <span
-      className={cn("ms-auto shrink-0 ps-4 text-secondary-label tabular-nums", className)}
+      className={cn(
+        "ms-auto shrink-0 ps-4 text-secondary-label tabular-nums",
+        truncate && "max-w-1/2 truncate",
+        className,
+      )}
       data-slot="menu-item-detail"
       {...props}
     />

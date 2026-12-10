@@ -7,7 +7,7 @@ import {
   resolveThreadWakes,
   summarizeThreadWakes,
   type ThreadWake,
-  wakeWaitsOnPhrase,
+  wakeWaitsOnDetail,
 } from "@weave/client-runtime/thread-wakes";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { useState } from "react";
@@ -118,7 +118,7 @@ function ThreadWakesSheet(props: {
             wake.failed ??
             (wake.at === null
               ? wake.event
-              : `Wakes ${formatMessageTimestamp(wake.at, props.nowMs)} · ${wakeWaitsOnPhrase(wake, props.nowMs).toLowerCase()}`);
+              : `Wakes ${formatMessageTimestamp(wake.at, props.nowMs)} · ${wakeWaitsOnDetail(wake, props.nowMs)}`);
           const action = wake.failed === null ? "Cancel wake" : "Dismiss";
           return (
             <View
