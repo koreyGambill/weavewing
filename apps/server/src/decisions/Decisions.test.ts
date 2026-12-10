@@ -211,6 +211,11 @@ it.effect("takes a decision out of force when the user withdraws it or deletes i
   }).pipe(Effect.provide(layer)),
 );
 
+const restoreRefusal = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
+  Effect.flip(effect).pipe(
+    Effect.map((error) => [error.code, (error as { readonly restore?: string }).restore]),
+  );
+
 it.effect("puts a withdrawn decision back in force, and restores nothing else", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
@@ -218,15 +223,19 @@ it.effect("puts a withdrawn decision back in force, and restores nothing else", 
     const sibling = ThreadId.make("decision-restore-sibling");
     yield* createThread(source);
     yield* createThread(sibling);
-    const code = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
-      Effect.flip(effect).pipe(Effect.map((error) => error.code));
     const projectScope = (yield* decisions.list({ threadId: source })).scopes.find(
       ({ scope }) => scope.kind === "project",
     )!.scope;
     const recorded = yield* decisions.create(proposal(source));
-    expect(yield* code(decisions.restore({ id: recorded.id }))).toBe("restore");
+    expect(yield* restoreRefusal(decisions.restore({ id: recorded.id }))).toEqual([
+      "restore",
+      "not_withdrawn",
+    ]);
     const confirmed = yield* decisions.confirm({ id: recorded.id, scope: projectScope });
-    expect(yield* code(decisions.restore({ id: recorded.id }))).toBe("restore");
+    expect(yield* restoreRefusal(decisions.restore({ id: recorded.id }))).toEqual([
+      "restore",
+      "not_withdrawn",
+    ]);
 
     yield* decisions.withdraw({ id: recorded.id });
     expect(yield* decisions.inForce(sibling)).toEqual([]);
@@ -237,7 +246,128 @@ it.effect("puts a withdrawn decision back in force, and restores nothing else", 
       text: confirmed.text,
     });
     expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([recorded.id]);
-    expect(yield* code(decisions.restore({ id: "D-99" }))).toBe("not_found");
+    expect(yield* restoreRefusal(decisions.restore({ id: "D-99" }))).toEqual([
+      "not_found",
+      undefined,
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "refuses, without writing, to restore a decision that is past its date, lost its source or was replaced",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("decision-restore-refusals");
+      const doomed = ThreadId.make("decision-restore-doomed");
+      const inDeletedProject = ThreadId.make("decision-restore-deleted-project");
+      yield* createThread(threadId);
+      yield* createThread(doomed);
+      yield* createThread(inDeletedProject, "deleted-project");
+      const payloadOf = (id: string) =>
+        sql<{
+          payload_json: string;
+        }>`SELECT payload_json FROM decisions WHERE number = ${Number(id.slice(2))}`.pipe(
+          Effect.map(([row]) => row?.payload_json),
+        );
+      const confirmThenWithdraw = (input: DecisionCreateInput) =>
+        Effect.gen(function* () {
+          const { id } = yield* decisions.create(input);
+          yield* decisions.confirm({ id });
+          return yield* decisions.withdraw({ id });
+        });
+
+      const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+      const dated = yield* confirmThenWithdraw({
+        ...proposal(threadId),
+        expiry: { kind: "date", at },
+      });
+      yield* TestClock.adjust("2 hours");
+      const before = yield* payloadOf(dated.id);
+      expect(yield* restoreRefusal(decisions.restore({ id: dated.id }))).toEqual([
+        "restore",
+        "expired",
+      ]);
+      expect(yield* payloadOf(dated.id)).toBe(before);
+
+      const orphan = yield* confirmThenWithdraw(proposal(doomed));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${doomed}`;
+      expect(yield* restoreRefusal(decisions.restore({ id: orphan.id }))).toEqual([
+        "restore",
+        "source_deleted",
+      ]);
+
+      const projectless = yield* confirmThenWithdraw(proposal(inDeletedProject));
+      yield* sql`
+        INSERT INTO projection_projects
+          (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+        VALUES ('deleted-project', 'Gone', '/gone', '[]', '2026-01-01T00:00:00Z',
+          '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')
+      `;
+      expect(yield* restoreRefusal(decisions.restore({ id: projectless.id }))).toEqual([
+        "restore",
+        "source_deleted",
+      ]);
+
+      const first = yield* decisions.create(proposal(threadId));
+      yield* decisions.confirm({ id: first.id });
+      const replacement = yield* decisions.create({ ...proposal(threadId), replaces: first.id });
+      yield* decisions.withdraw({ id: first.id });
+      yield* decisions.confirm({ id: replacement.id });
+      expect(yield* restoreRefusal(decisions.restore({ id: first.id }))).toEqual([
+        "restore",
+        "replaced",
+      ]);
+      expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([replacement.id]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("hands a thread a restored decision again on its next turn", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-restore-delivery");
+    const key = {
+      providerThreadId: ProviderThreadId.make("decision-restore-conversation"),
+      nativeThreadId: "native",
+    };
+    yield* createThread(threadId);
+    const deliver = Effect.gen(function* () {
+      const delivery = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+      if (delivery.due) yield* decisions.notePromptDelivery(key, delivery);
+      return delivery;
+    });
+    const { id } = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id });
+    expect((yield* deliver).text).toContain(`- ${id} `);
+
+    yield* decisions.withdraw({ id });
+    expect(yield* deliver).toMatchObject({ due: true, text: DECISIONS_NONE_IN_FORCE });
+    yield* TestClock.adjust("1 second");
+    yield* decisions.restore({ id });
+    const again = yield* deliver;
+    expect(again.due).toBe(true);
+    expect(again.text).toContain(`- ${id} `);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("leaves one consistent state when a restore races a second withdraw", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-restore-race");
+    yield* createThread(threadId);
+    const { id } = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id });
+    yield* decisions.withdraw({ id });
+    const [restored, withdrawn] = yield* Effect.all(
+      [Effect.result(decisions.restore({ id })), Effect.result(decisions.withdraw({ id }))],
+      { concurrency: "unbounded" },
+    );
+    const state = (yield* decisions.list({ threadId })).decisions[0]?.state;
+    const inForce = (yield* decisions.inForce(threadId)).map((decision) => decision.id);
+    expect(restored._tag).toBe("Success");
+    expect(state).toBe(withdrawn._tag === "Success" ? "withdrawn" : "confirmed");
+    expect(inForce).toEqual(state === "confirmed" ? [id] : []);
   }).pipe(Effect.provide(layer)),
 );
 

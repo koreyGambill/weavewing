@@ -193,8 +193,17 @@ export const DecisionOverview = Schema.Struct({
 });
 export type DecisionOverview = typeof DecisionOverview.Type;
 
+/** Why a withdrawn decision cannot go back in force. */
+export const DecisionRestoreRefusal = Schema.Literals([
+  "not_withdrawn",
+  "expired",
+  "source_deleted",
+  "replaced",
+]);
+
 export class DecisionError extends Schema.TaggedError<DecisionError>()("DecisionError", {
   code: Schema.Literals(["not_found", "state", "restore", "scope", "expiry", "storage"]),
+  restore: Schema.optionalKey(DecisionRestoreRefusal),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
@@ -204,7 +213,16 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
       case "state":
         return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, only a confirmed one can be withdrawn, and a new decision can replace only one in force for its thread.";
       case "restore":
-        return "Only a withdrawn decision can be put back in force.";
+        switch (this.restore) {
+          case "expired":
+            return "This decision's end date has passed, so it can't be put back in force.";
+          case "source_deleted":
+            return "The thread or project this decision came from was deleted, so it can't be put back in force.";
+          case "replaced":
+            return "A newer decision replaces this one, so it can't be put back in force.";
+          default:
+            return "Only a withdrawn decision can be put back in force.";
+        }
       case "scope":
         return "That scope is unavailable to this thread.";
       case "expiry":

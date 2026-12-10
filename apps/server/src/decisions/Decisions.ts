@@ -98,6 +98,8 @@ const encode = Schema.encodeEffect(DecisionJson);
 const decode = Schema.decodeEffect(DecisionJson);
 const storage = (cause: unknown) => new DecisionError({ code: "storage", cause });
 const failure = (code: DecisionError["code"]) => new DecisionError({ code });
+const refuseRestore = (restore: NonNullable<DecisionError["restore"]>) =>
+  new DecisionError({ code: "restore", restore });
 
 const expiresAt = (expiry: DecisionExpiry) =>
   expiry.kind === "date" ? Date.parse(expiry.at) : null;
@@ -325,9 +327,28 @@ const make = Effect.gen(function* () {
       function* (input) {
         const { nowMs, now } = yield* clock;
         const current = yield* load(input.id, nowMs);
-        if (current.state !== "withdrawn") return yield* failure("restore");
-        const restored = yield* write({ ...current, state: "confirmed", updatedAt: now });
-        return stateAt(restored, nowMs);
+        if (current.state !== "withdrawn") return yield* refuseRestore("not_withdrawn");
+        const at = expiresAt(current.expiry);
+        if (at !== null && at <= nowMs) return yield* refuseRestore("expired");
+        const source = yield* requireThread(current.source.threadId).pipe(
+          Effect.mapError((error) =>
+            error.code === "not_found" ? refuseRestore("source_deleted") : error,
+          ),
+        );
+        const projects = [source.project_id, scopeTarget(current.scope) ?? source.project_id];
+        const [deletedProject] = yield* sql<{ project_id: ProjectId }>`
+          SELECT project_id FROM projection_projects
+          WHERE project_id IN ${sql.in(projects)} AND deleted_at IS NOT NULL
+        `.pipe(Effect.mapError(storage));
+        if (deletedProject !== undefined) return yield* refuseRestore("source_deleted");
+        const [replacement] = yield* sql<{ number: number }>`
+          SELECT number FROM decisions
+          WHERE state = 'confirmed' AND json_extract(payload_json, '$.replaces') = ${current.id}
+            AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
+          LIMIT 1
+        `.pipe(Effect.mapError(storage));
+        if (replacement !== undefined) return yield* refuseRestore("replaced");
+        return yield* write({ ...current, state: "confirmed", updatedAt: now });
       },
       (effect) => transaction(effect),
     ),
