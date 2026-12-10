@@ -160,3 +160,14 @@ it("leaves the actions off without permission to delete scheduled tasks", async 
   await act(async () => button("Wake: Check the deploy (In 2h)").click());
   expect(button("Cancel wake: Check the deploy").disabled).toBe(true);
 });
+
+it("closes the sheet when the last wake goes, so a later wake does not reopen it", async () => {
+  harness.tasks = [wake("Check the deploy")];
+  await render();
+  await act(async () => button("Wake: Check the deploy (In 2h)").click());
+  harness.tasks = [];
+  await render();
+  harness.tasks = [wake("Merge")];
+  await render();
+  expect(container.querySelector('section[aria-label="Wakes on this thread"]')).toBeNull();
+});

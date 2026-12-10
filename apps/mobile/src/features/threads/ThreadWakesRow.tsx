@@ -36,10 +36,21 @@ export function ThreadWakesRow(props: { readonly threadRef: ScopedThreadRef }) {
   const canRead = useAtomValue(summaries.permissionAtom(environmentId));
   const query = useEnvironmentQuery(canRead ? summaries({ environmentId, input: {} }) : null);
   const nowMs = useNowMinuteMs();
-  const [open, setOpen] = useState(false);
   const wakes = resolveThreadWakes(threadId, query.data?.tasks ?? null);
   const summary = summarizeThreadWakes(wakes, nowMs);
   if (summary === null) return null;
+  return <WakesRow threadRef={props.threadRef} wakes={wakes} summary={summary} nowMs={nowMs} />;
+}
+
+/** Mounted only while the thread has wakes, so the sheet's open state ends with the last one. */
+function WakesRow(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly wakes: ReadonlyArray<ThreadWake>;
+  readonly summary: NonNullable<ReturnType<typeof summarizeThreadWakes>>;
+  readonly nowMs: number;
+}) {
+  const { summary } = props;
+  const [open, setOpen] = useState(false);
   return (
     <>
       <Pressable
@@ -63,8 +74,8 @@ export function ThreadWakesRow(props: { readonly threadRef: ScopedThreadRef }) {
       {open ? (
         <ThreadWakesSheet
           threadRef={props.threadRef}
-          wakes={wakes}
-          nowMs={nowMs}
+          wakes={props.wakes}
+          nowMs={props.nowMs}
           onClose={() => setOpen(false)}
         />
       ) : null}
