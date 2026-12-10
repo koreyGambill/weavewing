@@ -204,5 +204,15 @@ keeps chips resolvable. Prompt stash entries carry `records` for terminal excerp
 comments, and preview annotations; stashing moves them out of the draft and restoring imports
 them back through the same importer the paste path uses.
 
+A **page answer** (`page-answer`) is text an `html_render` page handed over through
+`weave.answer(text)` when the user clicked one of its buttons. The record keeps the page's
+`pageAttachmentId`, its one-line `title`, and the `text` (at most 4,000 characters, with control
+and invisible characters stripped), and its context id is derived from the page, so a page's next
+answer replaces its chip. Nothing sends it: it waits in the composer for the user. The agent reads
+it as an entry that says the page wrote the text and the user chose to forward it. A page answer
+belongs to the thread that shows its page: stashing keeps it in the entry, and pasting or
+restoring brings it back only into that thread and drops its link anywhere else. The server drops
+a page answer whose page belongs to another thread.
+
 Context produced by other panels reaches the caret through `setContextInsertionHandler`: a
 mounted composer registers an inserter for its draft and the store falls back to appending.
