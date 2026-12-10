@@ -296,7 +296,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       return (Get-Content -LiteralPath $stdout -Raw | ConvertFrom-Json)
     }
     function Probe-Update($operation, [string[]]$extra = @(), [double]$seconds = 30, [double]$responsiveSeconds = 300) {
-      if ($operation -eq 'health') { $responsiveSeconds = [Math]::Min(90, $responsiveSeconds) }
+      if ($operation -eq 'health') { $responsiveSeconds = [Math]::Min(90.0, $responsiveSeconds) }
       return Invoke-LocalUpdateWsl $config.distro (@('-d', $config.distro, '--exec', $config.node, ($config.output + '/worker.mjs'), '--worker', $operation, ($config.output + '/config.json')) + $extra) $operation $seconds {
         param($executable, $arguments, $label, $remaining)
         Invoke-UpdateProcess $executable $arguments $label $remaining
@@ -417,7 +417,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         if ($remaining -le 0) { break }
         if (Test-UpdateDesktopExited) { return $false }
         try {
-          $health = Probe-Update 'health' @($digest) ([Math]::Min(5, $remaining)) $remaining
+          $health = Probe-Update 'health' @($digest) ([Math]::Min(5.0, $remaining)) $remaining
           $details.lastHealth = $health
           if ($health.healthy) {
             $details.health = $health
@@ -431,7 +431,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       return $false
     }
     function Wait-UpdateStopped($processId) {
-      Wait-LocalUpdateStopped { param($left) Update-UpdateMarker; Probe-Update 'stopped' @([string]$processId) ([Math]::Min(5, $left)) $left }
+      Wait-LocalUpdateStopped { param($left) Update-UpdateMarker; Probe-Update 'stopped' @([string]$processId) ([Math]::Min(5.0, $left)) $left }
     }
     function Assert-UpdateRollback {
       if (Test-Path -LiteralPath $rollback) {
@@ -616,7 +616,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       }
       # Link availability can lag app startup; it must not roll back a healthy app.
       if ($config.linkBaseline) {
-        $details.links = Wait-LocalUpdateLinks ([Math]::Min(20, $config.healthSeconds)) {
+        $details.links = Wait-LocalUpdateLinks ([Math]::Min(20.0, $config.healthSeconds)) {
           param($remaining, $authenticate)
           $budget = Get-LocalUpdateLinkBudget $remaining $authenticate
           $arguments = @($budget.ToString([Globalization.CultureInfo]::InvariantCulture), $(if ($authenticate) { 'authenticate' } else { 'descriptor-only' }))
