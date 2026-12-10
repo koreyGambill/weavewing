@@ -8,30 +8,39 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 type Query = Parameters<typeof channelPosts>[0];
 type Revision = number | string | null;
 type HistoryPage = { before: number; page: ChannelPostsPage; revision: Revision };
-type Scrollback = {
+export type Scrollback = {
   received: ChannelPostsPage | null;
   head: ChannelPostsPage | null;
+  // The channel revision the head was read at.
+  headRevision: Revision;
   history: readonly HistoryPage[];
   gap: boolean;
 };
 
-const EMPTY_SCROLLBACK: Scrollback = { received: null, head: null, history: [], gap: false };
+const EMPTY_SCROLLBACK: Scrollback = {
+  received: null,
+  head: null,
+  headRevision: null,
+  history: [],
+  gap: false,
+};
 
-function reconcile(
+/** Folds a newly received live head into the scrollback, keeping read history while unpinned. */
+export function reconcile(
   current: Scrollback,
   received: ChannelPostsPage,
   pinned: boolean,
   revision: Revision,
 ): Scrollback {
   if (!current.head || received.nextCursor === null) {
-    return { ...EMPTY_SCROLLBACK, received, head: received };
+    return { ...EMPTY_SCROLLBACK, received, head: received, headRevision: revision };
   }
   const oldest = received.posts.at(-1)?.id;
   const historyHead = (current.history[0]?.page ?? current.head).posts[0]?.id;
   const gap = oldest !== undefined && historyHead !== undefined && oldest > historyHead;
   if (gap) {
     return pinned
-      ? { ...EMPTY_SCROLLBACK, received, head: received }
+      ? { ...EMPTY_SCROLLBACK, received, head: received, headRevision: revision }
       : { ...current, received, gap: true };
   }
   const previousHead = current.head.posts[0]?.id;
@@ -46,11 +55,28 @@ function reconcile(
   return {
     received,
     head: received,
+    headRevision: revision,
     history: needsBridge
-      ? [{ before: previousHead + 1, page: current.head, revision }, ...current.history]
+      ? [
+          { before: previousHead + 1, page: current.head, revision: current.headRevision },
+          ...current.history,
+        ]
       : current.history,
     gap: false,
   };
+}
+
+/** Lists the scrollback newest first. The head is current for its range, so older copies of posts it dropped are left out. */
+export function scrollbackPosts(scrollback: Scrollback): ChannelPostsPage["posts"] {
+  const headFloor = scrollback.head?.posts.at(-1)?.id;
+  const merged = new Map<number, ChannelPostsPage["posts"][number]>();
+  for (const { page } of scrollback.history.toReversed()) {
+    for (const post of page.posts) {
+      if (headFloor === undefined || post.id < headFloor) merged.set(post.id, post);
+    }
+  }
+  for (const post of scrollback.head?.posts ?? []) merged.set(post.id, post);
+  return [...merged.values()].toSorted((a, b) => b.id - a.id);
 }
 
 function postRows(viewport: HTMLElement): HTMLElement[] {
@@ -120,12 +146,7 @@ export function useChannelScrollback({
     setWindow(reconcile(window, latest, pinned, revision));
   }
 
-  const merged = new Map<number, ChannelPostsPage["posts"][number]>();
-  for (const { page } of window.history.toReversed()) {
-    for (const post of page.posts) merged.set(post.id, post);
-  }
-  for (const post of window.head?.posts ?? []) merged.set(post.id, post);
-  const posts = [...merged.values()].toSorted((a, b) => b.id - a.id);
+  const posts = scrollbackPosts(window);
   const newestId = posts[0]?.id;
   const oldestId = posts.at(-1)?.id;
   const windowBoundary = newestId === undefined ? null : `${oldestId}:${newestId}:${posts.length}`;
@@ -137,7 +158,11 @@ export function useChannelScrollback({
     anchor.current = null;
     setOlderRequest(null);
     setPinned(true);
-    setWindow(head ? { ...EMPTY_SCROLLBACK, received: head, head } : EMPTY_SCROLLBACK);
+    setWindow(
+      head
+        ? { ...EMPTY_SCROLLBACK, received: head, head, headRevision: revision }
+        : EMPTY_SCROLLBACK,
+    );
   };
   const returnToLatest = () => resetHistory(latest);
 
@@ -198,11 +223,12 @@ export function useChannelScrollback({
     setPinned(false);
     const head = window.head?.posts[0]?.id;
     const livePage = window.head;
+    const liveRevision = window.headRevision;
     // Keep the request's boundary while live posts advance the head.
     if (livePage && head !== undefined && window.history.length === 0) {
       setWindow((current) =>
         current.history.length === 0
-          ? { ...current, history: [{ before: head + 1, page: livePage, revision }] }
+          ? { ...current, history: [{ before: head + 1, page: livePage, revision: liveRevision }] }
           : current,
       );
     }
