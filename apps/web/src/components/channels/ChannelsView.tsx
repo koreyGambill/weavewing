@@ -33,7 +33,14 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { BellOffIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
+import {
+  BellOffIcon,
+  ChevronDownIcon,
+  EllipsisIcon,
+  MilestoneIcon,
+  TargetIcon,
+  XIcon,
+} from "lucide-react";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import ChatMarkdown from "../ChatMarkdown";
 import {
@@ -44,17 +51,22 @@ import {
   formatSideToolDay,
   useSideToolPreferences,
 } from "../SideToolFrame";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { useSideAreaThreadRef } from "../threadToolsHost";
+import { useThreadShell } from "../../state/entities";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuItem,
   MenuItemDetail,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
@@ -65,6 +77,11 @@ type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>
 const PAGE_SIZE = 50;
 
 type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
+
+const EVENT_KINDS = {
+  "goal-finished": { label: "Goal finished", Icon: TargetIcon },
+  "initiative-done": { label: "Initiative done", Icon: MilestoneIcon },
+} as const;
 
 function alertCountLabel(count: number): string {
   return `${count} unacknowledged ${count === 1 ? "alert" : "alerts"}`;
@@ -202,12 +219,21 @@ function ChannelFeed({
   const { environmentId, channel } = entry;
   const guidance = channel.settings.guidance;
   const [filter, setFilter] = useState<Filter>("all");
-  const postFilters =
-    filter === "unacknowledged"
+  // This thread follows the side area's thread and combines with the other filters.
+  const [thisThread, setThisThread] = useState(false);
+  const sideThread = useSideAreaThreadRef();
+  const besideThread = sideThread?.environmentId === environmentId ? sideThread : null;
+  const besideTitle = useThreadShell(besideThread)?.title ?? "This thread";
+  const threadFilter = thisThread && besideThread ? besideThread.threadId : null;
+  const narrowed = filter !== "all" || threadFilter !== null;
+  const postFilters = {
+    ...(filter === "unacknowledged"
       ? { unacknowledged: true }
       : filter === "flagged"
         ? { flagged: true }
-        : {};
+        : {}),
+    ...(threadFilter === null ? {} : { threadId: threadFilter }),
+  };
   const target = {
     environmentId,
     input: { channelId: channel.id, ...postFilters, limit: PAGE_SIZE },
@@ -250,7 +276,7 @@ function ChannelFeed({
   });
 
   const markAllRead = async () => {
-    if (filter === "all") {
+    if (!narrowed) {
       markRead(latestId);
       return;
     }
@@ -260,7 +286,7 @@ function ChannelFeed({
 
   const showingPost = notificationId !== null || postId !== null;
   const onRead = useStableCallback((id: number | undefined) => {
-    if (latest && filter === "all" && !search.trim()) markRead(id);
+    if (latest && !narrowed && !search.trim()) markRead(id);
   });
   const {
     posts,
@@ -425,7 +451,7 @@ function ChannelFeed({
                 }
               >
                 Filter
-                {filter !== "all" ? (
+                {narrowed ? (
                   <span aria-hidden className="size-1.5 rounded-full bg-primary" />
                 ) : null}
               </MenuTrigger>
@@ -446,6 +472,19 @@ function ChannelFeed({
                     </MenuRadioItem>
                   ))}
                 </MenuRadioGroup>
+                <MenuSeparator />
+                <MenuCheckboxItem
+                  checked={threadFilter !== null}
+                  disabled={besideThread === null}
+                  closeOnClick
+                  onCheckedChange={(checked) => {
+                    resetHistory();
+                    setThisThread(checked);
+                  }}
+                >
+                  Only this thread
+                  {besideThread ? <MenuItemDetail>{besideTitle}</MenuItemDetail> : null}
+                </MenuCheckboxItem>
               </MenuPopup>
             </Menu>
           }
@@ -505,6 +544,24 @@ function ChannelFeed({
             </>
           }
         />
+        {threadFilter !== null ? (
+          <div className="flex min-w-0 shrink-0 border-b px-2 py-1">
+            <Badge
+              variant="info-outline"
+              size="control"
+              className="max-w-full min-w-0"
+              aria-label={`Showing only ${besideTitle}. Show all threads`}
+              render={<button type="button" />}
+              onClick={() => {
+                resetHistory();
+                setThisThread(false);
+              }}
+            >
+              <span className="min-w-0 truncate">This thread: {besideTitle}</span>
+              <XIcon aria-hidden />
+            </Badge>
+          </div>
+        ) : null}
         {guidance ? (
           <p
             aria-label="Guidance for agents"
@@ -542,13 +599,28 @@ function ChannelFeed({
                 posts.length === 0 ? (
                   <>
                     <SideToolEmpty>
-                      {filter !== "all" || search.trim()
-                        ? "No posts match this view."
-                        : entries.length === 1 && channel.kind === "alerts"
-                          ? "No custom channels yet. Alerts is empty."
-                          : "No posts in this channel yet."}
+                      {threadFilter !== null && filter === "all" && !search.trim()
+                        ? `Nothing about ${besideTitle} in ${channel.name}.`
+                        : narrowed || search.trim()
+                          ? "No posts match this view."
+                          : entries.length === 1 && channel.kind === "alerts"
+                            ? "No custom channels yet. Alerts is empty."
+                            : "No posts in this channel yet."}
                     </SideToolEmpty>
-                    {canPost && filter === "all" && !search.trim() ? (
+                    {threadFilter !== null ? (
+                      <div className="flex justify-center px-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            resetHistory();
+                            setThisThread(false);
+                          }}
+                        >
+                          Show all threads
+                        </Button>
+                      </div>
+                    ) : canPost && filter === "all" && !search.trim() ? (
                       <div className="flex justify-center px-2">
                         <Button size="sm" variant="outline" onClick={() => setWriteDialog("post")}>
                           New post
@@ -775,7 +847,13 @@ const PostMessage = memo(function PostMessage({
   });
   const navigate = useNavigate();
   const utc = useSideToolPreferences((state) => state.utc);
-  const thread = post.alert?.threadId;
+  const thread = post.alert?.threadId ?? post.event?.threadId ?? null;
+  const eventKind = post.event ? EVENT_KINDS[post.event.kind] : null;
+  const openThread = (threadId: string) =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId: ThreadId.make(threadId) },
+    });
   // The post's own link asks first like body links: its label is the poster's to write.
   const link = parseFeedDestination(post.link);
   const openLink = (url: string) => {
@@ -824,7 +902,26 @@ const PostMessage = memo(function PostMessage({
       className={`min-w-0 border-b px-3 py-2 [overflow-wrap:anywhere] ${needsAck ? "border-l-2 border-l-warning" : ""}`}
     >
       <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 wrap-anywhere">{post.author.id}</span>
+        {post.event && eventKind ? (
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <eventKind.Icon aria-hidden className="size-3.5 shrink-0" />
+            <span className="shrink-0">{eventKind.label}</span>
+            <span aria-hidden>·</span>
+            {thread ? (
+              <button
+                type="button"
+                className="min-w-0 cursor-pointer text-start text-foreground wrap-anywhere hover:underline"
+                onClick={() => openThread(thread)}
+              >
+                {post.event.subject}
+              </button>
+            ) : (
+              <span className="min-w-0 text-foreground wrap-anywhere">{post.event.subject}</span>
+            )}
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 wrap-anywhere">{post.author.id}</span>
+        )}
         <SideToolTime value={post.createdAt} utc={utc} />
         <Menu
           onOpenChange={(open) => {
@@ -847,18 +944,7 @@ const PostMessage = memo(function PostMessage({
             <MenuItem onClick={() => copyToClipboard(`${post.title}\n\n${post.body}`)}>
               Copy
             </MenuItem>
-            {thread ? (
-              <MenuItem
-                onClick={() =>
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: { environmentId, threadId: ThreadId.make(thread) },
-                  })
-                }
-              >
-                Open thread
-              </MenuItem>
-            ) : null}
+            {thread ? <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem> : null}
             {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
             {canWrite ? (
               <>

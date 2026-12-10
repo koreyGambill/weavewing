@@ -121,7 +121,10 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
                 item.channelId === input.channelId &&
                 (input.before === undefined || item.id < input.before) &&
                 (!input.unacknowledged || item.acknowledgedAt === null) &&
-                (!input.flagged || item.flagged),
+                (!input.flagged || item.flagged) &&
+                (!input.threadId ||
+                  item.event?.threadId === input.threadId ||
+                  (item.author.kind === "agent" && item.author.id === input.threadId)),
             )
             .toSorted((a, b) => b.id - a.id);
           const page = matching.slice(0, limit);
@@ -551,4 +554,38 @@ it("leaves waiting threads to the Waiting tool instead of a Feed rail button", a
   const rail = page.getByRole("toolbar", { name: "Side panel views" });
   // Only the Waiting tool's own rail entry remains.
   expect(rail.getByRole("button", { name: "Waiting", exact: true }).elements()).toHaveLength(1);
+});
+
+it("names an event post's kind and thread, and narrows the channel to the thread beside it", async () => {
+  const goal = post(1, {
+    title: "Benchmark baseline recorded",
+    outcome: "ok",
+    event: {
+      kind: "goal-finished",
+      subject: "Performance lead",
+      threadId: "feed-host",
+      groupId: null,
+    },
+  });
+  const mounted = await mountFeed([feed], [goal, post(2, { title: "Unrelated report" })]);
+  await using _app = mounted.stack;
+  const article = mounted.feed.getByRole("article").filter({ hasText: "Benchmark baseline" });
+  await expect.element(article.getByText("Goal finished")).toBeVisible();
+  await expect.element(article.getByRole("button", { name: "Performance lead" })).toBeVisible();
+  expect(article.getByText("reporter").query()).toBeNull();
+
+  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
+  await vi.waitFor(() =>
+    expect(mounted.postQueries.at(-1)).toMatchObject({ channelId: feed.id, threadId: "feed-host" }),
+  );
+  const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
+  await expect.element(chip).toBeVisible();
+  await expect.element(mounted.feed.getByText("Benchmark baseline recorded")).toBeVisible();
+  await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
+
+  await chip.click();
+  await vi.waitFor(() => expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined());
+  await expect.element(chip).not.toBeInTheDocument();
+  await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
 });
