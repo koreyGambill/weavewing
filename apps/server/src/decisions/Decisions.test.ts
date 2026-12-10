@@ -159,16 +159,20 @@ it.effect("rejects settling a decision twice, unknown scopes and past expiry dat
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("reaches the thread's group and lapses on its date", () =>
+it.effect("counts only the group's live threads, reaches its members and lapses on its date", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
     const threadId = ThreadId.make("decision-group");
     const member = ThreadId.make("decision-member");
     const nonMember = ThreadId.make("decision-non-member");
+    const archived = ThreadId.make("decision-archived-member");
+    const deleted = ThreadId.make("decision-deleted-member");
     const groupId = "22222222-2222-4222-8222-222222222222";
-    for (const id of [threadId, member, nonMember]) yield* createThread(id);
-    yield* joinGroup(groupId, threadId);
-    yield* joinGroup(groupId, member);
+    for (const id of [threadId, member, nonMember, archived, deleted]) yield* createThread(id);
+    for (const id of [threadId, member, archived, deleted]) yield* joinGroup(groupId, id);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${archived}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${deleted}`;
 
     const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
     const recorded = yield* decisions.create({

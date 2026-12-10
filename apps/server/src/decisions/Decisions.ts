@@ -115,8 +115,10 @@ const make = Effect.gen(function* () {
     const groups = yield* sql<{ group_id: GroupId; name: string; thread_count: number }>`
       SELECT member.group_id, json_extract(grp.payload_json, '$.name') AS name,
         (SELECT count(DISTINCT other.thread_id) FROM orchestration_group_membership_projection AS other
+          JOIN orchestration_v2_projection_threads AS live ON live.thread_id = other.thread_id
           WHERE other.group_id = member.group_id
-            AND json_extract(other.payload_json, '$.relation') = 'member') AS thread_count
+            AND json_extract(other.payload_json, '$.relation') = 'member'
+            AND live.deleted_at IS NULL AND live.archived_at IS NULL) AS thread_count
       FROM orchestration_group_membership_projection AS member
       JOIN orchestration_group_projection AS grp ON grp.group_id = member.group_id
       WHERE member.thread_id = ${threadId} AND json_extract(member.payload_json, '$.relation') = 'member'
