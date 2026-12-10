@@ -336,6 +336,9 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(JSON.stringify(runNow.content)).toContain("can't create tasks");
+    // Another thread's wake is not a task to run: only its own thread can cancel it.
+    const wakeRun = yield* channelCall("run_scheduled_task_now", { taskId: "wake:elsewhere" });
+    expect(JSON.stringify(wakeRun.content)).toContain("cancel_wake");
     const tooLong = yield* Effect.flip(notify({ title: "x".repeat(121), importance: "important" }));
     expect(tooLong.message).toContain("at most 120");
     const legacyItems = Option.getOrThrow(
@@ -376,7 +379,14 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(ScheduledTasks.ScheduledTaskService)({})),
+        Layer.provide(
+          Layer.mock(ScheduledTasks.ScheduledTaskService)({
+            list: () =>
+              Effect.succeed({
+                tasks: [{ id: "wake:elsewhere", threadId: "other", wake: true } as never],
+              }),
+          }),
+        ),
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({

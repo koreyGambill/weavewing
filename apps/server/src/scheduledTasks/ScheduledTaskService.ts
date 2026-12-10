@@ -416,6 +416,11 @@ function nextRunAt(
   }
 }
 
+/** Why a scheduled-task tool refuses a wake: only the thread that set it may cancel it. */
+export function wakeIsNotATask(id: ScheduledTask["id"]): string {
+  return `${id} is an agent's wake, not a scheduled task. Only the thread that set it can cancel it, with cancel_wake.`;
+}
+
 /** Pending wakes one thread may hold; a wake that fired or failed does not count. */
 const MAX_PENDING_WAKES_PER_THREAD = 20;
 /** How far ahead a timed wake must be, so it is not a slower way to act now. */

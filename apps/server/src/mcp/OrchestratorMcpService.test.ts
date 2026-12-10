@@ -6383,6 +6383,20 @@ describe("OrchestratorMcpService wakes", () => {
     }),
   );
 
+  it.effect("refuses to delete another thread's wake through delete_scheduled_task", () =>
+    Effect.gen(function* () {
+      const wake = stored("wake:elsewhere", { threadId: ThreadId.make("thread:other") });
+      const { result, tasks } = yield* run([wake], (mcp) =>
+        mcp.deleteScheduledTask(scope, { scheduledTaskId: wake.id }).pipe(Effect.flip),
+      );
+      assert.include(Exit.isSuccess(result) ? result.value.message : "", "cancel_wake");
+      assert.deepEqual(
+        tasks.map((task) => task.id),
+        [wake.id],
+      );
+    }),
+  );
+
   it.effect("shows the agent its pending wakes when it sets or misnames one", () =>
     Effect.gen(function* () {
       const pending = stored("wake:pending", { title: "Check the deploy" });

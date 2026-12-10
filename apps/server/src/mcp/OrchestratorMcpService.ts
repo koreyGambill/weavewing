@@ -3125,6 +3125,12 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        if (existing.wake === true) {
+          return yield* failure(
+            "invalid_request",
+            ScheduledTaskService.wakeIsNotATask(existing.id),
+          );
+        }
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })

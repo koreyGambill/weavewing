@@ -366,10 +366,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         yield* limits.value.refuseScheduling(caller.threadId);
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
+      const found = tasks.find((task) => task.id === input.taskId);
+      if (found === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
+        });
+      if (found.wake === true)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: ScheduledTasks.wakeIsNotATask(found.id),
         });
       const { task, threadId } = yield* scheduler
         .runNow({ id: input.taskId }, { byAgent: true })
