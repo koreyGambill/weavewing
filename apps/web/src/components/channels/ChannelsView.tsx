@@ -9,7 +9,6 @@ import { isChannelPostSnoozed } from "./channelPostState";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { isWebUrl } from "../../browser/webUrl";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ThreadId,
@@ -50,7 +49,7 @@ import {
 import { Button } from "../ui/button";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
 import { FeedLinkDialog } from "./FeedLinkDialog";
-import type { FeedDestination } from "@weave/shared/feedLinkDestination";
+import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
   Menu,
   MenuItem,
@@ -795,7 +794,8 @@ const PostMessage = memo(function PostMessage({
   const navigate = useNavigate();
   const utc = useSideToolPreferences((state) => state.utc);
   const thread = post.alert?.threadId;
-  const link = post.link && isWebUrl(post.link) ? post.link : undefined;
+  // The post's own link asks first like body links: its label is the poster's to write.
+  const link = parseFeedDestination(post.link);
   const openLink = (url: string) => {
     void readLocalApi()
       ?.shell.openExternal(url)
@@ -877,15 +877,7 @@ const PostMessage = memo(function PostMessage({
                 Open thread
               </MenuItem>
             ) : null}
-            {link ? (
-              <MenuItem
-                onClick={() => {
-                  openLink(link);
-                }}
-              >
-                Open link
-              </MenuItem>
-            ) : null}
+            {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
             {canWrite ? (
               <>
                 <MenuItem
@@ -999,26 +991,13 @@ const PostMessage = memo(function PostMessage({
         </>
       ) : null}
       {link ? (
-        <a
-          className="text-xs text-primary underline"
-          onClick={(event) => {
-            if (
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey ||
-              event.button !== 0
-            )
-              return;
-            event.preventDefault();
-            openLink(link);
-          }}
-          href={link}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {post.linkLabel ?? "Open link"}
-        </a>
+        <div className="-ms-2">
+          <Button size="xs" variant="link" onClick={() => setLinkPrompt(link)}>
+            {post.linkLabel ?? "Open link"}
+          </Button>
+        </div>
+      ) : post.link ? (
+        <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
       ) : null}
       {linkPrompt ? (
         <FeedLinkDialog

@@ -364,3 +364,68 @@ describe("post body links", () => {
     );
   });
 });
+
+describe("a post's own link", () => {
+  const linked = post(1, {
+    title: "Login report",
+    link: "https://evil.test/login" as ChannelPost["link"],
+    linkLabel: "https://github.com/login",
+  });
+
+  it.each([
+    [
+      "the link button",
+      (feedRegion: Locator) =>
+        feedRegion.getByRole("button", { name: "https://github.com/login" }).click(),
+    ],
+    [
+      "the Open link menu item",
+      async (feedRegion: Locator) => {
+        await feedRegion.getByRole("button", { name: "Actions for Login report" }).click();
+        await page.getByRole("menuitem", { name: "Open link" }).click();
+      },
+    ],
+  ])("asks before %s opens the real destination", async (_name, activate) => {
+    const mounted = await mountFeed([feed], [linked]);
+    await using _app = mounted.stack;
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const button = mounted.feed.getByRole("button", { name: "https://github.com/login" });
+    await expect.element(button).toBeVisible();
+    expect(button.element().closest("a[href]")).toBeNull();
+    await button.click({ button: "middle" });
+    await button.click({ modifiers: ["Control"] });
+    await page
+      .getByRole("dialog", { name: "evil.test" })
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    expect(opened).not.toHaveBeenCalled();
+    await activate(mounted.feed);
+    const dialog = page.getByRole("dialog", { name: "evil.test" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toContain("https://evil.test/login");
+    expect(opened).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Open" }).click();
+    expect(opened).toHaveBeenCalledExactlyOnceWith(
+      "https://evil.test/login",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("shows a link that is not http(s) as text", async () => {
+    const mounted = await mountFeed(
+      [feed],
+      [
+        post(1, {
+          title: "Tracker",
+          link: "ftp://files.test/report" as ChannelPost["link"],
+          linkLabel: "Report",
+        }),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("Report", { exact: true })).toBeVisible();
+    expect(mounted.feed.getByRole("button", { name: "Report" }).query()).toBeNull();
+    expect(mounted.feed.element().querySelector("a[href]")).toBeNull();
+  });
+});
