@@ -21,6 +21,7 @@ import { threadTimelineGet } from "../state/threadInsights";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   availableZooms,
+  formatTimelineSpan,
   groupTimelineBars,
   layoutTimeline,
   runEnd,
@@ -223,14 +224,14 @@ function TimelineChart({
             Wall{" "}
             <span
               ref={tickTextContent(
-                (ms) => formatSpan(summarizeTimeline(timeline, ms).wallMs),
+                (ms) => formatTimelineSpan(summarizeTimeline(timeline, ms).wallMs),
                 live,
               )}
             />
             {" · Agent "}
             <span
               ref={tickTextContent(
-                (ms) => formatSpan(summarizeTimeline(timeline, ms).agentMs),
+                (ms) => formatTimelineSpan(summarizeTimeline(timeline, ms).agentMs),
                 live,
               )}
             />
@@ -494,14 +495,4 @@ function RunDetails({
       </p>
     </div>
   );
-}
-
-function formatSpan(ms: number) {
-  if (ms < 60_000) return formatDuration(ms);
-  const minutes = Math.round(ms / 60_000);
-  const hours = Math.floor(minutes / 60);
-  if (hours === 0) return `${minutes}m`;
-  if (hours >= 48)
-    return hours % 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours / 24}d`;
-  return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
 }

@@ -2,6 +2,7 @@ import { ThreadId, type ThreadTimeline } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   availableZooms,
+  formatTimelineSpan,
   layoutTimeline,
   subtreeRunSignal,
   summarizeTimeline,
@@ -221,5 +222,19 @@ describe("subtreeRunSignal", () => {
     expect(
       subtreeRunSignal("lead", [shell("lead", null, "r2", "running"), ...base.slice(1)]),
     ).not.toBe(subtreeRunSignal("lead", starting));
+  });
+});
+
+describe("formatTimelineSpan", () => {
+  it("reads an empty span as 0s, so a thread with no runs shows no time", () => {
+    expect(formatTimelineSpan(0)).toBe("0s");
+  });
+
+  it("keeps short spans exact and rounds long ones to minutes, hours and days", () => {
+    expect(formatTimelineSpan(1)).toBe("1ms");
+    expect(formatTimelineSpan(12_000)).toBe("12s");
+    expect(formatTimelineSpan(40 * MIN)).toBe("40m");
+    expect(formatTimelineSpan(185 * MIN)).toBe("3h 5m");
+    expect(formatTimelineSpan(50 * 60 * MIN)).toBe("2d 2h");
   });
 });

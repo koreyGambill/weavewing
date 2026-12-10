@@ -1,3 +1,4 @@
+import { formatDuration } from "@weave/shared/orchestrationTiming";
 import type {
   OrchestrationV2RunStatus,
   ThreadTimeline,
@@ -81,6 +82,18 @@ function orderLanes(timeline: ThreadTimeline): number[] {
   };
   visit(null);
   return ordered;
+}
+
+/** A summary span such as "12s", "40m" or "3h 5m"; an empty span reads "0s", not the 1ms floor. */
+export function formatTimelineSpan(ms: number) {
+  if (ms <= 0) return "0s";
+  if (ms < 60_000) return formatDuration(ms);
+  const minutes = Math.round(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes}m`;
+  if (hours >= 48)
+    return hours % 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours / 24}d`;
+  return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
 }
 
 export function summarizeTimeline(timeline: ThreadTimeline, now: number): TimelineSummary {
