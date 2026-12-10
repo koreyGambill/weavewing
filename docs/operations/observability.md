@@ -138,6 +138,28 @@ waiting. Read CPU together with page faults:
   file writes.
 - Many `involuntaryContextSwitches` mean other processes were competing for the CPU.
 
+### Connection Attempts
+
+The trace file covers only a few hours, so the server also keeps the newest 20,000 HTTP and
+WebSocket authentication attempts in the `connection_attempts` table of `statev2.sqlite`. Each row has the
+time, transport, method, path, outcome (such as `connected`, `expired_session`,
+`insufficient_scope` or `protocol_incompatible`), HTTP status, the session id when one was
+identified, the client address, the device type and user agent. No credential, cookie, query string
+or request body is stored. Rejected credentials, refused scopes, `/ws` protocol mismatches, failed
+upgrades and successful RPC socket connections are recorded. Successful plain HTTP requests are
+not, because their volume would push failures out of the bound. A signed-out session probe is not
+recorded either.
+
+A client with `diagnostics:read` reads the newest attempts through the `server.listConnectionAttempts`
+RPC, which adds the session's client label. When no client can connect, query a copy of the
+database:
+
+```sh
+sqlite3 copy-of-statev2.sqlite \
+  "SELECT occurred_at, transport, route, outcome, status, client_address, device_type
+   FROM connection_attempts ORDER BY attempt_id DESC LIMIT 50"
+```
+
 ### Related Artifacts
 
 Provider event NDJSON files still exist for provider runtime streams. Those are separate from the main server trace file.
