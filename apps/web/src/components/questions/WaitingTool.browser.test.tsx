@@ -287,8 +287,9 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
   await writer.edit("Q3", saved, { notes: "Up to a minute" }, async () => null);
   // The writer is module state, so a failed assertion must not leave Q3 failed for later tests.
   await using _saved = {
-    [Symbol.asyncDispose]: () =>
-      writer.edit("Q3", saved, {}, async () => workspaces.get("thread-b") as ThreadWorkspace),
+    [Symbol.asyncDispose]: async () => {
+      await writer.edit("Q3", saved, {}, async () => workspaces.get("thread-b") as ThreadWorkspace);
+    },
   };
   using toast = vi.spyOn(toastManager, "add");
   await using screen = await render(
