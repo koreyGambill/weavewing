@@ -285,6 +285,12 @@ it("offers no agent's wake as an automation to filter by", () => {
   expect(() => button("Choose Wake later")).toThrow("Missing button");
 });
 
+it("says there are no automations when the only task is an agent's wake", () => {
+  deliverTasks([{ ...task(betaId, "Wake later"), wake: true }]);
+  render({ canListAll: false });
+  expect(container.textContent).toContain("No automations on this environment.");
+});
+
 it("pages older and newer, and starts over when the automation changes", () => {
   render();
   act(() => button("Older").click());

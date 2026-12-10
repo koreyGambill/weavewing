@@ -238,6 +238,14 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
   expect(page.getByRole("option", { name: "Wake after landing" }).elements()).toHaveLength(0);
 });
 
+it("says there are no automations to show runs for when the only task is a wake", async () => {
+  using _now = setup();
+  state.tasks = (state.tasks as ScheduledTask[]).filter((candidate) => candidate.wake === true);
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("tab", { name: "Runs" }));
+  await expect.element(screen.getByText("No automations on this server.")).toBeVisible();
+});
+
 it("offers starters when there are no automations", async () => {
   using _now = setup();
   state.tasks = [];

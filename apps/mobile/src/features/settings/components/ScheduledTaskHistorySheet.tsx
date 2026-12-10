@@ -140,10 +140,10 @@ export function ScheduledTaskHistorySheet({
   };
 
   const titles = new Map(tasks.map((task) => [task.id, task.title]));
+  const automations = tasks.filter(listsAsAutomation);
   const choices = [
     ...(canListAll ? [{ id: ALL, title: "All automations" }] : []),
-    ...tasks
-      .filter(listsAsAutomation)
+    ...automations
       .map((task) => ({ id: taskChoiceId(task.id), title: task.title }))
       .sort((a, b) => a.title.localeCompare(b.title)),
   ];
@@ -234,7 +234,7 @@ export function ScheduledTaskHistorySheet({
               <Text className="text-sm text-foreground-muted">
                 {inventory.data === null
                   ? "Loading automations…"
-                  : tasks.length === 0
+                  : automations.length === 0
                     ? "No automations on this environment."
                     : "Choose an automation to see its runs."}
               </Text>

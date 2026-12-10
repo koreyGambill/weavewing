@@ -133,7 +133,7 @@ export function EnvironmentAutomationHistory({
             ? inventory.error === null
               ? "Loading automations…"
               : "Run history needs an automation."
-            : tasks.length === 0
+            : automations.length === 0
               ? "No automations on this server."
               : "Choose an automation to see its runs."}
         </p>
