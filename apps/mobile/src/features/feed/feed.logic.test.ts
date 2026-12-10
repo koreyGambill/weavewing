@@ -2,7 +2,12 @@ import { Channel, type ChannelPost } from "@weave/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { neutralizeUntrustedMarkdown, parseMarkdownDocument } from "../../lib/markdownDocument";
-import { feedAttention, isMissingChannelSubscription, postMatchesFeedFilter } from "./feed.logic";
+import {
+  feedAttention,
+  feedFilterOptions,
+  isMissingChannelSubscription,
+  postMatchesFeedFilter,
+} from "./feed.logic";
 
 const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
 
@@ -104,4 +109,34 @@ it("moves snoozed and dismissed alerts out of the active timeline", () => {
   expect(postMatchesFeedFilter(snoozed, "all", now + 3_600_000)).toBe(true);
   expect(postMatchesFeedFilter(dismissed, "flagged", now)).toBe(false);
   expect(postMatchesFeedFilter(dismissed, "dismissed", now)).toBe(true);
+});
+
+describe("feedFilterOptions", () => {
+  const settings = {
+    unreadDot: "list-only",
+    notify: "never",
+    historyDays: 30,
+    raiseBell: false,
+    mustAcknowledge: false,
+  } as const;
+  const values = (...args: Parameters<typeof feedFilterOptions>) =>
+    feedFilterOptions(...args).map(({ value }) => value);
+
+  it("offers Unacknowledged only where posts need acknowledgment", () => {
+    expect(values({ kind: "feed", settings }, "all")).toEqual(["all", "flagged"]);
+    expect(
+      values({ kind: "feed", settings: { ...settings, mustAcknowledge: true } }, "all"),
+    ).toEqual(["all", "unacknowledged", "flagged"]);
+    expect(
+      values({ kind: "alerts", settings: { ...settings, mustAcknowledge: true } }, "all"),
+    ).toEqual(["all", "unacknowledged", "flagged", "snoozed", "dismissed"]);
+  });
+
+  it("keeps Unacknowledged while it is selected after acknowledgment is turned off", () => {
+    expect(values({ kind: "feed", settings }, "unacknowledged")).toEqual([
+      "all",
+      "unacknowledged",
+      "flagged",
+    ]);
+  });
 });

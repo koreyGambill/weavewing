@@ -25,6 +25,29 @@ export function isMissingChannelSubscription(error: string) {
 
 export type FeedFilter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
+/**
+ * The filters a channel offers. Without required acknowledgment every post counts as
+ * unacknowledged, so that filter is offered only while selected.
+ */
+export function feedFilterOptions(
+  channel: Pick<Channel, "kind" | "settings">,
+  selected: FeedFilter,
+): ReadonlyArray<{ readonly value: FeedFilter; readonly label: string }> {
+  return [
+    { value: "all", label: "All" },
+    ...(channel.settings.mustAcknowledge || selected === "unacknowledged"
+      ? [{ value: "unacknowledged" as const, label: "Unacknowledged" }]
+      : []),
+    { value: "flagged", label: "Flagged" },
+    ...(channel.kind === "alerts"
+      ? [
+          { value: "snoozed" as const, label: "Snoozed" },
+          { value: "dismissed" as const, label: "Dismissed" },
+        ]
+      : []),
+  ];
+}
+
 export function postMatchesFeedFilter(post: ChannelPost, filter: FeedFilter, now: number) {
   if (!post.alert) return true;
   if (post.alert.dismissedAt) return filter === "dismissed";

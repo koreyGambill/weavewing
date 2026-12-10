@@ -26,22 +26,16 @@ import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { confirmFeedDestination, revealFeedLinkControls } from "./openFeedLink";
-import { nextSnoozeWake, postMatchesFeedFilter, type FeedFilter } from "./feed.logic";
+import {
+  feedFilterOptions,
+  nextSnoozeWake,
+  postMatchesFeedFilter,
+  type FeedFilter,
+} from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
 
-const filters = [
-  { value: "all", label: "All" },
-  { value: "unacknowledged", label: "Unacknowledged" },
-  { value: "flagged", label: "Flagged" },
-] as const;
-
-const alertFilters = [
-  ...filters,
-  { value: "snoozed", label: "Snoozed" },
-  { value: "dismissed", label: "Dismissed" },
-] as const;
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 
 interface TimelineProps {
@@ -72,28 +66,28 @@ const pagesAtom = Atom.family((key: string) =>
 export function FeedTimeline(props: TimelineProps) {
   const [filter, setFilter] = useState<FeedFilter>("all");
   const [readThrough] = useState(props.channel.readThroughPostId);
+  const filters = feedFilterOptions(props.channel, filter);
+  const filterLabel = filters.find(({ value }) => value === filter)?.label;
   const controls = (
     <>
       {props.navigation}
       {props.channel.kind === "alerts" ? (
         <Menu
-          actions={alertFilters.map(({ value, label }) => ({
+          actions={filters.map(({ value, label }) => ({
             id: value,
             title: label,
             state: value === filter ? "on" : "off",
           }))}
           onPressAction={({ nativeEvent }) => {
-            const selected = alertFilters.find(({ value }) => value === nativeEvent.event);
+            const selected = filters.find(({ value }) => value === nativeEvent.event);
             if (selected) setFilter(selected.value);
           }}
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`Filter posts, ${alertFilters.find(({ value }) => value === filter)?.label}`}
+          accessibilityLabel={`Filter posts, ${filterLabel}`}
           style={{ alignSelf: "flex-start" }}
         >
-          <Text className="min-h-11 py-2 text-primary-text">
-            {alertFilters.find(({ value }) => value === filter)?.label} posts
-          </Text>
+          <Text className="min-h-11 py-2 text-primary-text">{filterLabel} posts</Text>
         </Menu>
       ) : (
         <SegmentedControl role="tab" options={filters} selected={filter} onSelect={setFilter} />
