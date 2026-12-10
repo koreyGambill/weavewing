@@ -81,6 +81,7 @@ import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRe
 import {
   DECISION_TOOL_NAMES,
   DecisionToolkit,
+  listedDecision,
 } from "../../apps/server/src/mcp/toolkits/decisions/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
@@ -1710,6 +1711,15 @@ export const weaveDefault = (
     }
     case "question_update":
       return { id: input.id, state: input.state };
+    case "decision_record": {
+      const last = Math.max(
+        0,
+        ...(sample.testCase.setup.decisions ?? []).map((decision) => Number(decision.id.slice(2))),
+      );
+      return { id: `D-${last + 1}`, state: "awaiting" };
+    }
+    case "decision_list":
+      return { decisions: (sample.testCase.setup.decisions ?? []).map(listedDecision) };
     case "weave_thread_launch":
       return newThread(input, input.message);
     case "create_threads":

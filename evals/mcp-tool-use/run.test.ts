@@ -15,6 +15,7 @@ import {
   EnvironmentId,
   OrchestratorMcpThreadReadResult,
   PreviewAutomationUnavailableError,
+  ProjectId,
   ThreadId,
   THREAD_QUESTIONS_REFRESH_REQUEST,
 } from "@weave/contracts";
@@ -846,6 +847,39 @@ it("replays earlier capability results with the model under test as the caller",
       /Empty-prompt replay/,
     );
   }
+});
+
+it("answers decision_record as Weave does and lists the case's decisions in force", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const now = "2026-12-09T00:00:00.000Z";
+  const decision = {
+    id: "D-7",
+    text: "Log failed attempts with logger.warn.",
+    scope: { kind: "project" as const, projectId: ProjectId.make("project"), label: "app" },
+    expiry: { kind: "replaced" as const },
+    source: { threadId: ThreadId.make("thread-other") },
+    state: "confirmed" as const,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const sample = makeSample(
+    { ...childCase, setup: { ...childCase.setup, decisions: [decision] } },
+    base,
+  );
+  assert.deepEqual(weaveDefault(sample, "decision_record", { text: "Ship nightly." }), {
+    id: "D-8",
+    state: "awaiting",
+  });
+  assert.deepEqual(weaveDefault(sample, "decision_list", {}), {
+    decisions: [
+      {
+        id: "D-7",
+        text: "Log failed attempts with logger.warn.",
+        appliesTo: "Project app",
+        until: "replaced",
+      },
+    ],
+  });
 });
 
 it("gives each launched thread its own id, and reading it back shows that thread's brief", () => {

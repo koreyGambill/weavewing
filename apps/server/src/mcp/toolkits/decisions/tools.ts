@@ -1,9 +1,11 @@
 import {
+  type Decision,
   DecisionCreateInput,
   DecisionDate,
   DecisionId,
   DecisionState,
   OrchestratorMcpFailure,
+  decisionScopeLabel,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -30,6 +32,16 @@ const ListedDecision = Schema.Struct({
   until: Schema.String,
 });
 export type ListedDecision = typeof ListedDecision.Type;
+
+/** A confirmed decision as `decision_list` shows it. */
+export const listedDecision = (decision: Decision): ListedDecision => ({
+  id: decision.id,
+  text: decision.text,
+  ...(decision.condition === undefined ? {} : { condition: decision.condition }),
+  // A thread-scoped decision listed here is always this thread's own.
+  appliesTo: decision.scope.kind === "thread" ? "this thread" : decisionScopeLabel(decision.scope),
+  until: decision.expiry.kind === "date" ? decision.expiry.at : "replaced",
+});
 
 // Listed only to sessions holding the `questions` capability; McpHttpServer applies the gate.
 export const DecisionToolkit = Toolkit.make(
