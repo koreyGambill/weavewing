@@ -251,6 +251,10 @@ than resolving modules, so it is best effort. Known limits:
 - A re-export more than one hop from the package entry is not followed.
 - The contracts root entry is over the cap, so its importing tests run only in CI.
 
+The scan selects the workspace handoff tests (`ThreadHandoffWorkspace.test.ts` and
+`XwingEnvironmentPull.test.ts`) for many server changes. They need Git 2.48 or newer, which is newer
+than the Git that Ubuntu 24.04 ships, and fail on an older one with a message naming the version.
+
 A browser test file that reports `(0 test)` or a second React copy (`useMemoCache` of null) after
 `optimized dependencies changed. reloading` usually means an earlier run's dependency scan failed.
 Every Vitest run scans all web browser test files, so one bad import anywhere, even in a file the run
