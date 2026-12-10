@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, ThreadId, ThreadTurnOrigin } from "@weave/contracts";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 
 import { senderParent } from "./senderParent.ts";
@@ -9,6 +10,7 @@ const there = EnvironmentId.make("environment:there");
 const lead = ThreadId.make("thread:lead");
 const receiver = { environmentId: here, threadId: ThreadId.make("thread:receiver") };
 const titles = new Map([[lead, "Lead"]]);
+const decodeOrigin = Schema.decodeUnknownSync(ThreadTurnOrigin);
 const titleOf = (threadId: ThreadId) => Effect.succeed(titles.get(threadId) ?? null);
 
 const subagentOf = (parentThreadId: ThreadId) => ({
@@ -72,6 +74,30 @@ describe("senderParent", () => {
           titleOf,
         }),
       ).toBeUndefined();
+    }),
+  );
+
+  it.effect("shortens a long parent title so the origin still decodes", () =>
+    Effect.gen(function* () {
+      const title = "🦀".repeat(400);
+      const parent = yield* senderParent({
+        sender: { ...root, delegatedFrom: { environmentId: there, threadId: lead, title } },
+        environmentId: here,
+        receiver,
+        titleOf,
+      });
+      expect(parent?.title.length).toBeLessThanOrEqual(512);
+      expect(parent?.title.endsWith("🦀…")).toBe(true);
+      expect(() =>
+        decodeOrigin({
+          kind: "thread",
+          event: "message",
+          title: "Worker",
+          threadId: "thread:worker",
+          environmentId: here,
+          parent,
+        }),
+      ).not.toThrow();
     }),
   );
 });

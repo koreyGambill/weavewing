@@ -125,6 +125,16 @@ describe("thread send origin parent across versions", () => {
     expect(decoded).toEqual(origin);
   });
 
+  it("refuses a parent title longer than the bound", () => {
+    expect(() =>
+      decodeThreadSendInput({
+        threadId: "thread:receiver",
+        message: "Done.",
+        origin: { ...origin, parent: { ...parent, title: "x".repeat(513) } },
+      }),
+    ).toThrow();
+  });
+
   it("carries the parent to a current receiver", () => {
     const decoded = decodeThreadSendInput({
       threadId: "thread:receiver",

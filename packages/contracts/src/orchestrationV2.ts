@@ -111,6 +111,9 @@ export type OrchestrationV2CreationSource = typeof OrchestrationV2CreationSource
 export const OrchestrationV2ThreadHistoryOrigin = Schema.Literals(["native", "v1_import"]);
 export type OrchestrationV2ThreadHistoryOrigin = typeof OrchestrationV2ThreadHistoryOrigin.Type;
 
+/** A sender's parent title travels in every message origin it sends; senders shorten longer ones. */
+export const THREAD_ORIGIN_PARENT_TITLE_MAX_LENGTH = 512;
+
 export const ThreadTurnOrigin = Schema.Struct({
   kind: Schema.Literal("thread"),
   event: Schema.Literals(["message", "reply"]),
@@ -129,7 +132,7 @@ export const ThreadTurnOrigin = Schema.Struct({
     Schema.Struct({
       threadId: ThreadId,
       environmentId: Schema.optionalKey(EnvironmentId),
-      title: Schema.String,
+      title: Schema.String.check(Schema.isMaxLength(THREAD_ORIGIN_PARENT_TITLE_MAX_LENGTH)),
     }),
   ),
 });
