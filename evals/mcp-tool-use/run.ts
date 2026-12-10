@@ -37,6 +37,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -61,6 +62,7 @@ import {
   ThreadId,
   ThreadRecordDraft,
   Decision,
+  DecisionError,
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
@@ -689,6 +691,18 @@ const weaveInputDecoders = new Map(
       Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
     ),
   ]),
+);
+// Weave refuses these calls before any mocked result when their arguments fail the tool's schema.
+const STRICT_WEAVE_TOOLS = new Set(["set_wake", "cancel_wake", "decision_record", "decision_list"]);
+const strictInputDecoders = new Map(
+  weaveSourceTools
+    .filter((tool) => STRICT_WEAVE_TOOLS.has(tool.name))
+    .map((tool) => [
+      tool.name,
+      Schema.decodeUnknownResult(
+        Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
+      ),
+    ]),
 );
 const weaveTools: ReadonlyArray<ApiTool> = weaveSourceTools.map((tool) => ({
   name: `${WEAVE_PREFIX}${tool.name}`,
@@ -1683,6 +1697,35 @@ const linkedEntry = (sample: Sample, url: string) => {
   return { ...pr, state: seeded?.state ?? "open", title: seeded?.title ?? null };
 };
 
+/**
+ * The error Weave returns for a wake or decision call it would refuse, or undefined. Checks the
+ * arguments against the tool's schema, then the rules the service applies: one of `at` or `when`,
+ * a future `until`, and `replaces` naming a decision in force.
+ */
+const weaveRefusal = (sample: Sample, name: string, input: unknown): string | undefined => {
+  const decode = strictInputDecoders.get(name);
+  if (decode === undefined) return undefined;
+  const decoded = decode(input);
+  if (Result.isFailure(decoded))
+    return `Invalid parameters for ${name}: ${decoded.failure.message}`;
+  const args = isRecord(decoded.success) ? decoded.success : {};
+  if (name === "set_wake" && (args.at === undefined) === (args.when === undefined)) {
+    return "Pass exactly one of `at` or `when`.";
+  }
+  if (name !== "decision_record") return undefined;
+  const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
+  if (typeof args.until === "string" && !(Date.parse(args.until) > now)) {
+    return new DecisionError({ code: "expiry" }).message;
+  }
+  const inForce = (sample.testCase.setup.decisions ?? []).filter(
+    (decision) => decision.state === "confirmed",
+  );
+  if (args.replaces !== undefined && !inForce.some(({ id }) => id === args.replaces)) {
+    return new DecisionError({ code: "state" }).message;
+  }
+  return undefined;
+};
+
 /** A believable Weave result for a tool the case does not mock. */
 export const weaveDefault = (
   sample: Sample,
@@ -2245,6 +2288,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   if (isPageTool(name) && typeof input.path === "string" && !input.path.startsWith("/")) {
     return failed(`${input.path} is not a readable HTML document. Pass an absolute path.`);
   }
+  const refusal = isWeaveName(call.name) ? weaveRefusal(sample, name, call.input) : undefined;
+  if (refusal !== undefined) return failed(refusal);
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (isWeaveName(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)

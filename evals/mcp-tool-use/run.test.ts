@@ -918,6 +918,55 @@ it("points delivered decisions to decision_list only where the question tools sh
   expect(prompt([])).toContain(pointer);
 });
 
+it.effect("refuses wake and decision calls that Weave's tools would reject", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const sample = makeSample(
+      { ...childCase, setup: { ...childCase.setup, mocks: { set_wake: { wakeId: "w-1" } } } },
+      base,
+    );
+    sample.tools.push({ name: "mcp__weave__set_wake" }, { name: "mcp__weave__decision_record" });
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const call = (tool: string, input: Record<string, unknown>) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id: tool,
+        name: `mcp__weave__${tool}`,
+        input,
+      }).pipe(
+        Effect.map((block) => ({ error: block.is_error === true, text: String(block.content) })),
+      );
+    // A mocked result does not hide a call Weave refuses.
+    const noPrompt = yield* call("set_wake", { at: "2099-01-01T09:00:00Z" });
+    assert.isTrue(noPrompt.error);
+    assert.include(noPrompt.text, "set_wake");
+    assert.deepEqual(yield* call("set_wake", { prompt: "Check CI." }), {
+      error: true,
+      text: "Pass exactly one of `at` or `when`.",
+    });
+    assert.isFalse(
+      (yield* call("set_wake", { prompt: "Check CI.", at: "2099-01-01T09:00:00Z" })).error,
+    );
+    assert.isTrue((yield* call("decision_record", { condition: "only for ui/" })).error);
+    assert.deepEqual(
+      yield* call("decision_record", { text: "Ship nightly.", until: "2020-01-01T00:00:00Z" }),
+      { error: true, text: "Enter an expiry date in the future." },
+    );
+    const replaces = yield* call("decision_record", { text: "Ship nightly.", replaces: "D-3" });
+    assert.isTrue(replaces.error);
+    assert.include(replaces.text, "replace only one in force");
+    assert.isFalse(
+      (yield* call("decision_record", { text: "Ship nightly.", questionId: "Q1" })).error,
+    );
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
 it("gives each launched thread its own id, and reading it back shows that thread's brief", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const sample = makeSample(childCase, base);
