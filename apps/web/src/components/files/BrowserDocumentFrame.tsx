@@ -35,7 +35,6 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
-import { hostInputIsRecent } from "./hostInput";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -296,28 +295,15 @@ export function HtmlRenderDocument(props: {
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
   const lastAnswerAt = useRef(Number.NEGATIVE_INFINITY);
-  const lastTooSoonNoticeAt = useRef(Number.NEGATIVE_INFINITY);
-  // A page stages text only from the reader's own click in it, and is heard at most once a second,
-  // whether or not the call is refused, so a page cannot poll for a moment the checks pass.
+  // A page is heard at most once a second, whether or not the call is refused, so a looping page
+  // cannot flood the composer.
   const answerRefusal = (
-    frame: HTMLIFrameElement,
     answer: NonNullable<ReturnType<typeof readHtmlRenderAnswerRequest>>,
   ): string | null => {
     if (props.onAnswer === undefined) return "Adding to the composer is not available here.";
     const now = Date.now();
-    const fromPageClick =
-      document.activeElement === frame &&
-      navigator.userActivation?.isActive === true &&
-      !hostInputIsRecent(now);
-    if (now - lastAnswerAt.current < 1_000) {
-      if (fromPageClick && now - lastTooSoonNoticeAt.current >= 1_000) {
-        lastTooSoonNoticeAt.current = now;
-        props.onAnswer({ rejected: "too-soon" });
-      }
-      return "Wait a second before adding again.";
-    }
+    if (now - lastAnswerAt.current < 1_000) return "Wait a second before adding again.";
     lastAnswerAt.current = now;
-    if (!fromPageClick) return "weave.answer works only from a click on the page.";
     return props.onAnswer("rejected" in answer ? answer : { text: answer.text });
   };
   // Links, keys and images require frame focus and recent reader activity: a page can take
@@ -331,7 +317,7 @@ export function HtmlRenderDocument(props: {
     }
     const answer = readHtmlRenderAnswerRequest(event.data);
     if (answer !== undefined) {
-      const refusal = answerRefusal(frame, answer);
+      const refusal = answerRefusal(answer);
       frame.contentWindow?.postMessage(
         refusal === null ? htmlRenderResult(answer.id) : htmlRenderError(answer.id, refusal),
         "*",

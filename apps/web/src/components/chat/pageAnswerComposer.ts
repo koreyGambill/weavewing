@@ -14,7 +14,7 @@ import { toastManager } from "../ui/toast";
 /** A page's `weave.answer` call after the host read it: its text, or why it has none. */
 export type PageAnswerRequest =
   | { readonly text: string }
-  | { readonly rejected: "empty" | "too-long" | "too-soon" };
+  | { readonly rejected: "empty" | "too-long" };
 
 /** Stages a page answer; resolves to null once it is in the composer, or the reason it is not. */
 export type StagePageAnswer = (request: PageAnswerRequest) => string | null;
@@ -75,8 +75,6 @@ export function useStagePageAnswer(
             notAdded,
             `The page's answer is over ${COMPOSER_CONTEXT_PAGE_ANSWER_TEXT_MAX_CHARS.toLocaleString("en-US")} characters.`,
           );
-        case "too-soon":
-          return refuse(notAdded, "Wait a second before choosing again.");
         case "empty":
           return refuse(notAdded, "The page's answer is empty.");
       }
