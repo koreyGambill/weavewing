@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   injectHtmlRenderBootstrap,
+  readHtmlRenderAnswerRequest,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
 } from "./htmlRender.ts";
@@ -110,6 +111,54 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest({ type: "weave-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
+  });
+});
+
+describe("readHtmlRenderAnswerRequest", () => {
+  const answer = (text: unknown, id: unknown = "weave-answer-1") => ({
+    jsonrpc: "2.0",
+    id,
+    method: "weave/answer",
+    params: { text },
+  });
+
+  it("strips control characters and bidi overrides but keeps tabs and line breaks", () => {
+    expect(
+      readHtmlRenderAnswerRequest(
+        answer("  Palette:\tHarbor\r\nNote: \u0007warm\u202egreys\u0000  "),
+      ),
+    ).toEqual({ id: "weave-answer-1", text: "Palette:\tHarbor\nNote: warmgreys" });
+  });
+
+  it("refuses text over 4,000 characters instead of truncating it", () => {
+    expect(readHtmlRenderAnswerRequest(answer("x".repeat(4_000)))).toEqual({
+      id: "weave-answer-1",
+      text: "x".repeat(4_000),
+    });
+    expect(readHtmlRenderAnswerRequest(answer("x".repeat(4_001)))).toEqual({
+      id: "weave-answer-1",
+      rejected: "too-long",
+    });
+    expect(readHtmlRenderAnswerRequest(answer("x".repeat(100_000)))).toEqual({
+      id: "weave-answer-1",
+      rejected: "too-long",
+    });
+  });
+
+  it("refuses empty or non-text answers and ignores messages that are not answer calls", () => {
+    expect(readHtmlRenderAnswerRequest(answer(" \u0000\n "))).toEqual({
+      id: "weave-answer-1",
+      rejected: "empty",
+    });
+    expect(readHtmlRenderAnswerRequest(answer({ text: "Harbor" }))).toEqual({
+      id: "weave-answer-1",
+      rejected: "empty",
+    });
+    expect(readHtmlRenderAnswerRequest(answer("Harbor", null))).toBeUndefined();
+    expect(
+      readHtmlRenderAnswerRequest({ ...answer("Harbor"), method: "ui/open-link" }),
+    ).toBeUndefined();
+    expect(readHtmlRenderAnswerRequest({ ...answer("Harbor"), jsonrpc: "1.0" })).toBeUndefined();
   });
 });
 

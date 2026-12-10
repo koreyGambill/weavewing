@@ -525,6 +525,13 @@ export function composerContextPayloadFields(
         { key: "note", value: record.note, shown: shownAs("Note") },
       ];
     }
+    case "page-answer":
+      return [
+        { key: null, value: "The user sent this from your html_render page." },
+        { key: "page", value: record.title },
+        { key: "attachmentId", value: record.pageAttachmentId },
+        { key: "text", value: record.text, block: true, shown: shownAs(null) },
+      ];
     case "mention":
       return [{ key: "path", value: record.path }];
     case "skill":

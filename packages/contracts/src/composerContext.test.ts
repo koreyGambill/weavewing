@@ -139,6 +139,14 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       isDraft: false,
     },
   },
+  "page-answer": {
+    ...base,
+    kind: "page-answer",
+    label: "Pick a palette",
+    pageAttachmentId: "thread-1-page",
+    title: "Pick a palette",
+    text: "Palette: Harbor\nNote: warmer greys",
+  },
   mention: { ...base, kind: "mention", label: "@src/index.ts", path: "src/index.ts" },
   skill: { ...base, kind: "skill", label: "$pinchtab", name: "pinchtab" },
   thread: {
@@ -197,6 +205,12 @@ describe("ComposerContextRecord", () => {
 
   it("does not let a malformed known kind slide through as unknown", () => {
     expect(Option.isNone(decodeRecord({ ...base, kind: "image", label: "x" }))).toBe(true);
+  });
+
+  it("caps a page answer's text at 4,000 characters", () => {
+    const record = knownRecords["page-answer"];
+    expect(Option.isSome(decodeRecord({ ...record, text: "x".repeat(4_000) }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...record, text: "x".repeat(4_001) }))).toBe(true);
   });
 
   it("bounds the serialized payload of future context kinds", () => {

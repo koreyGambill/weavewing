@@ -29,6 +29,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "environment",
   "response",
   "waiting-item",
+  "page-answer",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -45,6 +46,7 @@ export const COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS = 16_000;
 export const COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS = 32_000;
 export const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS = 8_000;
 export const COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS = 16_000;
+export const COMPOSER_CONTEXT_PAGE_ANSWER_TEXT_MAX_CHARS = 4_000;
 
 export const ComposerContextId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
@@ -284,6 +286,20 @@ export const WaitingItemContextRecord = Schema.Struct({
 });
 export type WaitingItemContextRecord = typeof WaitingItemContextRecord.Type;
 
+/**
+ * Text a page shown with `html_render` handed to the composer, which the user then sent.
+ * `pageAttachmentId` names the page's attachment, so the server can check that it belongs to
+ * the message's thread. It is not `attachmentId`, which clients read as an image or file binding.
+ */
+export const PageAnswerContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("page-answer"),
+  pageAttachmentId: ContextAttachmentId,
+  title: ShortString,
+  text: BoundedString(COMPOSER_CONTEXT_PAGE_ANSWER_TEXT_MAX_CHARS),
+});
+export type PageAnswerContextRecord = typeof PageAnswerContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -318,6 +334,7 @@ export const KnownComposerContextRecord = Schema.Union([
   EnvironmentContextRecord,
   ResponseContextRecord,
   WaitingItemContextRecord,
+  PageAnswerContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

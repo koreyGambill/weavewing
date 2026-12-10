@@ -210,6 +210,15 @@ const RECORDS = {
     title: "Check the retry toast",
     note: "It overlaps the close button.\nOnly on narrow windows.",
   },
+  pageAnswer: {
+    version: 1,
+    kind: "page-answer",
+    contextId: id("page-answer_p"),
+    label: "Pick a palette",
+    pageAttachmentId: "thread-1-page",
+    title: "Pick a palette",
+    text: "Palette: Harbor\nNote: warmer greys",
+  },
   image: {
     version: 1,
     kind: "image",
@@ -243,6 +252,7 @@ const PARITY = [
   { record: RECORDS.response, expandable: true },
   { record: RECORDS.thread, expandable: true },
   { record: RECORDS.waitingItem, expandable: true },
+  { record: RECORDS.pageAnswer, expandable: true },
   { record: RECORDS.mention, expandable: false },
   { record: RECORDS.skill, expandable: false },
   { record: RECORDS.environment, expandable: false },

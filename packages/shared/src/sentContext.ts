@@ -61,8 +61,9 @@ function blockFor(record: KnownComposerContextRecord): SentContextBlock | null {
     contextId: record.contextId,
     kind: record.kind,
     label: record.label,
-    // What the user said answering a question is read without a click.
-    display: record.kind === "artifact-answer" ? "open" : "expandable",
+    // What the user said answering a question or a page is read without a click.
+    display:
+      record.kind === "artifact-answer" || record.kind === "page-answer" ? "open" : "expandable",
     sections,
     record,
   };
