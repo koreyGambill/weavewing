@@ -1862,6 +1862,18 @@ function ScheduledTaskEditorForm({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  const createPermissions = useAtomValue(
+    scheduledTaskCreatePermissionsAtom(
+      environmentIdsKey(connectedEnvironments.map((entry) => entry.environmentId)),
+    ),
+  );
+  // A new task offers only permitted targets, plus the current one so the field still names it.
+  const runsOnEnvironments =
+    task === null
+      ? connectedEnvironments.filter(
+          (entry, index) => createPermissions[index] || entry.environmentId === environmentId,
+        )
+      : connectedEnvironments;
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
@@ -2160,7 +2172,7 @@ function ScheduledTaskEditorForm({
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {connectedEnvironments.map((entry) => {
+                {runsOnEnvironments.map((entry) => {
                   const { secondary } = settingsScopeEnvironmentLabels(
                     entry,
                     connectedEnvironments,
@@ -2191,6 +2203,11 @@ function ScheduledTaskEditorForm({
               </SelectPopup>
             </Select>
           </Field>
+          {task === null && connected && !canOperate ? (
+            <p className="text-sm text-destructive" role="status">
+              You don't have permission to create automations on this environment.
+            </p>
+          ) : null}
           {tasksQuery.error ? (
             <p className="text-sm text-destructive" role="status">
               {tasksQuery.error}

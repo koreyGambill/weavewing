@@ -19,7 +19,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { CODEX_PROVIDER } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
-import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
+import { ScheduledTaskEditorDialog, ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
@@ -281,6 +281,56 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeEnabled();
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
+  });
+
+  it("offers a new task only the environments where creation is permitted", async () => {
+    setup();
+    state.secondary = true;
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    registry.set(permissions.get(environmentId)!, false);
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings />
+      </RegistryContext.Provider>,
+    );
+    await screen.getByRole("button", { name: "New task" }).click();
+    await page.getByLabelText("Runs on").click();
+    await expect.element(page.getByRole("option", { name: "Secondary" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "Laptop" })).not.toBeInTheDocument();
+  });
+
+  it("explains a new task opened on an environment that forbids creation", async () => {
+    setup();
+    state.secondary = true;
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    registry.set(permissions.get(environmentId)!, false);
+    // The Automations tool opens the editor on a thread's environment, which may forbid creation.
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTaskEditorDialog
+          initialEnvironmentId={environmentId}
+          task={null}
+          onClose={vi.fn()}
+        />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(
+        page.getByText("You don't have permission to create automations on this environment."),
+      )
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Create task" })).toBeDisabled();
+    await page.getByLabelText("Runs on").click();
+    await expect.element(page.getByRole("option", { name: "Laptop" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "Secondary" })).toBeVisible();
+    await page.getByRole("option", { name: "Secondary" }).click();
+    await expect
+      .element(
+        page.getByText("You don't have permission to create automations on this environment."),
+      )
+      .not.toBeInTheDocument();
   });
 
   it("keeps the permitted representative as the creation target", async () => {
