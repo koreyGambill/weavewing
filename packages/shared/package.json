@@ -618,6 +618,10 @@
     "./queuedRunOrder": {
       "types": "./src/queuedRunOrder.ts",
       "import": "./src/queuedRunOrder.ts"
+    },
+    "./feedLinkDestination": {
+      "types": "./src/feedLinkDestination.ts",
+      "import": "./src/feedLinkDestination.ts"
     }
   },
   "scripts": {

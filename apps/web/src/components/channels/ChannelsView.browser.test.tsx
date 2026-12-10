@@ -9,8 +9,8 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
 import "~/index.css";
@@ -292,4 +292,75 @@ it("shows Feed post tables without the chat table copy button", async () => {
   await using _app = mounted.stack;
   await expect.element(mounted.feed.getByRole("cell", { name: "Passed" })).toBeVisible();
   expect(mounted.feed.getByRole("button", { name: "Copy table" }).query()).toBeNull();
+});
+
+describe("post body links", () => {
+  const body =
+    "See [https://good.example/login](https://evil.test/login) and [mail](mailto:a@example.test).";
+
+  async function mountLinkPost(text = body) {
+    const mounted = await mountFeed([feed], [post(1, { title: "Links", body: text })]);
+    const link = mounted.feed.getByRole("link", { name: "https://good.example/login" });
+    await expect.element(link).toBeVisible();
+    return { ...mounted, link };
+  }
+
+  it.each([
+    ["a click", (link: Locator) => link.click()],
+    ["a Ctrl click", (link: Locator) => link.click({ modifiers: ["Control"] })],
+    ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
+    ["a middle click", (link: Locator) => link.click({ button: "middle" })],
+    [
+      "Enter on the focused link",
+      async (link: Locator) => {
+        (link.element() as HTMLElement).focus();
+        await userEvent.keyboard("{Enter}");
+      },
+    ],
+  ])("asks before %s opens anything", async (_name, activate) => {
+    const mounted = await mountLinkPost();
+    await using _app = mounted.stack;
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    await activate(mounted.link);
+    const dialog = page.getByRole("dialog", { name: "evil.test" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toContain("https://evil.test/login");
+    expect(opened).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(opened).not.toHaveBeenCalled();
+    await activate(mounted.link);
+    await page
+      .getByRole("dialog", { name: "evil.test" })
+      .getByRole("button", { name: "Open" })
+      .click();
+    expect(opened).toHaveBeenCalledExactlyOnceWith(
+      "https://evil.test/login",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("gives the browser no address to follow, open in a tab or drag", async () => {
+    const mounted = await mountLinkPost();
+    await using _app = mounted.stack;
+    const element = mounted.link.element();
+    expect(element.hasAttribute("href")).toBe(false);
+    expect(element.hasAttribute("target")).toBe(false);
+    expect(mounted.feed.getByRole("link", { name: "mail" }).query()).toBeNull();
+    await expect.element(mounted.feed.getByText("mail", { exact: true })).toBeVisible();
+  });
+
+  it("shortens a long URL but keeps its whole authority", async () => {
+    const url = `https://reports.example.test/${"a".repeat(400)}/end`;
+    const mounted = await mountFeed([feed], [post(1, { title: "Long", body: `[report](${url})` })]);
+    await using _app = mounted.stack;
+    await mounted.feed.getByRole("link", { name: "report" }).click();
+    const dialog = page.getByRole("dialog", { name: "reports.example.test" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toMatch(/https:\/\/reports\.example\.test\/a+…a+\/end/);
+    expect(dialog.element().textContent).toContain(
+      "The address is shortened here; Open uses all of it.",
+    );
+  });
 });

@@ -1,4 +1,3 @@
-import { isWebUrl } from "../browser/webUrl";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@weave/shared/fileLinks";
 import {
@@ -191,6 +190,7 @@ import { chatMarkdownUrlTransform, createMarkdownRenderer } from "./chat/markdow
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
+import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
   authoredImageSizeStyle,
@@ -234,6 +234,11 @@ interface ChatMarkdownProps {
   readOnlyExcerpt?: boolean;
   /** Offers the copy menu under tables; Feed posts copy as a whole instead. */
   tableCopy?: boolean;
+  /**
+   * Receives every activation of an http(s) link in untrusted content, which never navigates on
+   * its own. Without it, untrusted links render as text.
+   */
+  onOpenUntrustedLink?: (destination: FeedDestination) => void;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -493,6 +498,7 @@ function useChatMarkdownState({
   untrustedContent = false,
   readOnlyExcerpt = false,
   tableCopy = true,
+  onOpenUntrustedLink,
   text,
   inline = false,
   cwd,
@@ -944,6 +950,7 @@ function useChatMarkdownState({
     untrustedContent,
     readOnlyExcerpt,
     tableCopy,
+    onOpenUntrustedLink,
     autoLoadRemoteMedia,
     canOperateHost,
     canOperatePreview,
@@ -1134,6 +1141,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const {
       untrustedContent,
       readOnlyExcerpt,
+      onOpenUntrustedLink,
       canOperateHost,
       canOperatePreview,
       cwd,
@@ -1157,12 +1165,31 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const text = use(ChatMarkdownTextContext);
     if (readOnlyExcerpt) return <span>{children}</span>;
     if (untrustedContent) {
-      return href && isWebUrl(href) ? (
-        <a href={href} target="_blank" rel="noopener noreferrer">
+      const destination = parseFeedDestination(href);
+      if (!destination || !onOpenUntrustedLink) return <span>{children}</span>;
+      // No href: the browser has no link to follow, open in a new tab, or drag as a URL.
+      const confirm = (event: React.SyntheticEvent) => {
+        event.preventDefault();
+        onOpenUntrustedLink(destination);
+      };
+      return (
+        <a
+          role="link"
+          tabIndex={0}
+          className="cursor-pointer"
+          onClick={confirm}
+          onMouseDown={(event) => {
+            if (event.button === 1) event.preventDefault();
+          }}
+          onAuxClick={(event) => {
+            if (event.button === 1) confirm(event);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") confirm(event);
+          }}
+        >
           {children}
         </a>
-      ) : (
-        <span>{children}</span>
       );
     }
     const citation = href ? parseAssistantCitationHref(href) : null;

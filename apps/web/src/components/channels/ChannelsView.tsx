@@ -49,6 +49,8 @@ import {
 } from "../SideToolFrame";
 import { Button } from "../ui/button";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
+import { FeedLinkDialog } from "./FeedLinkDialog";
+import type { FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
   Menu,
   MenuItem,
@@ -782,6 +784,7 @@ const PostMessage = memo(function PostMessage({
   const [collapsed, setCollapsed] = useState(longPost);
   const showPreview = collapsed && longPost;
   const [deleting, setDeleting] = useState(false);
+  const [linkPrompt, setLinkPrompt] = useState<FeedDestination | null>(null);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
   const { copyToClipboard } = useCopyToClipboard({
     target: "post",
@@ -978,6 +981,7 @@ const PostMessage = memo(function PostMessage({
               untrustedContent
               readOnlyExcerpt={showPreview}
               tableCopy={false}
+              onOpenUntrustedLink={setLinkPrompt}
             />
           </div>
           {showPreview ? (
@@ -1015,6 +1019,13 @@ const PostMessage = memo(function PostMessage({
         >
           {post.linkLabel ?? "Open link"}
         </a>
+      ) : null}
+      {linkPrompt ? (
+        <FeedLinkDialog
+          destination={linkPrompt}
+          close={() => setLinkPrompt(null)}
+          open={openLink}
+        />
       ) : null}
       {deleting ? (
         <ConfirmDelete
