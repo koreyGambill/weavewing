@@ -29,6 +29,35 @@ layer("136_ScheduledTaskWakes", (it) => {
         ["user-once", once, "user", "thread", 1, null, "succeeded"],
         ["unbound-once", once, "agent", null, 1, null, "succeeded"],
         ["agent-rule", { type: "interval", everyMs: 60_000 }, "agent", "thread", 1, null, "never"],
+        [
+          "checkin-wait",
+          { ...wait, checkin: true },
+          "agent",
+          "thread",
+          1,
+          "2026-12-09T10:00:00.000Z",
+          "never",
+        ],
+        [
+          "idle-wait",
+          { ...wait, idleCheckin: true },
+          "agent",
+          "thread",
+          1,
+          "2026-12-09T10:00:00.000Z",
+          "never",
+        ],
+        [
+          "always-wait",
+          { ...wait, alwaysRun: true },
+          "agent",
+          "thread",
+          1,
+          "2026-12-09T10:00:00.000Z",
+          "never",
+        ],
+        ["granted-once", once, "agent", "thread", 1, "2026-12-10T14:00:00.000Z", "never"],
+        ["reviewer-once", once, "agent", "thread", 1, "2026-12-10T14:00:00.000Z", "never"],
       ] as const;
       for (const [taskId, schedule, createdBy, threadId, enabled, nextRunAt, status] of rows) {
         yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
@@ -40,15 +69,22 @@ layer("136_ScheduledTaskWakes", (it) => {
             '2026-12-01', '2026-12-01', ${nextRunAt}, ${status}, 0,
             ${threadId === null ? "new_thread" : "continue"})`;
       }
+      yield* sql`UPDATE scheduled_tasks SET grant_json = '{"maxRunsPerHour":1}' WHERE task_id = 'granted-once'`;
+      yield* sql`UPDATE scheduled_tasks SET agent_json = '{"type":"review"}' WHERE task_id = 'reviewer-once'`;
       yield* runMigrations();
       assert.deepStrictEqual(
         yield* sql`SELECT task_id, wake FROM scheduled_tasks ORDER BY task_id`,
         [
           { task_id: "agent-rule", wake: 0 },
+          { task_id: "always-wait", wake: 0 },
+          { task_id: "checkin-wait", wake: 0 },
           { task_id: "failed-once", wake: 0 },
+          { task_id: "granted-once", wake: 0 },
+          { task_id: "idle-wait", wake: 0 },
           { task_id: "paused-once", wake: 0 },
           { task_id: "pending-once", wake: 1 },
           { task_id: "pending-wait", wake: 1 },
+          { task_id: "reviewer-once", wake: 0 },
           { task_id: "unbound-once", wake: 0 },
           { task_id: "user-once", wake: 0 },
         ],

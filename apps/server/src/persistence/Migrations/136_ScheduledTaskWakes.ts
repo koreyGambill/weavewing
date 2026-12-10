@@ -9,7 +9,13 @@ export default Effect.gen(function* () {
     AND thread_id IS NOT NULL
     AND thread_mode = 'continue'
     AND (json_extract(schedule_json, '$.type') = 'once'
-      OR json_extract(schedule_json, '$.wakeWhen') IS NOT NULL)`;
+      OR json_extract(schedule_json, '$.wakeWhen') IS NOT NULL)
+    AND grant_json IS NULL
+    AND agent_json IS NULL
+    AND json_extract(schedule_json, '$.checkin') IS NULL
+    AND json_extract(schedule_json, '$.idleCheckin') IS NULL
+    AND json_extract(schedule_json, '$.alwaysRun') IS NULL`;
+  // A row with limits, a reviewer or check-in rules is an automation, so it stays one.
   // One that ran and cannot fire again has nothing left to show.
   yield* sql`DELETE FROM scheduled_tasks
     WHERE ${agentOneOff} AND last_run_status = 'succeeded'
