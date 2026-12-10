@@ -389,6 +389,10 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+    expect(movedSettingsPath("/settings/environments", "")).toBe("/settings/connections");
+    expect(movedSettingsPath("/settings/environments", "remote-environments")).toBe(
+      "/settings/connections",
+    );
   });
 
   it("leaves current pages alone", () => {
