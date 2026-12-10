@@ -122,6 +122,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import { BookmarkRail } from "./BookmarkRail";
 import { QuestionDismissedTimelineRow } from "../questions/QuestionDismissedTimelineRow";
 import { ThreadQuestionsTimelineRow } from "../questions/ThreadQuestionsTimelineRow";
+import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
@@ -2005,6 +2006,13 @@ function ThreadQuestionsRow({ questionIds }: { questionIds: ReadonlyArray<string
   ) : null;
 }
 
+function ThreadDecisionRow({ decisionId }: { decisionId: string }) {
+  const ctx = use(TimelineRowCtx);
+  return ctx.threadRef ? (
+    <DecisionTimelineRow threadRef={ctx.threadRef} decisionId={decisionId} />
+  ) : null;
+}
+
 function ThreadTasksRow({ taskRefs }: { taskRefs: ReadonlyArray<string> }) {
   const ctx = use(TimelineRowCtx);
   return ctx.threadRef ? (
@@ -2158,6 +2166,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       ) : null}
       {row.kind === "thread-tasks" ? <ThreadTasksRow taskRefs={row.taskRefs} /> : null}
       {row.kind === "thread-answer" ? <ThreadAnswerRow answerRef={row.answerRef} /> : null}
+      {row.kind === "thread-decision" ? <ThreadDecisionRow decisionId={row.decisionId} /> : null}
       {row.kind === "question-dismissed" ? (
         <QuestionDismissedRow questionId={row.questionId} title={row.title} />
       ) : null}

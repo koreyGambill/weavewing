@@ -1,0 +1,414 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import {
+  AuthOrchestrationReadScope,
+  decisionScopeLabel,
+  type Decision,
+  type DecisionExpiry,
+  type DecisionScopeOption,
+  type ScopedThreadRef,
+} from "@weave/contracts";
+import { ScaleIcon, TriangleAlertIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { revealQuestionInChat } from "../questions/questionReveal";
+import {
+  CardReasonForm,
+  HelpButton,
+  ThreadCard,
+  ThreadCardClosedLine,
+  ThreadCardHeading,
+} from "../questions/ThreadCardShell";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  DECISION_EXPIRY_CHOICES,
+  DECISION_EXPIRY_LABEL,
+  DECISION_STATE_LABEL,
+  decisionExpiryFromChoice,
+  decisionExpiryLabel,
+  decisionScopeKey,
+  decisionScopeOptionLabel,
+  decisionWidenWarning,
+  type DecisionExpiryChoice,
+} from "./decisionCard.logic";
+import {
+  decisionsConfirm,
+  decisionsCorrect,
+  decisionsDiscard,
+  decisionsList,
+} from "./decisionState";
+
+const decisionElementId = (id: string) => `decision-${id}`;
+
+/** The card of the decision one `decision_record` call wrote, where the agent recorded it. */
+export function DecisionTimelineRow({
+  threadRef,
+  decisionId,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly decisionId: string;
+}) {
+  const { environmentId, threadId } = threadRef;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const query = useEnvironmentQuery(
+    canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
+  );
+  const decision = query.data?.decisions.find((entry) => entry.id === decisionId);
+  return (
+    <div className="flex min-w-0 flex-col px-1 py-0.5">
+      {decision && query.data ? (
+        decision.state === "awaiting" ? (
+          <AwaitingDecisionCard
+            key={decision.updatedAt}
+            decision={decision}
+            scopes={query.data.scopes}
+            threadRef={threadRef}
+            onChanged={query.refresh}
+          />
+        ) : (
+          <SettledDecisionLine decision={decision} threadRef={threadRef} />
+        )
+      ) : (
+        <p
+          id={decisionElementId(decisionId)}
+          role="status"
+          className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
+        >
+          {query.data
+            ? `${decisionId} is no longer available.`
+            : (query.error ?? `Loading ${decisionId}…`)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DecisionHeading({ decision, waiting }: { decision: Decision; waiting: boolean }) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <ScaleIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <ThreadCardHeading refLabel={decision.id} title="Decision" editable={waiting} />
+    </span>
+  );
+}
+
+function DecisionSource({
+  decision,
+  threadRef,
+}: {
+  decision: Decision;
+  threadRef: ScopedThreadRef;
+}) {
+  const { questionId } = decision.source;
+  if (questionId === undefined) return <span>Your answer</span>;
+  return (
+    <Button
+      variant="link"
+      size="micro"
+      onClick={() => revealQuestionInChat(scopedThreadKey(threadRef), questionId)}
+    >
+      Your answer to {questionId}
+    </Button>
+  );
+}
+
+function DecisionFields({ children }: { children: ReactNode }) {
+  return (
+    <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 text-xs [&>dt]:text-muted-foreground [&>dd]:min-w-0">
+      {children}
+    </dl>
+  );
+}
+
+function AwaitingDecisionCard({
+  decision,
+  scopes,
+  threadRef,
+  onChanged,
+}: {
+  readonly decision: Decision;
+  readonly scopes: ReadonlyArray<DecisionScopeOption>;
+  readonly threadRef: ScopedThreadRef;
+  readonly onChanged: () => void;
+}) {
+  const { environmentId } = threadRef;
+  const canConfirm = useAtomValue(decisionsConfirm.permissionAtom(environmentId));
+  const canCorrect = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
+  const canDiscard = useAtomValue(decisionsDiscard.permissionAtom(environmentId));
+  const confirm = useAtomCommand(decisionsConfirm);
+  const correct = useAtomCommand(decisionsCorrect);
+  const discard = useAtomCommand(decisionsDiscard);
+  const options = scopes.some(
+    ({ scope }) => decisionScopeKey(scope) === decisionScopeKey(decision.scope),
+  )
+    ? scopes
+    : [{ scope: decision.scope, threadCount: 0 }, ...scopes];
+  const [scopeKey, setScopeKey] = useState(decisionScopeKey(decision.scope));
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [expiry, setExpiry] = useState<DecisionExpiry>(decision.expiry);
+  const [expiryChoice, setExpiryChoice] = useState<DecisionExpiryChoice>(
+    decision.expiry.kind === "replaced" ? "replaced" : "date",
+  );
+  const [correction, setCorrection] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const optionFor = (key: string) => options.find(({ scope }) => decisionScopeKey(scope) === key);
+  const chosen = optionFor(scopeKey) ?? options[0]!;
+  const pending = pendingKey === null ? undefined : optionFor(pendingKey);
+  const warning = pending ? decisionWidenWarning(chosen, pending) : null;
+  const choice = { scope: chosen.scope, expiry };
+
+  async function run(action: () => Promise<unknown>) {
+    if (busy) return;
+    setBusy(true);
+    await action();
+    setBusy(false);
+    onChanged();
+  }
+
+  return (
+    <ThreadCard
+      id={decisionElementId(decision.id)}
+      label={`${decision.id}: decision awaiting your confirmation`}
+      waiting
+      heading={<DecisionHeading decision={decision} waiting />}
+      controls={
+        <Badge variant="info-outline" size="sm">
+          {DECISION_STATE_LABEL.awaiting}
+        </Badge>
+      }
+    >
+      {correction === null ? (
+        <p className="text-sm leading-relaxed break-words">{decision.text}</p>
+      ) : (
+        <CardReasonForm
+          label={`Your wording for ${decision.id}`}
+          value={correction}
+          maxLength={1_000}
+          disabled={busy || correction.trim() === ""}
+          placeholder="Write the decision as you want it recorded"
+          submitLabel="Save and confirm"
+          onChange={setCorrection}
+          onCancel={() => setCorrection(null)}
+          onSave={() =>
+            void run(() =>
+              correct({
+                environmentId,
+                input: { id: decision.id, text: correction.trim(), ...choice },
+              }),
+            )
+          }
+        />
+      )}
+      {decision.condition === undefined ? null : (
+        <blockquote className="border-l-2 border-border pl-2 text-xs text-muted-foreground">
+          Your condition: <q className="text-foreground">{decision.condition}</q>
+        </blockquote>
+      )}
+      <DecisionFields>
+        <dt>Applies to</dt>
+        <dd>
+          <Select
+            value={pendingKey ?? scopeKey}
+            disabled={!canConfirm || busy}
+            onValueChange={(value) => {
+              if (value === null) return;
+              const next = optionFor(value);
+              if (next === undefined) return;
+              if (decisionWidenWarning(chosen, next) === null) {
+                setScopeKey(value);
+                setPendingKey(null);
+              } else setPendingKey(value);
+            }}
+            items={options.map((option) => ({
+              value: decisionScopeKey(option.scope),
+              label: decisionScopeOptionLabel(option),
+            }))}
+          >
+            <SelectTrigger size="xs" className="max-w-full" aria-label="Applies to">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {options.map((option) => (
+                <SelectItem
+                  key={decisionScopeKey(option.scope)}
+                  value={decisionScopeKey(option.scope)}
+                >
+                  {decisionScopeOptionLabel(option)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </dd>
+        <dt>Until</dt>
+        <dd>
+          <Select
+            value={expiryChoice}
+            disabled={!canConfirm || busy}
+            onValueChange={(value) => {
+              if (value === null || value === "date") return;
+              setExpiryChoice(value);
+              setExpiry(decisionExpiryFromChoice(value, Date.now()));
+            }}
+            items={[
+              ...(decision.expiry.kind === "date"
+                ? [{ value: "date", label: decisionExpiryLabel(decision.expiry) }]
+                : []),
+              ...DECISION_EXPIRY_CHOICES.map((value) => ({
+                value,
+                label: DECISION_EXPIRY_LABEL[value],
+              })),
+            ]}
+          >
+            <SelectTrigger size="xs" className="max-w-full" aria-label="Until">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {decision.expiry.kind === "date" ? (
+                <SelectItem value="date">{decisionExpiryLabel(decision.expiry)}</SelectItem>
+              ) : null}
+              {DECISION_EXPIRY_CHOICES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {DECISION_EXPIRY_LABEL[value]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </dd>
+        <dt>From</dt>
+        <dd>
+          <DecisionSource decision={decision} threadRef={threadRef} />
+        </dd>
+      </DecisionFields>
+      {warning && pending ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs"
+        >
+          <TriangleAlertIcon
+            aria-hidden
+            className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+          />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p>{warning}</p>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setScopeKey(pendingKey!);
+                  setPendingKey(null);
+                }}
+              >
+                Widen to {decisionScopeLabel(pending.scope)}
+              </Button>
+              <Button size="xs" variant="ghost-muted" onClick={() => setPendingKey(null)}>
+                Keep {decisionScopeLabel(chosen.scope)}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {correction === null ? (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <HelpButton
+            help="The decision takes effect, with the scope and expiry shown here."
+            variant="default"
+            disabled={!canConfirm || busy || pending !== undefined}
+            onClick={() =>
+              void run(() => confirm({ environmentId, input: { id: decision.id, ...choice } }))
+            }
+          >
+            Confirm
+          </HelpButton>
+          <HelpButton
+            help="Rewrite it in your own words; your wording takes effect when you save."
+            disabled={!canCorrect || busy}
+            onClick={() => setCorrection(decision.text)}
+          >
+            Correct
+          </HelpButton>
+          <span className="flex-1" />
+          <HelpButton
+            help="Drop it without recording anything."
+            variant="ghost-muted"
+            disabled={!canDiscard || busy}
+            onClick={() => void run(() => discard({ environmentId, input: { id: decision.id } }))}
+          >
+            Discard
+          </HelpButton>
+        </div>
+      ) : null}
+    </ThreadCard>
+  );
+}
+
+function SettledDecisionLine({
+  decision,
+  threadRef,
+}: {
+  readonly decision: Decision;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const label = `${decision.id}: ${DECISION_STATE_LABEL[decision.state]} decision`;
+  const outcome =
+    decision.state === "confirmed"
+      ? `${decisionScopeLabel(decision.scope)} · ${decisionExpiryLabel(decision.expiry)}`
+      : decision.state === "replaced" && decision.replacedBy !== undefined
+        ? `Replaced by ${decision.replacedBy}`
+        : DECISION_STATE_LABEL[decision.state];
+  if (!expanded) {
+    return (
+      <ThreadCardClosedLine
+        id={decisionElementId(decision.id)}
+        label={label}
+        refLabel={decision.id}
+        title={decision.text}
+        outcome={outcome}
+        onExpand={() => setExpanded(true)}
+      />
+    );
+  }
+  return (
+    <ThreadCard
+      id={decisionElementId(decision.id)}
+      label={label}
+      waiting={false}
+      heading={<DecisionHeading decision={decision} waiting={false} />}
+      onCollapse={() => setExpanded(false)}
+      controls={
+        <Badge variant={decision.state === "confirmed" ? "success-outline" : "outline"} size="sm">
+          {DECISION_STATE_LABEL[decision.state]}
+        </Badge>
+      }
+    >
+      <p className="text-sm leading-relaxed break-words">{decision.text}</p>
+      {decision.condition === undefined ? null : (
+        <blockquote className="border-l-2 border-border pl-2 text-xs text-muted-foreground">
+          Your condition: <q className="text-foreground">{decision.condition}</q>
+        </blockquote>
+      )}
+      <DecisionFields>
+        <dt>Applies to</dt>
+        <dd>{decisionScopeLabel(decision.scope)}</dd>
+        <dt>Until</dt>
+        <dd>{decisionExpiryLabel(decision.expiry)}</dd>
+        {decision.replaces === undefined ? null : (
+          <>
+            <dt>Replaces</dt>
+            <dd>{decision.replaces}</dd>
+          </>
+        )}
+        <dt>From</dt>
+        <dd>
+          <DecisionSource decision={decision} threadRef={threadRef} />
+        </dd>
+      </DecisionFields>
+    </ThreadCard>
+  );
+}

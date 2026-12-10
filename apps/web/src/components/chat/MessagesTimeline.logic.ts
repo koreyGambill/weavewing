@@ -92,6 +92,7 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
     entry.kind === "thread-questions" ||
     entry.kind === "thread-tasks" ||
     entry.kind === "thread-answer" ||
+    entry.kind === "thread-decision" ||
     entry.kind === "question-dismissed"
   ) {
     return entry.runId;
@@ -686,6 +687,12 @@ type MessagesTimelineRowContent =
       answerRef: { readonly id: string; readonly n: number };
     }
   | {
+      kind: "thread-decision";
+      id: string;
+      createdAt: string;
+      decisionId: string;
+    }
+  | {
       kind: "question-dismissed";
       id: string;
       createdAt: string;
@@ -894,6 +901,7 @@ function deriveSupersededAttemptFolds(
       entry.kind === "thread-questions" ||
       entry.kind === "thread-tasks" ||
       entry.kind === "thread-answer" ||
+      entry.kind === "thread-decision" ||
       entry.kind === "question-dismissed" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
@@ -1113,7 +1121,8 @@ function timelineEntryIsToolBackedCard(entry: TimelineEntry): boolean {
     entry.kind === "sent-message" ||
     entry.kind === "thread-questions" ||
     entry.kind === "thread-tasks" ||
-    entry.kind === "thread-answer"
+    entry.kind === "thread-answer" ||
+    entry.kind === "thread-decision"
   );
 }
 
@@ -2433,6 +2442,16 @@ export function deriveMessagesTimelineRows(input: {
       continue;
     }
 
+    if (timelineEntry.kind === "thread-decision") {
+      nextRows.push({
+        kind: "thread-decision",
+        id: timelineEntry.id,
+        createdAt: timelineEntry.createdAt,
+        decisionId: timelineEntry.decisionId,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "question-dismissed") {
       nextRows.push({
         kind: "question-dismissed",
@@ -3087,6 +3106,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.answerRef.id === other.answerRef.id &&
         a.answerRef.n === other.answerRef.n
       );
+    }
+
+    case "thread-decision": {
+      const other = b as typeof a;
+      return a.createdAt === other.createdAt && a.decisionId === other.decisionId;
     }
 
     case "question-dismissed": {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   compactDynamicToolOutput,
+  decisionIdFromToolItem,
   filedTasksFromToolItem,
   MAX_TOOL_OUTPUT_IMAGES,
   mcpToolResultOutput,
@@ -84,6 +85,22 @@ describe("compactDynamicToolOutput", () => {
     expect(
       filedTasksFromToolItem({ toolName: "list_update", output: { filedTasks: many } }),
     ).toEqual(many.slice(0, 100));
+  });
+
+  it("keeps the decision a decision_record call wrote so its card can sit at the call", () => {
+    const toolName = "mcp__weave__decision_record";
+    const compact = compactDynamicToolOutput(
+      [{ type: "text", text: JSON.stringify({ id: "D-14", state: "awaiting" }) }],
+      toolName,
+    );
+    expect(compact).toEqual({ decisionId: "D-14" });
+    expect(decisionIdFromToolItem({ toolName, output: compact })).toBe("D-14");
+    expect(decisionIdFromToolItem({ toolName: "decision_list", output: compact })).toBeUndefined();
+    expect(compactDynamicToolOutput({ id: "D-14" }, "thread_record_add")).toBeUndefined();
+    expect(compactDynamicToolOutput({ id: "Q1" }, toolName)).toBeUndefined();
+    expect(
+      decisionIdFromToolItem({ toolName, output: { isError: true, id: "D-14" } }),
+    ).toBeUndefined();
   });
 
   it("extracts cards from Antigravity native Run mcp_weave_* and acp-mcp-call outputs", () => {

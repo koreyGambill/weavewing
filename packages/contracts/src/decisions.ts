@@ -153,3 +153,15 @@ export function decisionScopeLabel(scope: DecisionScope): string {
       return "Everywhere";
   }
 }
+
+const scopeReach: Record<DecisionScopeKind, number> = {
+  thread: 0,
+  group: 1,
+  project: 2,
+  everywhere: 3,
+};
+
+/** Whether `next` reaches further than `current`, which the user confirms once more. */
+export function decisionScopeWidens(current: DecisionScope, next: DecisionScope): boolean {
+  return scopeReach[next.kind] > scopeReach[current.kind];
+}

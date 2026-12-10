@@ -35,6 +35,7 @@ import {
   mcpAppFromToolItem,
   questionIdsFromToolItem,
   filedTasksFromToolItem,
+  decisionIdFromToolItem,
   trackedAnswerFromToolItem,
   sentMessageFromToolItem,
 } from "@weave/shared/toolOutput";
@@ -175,6 +176,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly answerRef: { readonly id: string; readonly n: number };
+    }
+  | {
+      readonly id: string;
+      readonly kind: "thread-decision";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly decisionId: string;
     }
   | {
       readonly id: string;
@@ -752,6 +760,22 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         runId: item.runId,
         taskRefs,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const decisionId =
+      input.waitingCards === true && item.type === "dynamic_tool" && item.status === "completed"
+        ? decisionIdFromToolItem(item)
+        : undefined;
+    if (decisionId !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "thread-decision",
+        createdAt,
+        runId: item.runId,
+        decisionId,
         ...attemptMetadata,
       });
       continue;

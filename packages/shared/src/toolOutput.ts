@@ -35,6 +35,10 @@ const TRACKED_ANSWER_TOOL = new RegExp(
   `^${WEAVE_TOOL_PREFIX}answer_give${WEAVE_TOOL_SUFFIX}$`,
   "i",
 );
+const DECISION_RECORD_TOOL = new RegExp(
+  `^${WEAVE_TOOL_PREFIX}decision_record${WEAVE_TOOL_SUFFIX}$`,
+  "i",
+);
 // Review tools have no presentation entry, so the Weave server prefix is matched here.
 const LIST_WRITE_TOOL = new RegExp(
   `^${WEAVE_TOOL_PREFIX}list_(?:update|rewrite)${WEAVE_TOOL_SUFFIX}$`,
@@ -85,6 +89,8 @@ interface CompactToolOutput {
   trackedAnswer?: { id: string; n: number };
   /** The user tasks a `list_update` or `list_rewrite` call filed, so clients place their cards. */
   filedTasks?: string[];
+  /** The decision a `decision_record` call wrote, so clients place its card at the call. */
+  decisionId?: string;
 }
 
 function parseResultJson(
@@ -350,6 +356,11 @@ export function compactDynamicToolOutput(
       : [];
     if (toolName != null && LIST_WRITE_TOOL.test(toolName) && filedTasks.length > 0)
       output.filedTasks = filedTasks;
+    const decisionId =
+      data.decisionId ??
+      (toolName != null && DECISION_RECORD_TOOL.test(toolName) ? data.id : undefined);
+    if (typeof decisionId === "string" && /^D-[1-9]\d{0,8}$/.test(decisionId))
+      output.decisionId = decisionId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
@@ -472,6 +483,16 @@ export function filedTasksFromToolItem(item: {
   if (item.toolName == null || !LIST_WRITE_TOOL.test(item.toolName)) return [];
   const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? [] : (output?.filedTasks ?? []);
+}
+
+/** The decision a `decision_record` call wrote; undefined when it failed or is another tool. */
+export function decisionIdFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): string | undefined {
+  if (item.toolName == null || !DECISION_RECORD_TOOL.test(item.toolName)) return undefined;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  return output?.isError ? undefined : output?.decisionId;
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

@@ -1489,6 +1489,23 @@ describe("HTML renders in the timeline", () => {
     expect(turn(ask, false).some((entry) => entry.kind === "thread-questions")).toBe(false);
   });
 
+  it("shows the decision a record call wrote in place of its tool row, kept through the fold", () => {
+    const record: OrchestrationV2TurnItem = {
+      ...base("render", 2),
+      type: "dynamic_tool",
+      toolName: "mcp__weave__decision_record",
+      input: { text: "Snapshots run nightly." },
+      output: { decisionId: "D-14" },
+    };
+    const entries = turn(record, true);
+    expect(entries.find((entry) => entry.kind === "thread-decision")).toMatchObject({
+      id: "render",
+      runId,
+      decisionId: "D-14",
+    });
+    expect(rowsFor(entries, false)).toEqual(["message", "turn-fold", "thread-decision", "message"]);
+  });
+
   it("renders inline question cards for Antigravity Run mcp_weave_question_ask and acp-mcp-call items", () => {
     const nativeAsk: OrchestrationV2TurnItem = {
       ...base("ag-native", 2),
