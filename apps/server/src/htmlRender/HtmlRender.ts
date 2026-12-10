@@ -175,6 +175,17 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
     >;
+    /**
+     * Saves a page as a sandboxed attachment of the thread without showing it in the timeline,
+     * for a caller that shows it in its own frame. Returns the attachment id.
+     */
+    readonly store: (input: {
+      readonly threadId: ThreadId;
+      readonly html: string;
+      readonly localImages: boolean;
+    }) => Effect.Effect<string, HtmlRenderPrepareError | HtmlRenderStoreError>;
+    /** Removes pages `store` saved, as when what would show them was never written. */
+    readonly discard: (attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly preview: (
       input: HtmlRenderSource & {
         readonly width?: number | undefined;
@@ -525,6 +536,49 @@ const make = Effect.gen(function* () {
     return inlined.html;
   });
 
+  const pageFilePath = (attachmentId: string) =>
+    resolveAttachmentRelativePath({
+      attachmentsDir: config.attachmentsDir,
+      relativePath: `${attachmentId}.html`,
+    });
+
+  // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
+  const newPage = (threadId: ThreadId) => {
+    const attachmentId = createAttachmentId(threadId, "html");
+    const filePath = attachmentId === null ? null : pageFilePath(attachmentId);
+    return attachmentId === null || filePath === null
+      ? Effect.fail(new HtmlRenderStoreError({ cause: new Error("Invalid thread id.") }))
+      : Effect.succeed({ attachmentId, filePath });
+  };
+
+  const store = Effect.fn("HtmlRender.store")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly html: string;
+    readonly localImages: boolean;
+  }) {
+    const html = yield* prepare(input.html, input.localImages);
+    const { attachmentId, filePath } = yield* newPage(input.threadId);
+    yield* fileSystem.writeFileString(filePath, html).pipe(
+      Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
+      Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)),
+      Effect.uninterruptible,
+    );
+    return attachmentId;
+  });
+
+  const discard = Effect.fn("HtmlRender.discard")(function* (attachmentIds: ReadonlyArray<string>) {
+    yield* Effect.forEach(
+      attachmentIds,
+      (attachmentId) => {
+        const filePath = pageFilePath(attachmentId);
+        return filePath === null
+          ? Effect.void
+          : fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore);
+      },
+      { discard: true },
+    );
+  });
+
   const publish = Effect.fn("HtmlRender.publish")(function* (
     input: HtmlRenderSource & {
       readonly threadId: ThreadId;
@@ -535,18 +589,7 @@ const make = Effect.gen(function* () {
   ) {
     const source = yield* readSource(input);
     const html = yield* prepare(source, input.localImages);
-    // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
-    const attachmentId = createAttachmentId(input.threadId, "html");
-    const filePath =
-      attachmentId === null
-        ? null
-        : resolveAttachmentRelativePath({
-            attachmentsDir: config.attachmentsDir,
-            relativePath: `${attachmentId}.html`,
-          });
-    if (attachmentId === null || filePath === null) {
-      return yield* new HtmlRenderStoreError({ cause: new Error("Invalid thread id.") });
-    }
+    const { attachmentId, filePath } = yield* newPage(input.threadId);
     const baseReference: HtmlRenderReference = {
       attachmentId,
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
@@ -625,7 +668,7 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, preview });
+  return HtmlRender.of({ prepare, publish, store, discard, preview });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

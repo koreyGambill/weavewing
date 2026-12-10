@@ -34,6 +34,7 @@ import {
   type WaitingItemSummary,
   type ThreadQuestion,
   type ThreadQuestionAskInput,
+  type ThreadDesignAskInput,
   type ThreadQuestionDraftInput,
   type ThreadQuestionListInput,
   type ThreadQuestionUpdateInput,
@@ -81,6 +82,11 @@ import {
   trackedAskContextForMessage,
 } from "@weave/shared/composerContextReferences";
 import { migrateAnnotations } from "./ThreadMarks.ts";
+import {
+  parseAttachmentFileExtension,
+  parseThreadSegmentFromAttachmentId,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import {
   citedDiscussNotes,
   questionDeliveries,
@@ -174,6 +180,18 @@ export class ThreadWorkspace extends Context.Service<
     readonly questionAsk: (
       input: ThreadQuestionAskInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    /**
+     * Adds a design group and one question per choice in one write. Each mock must already be an
+     * attachment of this thread. Group ids continue G1, G2, ... and question ids Q1, Q2, ...
+     */
+    readonly designAsk: (input: DesignAskWrite) => Effect.Effect<
+      {
+        readonly workspace: Workspace;
+        readonly groupId: string;
+        readonly questionIds: ReadonlyArray<string>;
+      },
+      ThreadWorkspaceError
+    >;
     /** Only the agent records an answer here; the user's answers ride their own messages. */
     readonly questionUpdate: (
       input: ThreadQuestionUpdateInput,
@@ -269,6 +287,19 @@ export class ThreadWorkspace extends Context.Service<
     >;
   }
 >()("weave/threadWorkspace/ThreadWorkspace") {}
+
+/** A design group to store, its mocks already published as attachments of the thread. */
+export type DesignAskWrite = Omit<ThreadDesignAskInput, "css" | "choices"> & {
+  readonly choices: ReadonlyArray<
+    Omit<ThreadDesignAskInput["choices"][number], "options"> & {
+      readonly options: ReadonlyArray<
+        Omit<ThreadDesignAskInput["choices"][number]["options"][number], "mock"> & {
+          readonly mockAttachmentId?: string;
+        }
+      >;
+    }
+  >;
+};
 
 /** Who writes the list: the user, or an agent calling from the thread whose turn it is. */
 export type ListCaller =
@@ -1723,6 +1754,82 @@ const make = Effect.gen(function* () {
         questions.push(question);
       }
       return yield* commitQuestions(current, questions);
+    }, lock.withPermit),
+    designAsk: Effect.fn("ThreadWorkspace.designAsk")(function* (input) {
+      const current = yield* read(input.threadId);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const ownSegment = toSafeThreadAttachmentSegment(input.threadId);
+      const groupId = `G${(current.designGroups?.length ?? 0) + 1}`;
+      const questions = [...current.questions];
+      for (const choice of input.choices) {
+        const question: ThreadQuestion = {
+          id: `Q${questions.length + 1}`,
+          prompt: choice.prompt,
+          ...(choice.details === undefined ? {} : { details: choice.details }),
+          options: choice.options.map((option) => ({
+            id: option.id,
+            label: option.title,
+            description: option.what,
+          })),
+          recommendedOptionIds: choice.options.flatMap((option) =>
+            option.recommended === true ? [option.id] : [],
+          ),
+          multiSelect: choice.multiSelect ?? false,
+          design: {
+            groupId,
+            options: choice.options.map((option) => ({
+              optionId: option.id,
+              ...(option.cost === undefined || option.cost === "" ? {} : { cost: option.cost }),
+              ...(option.why === undefined || option.why === "" ? {} : { why: option.why }),
+              ...(option.marks === undefined || option.marks.length === 0
+                ? {}
+                : { marks: option.marks }),
+              ...(option.mockAttachmentId === undefined
+                ? {}
+                : { mockAttachmentId: option.mockAttachmentId }),
+            })),
+          },
+          state: "open",
+          createdAt: now,
+          closedAt: null,
+          answer: null,
+          answeredBy: null,
+          replacedBy: null,
+        };
+        if (!artifactQuestionIsConsistent(question))
+          return yield* invalid(
+            `Option ids of "${threadQuestionTitle(choice.prompt)}" must be unique, with at most one recommended unless multiSelect.`,
+          );
+        // Mocks are served by id, so a group may show only pages its own thread published.
+        if (
+          choice.options.some(
+            (option) =>
+              option.mockAttachmentId !== undefined &&
+              (ownSegment === null ||
+                parseThreadSegmentFromAttachmentId(option.mockAttachmentId) !== ownSegment ||
+                parseAttachmentFileExtension(option.mockAttachmentId) !== "html"),
+          )
+        )
+          return yield* invalid("A mock must be an HTML page of this thread.");
+        questions.push(question);
+      }
+      const workspace = yield* commit(
+        current,
+        {
+          ...current,
+          questions,
+          designGroups: [
+            ...(current.designGroups ?? []),
+            { id: groupId, title: input.title, summary: input.summary, createdAt: now },
+          ],
+        },
+        current.revision,
+      );
+      return {
+        workspace,
+        groupId,
+        questionIds: questions.slice(current.questions.length).map((question) => question.id),
+      };
     }, lock.withPermit),
     questionList: Effect.fn("ThreadWorkspace.questionList")(function* (input) {
       const { questions } = yield* read(input.threadId);

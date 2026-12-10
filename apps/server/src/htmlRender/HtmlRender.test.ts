@@ -279,6 +279,38 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("stores a page for a caller's own frame without a timeline page, and discards it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("thread-html-store");
+      const html = "<p>Option A</p>";
+
+      const attachmentId = yield* htmlRender.store({ threadId, html, localImages: false });
+
+      expect(attachmentId).toMatch(/^thread-html-store-[0-9a-f-]{36}-html$/);
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId,
+      });
+      const page = yield* fileSystem.readFileString(stored ?? "");
+      expect(page).toContain('<style id="weave-theme">');
+      expect(page).toContain(html);
+      expect(yield* mcpSessions.takeHtmlRender(threadId, { html, title: "HTML", height: 80 })).toBe(
+        undefined,
+      );
+      const refused = yield* htmlRender
+        .store({ threadId, html: '<div style="height:100vh"></div>', localImages: false })
+        .pipe(Effect.flip);
+      expect(refused._tag).toBe("HtmlRenderViewportHeightError");
+
+      yield* htmlRender.discard([attachmentId]);
+      expect(yield* fileSystem.exists(stored ?? "")).toBe(false);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("publishes a page from an .html file as a snapshot that path calls recover", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

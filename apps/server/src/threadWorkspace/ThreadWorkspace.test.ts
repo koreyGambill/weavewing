@@ -2922,3 +2922,149 @@ it.effect("migrates a legacy file once and persists mark annotations outside the
     expect(yield* h.fs.readFileString(`${file}.format2.bak`)).toBe("Preexisting backup bytes");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+const mockOf = (segment: string) => `${segment}-${NodeCrypto.randomUUID()}-html`;
+const designChoice = (prompt: string, mockAttachmentId?: string) => ({
+  prompt,
+  options: [
+    {
+      id: "tabs",
+      title: "Tabs",
+      what: "One section at a time.",
+      cost: "A click to switch.",
+      why: "Short pages.",
+      recommended: true,
+      ...(mockAttachmentId === undefined ? {} : { mockAttachmentId }),
+    },
+    { id: "scroll", title: "One scroll", what: "Every section on one page.", marks: ["current"] },
+  ],
+});
+
+it.effect("asks a design group's choices as questions in one write that Waiting counts once", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const mock = mockOf("thread-test");
+    const asked = yield* h.writes.designAsk({
+      threadId,
+      title: "Settings layout",
+      summary: "How the settings page groups its sections.",
+      choices: [
+        designChoice("How should sections sit?", mock),
+        designChoice("Where does search go?"),
+      ],
+    });
+
+    expect(asked.groupId).toBe("G1");
+    expect(asked.questionIds).toEqual(["Q1", "Q2"]);
+    const saved = yield* h.service.get({ threadId });
+    expect(saved.designGroups).toEqual([
+      {
+        id: "G1",
+        title: "Settings layout",
+        summary: "How the settings page groups its sections.",
+        createdAt: expect.any(String),
+      },
+    ]);
+    expect(saved.questions[0]).toMatchObject({
+      id: "Q1",
+      state: "open",
+      options: [
+        { id: "tabs", label: "Tabs", description: "One section at a time." },
+        { id: "scroll", label: "One scroll", description: "Every section on one page." },
+      ],
+      recommendedOptionIds: ["tabs"],
+      multiSelect: false,
+      design: {
+        groupId: "G1",
+        options: [
+          {
+            optionId: "tabs",
+            cost: "A click to switch.",
+            why: "Short pages.",
+            mockAttachmentId: mock,
+          },
+          { optionId: "scroll", marks: ["current"] },
+        ],
+      },
+    });
+
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
+    const { items } = yield* h.service.waitingItems(threadId);
+    expect(items.map((item) => [item.ref, item.group])).toEqual([
+      ["Q1", "G1"],
+      ["Q2", "G1"],
+      ["Q3", undefined],
+    ]);
+    expect(waitingMirror(items).waitingCounts).toMatchObject({
+      question: 2,
+      liveQuestions: 2,
+      live: 2,
+    });
+
+    // A pick is an ordinary draft answer, so it goes out like any question's answer.
+    const drafted = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: ["scroll"], notes: "Keep search pinned." } },
+    });
+    expect(drafted.questions[0]?.answer).toMatchObject({
+      chosenOptionIds: ["scroll"],
+      notes: "Keep search pinned.",
+      submittedAt: null,
+    });
+
+    const next = yield* h.writes.designAsk({
+      threadId,
+      title: "Empty state",
+      summary: "",
+      choices: [designChoice("What shows first?")],
+    });
+    expect([next.groupId, next.questionIds]).toEqual(["G2", ["Q4"]]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("refuses a design group whose mock is not an HTML page of its thread", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const refusal = (mockAttachmentId: string) =>
+      h.writes
+        .designAsk({
+          threadId,
+          title: "Settings layout",
+          summary: "",
+          choices: [designChoice("Fine?"), designChoice("Sections?", mockAttachmentId)],
+        })
+        .pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+
+    expect(yield* refusal(mockOf("thread-other"))).toBe(
+      "A mock must be an HTML page of this thread.",
+    );
+    expect(yield* refusal(mockOf("thread-test").replace(/-html$/, "-png"))).toBe(
+      "A mock must be an HTML page of this thread.",
+    );
+    expect(yield* refusal("../thread-test/escape")).toBe(
+      "A mock must be an HTML page of this thread.",
+    );
+    const duplicate = yield* h.writes
+      .designAsk({
+        threadId,
+        title: "Settings layout",
+        summary: "",
+        choices: [
+          {
+            prompt: "Twice?",
+            options: [
+              { id: "a", title: "A", what: "First." },
+              { id: "a", title: "A again", what: "Second." },
+            ],
+          },
+        ],
+      })
+      .pipe(Effect.flip);
+    expect(duplicate.message).toContain("must be unique");
+    const saved = yield* h.service.get({ threadId });
+    expect([saved.questions, saved.designGroups]).toEqual([[], undefined]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
