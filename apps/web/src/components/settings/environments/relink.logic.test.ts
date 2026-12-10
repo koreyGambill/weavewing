@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { runRelink, settleUncertain } from "./relink.logic";
 
-const base = { from: "WSL", to: "Mac mini", current: "Full access", hasAddress: true };
+const base = { from: "WSL", to: "Mac mini", current: { holds: "Full access" }, hasAddress: true };
 
 describe("runRelink", () => {
   it("says nothing changed and the old level still holds when the code cannot be minted", async () => {
@@ -18,6 +18,21 @@ describe("runRelink", () => {
       kind: "unchanged",
       message:
         "Could not get a code from Mac mini: Not allowed. Nothing changed; WSL still has Full access there.",
+    });
+  });
+
+  it("says a broken link still grants nothing when the code cannot be minted", async () => {
+    const outcome = await runRelink({
+      ...base,
+      current: { broken: "expired" },
+      mint: async () => ({ failure: "Not allowed." }),
+      link: vi.fn(),
+    });
+
+    expect(outcome).toEqual({
+      kind: "unchanged",
+      message:
+        "Could not get a code from Mac mini: Not allowed. Nothing changed, so WSL's link there is still expired and gives it no access.",
     });
   });
 

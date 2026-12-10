@@ -9,6 +9,7 @@ import { Button } from "../../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import {
   ARRIVAL_LABELS,
+  expiredUnnoticed,
   expiresInDays,
   LINK_LEVEL_CHOICES,
   REACH_LEVEL_LABELS,
@@ -205,15 +206,25 @@ export function LevelChoices({
   );
 }
 
-/** Whether a line needs renewing, and the days left on one about to expire, as of this minute. */
+/**
+ * Whether a line needs renewing, the days left on one about to expire, and whether it has expired
+ * though its last known status says it works, as of this minute.
+ */
 export function useRenewal(square: ReachSquare) {
   const now = DateTime.makeUnsafe(minuteTickMs(useNowMinute()));
-  return { offer: renewOffer(square, now), daysLeft: expiresInDays(square, now) };
+  return {
+    offer: renewOffer(square, now),
+    daysLeft: expiresInDays(square, now),
+    expired: expiredUnnoticed(square, now),
+  };
 }
 
 export const expiryText = (days: number) => `expires in ${days} ${days === 1 ? "day" : "days"}`;
 
-/** Links again at the line's own level, with a fresh code from the receiving server. */
+/**
+ * Links again at the line's own level, with a fresh code from the receiving server. Hidden while
+ * the line is uncertain, where Link again is the way out.
+ */
 export function RenewButton({
   change,
   square,
@@ -221,6 +232,7 @@ export function RenewButton({
   readonly change: SquareChangeState;
   readonly square: ReachSquare;
 }) {
+  if (change.uncertain.has(squareKey(square.from.id, square.to.id))) return null;
   return (
     <Button
       size="xs"

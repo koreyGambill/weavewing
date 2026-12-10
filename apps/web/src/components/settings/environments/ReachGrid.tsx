@@ -17,7 +17,13 @@ import {
   squareSentence,
   useRenewal,
 } from "./LevelControls";
-import { type ReachModel, type ReachParty, type ReachSquare, squareKey } from "./reachModel.logic";
+import {
+  notAnswering,
+  type ReachModel,
+  type ReachParty,
+  type ReachSquare,
+  squareKey,
+} from "./reachModel.logic";
 import type { SquareChangeState } from "./useSquareChange";
 
 type Focus =
@@ -441,9 +447,10 @@ function PinnedControls({
   readonly unconnected: boolean;
 }) {
   const { state, changes } = square;
-  const { offer, daysLeft } = useRenewal(square);
+  const { offer, daysLeft, expired } = useRenewal(square);
   const renewal = (
     <>
+      {expired ? <p className="text-destructive">The link has expired.</p> : null}
       {daysLeft !== null ? (
         <p className="text-warning-foreground">The link {expiryText(daysLeft)}.</p>
       ) : null}
@@ -484,7 +491,9 @@ function PinnedControls({
           <LockIcon aria-hidden className="mr-1 inline size-3" />
           {unconnected
             ? `${square.to.label} is not connected to this app, so only ${square.from.label}'s side of the link shows here.`
-            : `${square.to.label} decides this. This app does not have full access to it.`}
+            : changes.lockedReason === notAnswering(square.to)
+              ? `${notAnswering(square.to)}, so this app cannot change its access now.`
+              : `${square.to.label} decides this. This app does not have full access to it.`}
         </p>
         {renewal}
         {changes.canRemove ? (

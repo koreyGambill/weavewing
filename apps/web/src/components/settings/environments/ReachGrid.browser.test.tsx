@@ -122,6 +122,77 @@ describe("ReachGrid", () => {
     );
   });
 
+  it("says a link has expired when only this clock knows it", async () => {
+    const { change } = setup();
+    const model = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL" }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [
+            {
+              environmentId: WSL,
+              label: "WSL",
+              urls: ["https://wsl.example.test"],
+              access: "full-access",
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(10_000),
+              lastReachedAt: null,
+              lastError: null,
+              status: "reachable",
+            },
+          ],
+        }),
+      ],
+    });
+    await using _screen = await render(<ReachGrid model={model} change={change} />);
+
+    await userEvent.click(page.getByRole("button", { name: "From Mac mini to WSL: Full access" }));
+
+    await expect.element(page.getByText("The link has expired.")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Renew" })).toBeVisible();
+  });
+
+  it("says a receiving server is offline, not that this app lacks access, before saying to wait for it", async () => {
+    const { change } = setup();
+    const model = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL", appScopes: null }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [
+            {
+              environmentId: WSL,
+              label: "WSL",
+              urls: ["https://wsl.example.test"],
+              access: "full-access",
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(10_000),
+              lastReachedAt: null,
+              lastError: null,
+              status: "expired",
+            },
+          ],
+        }),
+      ],
+    });
+    await using _screen = await render(<ReachGrid model={model} change={change} />);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "From Mac mini to WSL: Full access (expired)" }),
+    );
+
+    await expect
+      .element(page.getByText("WSL is not answering, so this app cannot change its access now."))
+      .toBeVisible();
+    await expect.element(page.getByText("Renew it once WSL answers again.")).toBeVisible();
+    await expect
+      .element(page.getByText("This app does not have full access", { exact: false }))
+      .not.toBeInTheDocument();
+  });
+
   it("claims no level for a line whose relink was left uncertain", async () => {
     const { model, change } = setup();
     const square = [...model.squares.values()].find(

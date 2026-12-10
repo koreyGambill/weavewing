@@ -313,9 +313,12 @@ const arrivalFromUrl = (url: string | undefined) =>
 const manages = (server: ReachServerInput | undefined): server is ReachServerInput =>
   server !== undefined && server.canManage && server.appScopes !== null;
 
+/** Why a known server's access cannot be read or changed while it is offline. */
+export const notAnswering = (party: ReachParty) => `${party.label} is not answering`;
+
 const lockedReason = (to: ReachParty, server: ReachServerInput | undefined) =>
   server !== undefined && server.appScopes === null
-    ? `${to.label} is not answering`
+    ? notAnswering(to)
     : manages(server)
       ? null
       : `Set on ${to.label}`;
@@ -361,7 +364,9 @@ function serverSquare(
     : fromServer === undefined || fromServer.appScopes === null
       ? [
           `This app does not reach ${from.label}`,
-          `Renew it from a device connected to ${from.label}.`,
+          fromServer === undefined
+            ? `Renew it from a device connected to ${from.label}.`
+            : `Renew it once ${from.label} answers again.`,
         ]
       : !fromServer.canManage
         ? [
@@ -844,8 +849,10 @@ export type SquareChangePlan =
     ));
 
 /**
- * How a click on a level plays out. Raising and renewing show what will happen first; lowering
- * or removing applies at once, unless it gives up access this computer holds elsewhere.
+ * How a click on a level plays out. Raising, and renewing an expired or refused link, show what
+ * will happen first, because either grants access that does not work now. Renewing a working
+ * link applies at once, as do lowering and removing, unless they give up access this computer
+ * holds elsewhere.
  */
 export function planSquareChange(square: ReachSquare, target: SquareTarget): SquareChangePlan {
   const { from, to, changes, state } = square;
@@ -873,8 +880,15 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
         reason: changes.renewElsewhere ?? changes.relinkBlockedReason ?? "Cannot renew this here",
       };
     }
-    // The same level again grants nothing new, so it needs no preview.
-    return { kind: "apply", action: "relink", target: square.link.access, sentence: null };
+    const target = square.link.access;
+    return broken
+      ? {
+          kind: "confirm",
+          action: "relink",
+          target,
+          sentence: `${from.label} gets ${REACH_LEVEL_LABELS[target]} on ${to.label} again. ${to.label} issues a new code and ${from.label} links again with it.`,
+        }
+      : { kind: "apply", action: "relink", target, sentence: null };
   }
   if (!changes.canRelink) {
     return { kind: "blocked", reason: changes.relinkBlockedReason ?? "Cannot change this here" };
@@ -922,6 +936,20 @@ export function renewOffer(square: ReachSquare, now: DateTime.Utc): RenewOffer |
   return changes.renewElsewhere === null
     ? null
     : { kind: "elsewhere", advice: changes.renewElsewhere };
+}
+
+/**
+ * A link whose expiry has passed on this clock while its last known status still says it works,
+ * so nothing else on the line says it has expired.
+ */
+export function expiredUnnoticed(square: ReachSquare, now: DateTime.Utc): boolean {
+  const { link, state } = square;
+  return (
+    link !== null &&
+    state.kind === "level" &&
+    state.broken === null &&
+    peerLinkHealth(link, now).kind === "expired"
+  );
 }
 
 /** Days left on a working link that is close to expiring; null for any other line. */

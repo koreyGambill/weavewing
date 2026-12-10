@@ -6,7 +6,7 @@ import {
 import type { AuthMcpClientAccess, EnvironmentId } from "@weave/contracts";
 import * as Result from "effect/Result";
 import { RegistryContext } from "@effect/atom-react";
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 
 import { desktopSameHostEnvironmentIds } from "~/connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "~/connection/useDesktopLocalBootstraps";
@@ -69,6 +69,8 @@ export function useSquareChange(): SquareChangeState {
     >
   >(new Map());
   const registry = useContext(RegistryContext);
+  // busyKey disables the buttons only after a render, so a second fast click must be refused here.
+  const inFlight = useRef(false);
 
   const setError = (key: string, message: string | null) =>
     setErrors((current) => {
@@ -101,9 +103,11 @@ export function useSquareChange(): SquareChangeState {
       to: square.to.label,
       current: uncertain.has(keyOf(square))
         ? null
-        : square.state.kind === "level"
-          ? REACH_LEVEL_LABELS[square.state.level]
-          : "no access",
+        : square.state.kind !== "level"
+          ? { holds: "no access" }
+          : square.state.broken === null
+            ? { holds: REACH_LEVEL_LABELS[square.state.level] }
+            : { broken: square.state.broken === "expired" ? "expired" : "refused" },
       hasAddress: url !== undefined,
       mint: async () => {
         const code = await mintPairingCodeOn(toId, target);
@@ -156,6 +160,8 @@ export function useSquareChange(): SquareChangeState {
   };
 
   const run = async (square: ReachSquare, plan: Exclude<SquareChangePlan, { kind: "blocked" }>) => {
+    if (inFlight.current) return "Another change is still running.";
+    inFlight.current = true;
     const key = keyOf(square);
     setBusyKey(key);
     setError(key, null);
@@ -167,6 +173,7 @@ export function useSquareChange(): SquareChangeState {
           );
     const target = plan.action === "relink" ? plan.target : null;
     setUncertain((current) => settleUncertain(current, key, outcome.kind, { square, target }));
+    inFlight.current = false;
     setBusyKey(null);
     const failure = outcome.kind === "done" ? null : outcome.message;
     setError(key, failure);

@@ -20,6 +20,7 @@ import {
   describeDevice,
   accessHolders,
   deviceParties,
+  expiredUnnoticed,
   expiresInDays,
   isRaise,
   planSquareChange,
@@ -671,12 +672,13 @@ describe("planSquareChange", () => {
     });
   });
 
-  it("renews a broken link at its own level at once, including one this page does not offer", () => {
+  it("asks before renewing a broken link, naming the level it restores, including one this page does not offer", () => {
     expect(planSquareChange(inbound, "renew")).toEqual({
-      kind: "apply",
+      kind: "confirm",
       action: "relink",
       target: "full-access",
-      sentence: null,
+      sentence:
+        "Mac mini gets Full access on WSL again. WSL issues a new code and Mac mini links again with it.",
     });
     const refused = buildReachModel({
       servers: [
@@ -689,8 +691,36 @@ describe("planSquareChange", () => {
       ],
     });
     expect(planSquareChange(state(refused, serverPartyId(MAC), WSL), "renew")).toMatchObject({
-      kind: "apply",
+      kind: "confirm",
       target: "auto",
+      sentence: expect.stringContaining("Mac mini gets Auto on WSL again."),
+    });
+  });
+
+  it("renews a working link at its own level at once", () => {
+    expect(planSquareChange(outbound, "renew")).toEqual({
+      kind: "apply",
+      action: "relink",
+      target: "approval-required",
+      sentence: null,
+    });
+  });
+
+  it("says to wait for a known linking server that is not answering", () => {
+    const offline = buildReachModel({
+      servers: [
+        server({ environmentId: WSL, label: "WSL" }),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          appScopes: null,
+          links: [link(WSL, "WSL", { status: "expired" })],
+        }),
+      ],
+    });
+    expect(planSquareChange(state(offline, serverPartyId(MAC), WSL), "renew")).toEqual({
+      kind: "blocked",
+      reason: "Renew it once Mac mini answers again.",
     });
   });
 
@@ -766,5 +796,12 @@ describe("renewOffer", () => {
     const lapsed = linked({ expiresAt: DateTime.makeUnsafe(DAY_MS) });
     expect(renewOffer(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toEqual({ kind: "renew" });
     expect(expiresInDays(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toBeNull();
+  });
+
+  it("flags a link expired only by this clock, which nothing else on the line shows", () => {
+    const lapsed = linked({ expiresAt: DateTime.makeUnsafe(DAY_MS) });
+    expect(expiredUnnoticed(lapsed, DateTime.makeUnsafe(2 * DAY_MS))).toBe(true);
+    expect(expiredUnnoticed(lapsed, now)).toBe(false);
+    expect(expiredUnnoticed(linked({ status: "expired" }), now)).toBe(false);
   });
 });

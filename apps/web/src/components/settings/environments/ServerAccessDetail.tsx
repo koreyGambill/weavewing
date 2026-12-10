@@ -11,6 +11,7 @@ import { desktopNetworkAccessStateAtom } from "~/state/desktopNetworkAccess";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
+import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
@@ -73,7 +74,7 @@ export function AccessLine({
   const level = state.kind === "level" ? state.level : null;
   const choice = LINK_LEVEL_CHOICES.find((candidate) => candidate === level) ?? null;
   const busy = change.busyKey !== null;
-  const { offer, daysLeft } = useRenewal(square);
+  const { offer, daysLeft, expired } = useRenewal(square);
   return (
     <div className="py-1">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -81,9 +82,14 @@ export function AccessLine({
           <span className="truncate">{name}</span>
           <ArrivalTag square={square} />
           {daysLeft !== null ? (
-            <span className="text-xs whitespace-nowrap text-warning-foreground">
+            <Badge size="sm" variant="warning">
               {expiryText(daysLeft)}
-            </span>
+            </Badge>
+          ) : null}
+          {expired ? (
+            <Badge size="sm" variant="error">
+              expired
+            </Badge>
           ) : null}
         </span>
         {changes.canRelink && (choice !== null || level === null) ? (

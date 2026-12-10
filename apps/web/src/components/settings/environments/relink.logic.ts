@@ -11,8 +11,11 @@ export type RelinkOutcome =
 export async function runRelink(input: {
   readonly from: string;
   readonly to: string;
-  /** What the source holds now, in words, such as "Full access", or null when that is uncertain. */
-  readonly current: string | null;
+  /**
+   * What the source holds now: a level in words, such as "Full access", a link that is expired or
+   * refused and so grants nothing, or null when that is uncertain.
+   */
+  readonly current: { readonly holds: string } | { readonly broken: "expired" | "refused" } | null;
   readonly hasAddress: boolean;
   readonly mint: () => Promise<{ readonly code: string } | { readonly failure: string }>;
   readonly link: (code: string) => Promise<{ readonly failure: string } | null>;
@@ -25,10 +28,13 @@ export async function runRelink(input: {
   if ("failure" in minted) {
     return {
       kind: "unchanged",
-      message:
+      message: `Could not get a code from ${to}: ${minted.failure} ${
         current === null
-          ? `Could not get a code from ${to}: ${minted.failure} Nothing changed, so ${from}'s access there is still uncertain.`
-          : `Could not get a code from ${to}: ${minted.failure} Nothing changed; ${from} still has ${current} there.`,
+          ? `Nothing changed, so ${from}'s access there is still uncertain.`
+          : "broken" in current
+            ? `Nothing changed, so ${from}'s link there is still ${current.broken} and gives it no access.`
+            : `Nothing changed; ${from} still has ${current.holds} there.`
+      }`,
     };
   }
   const linked = await input.link(minted.code);
