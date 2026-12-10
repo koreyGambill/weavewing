@@ -3,12 +3,14 @@ import * as Schema from "effect/Schema";
 
 import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
+  ScheduledTaskAgentUpsertSchedule,
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
 
 const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
+const decodeAgentSchedule = Schema.decodeUnknownSync(ScheduledTaskAgentUpsertSchedule);
 
 describe("ScheduledTaskSchedule", () => {
   it("keeps legacy sub-minute persisted schedules readable", () => {
@@ -72,5 +74,17 @@ describe("webhook filters", () => {
     expect(accepts([{ path: "body.label.name", op: "in", value: ["needs review"] }])).toBe(true);
     expect(accepts([{ path: "body.action", op: "equals" }])).toBe(false);
     expect(accepts([{ path: "body.action", op: "matches", value: "^opened$" }])).toBe(false);
+  });
+});
+
+describe("ScheduledTaskAgentUpsertSchedule", () => {
+  // Agents' scheduling tool must keep its schema; the counted turn trigger is for people only.
+  it("offers agents no every-N-turns count, unlike the full upsert schedule", () => {
+    const jsonSchema = (schema: Schema.Top) => JSON.stringify(Schema.toJsonSchemaDocument(schema));
+    expect(jsonSchema(ScheduledTaskAgentUpsertSchedule)).not.toContain("everyTurns");
+    expect(jsonSchema(ScheduledTaskUpsertSchedule)).toContain("everyTurns");
+    const counted = { type: "event", event: "run_ended", everyTurns: 3 };
+    expect(decodeAgentSchedule(counted)).not.toHaveProperty("everyTurns");
+    expect(decodeUpsertSchedule(counted)).toMatchObject({ everyTurns: 3 });
   });
 });
