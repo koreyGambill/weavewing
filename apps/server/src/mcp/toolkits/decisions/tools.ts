@@ -66,6 +66,7 @@ export const DecisionToolkit = Toolkit.make(
     success: Schema.Struct({ id: DecisionId, state: DecisionState }),
   })
     .annotate(Tool.Destructive, false)
+    .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   Tool.make("decision_list", {
     ...common,
