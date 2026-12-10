@@ -476,13 +476,18 @@ Explicit `bindToCurrentThread: true` without a caller thread in that project
 is rejected. Pausing uses `schedule_task` with `scheduledTaskId` and `enabled: false`;
 deletion is permanent.
 
-Agents' `schedule_task` accepts only recurring triggers. A one-time run or a
-wait is a wake: `set_wake` wakes the caller's own thread once, at an `at` time
-or `when` a thread or delegated task finishes or a ref lands on local main.
-A wake is stored as a scheduled task flagged `wake`, is deleted once it fires,
-and is left out of `list_scheduled_tasks` and the Automations tool; the
-composer shows a thread's pending wakes. `cancel_wake` deletes one wake, or
-every wake the thread set.
+An agent's `schedule_task` takes a one-time `once` schedule only with
+`bindToCurrentThread: false`, so the run starts a new thread; a one-time run
+or a wait in the caller's own thread is a wake. `set_wake` wakes the caller's
+thread once, at an `at` time at least a minute away or `when` a thread or
+delegated task finishes or a ref lands on local main; a thread holds at most
+20 pending wakes. A wake is stored as a scheduled task flagged `wake` and is
+deleted once it fires. One whose send failed stays, with its error, until it
+is cancelled. Wakes are left out of `list_scheduled_tasks` and the automation
+lists; `schedule_task`, `delete_scheduled_task` and `run_scheduled_task_now`
+refuse them. The composer shows a thread's wakes, and the Automations tool
+counts the pending ones. `cancel_wake` deletes one wake, or every wake the
+thread set.
 
 ## Delegated Task Lifecycle
 
