@@ -1,12 +1,13 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
 import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useProjects, useThreadShell } from "../../state/entities";
+import { useProjects, useThreadShell, useThreadTitles } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import {
@@ -39,7 +40,12 @@ import {
   AutomationRuleRow,
   AutomationSectionRow,
 } from "./AutomationRuleRow";
-import { type AutomationListRow, automationList } from "./automationsTool.logic";
+import {
+  type AutomationEntry,
+  type AutomationListRow,
+  automationList,
+  pendingWakes,
+} from "./automationsTool.logic";
 import type { AutomationStatusFilter } from "./automationsView.logic";
 import { useAutomationInventory, useCreatableEnvironments } from "./useAutomationInventory";
 import { AutomationsFirstRun, AutomationsThreadEmpty } from "./AutomationsEmpty";
@@ -284,6 +290,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             {finishedExpanded ? list.finished.map(row) : null}
           </SideToolTable>
         )}
+        <PendingWakesNote entries={inventory.entries} />
       </div>
     );
 
@@ -415,5 +422,24 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         </Suspense>
       ) : null}
     </Tabs.Root>
+  );
+}
+
+/** Agents' wakes are not automations, so the tool only counts them and names their threads. */
+function PendingWakesNote({ entries }: { entries: ReadonlyArray<AutomationEntry> }) {
+  const { count, threads } = pendingWakes(entries);
+  const titles = useThreadTitles(threads);
+  if (count === 0) return null;
+  const names = threads.map((thread) => titles.get(scopedThreadKey(thread)) ?? "Untitled thread");
+  const label = `${count} agent ${count === 1 ? "wake" : "wakes"} pending on ${
+    threads.length === 1 ? "1 thread" : `${threads.length} threads`
+  }`;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<p className="px-2.5 py-2 text-muted-foreground" />}>
+        {label}
+      </TooltipTrigger>
+      <TooltipPopup>{names.join(", ")}</TooltipPopup>
+    </Tooltip>
   );
 }

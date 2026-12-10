@@ -4,6 +4,7 @@ import {
   type ProjectId,
   type ScheduledTask,
   type ScheduledTaskSchedule,
+  type ScopedThreadRef,
   scheduledTaskEventProjectIds,
 } from "@weave/contracts";
 
@@ -161,6 +162,21 @@ export function automationList(
   off.sort(compareFiring);
   finished.sort((a, b) => (b.task.lastRunAt ?? "").localeCompare(a.task.lastRunAt ?? ""));
   return { rules, off, finished };
+}
+
+/** Agents' wakes that can still fire, and the threads they wake, for a read-only count. */
+export function pendingWakes(entries: ReadonlyArray<AutomationEntry>): {
+  readonly count: number;
+  readonly threads: ReadonlyArray<ScopedThreadRef>;
+} {
+  let count = 0;
+  const threads = new Map<string, ScopedThreadRef>();
+  for (const { environmentId, task } of entries) {
+    if (task.wake !== true || task.threadId === null || task.nextRunAt === null) continue;
+    count += 1;
+    threads.set(`${environmentId}\n${task.threadId}`, { environmentId, threadId: task.threadId });
+  }
+  return { count, threads: [...threads.values()] };
 }
 
 /** Which threads a rule reaches, in words: a thread, a project, or every project. */

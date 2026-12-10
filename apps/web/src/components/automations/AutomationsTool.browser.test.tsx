@@ -44,6 +44,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
       ? null
       : { id: "thread:x", environmentId: "local", projectId: "project", lineage: {} }) as never,
   useQuietThreadShells: () => [],
+  useThreadTitles: () => new Map(),
 }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -189,6 +190,7 @@ it("lists rules soonest first and leaves agents' wakes out", async () => {
   expect(titles()).toEqual(["Idle check-in", "Nightly gate", "Name new threads"]);
   expect(screen.getByText(/^Failed \d+[mhd] ago$/).elements().length).toBeGreaterThan(0);
   expect(document.body.textContent).not.toContain("Wake after landing");
+  await expect.element(screen.getByText("1 agent wake pending on 1 thread")).toBeVisible();
 });
 
 it("pauses, runs, edits and deletes a rule from its row", async () => {

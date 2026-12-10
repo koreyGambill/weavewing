@@ -1,7 +1,13 @@
 import { EnvironmentId, type ScheduledTask } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { automationList, lastRunLabel, nextFiring, nextFiringLabel } from "./automationsTool.logic";
+import {
+  automationList,
+  lastRunLabel,
+  nextFiring,
+  nextFiringLabel,
+  pendingWakes,
+} from "./automationsTool.logic";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 const local = EnvironmentId.make("local");
@@ -150,5 +156,26 @@ describe("labels", () => {
       tone: "failed",
     });
     expect(lastRunLabel(task("t", { lastRunStatus: "running" }), NOW).tone).toBe("running");
+  });
+});
+
+describe("pendingWakes", () => {
+  it("counts wakes that can still fire and names each thread once", () => {
+    const wake = (id: string, threadId: string, nextRunAt: string | null) =>
+      task(id, { wake: true, createdBy: "agent", threadId, nextRunAt });
+    const entries = [
+      { environmentId: local, task: wake("a", "thread:1", "2026-12-09T13:00:00.000Z") },
+      { environmentId: local, task: wake("b", "thread:1", "2026-12-09T14:00:00.000Z") },
+      { environmentId: remote, task: wake("c", "thread:1", "2026-12-09T14:00:00.000Z") },
+      { environmentId: local, task: wake("failed", "thread:2", null) },
+      { environmentId: local, task: task("rule", { nextRunAt: "2026-12-09T13:00:00.000Z" }) },
+    ];
+    expect(pendingWakes(entries)).toEqual({
+      count: 3,
+      threads: [
+        { environmentId: local, threadId: "thread:1" },
+        { environmentId: remote, threadId: "thread:1" },
+      ],
+    });
   });
 });
