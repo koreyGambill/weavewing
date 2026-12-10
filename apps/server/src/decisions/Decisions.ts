@@ -13,7 +13,6 @@ import {
   type DecisionScopeKind,
   type DecisionScopeOption,
   type DecisionWithdrawInput,
-  type GroupId,
   type ProjectId,
   type ProviderThreadId,
   type ThreadId,
@@ -80,8 +79,7 @@ const failure = (code: DecisionError["code"]) => new DecisionError({ code });
 
 const expiresAt = (expiry: DecisionExpiry) =>
   expiry.kind === "date" ? Date.parse(expiry.at) : null;
-const scopeTarget = (scope: DecisionScope) =>
-  scope.kind === "group" ? scope.groupId : scope.kind === "project" ? scope.projectId : null;
+const scopeTarget = (scope: DecisionScope) => (scope.kind === "project" ? scope.projectId : null);
 const sameScope = (a: DecisionScope, b: DecisionScope) =>
   a.kind === b.kind && scopeTarget(a) === scopeTarget(b);
 const numberOf = (id: DecisionId) => Number(id.slice(2));
@@ -114,18 +112,6 @@ const make = Effect.gen(function* () {
 
   const scopeOptions = Effect.fn("Decisions.scopeOptions")(function* (threadId: ThreadId) {
     const thread = yield* requireThread(threadId);
-    const groups = yield* sql<{ group_id: GroupId; name: string; thread_count: number }>`
-      SELECT member.group_id, json_extract(grp.payload_json, '$.name') AS name,
-        (SELECT count(DISTINCT other.thread_id) FROM orchestration_group_membership_projection AS other
-          JOIN orchestration_v2_projection_threads AS live ON live.thread_id = other.thread_id
-          WHERE other.group_id = member.group_id
-            AND json_extract(other.payload_json, '$.relation') = 'member'
-            AND live.deleted_at IS NULL AND live.archived_at IS NULL) AS thread_count
-      FROM orchestration_group_membership_projection AS member
-      JOIN orchestration_group_projection AS grp ON grp.group_id = member.group_id
-      WHERE member.thread_id = ${threadId} AND json_extract(member.payload_json, '$.relation') = 'member'
-      ORDER BY name
-    `.pipe(Effect.mapError(storage));
     const [counts] = yield* sql<{ project: number; everywhere: number }>`
       SELECT
         count(*) FILTER (WHERE project_id = ${thread.project_id}) AS project,
@@ -133,14 +119,8 @@ const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads
       WHERE deleted_at IS NULL AND archived_at IS NULL
     `.pipe(Effect.mapError(storage));
-    const options: Array<DecisionScopeOption> = [{ scope: { kind: "thread" }, threadCount: 1 }];
-    for (const group of groups) {
-      options.push({
-        scope: { kind: "group", groupId: group.group_id, label: group.name },
-        threadCount: group.thread_count,
-      });
-    }
-    options.push(
+    const options: Array<DecisionScopeOption> = [
+      { scope: { kind: "thread" }, threadCount: 1 },
       {
         scope: {
           kind: "project",
@@ -150,7 +130,7 @@ const make = Effect.gen(function* () {
         threadCount: counts?.project ?? 0,
       },
       { scope: { kind: "everywhere" }, threadCount: counts?.everywhere ?? 0 },
-    );
+    ];
     return options;
   });
 
@@ -276,9 +256,6 @@ const make = Effect.gen(function* () {
           SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
         AND (
           (scope_kind = 'thread' AND source_thread_id = ${threadId})
-          OR (scope_kind = 'group' AND scope_target IN (
-            SELECT group_id FROM orchestration_group_membership_projection
-            WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.relation') = 'member'))
           OR (scope_kind = 'project' AND scope_target = ${thread.project_id})
           OR scope_kind = 'everywhere'
         )

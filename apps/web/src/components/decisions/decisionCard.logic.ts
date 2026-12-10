@@ -19,8 +19,6 @@ export const DECISION_STATE_LABEL: Record<DecisionState, string> = {
 /** A scope's key in the Applies to menu. */
 export function decisionScopeKey(scope: DecisionScope): string {
   switch (scope.kind) {
-    case "group":
-      return `group:${scope.groupId}`;
     case "project":
       return `project:${scope.projectId}`;
     default:

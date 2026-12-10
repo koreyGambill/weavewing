@@ -3,12 +3,14 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
+  DecisionConfirmInput,
   type DecisionCreateInput,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -26,6 +28,7 @@ import {
 } from "./renderDecisions.ts";
 
 const layer = Decisions.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const decodeConfirmInput = Schema.decodeUnknownExit(DecisionConfirmInput);
 
 const proposal = (threadId: ThreadId): DecisionCreateInput => ({
   threadId,
@@ -201,22 +204,20 @@ it.effect("rejects settling a decision twice, unknown scopes and past expiry dat
     const threadId = ThreadId.make("decision-errors");
     const outsider = ThreadId.make("decision-outsider");
     yield* createThread(threadId);
-    yield* createThread(outsider);
-    yield* joinGroup("11111111-1111-4111-8111-111111111111", outsider);
+    yield* createThread(outsider, "other-project");
     const code = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
       Effect.flip(effect).pipe(Effect.map((error) => error.code));
 
-    expect(yield* code(decisions.create({ ...proposal(threadId), scope: "group" }))).toBe("scope");
     const past = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
     expect(
       yield* code(decisions.create({ ...proposal(threadId), expiry: { kind: "date", at: past } })),
     ).toBe("expiry");
 
     const recorded = yield* decisions.create(proposal(threadId));
-    const otherGroup = (yield* decisions.list({ threadId: outsider })).scopes.find(
-      ({ scope }) => scope.kind === "group",
+    const otherProject = (yield* decisions.list({ threadId: outsider })).scopes.find(
+      ({ scope }) => scope.kind === "project",
     )!.scope;
-    expect(yield* code(decisions.confirm({ id: recorded.id, scope: otherGroup }))).toBe("scope");
+    expect(yield* code(decisions.confirm({ id: recorded.id, scope: otherProject }))).toBe("scope");
     expect(yield* code(decisions.withdraw({ id: recorded.id }))).toBe("state");
     yield* decisions.discard({ id: recorded.id });
     expect(yield* code(decisions.confirm({ id: recorded.id }))).toBe("state");
@@ -225,38 +226,36 @@ it.effect("rejects settling a decision twice, unknown scopes and past expiry dat
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("counts only the group's live threads, reaches its members and lapses on its date", () =>
+it.effect("offers no group scope, even to a group's thread, and lapses on its date", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
     const threadId = ThreadId.make("decision-group");
     const member = ThreadId.make("decision-member");
-    const nonMember = ThreadId.make("decision-non-member");
-    const archived = ThreadId.make("decision-archived-member");
-    const deleted = ThreadId.make("decision-deleted-member");
     const groupId = "22222222-2222-4222-8222-222222222222";
-    for (const id of [threadId, member, nonMember, archived, deleted]) yield* createThread(id);
-    for (const id of [threadId, member, archived, deleted]) yield* joinGroup(groupId, id);
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${archived}`;
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${deleted}`;
+    yield* createThread(threadId);
+    yield* createThread(member, "other-project");
+    for (const id of [threadId, member]) yield* joinGroup(groupId, id);
+
+    const { scopes } = yield* decisions.list({ threadId });
+    expect(scopes.map(({ scope }) => scope.kind)).toEqual(["thread", "project", "everywhere"]);
+    expect(
+      decodeConfirmInput({
+        id: "D-1",
+        scope: { kind: "group", groupId, label: "This thread" },
+      })._tag,
+    ).toBe("Failure");
 
     const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
     const recorded = yield* decisions.create({
       ...proposal(threadId),
-      scope: "group",
       expiry: { kind: "date", at },
     });
-    expect(recorded.scope).toEqual({ kind: "group", groupId, label: "Group 2" });
-    expect(
-      (yield* decisions.list({ threadId })).scopes.find(({ scope }) => scope.kind === "group")
-        ?.threadCount,
-    ).toBe(2);
-    yield* decisions.confirm({ id: recorded.id });
-    expect((yield* decisions.inForce(member)).map(({ id }) => id)).toEqual([recorded.id]);
-    expect(yield* decisions.inForce(nonMember)).toEqual([]);
+    yield* decisions.confirm({ id: recorded.id, scope: scopes[1]!.scope });
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([recorded.id]);
+    expect(yield* decisions.inForce(member)).toEqual([]);
 
     yield* TestClock.adjust("1 day");
-    expect(yield* decisions.inForce(member)).toEqual([]);
+    expect(yield* decisions.inForce(threadId)).toEqual([]);
     expect((yield* decisions.list({ threadId })).decisions[0]?.state).toBe("expired");
   }).pipe(Effect.provide(layer)),
 );

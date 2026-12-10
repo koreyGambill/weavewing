@@ -1,17 +1,9 @@
-import { GroupId, ProjectId, type DecisionScopeOption } from "@weave/contracts";
+import { ProjectId, type DecisionScopeOption } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decisionExpiryFromChoice, decisionWidenWarning } from "./decisionCard.logic";
 
 const thread: DecisionScopeOption = { scope: { kind: "thread" }, threadCount: 1 };
-const group: DecisionScopeOption = {
-  scope: {
-    kind: "group",
-    groupId: GroupId.make("11111111-1111-4111-8111-111111111111"),
-    label: "Faster CI runs",
-  },
-  threadCount: 5,
-};
 const project: DecisionScopeOption = {
   scope: { kind: "project", projectId: ProjectId.make("project"), label: "weavewing" },
   threadCount: 18,
@@ -19,13 +11,12 @@ const project: DecisionScopeOption = {
 
 describe("decisionWidenWarning", () => {
   it("asks once more only when the scope reaches further, counting the new threads", () => {
-    expect(decisionWidenWarning(group, project)).toBe(
-      "13 more threads will receive this once you confirm it. Widen anyway?",
+    expect(decisionWidenWarning(thread, project)).toBe(
+      "17 more threads will receive this once you confirm it. Widen anyway?",
     );
-    expect(decisionWidenWarning(thread, group)).toMatch(/^4 more threads/);
-    expect(decisionWidenWarning(project, group)).toBeNull();
-    expect(decisionWidenWarning(group, group)).toBeNull();
-    expect(decisionWidenWarning(group, { scope: { kind: "everywhere" }, threadCount: 5 })).toBe(
+    expect(decisionWidenWarning(project, thread)).toBeNull();
+    expect(decisionWidenWarning(project, project)).toBeNull();
+    expect(decisionWidenWarning(project, { scope: { kind: "everywhere" }, threadCount: 5 })).toBe(
       "Other threads will receive this once you confirm it. Widen anyway?",
     );
   });

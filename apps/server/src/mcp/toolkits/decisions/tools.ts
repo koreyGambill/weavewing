@@ -61,7 +61,7 @@ export const DecisionToolkit = Toolkit.make(
   Tool.make("decision_list", {
     ...common,
     description:
-      "List the decisions the user confirmed that apply to this thread, including ones made in other threads for its group, project or everywhere. Follow them.",
+      "List the decisions the user confirmed that apply to this thread, including ones made in other threads for its project or everywhere. Follow them.",
     success: Schema.Struct({ decisions: Schema.Array(ListedDecision) }),
   })
     .annotate(Tool.Readonly, true)

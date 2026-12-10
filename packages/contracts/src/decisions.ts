@@ -7,7 +7,6 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { GroupId } from "./groups.ts";
 
 /** An environment's decision number, D-1, D-2, ...; never given out again. */
 export const DecisionId = Schema.String.check(Schema.isPattern(/^D-[1-9]\d{0,8}$/));
@@ -17,13 +16,12 @@ export const DecisionText = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000
 /** The user's condition, quoted exactly as they wrote it. */
 export const DecisionCondition = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
 
-export const DecisionScopeKind = Schema.Literals(["thread", "group", "project", "everywhere"]);
+export const DecisionScopeKind = Schema.Literals(["thread", "project", "everywhere"]);
 export type DecisionScopeKind = typeof DecisionScopeKind.Type;
 
-/** Where a decision applies. `label` is the group or project name when the scope was chosen. */
+/** Where a decision applies. `label` is the project name when the scope was chosen. */
 export const DecisionScope = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("thread") }),
-  Schema.Struct({ kind: Schema.Literal("group"), groupId: GroupId, label: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("project"), projectId: ProjectId, label: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("everywhere") }),
 ]);
@@ -132,7 +130,7 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
       case "state":
         return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, only a confirmed one can be withdrawn, and a new decision can replace only one in force for its thread.";
       case "scope":
-        return "That scope is unavailable to this thread. A group scope needs the thread to belong to exactly one group.";
+        return "That scope is unavailable to this thread.";
       case "expiry":
         return "Enter an expiry date in the future.";
       case "storage":
@@ -141,13 +139,11 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
   }
 }
 
-/** The decision's scope as the user reads it: "This thread", a group or project name, or "Everywhere". */
+/** The decision's scope as the user reads it: "This thread", a project name, or "Everywhere". */
 export function decisionScopeLabel(scope: DecisionScope): string {
   switch (scope.kind) {
     case "thread":
       return "This thread";
-    case "group":
-      return scope.label;
     case "project":
       return `Project ${scope.label}`;
     case "everywhere":
@@ -157,9 +153,8 @@ export function decisionScopeLabel(scope: DecisionScope): string {
 
 const scopeReach: Record<DecisionScopeKind, number> = {
   thread: 0,
-  group: 1,
-  project: 2,
-  everywhere: 3,
+  project: 1,
+  everywhere: 2,
 };
 
 /** Whether `next` reaches further than `current`, which the user confirms once more. */
