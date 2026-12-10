@@ -691,6 +691,23 @@ describe("tool groups", () => {
     expect(moveToolEntry(sample, toolGroupEntryId(sample[1]!), "artifacts")).toBe(sample);
   });
 
+  it("steps over only the tools the rail and settings list show", () => {
+    const groups = defaultToolGroups();
+    const last = groups.at(-1)!.tools.at(-1)!;
+    expect(last).toBe("usage");
+    expect(stepTool(groups, last, 1)).toBe(groups);
+    const crossed = stepTool(groups, groups[1]!.tools.at(-1)!, 1);
+    expect(crossed[2]!.tools[0]).toBe(groups[1]!.tools.at(-1));
+  });
+
+  it("restores a flat order from before Waiting and Automations with both in their groups", () => {
+    const restored = restoreToolGroups(undefined, ["calendar", "inbox", "checklist", "usage"]);
+    expect(toolOrderOf(restored)).toEqual(expect.arrayContaining(["questions", "automations"]));
+    const groups = defaultToolGroups();
+    expect(groups[1]!.tools).toContain("questions");
+    expect(groups[2]!.tools).toContain("automations");
+  });
+
   it("steps tools and groups by one place without drag", () => {
     expect(ids(stepTool(sample, "details", -1))).toEqual([
       ["inbox", "checklist", "details"],

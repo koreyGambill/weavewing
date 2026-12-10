@@ -1166,7 +1166,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
   const groups = useToolSidebarStore((state) => state.toolGroups);
   const items = railItems(
     groups,
-    (id) => id !== "shortcut-reference" && !hidden.includes(id) && !unavailable.includes(id),
+    (id) => !hidden.includes(id) && !unavailable.includes(id),
     expanded,
   );
   const available = useRef<HTMLDivElement>(null);
@@ -1523,7 +1523,7 @@ function toolGroupName(groups: ReadonlyArray<ToolGroup>, index: number): string 
   const above = groups
     .slice(0, index)
     .flatMap((entry) => entry.tools)
-    .findLast((id) => id !== "shortcut-reference");
+    .at(-1);
   return above ? `Divider after ${viewDefinition(above).title}` : `Group ${index + 1}`;
 }
 
@@ -1554,9 +1554,7 @@ function ToolArrangement({
   const [editing, setEditing] = useState<{ group: string; field: GroupField } | null>(null);
   const arrange = (next: ReadonlyArray<ToolGroup>) =>
     dispatch({ type: "arrangeTools", groups: next });
-  const entries = toolArrangement(groups).filter(
-    (entry) => entry.kind === "group" || entry.id !== "shortcut-reference",
-  );
+  const entries = toolArrangement(groups);
   // One unlabelled group has nothing to arrange, so the list reads as plain tools.
   const grouped = groups.length > 1 || groups.some((group) => group.label || group.mark);
   const addGroup = (view?: ViewId) => {
@@ -1599,7 +1597,6 @@ function ToolArrangement({
             {entries.map((entry) => {
               const index = groups.indexOf(entry.group);
               if (entry.kind === "group") {
-                const shownTools = entry.group.tools.filter((id) => id !== "shortcut-reference");
                 return (
                   <Fragment key={entry.id}>
                     {grouped ? (
@@ -1626,7 +1623,7 @@ function ToolArrangement({
                             result.groups,
                             result.groups.indexOf(result.into),
                           );
-                          const moved = shownTools.map((id) => viewDefinition(id).title);
+                          const moved = entry.group.tools.map((id) => viewDefinition(id).title);
                           offerUndo(
                             `Deleted group ${toolGroupName(groups, index)}`,
                             moved.length > 0
@@ -1637,7 +1634,7 @@ function ToolArrangement({
                         }}
                       />
                     ) : null}
-                    {shownTools.length === 0 ? (
+                    {entry.group.tools.length === 0 ? (
                       <li className="ms-7 mb-1 flex h-8 items-center rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground">
                         Drag tools here
                       </li>

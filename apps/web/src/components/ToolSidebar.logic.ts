@@ -32,10 +32,13 @@ export type ViewId = ThreadViewId | GlobalViewId;
 /** The view picker's order: thread views, then the views that span threads. */
 export const VIEW_IDS: ReadonlyArray<ViewId> = [...THREAD_VIEW_IDS, ...GLOBAL_VIEW_IDS];
 
+// Settings, Tool settings and the shortcut reference have their own controls, not rail slots.
+const NOT_IN_RAIL: ReadonlyArray<ViewId> = ["settings", "shortcut-reference", "tool-settings"];
+
 const DEFAULT_TOOL_ORDER: ReadonlyArray<ViewId> = [
   "inbox",
   ...THREAD_VIEW_IDS,
-  ...GLOBAL_VIEW_IDS.filter((id) => id !== "inbox" && id !== "settings" && id !== "tool-settings"),
+  ...GLOBAL_VIEW_IDS.filter((id) => id !== "inbox" && !NOT_IN_RAIL.includes(id)),
 ];
 
 /** A run of tools in the side rail, set off by a divider that can carry a label and a mark. */
