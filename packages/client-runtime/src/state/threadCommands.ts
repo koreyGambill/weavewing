@@ -27,7 +27,6 @@ import {
   type UpdateThreadMetadataInput,
   archiveThread,
   cancelQueuedRun,
-  createThread,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -163,12 +162,6 @@ export function createThreadEnvironmentAtoms<R, E>(
       concurrency,
     }),
 
-    create: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:create",
-      execute: createThread,
-      scheduler,
-      concurrency,
-    }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
       execute: deleteThread,

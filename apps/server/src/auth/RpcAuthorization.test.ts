@@ -101,6 +101,17 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("never asks less of a thread.create dispatch than of any other dispatch", () => {
+    const dispatch = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
+    expect(requiredScopeForRpcMethod(dispatch)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(dispatch, { type: "thread.create" })).toContain(
+      requiredScopeForRpcMethod(dispatch),
+    );
+    expect(clientRpcRequiredScopes(dispatch, { type: "thread.transfer" })).toContain(
+      requiredScopeForRpcMethod(dispatch),
+    );
+  });
+
   it("lets read-only connections discover Xwing environments but not move threads into one", () => {
     for (const method of [
       WS_METHODS.xwingEnvironmentsList,

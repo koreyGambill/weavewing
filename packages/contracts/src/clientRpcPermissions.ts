@@ -166,7 +166,8 @@ export function clientRpcRequiredScopes(
     const type = (input as { type?: unknown } | undefined)?.type;
     if (type === "thread.transfer")
       return [AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
-    // The server's rule for every dispatch; guarded here so the start page can tell a reader.
+    // The server authorizes with this list too, so it must never ask less than the server's
+    // rule for every dispatch. Listed so the start page can tell a reader before sending.
     if (type === "thread.create") return [AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.threadsHandoffToWorktree) {
