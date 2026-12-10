@@ -19,6 +19,7 @@ import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
 import type { WorkTab } from "../components/ToolSidebar.logic";
+import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
@@ -177,6 +178,22 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     minWidthPx: 280,
     PickerCount: ChannelsMark,
     render: () => createElement(ChannelsView),
+  },
+  automations: {
+    id: "automations",
+    title: VIEW_TITLES.automations,
+    icon: VIEW_ICONS.automations,
+    about:
+      "Rules that act on their own: each runs an agent when its trigger fires, on a schedule, a webhook or an event such as a turn ending. See when each fires next and how its last run went, pause or edit it, run it now, and open its runs.",
+    scope: "global",
+    minWidthPx: 280,
+    page: "/view/$viewId",
+    render: ({ target }) =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES.automations, flush: true },
+        createElement(AutomationsTool, { threadRef: target.threadRef }),
+      ),
   },
   calendar: {
     id: "calendar",

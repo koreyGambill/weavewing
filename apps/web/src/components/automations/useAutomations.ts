@@ -93,11 +93,51 @@ export function useAutomationActions(environmentId: EnvironmentId) {
           input: { id: task.id, threadId: ThreadId.make(threadId), enabled },
         }),
       ),
-    runNow: (task: ScheduledTask) =>
-      act("Could not run automation", () => runNow({ environmentId, input: { id: task.id } })),
+    runNow: async (task: ScheduledTask) => {
+      const started = await act("Could not run automation", () =>
+        runNow({ environmentId, input: { id: task.id } }),
+      );
+      if (started) {
+        toastManager.add(stackedThreadToast({ type: "success", title: `Started ${task.title}` }));
+      }
+      return started;
+    },
     remove: (task: ScheduledTask) =>
       act("Could not delete automation", () => remove({ environmentId, input: { id: task.id } })),
   };
+}
+
+/** Deletes several automations at once, across environments, and reports how many it could not. */
+export function useClearAutomations() {
+  const [busy, setBusy] = useState(false);
+  const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, {
+    label: "automation clear",
+  });
+  const run = async (
+    rows: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly task: ScheduledTask }>,
+  ) => {
+    if (busy || rows.length === 0) return;
+    setBusy(true);
+    const results = await Promise.all(
+      rows.map(({ environmentId, task }) =>
+        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+          ? remove({ environmentId, input: { id: task.id } }).then(
+              (result) => result._tag === "Success" || isAtomCommandInterrupted(result),
+            )
+          : false,
+      ),
+    );
+    setBusy(false);
+    const failed = results.filter((cleared) => !cleared).length;
+    toastManager.add(
+      stackedThreadToast(
+        failed === 0
+          ? { type: "success", title: `Cleared ${rows.length} finished wakes` }
+          : { type: "error", title: `Could not clear ${failed} of ${rows.length} wakes` },
+      ),
+    );
+  };
+  return { busy, run };
 }
 
 export function useOpenThread() {

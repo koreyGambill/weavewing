@@ -1,0 +1,442 @@
+import { Tabs } from "@base-ui/react/tabs";
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
+import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
+
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { useProjects, useThreadShell } from "../../state/entities";
+import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import {
+  SideToolEmpty,
+  SideToolStrip,
+  SideToolTable,
+  SideToolTabs,
+  SideToolUtcToggle,
+  useSideToolPreferences,
+} from "../SideToolFrame";
+import { CheckedLabel, ToolFilterMenuTrigger } from "../ToolFilterMenuTrigger";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+} from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { AutomationDetail } from "./AutomationDetail";
+import { EnvironmentAutomationHistory } from "./AutomationHistory";
+import {
+  AUTOMATION_COLUMNS,
+  AUTOMATION_TABLE_CLASS,
+  AutomationRuleRow,
+  AutomationSectionRow,
+} from "./AutomationRuleRow";
+import { type AutomationListRow, automationList, isSpentOneOff } from "./automationsTool.logic";
+import type { AutomationStatusFilter } from "./automationsView.logic";
+import { useAutomationInventory, useDeletableEnvironments } from "./useAutomationInventory";
+import { automationRowKey, useClearAutomations, useThreadContext } from "./useAutomations";
+
+const ScheduledTaskEditorDialog = lazy(async () => ({
+  default: (await import("../settings/ScheduledTasksSettings")).ScheduledTaskEditorDialog,
+}));
+
+type AutomationsTab = "rules" | "runs";
+
+const STATUS_LABELS: Record<AutomationStatusFilter, string> = {
+  all: "All rules",
+  active: "On",
+  paused: "Paused",
+};
+
+function backToList(list: RefObject<HTMLDivElement | null>, rowKey: string | null) {
+  useThreadContextSidebarStore.getState().selectAutomation(null);
+  // Focus the row that opened the detail once the list has rendered again.
+  requestAnimationFrame(() => {
+    Array.from(list.current?.querySelectorAll<HTMLElement>("[data-automation-row]") ?? [])
+      .find((element) => element.dataset.automationRow === rowKey)
+      ?.focus();
+  });
+}
+
+/**
+ * The rules that act on their own: each with its trigger, the threads it reaches, how its last run
+ * went and when it fires next, then their run history.
+ */
+export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | null }) {
+  const thread = useThreadContext(threadRef);
+  const selection = useThreadContextSidebarStore((state) => state.automationSelection);
+  const scopeRef = useThreadContextSidebarStore((state) => state.automationThread);
+  const scopeContext = useThreadContext(scopeRef);
+  const scopeTitle = useThreadShell(scopeRef)?.title ?? null;
+  const connected = useConnectedEnvironmentIds();
+  const { environments } = useEnvironments();
+  const projects = useProjects();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<AutomationsTab>("rules");
+  const [runsFor, setRunsFor] = useState<{ environmentId: string; taskId: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<AutomationStatusFilter>("all");
+  const [showFinished, setShowFinished] = useState(false);
+  const [showOneOffs, setShowOneOffs] = useState(false);
+  const [editor, setEditor] = useState<{
+    environmentId: EnvironmentId;
+    task: ScheduledTask | null;
+  } | null>(null);
+  const utc = useSideToolPreferences((preferences) => preferences.utc);
+  const setUtc = useSideToolPreferences((preferences) => preferences.setUtc);
+  const nowMs = minuteTickMs(useNowMinute());
+  const listRef = useRef<HTMLDivElement>(null);
+  const inventory = useAutomationInventory(connected);
+  const deletable = useDeletableEnvironments(connected);
+  const clear = useClearAutomations();
+  const scoped =
+    scopeRef !== null && scopeContext !== null
+      ? { environmentId: scopeRef.environmentId, context: scopeContext }
+      : null;
+  const list = automationList(inventory.entries, { thread: scoped, filter: search, status, nowMs });
+  const newEnvironmentId = threadRef?.environmentId ?? connected[0];
+  const selectedKey =
+    selection === null ? null : automationRowKey(selection.environmentId, selection.taskId);
+  const spentOneOffs = list.oneOffs.filter(
+    (row) => isSpentOneOff(row.task, nowMs) && deletable.has(row.environmentId),
+  );
+  const filtering = search.trim() !== "" || status !== "all";
+  const finishedExpanded = showFinished || search.trim() !== "";
+  const oneOffsExpanded = showOneOffs || search.trim() !== "";
+  const multipleEnvironments = connected.length > 1;
+  const environmentLabels = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label] as const),
+  );
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the side panel, including after focus fell back to the page.
+  useEffect(() => {
+    if (selectedKey === null || tab !== "rules") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const inPanel = target === null || target === document.body;
+      if (!inPanel && !target?.closest("[data-side-area]")) return;
+      // Menus and dialogs close themselves first.
+      if (target?.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+      event.preventDefault();
+      backToList(listRef, selectedKey);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selectedKey, tab]);
+
+  const openNew = () => {
+    if (newEnvironmentId !== undefined) setEditor({ environmentId: newEnvironmentId, task: null });
+  };
+  const openSettings = () =>
+    void navigate({
+      to: "/settings/scheduled-tasks",
+      search: newEnvironmentId ? { environmentId: newEnvironmentId } : {},
+    });
+  const setScope = (on: boolean) =>
+    useThreadContextSidebarStore.getState().setAutomationThread(on ? threadRef : null);
+
+  const projectTitles = (environmentId: EnvironmentId) =>
+    new Map<ProjectId, string>(
+      projects
+        .filter((project) => project.environmentId === environmentId)
+        .map((project) => [project.id, project.title] as const),
+    );
+  const row = (model: AutomationListRow) => (
+    <AutomationRuleRow
+      key={automationRowKey(model.environmentId, model.task.id)}
+      row={model}
+      nowMs={nowMs}
+      utc={utc}
+      thread={scoped?.environmentId === model.environmentId ? scoped.context : null}
+      contextThreadId={
+        threadRef?.environmentId === model.environmentId ? thread?.threadId : undefined
+      }
+      projectTitles={projectTitles(model.environmentId)}
+      timeZone={inventory.timeZones.get(model.environmentId)}
+      environmentLabel={
+        multipleEnvironments ? (environmentLabels.get(model.environmentId) ?? null) : null
+      }
+      onOpen={() =>
+        useThreadContextSidebarStore
+          .getState()
+          .selectAutomation({ environmentId: model.environmentId, taskId: model.task.id })
+      }
+      onEdit={(task) => setEditor({ environmentId: model.environmentId, task })}
+    />
+  );
+
+  const empty =
+    list.rules.length === 0 &&
+    list.off.length === 0 &&
+    list.finished.length === 0 &&
+    list.oneOffs.length === 0;
+  const loading = inventory.entries.length === 0 && inventory.loading.length > 0;
+
+  const rules =
+    selection !== null ? (
+      <AutomationDetail
+        environmentId={selection.environmentId as EnvironmentId}
+        taskId={selection.taskId}
+        thread={scoped?.environmentId === selection.environmentId ? scoped.context : thread}
+        onBack={() => backToList(listRef, selectedKey)}
+        onEdit={(task) =>
+          setEditor({ environmentId: selection.environmentId as EnvironmentId, task })
+        }
+        onShowRuns={() => {
+          setRunsFor(selection);
+          setTab("runs");
+        }}
+      />
+    ) : (
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+        {scopeRef !== null ? (
+          <div className="flex min-w-0 px-2 pt-2">
+            <Badge variant="outline" size="control" className="min-w-0">
+              <span className="min-w-0 truncate">
+                This thread{scopeTitle ? `: ${scopeTitle}` : ""}
+              </span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="Show automations for every thread"
+                      onClick={() => setScope(false)}
+                    />
+                  }
+                >
+                  <XIcon />
+                </TooltipTrigger>
+                <TooltipPopup>Show automations for every thread</TooltipPopup>
+              </Tooltip>
+            </Badge>
+          </div>
+        ) : null}
+        {inventory.errors.map(({ environmentId, error }) => (
+          <p key={environmentId} role="alert" className="px-2 pt-2 text-destructive">
+            Could not load automations
+            {multipleEnvironments
+              ? ` on ${environmentLabels.get(environmentId) ?? "a server"}`
+              : ""}
+            : {error}
+          </p>
+        ))}
+        {connected.length === 0 ? (
+          <SideToolEmpty icon={<ZapIcon />}>
+            Connect to a server to see its automations.
+          </SideToolEmpty>
+        ) : loading ? (
+          <SideToolEmpty>Loading automations…</SideToolEmpty>
+        ) : empty && (filtering || scopeRef !== null) ? (
+          <SideToolEmpty>No automations match.</SideToolEmpty>
+        ) : empty ? (
+          <SideToolEmpty icon={<ZapIcon />}>
+            No automations yet. An automation is a rule you keep: a trigger, and what runs when it
+            fires.
+          </SideToolEmpty>
+        ) : (
+          <SideToolTable
+            label="Automations"
+            headings={AUTOMATION_COLUMNS}
+            className={AUTOMATION_TABLE_CLASS}
+          >
+            {list.rules.map(row)}
+            {list.off.length > 0 ? (
+              <AutomationSectionRow>
+                <span className="font-medium text-muted-foreground">Off for this thread</span>
+              </AutomationSectionRow>
+            ) : null}
+            {list.off.map(row)}
+            {list.finished.length > 0 ? (
+              <AutomationSectionRow>
+                <CollapsibleSectionHeader
+                  expanded={finishedExpanded}
+                  onClick={() => setShowFinished(!finishedExpanded)}
+                  disabled={search.trim() !== ""}
+                  accessory={<span>{list.finished.length}</span>}
+                >
+                  Finished
+                </CollapsibleSectionHeader>
+              </AutomationSectionRow>
+            ) : null}
+            {finishedExpanded ? list.finished.map(row) : null}
+            {list.oneOffs.length > 0 ? (
+              <AutomationSectionRow>
+                <CollapsibleSectionHeader
+                  expanded={oneOffsExpanded}
+                  onClick={() => setShowOneOffs(!oneOffsExpanded)}
+                  disabled={search.trim() !== ""}
+                  accessory={<span>{list.oneOffs.length}</span>}
+                >
+                  One-off wakes from agents
+                </CollapsibleSectionHeader>
+              </AutomationSectionRow>
+            ) : null}
+            {oneOffsExpanded && list.oneOffs.length > 0 ? (
+              <AutomationSectionRow>
+                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                  <span className="min-w-0 flex-1">
+                    Agents set these to wake themselves once. They are not rules you keep.
+                  </span>
+                  {spentOneOffs.length > 0 ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={clear.busy}
+                      onClick={() => void clear.run(spentOneOffs)}
+                    >
+                      Clear {spentOneOffs.length} finished
+                    </Button>
+                  ) : null}
+                </div>
+              </AutomationSectionRow>
+            ) : null}
+            {oneOffsExpanded ? list.oneOffs.map(row) : null}
+          </SideToolTable>
+        )}
+      </div>
+    );
+
+  return (
+    <Tabs.Root
+      value={tab}
+      onValueChange={(value) => setTab(value === "runs" ? "runs" : "rules")}
+      className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col text-xs"
+    >
+      <SideToolStrip
+        name="Automations"
+        views={
+          <SideToolTabs
+            label="Automations views"
+            value={tab}
+            onChange={(value) => setTab(value === "runs" ? "runs" : "rules")}
+            tabs={[
+              {
+                value: "rules",
+                label: "Rules",
+                count: list.rules.length + list.off.length,
+              },
+              { value: "runs", label: "Runs" },
+            ]}
+          />
+        }
+        search={
+          tab === "rules" && selection === null
+            ? { label: "Search automations", value: search, onChange: setSearch }
+            : null
+        }
+        filter={
+          tab === "rules" && selection === null ? (
+            <Menu>
+              <ToolFilterMenuTrigger
+                label="Filter automations"
+                tooltip={`${STATUS_LABELS[status]}${scopeRef !== null ? ", this thread" : ""}`}
+                active={status !== "all" || scopeRef !== null}
+              />
+              <MenuPopup align="end">
+                <MenuRadioGroup
+                  value={status}
+                  onValueChange={(value) => {
+                    if (value === "all" || value === "active" || value === "paused")
+                      setStatus(value);
+                  }}
+                >
+                  {(["all", "active", "paused"] as const).map((value) => (
+                    <MenuRadioItem key={value} value={value}>
+                      <CheckedLabel>{STATUS_LABELS[value]}</CheckedLabel>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+                <MenuSeparator />
+                <MenuCheckboxItem
+                  checked={scopeRef !== null}
+                  disabled={threadRef === null && scopeRef === null}
+                  onCheckedChange={setScope}
+                >
+                  Only this thread
+                </MenuCheckboxItem>
+              </MenuPopup>
+            </Menu>
+          ) : null
+        }
+        actions={
+          <>
+            <SideToolUtcToggle utc={utc} onChange={setUtc} />
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Automation settings"
+                    onClick={openSettings}
+                  />
+                }
+              >
+                <SettingsIcon />
+              </TooltipTrigger>
+              <TooltipPopup>Open automations in Settings</TooltipPopup>
+            </Tooltip>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={newEnvironmentId === undefined}
+              onClick={openNew}
+            >
+              <PlusIcon />
+              New
+            </Button>
+          </>
+        }
+        overflowActions={
+          <>
+            <MenuItem disabled={newEnvironmentId === undefined} onClick={openNew}>
+              New automation
+            </MenuItem>
+            <MenuCheckboxItem checked={utc} onCheckedChange={setUtc}>
+              Show times in UTC
+            </MenuCheckboxItem>
+            <MenuItem onClick={openSettings}>Open in Settings</MenuItem>
+          </>
+        }
+      />
+      {tab === "rules" ? (
+        rules
+      ) : (
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2.5">
+          {connected.length === 0 ? (
+            <SideToolEmpty>Connect to a server to see automation runs.</SideToolEmpty>
+          ) : null}
+          {connected.map((environmentId) => (
+            <EnvironmentAutomationHistory
+              key={`${environmentId}:${runsFor?.environmentId === environmentId ? runsFor.taskId : ""}`}
+              environmentId={environmentId}
+              grouped={multipleEnvironments}
+              initialTaskId={runsFor?.environmentId === environmentId ? runsFor.taskId : undefined}
+            />
+          ))}
+        </div>
+      )}
+      {editor ? (
+        <Suspense fallback={null}>
+          <ScheduledTaskEditorDialog
+            key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
+            initialEnvironmentId={editor.environmentId}
+            task={editor.task}
+            onClose={() => setEditor(null)}
+          />
+        </Suspense>
+      ) : null}
+    </Tabs.Root>
+  );
+}

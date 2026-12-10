@@ -158,7 +158,7 @@ export function SideToolTabs({
   onChange,
 }: {
   label: string;
-  tabs: ReadonlyArray<{ value: string; label: string; count: number }>;
+  tabs: ReadonlyArray<{ value: string; label: string; count?: number }>;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -175,7 +175,10 @@ export function SideToolTabs({
             value={tab.value}
             className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-accent data-active:text-foreground pointer-coarse:min-h-8"
           >
-            {tab.label} <span className="tabular-nums opacity-75">{tab.count}</span>
+            {tab.label}
+            {tab.count === undefined ? null : (
+              <span className="tabular-nums opacity-75">{tab.count}</span>
+            )}
           </Tabs.Tab>
         ))}
       </Tabs.List>
@@ -186,12 +189,13 @@ export function SideToolTabs({
               <Button
                 variant="outline"
                 size="sm"
-                aria-label={`${label}: ${selected?.label} ${selected?.count}`}
+                aria-label={`${label}: ${[selected?.label, selected?.count].filter((part) => part !== undefined).join(" ")}`}
               />
             }
           >
             <span className="truncate">
-              {selected?.label} {selected?.count}
+              {selected?.label}
+              {selected?.count === undefined ? null : ` ${selected.count}`}
             </span>
             <ChevronDownIcon />
           </MenuTrigger>
@@ -200,7 +204,8 @@ export function SideToolTabs({
               {tabs.map((tab) => (
                 <MenuRadioItem key={tab.value} value={tab.value} closeOnClick>
                   <CheckedLabel>
-                    {tab.label} {tab.count}
+                    {tab.label}
+                    {tab.count === undefined ? null : ` ${tab.count}`}
                   </CheckedLabel>
                 </MenuRadioItem>
               ))}

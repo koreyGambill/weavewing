@@ -1571,7 +1571,7 @@ function WebhookEndpointField({
   );
 }
 
-function ScheduledTaskEditorDialog({
+export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
   onClose,

@@ -14,9 +14,12 @@ const EMPTY_TASKS: ReadonlyArray<ScheduledTask> = [];
 export function EnvironmentAutomationHistory({
   environmentId,
   grouped,
+  initialTaskId,
 }: {
   environmentId: EnvironmentId;
   grouped: boolean;
+  /** The automation whose runs to show first; omitted shows every automation's. */
+  initialTaskId?: string | undefined;
 }) {
   const environment = useEnvironment(environmentId);
   const canListAll =
@@ -25,7 +28,7 @@ export function EnvironmentAutomationHistory({
   const inventory = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const [selection, setSelection] = useState<string | null>(null);
+  const [selection, setSelection] = useState<string | null>(initialTaskId ?? null);
   const tasks = inventory.data?.tasks ?? EMPTY_TASKS;
   const taskId = tasks.find((task) => task.id === selection)?.id;
   const items = [

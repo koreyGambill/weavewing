@@ -1,0 +1,221 @@
+import {
+  EnvironmentId,
+  ScheduledTaskId,
+  ScheduledTaskRunId,
+  ThreadId,
+  type ScheduledTask,
+  type ScheduledTaskRun,
+} from "@weave/contracts";
+import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+
+const state = vi.hoisted(() => ({
+  tasks: [] as unknown[],
+  runs: [] as unknown[],
+  toggle: vi.fn(),
+  run: vi.fn(),
+  remove: vi.fn(),
+  other: vi.fn(),
+  navigate: vi.fn(),
+}));
+
+vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  // Only permission atoms reach this hook in the tool once the state modules below are mocked.
+  useAtomValue: (() => true) as never,
+}));
+vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => state.navigate,
+}));
+vi.mock(import("../../state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useConnectedEnvironmentIds: () => [EnvironmentId.make("local")],
+  useEnvironments: (() => ({ environments: [] })) as never,
+  useEnvironment: () => null,
+}));
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useProjects: () => [],
+  useProject: () => null,
+  useThreadShell: () => null,
+  useQuietThreadShell: () => null,
+  useQuietThreadShells: () => [],
+}));
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/query"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentQuery: (() => ({
+    data: { tasks: state.tasks, runs: state.runs, hasMore: false },
+    error: null,
+    refresh: () => {},
+  })) as never,
+}));
+vi.mock(import("./useAutomationInventory"), () => ({
+  useAutomationInventory: (() => ({
+    entries: state.tasks.map((task) => ({ environmentId: "local", task })),
+    timeZones: new Map(),
+    loading: [],
+    errors: [],
+  })) as never,
+  useDeletableEnvironments: () => new Set([EnvironmentId.make("local")]),
+}));
+vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
+  const { serverEnvironment } = await import("../../state/server");
+  return {
+    ...(await importOriginal()),
+    useAtomCommand: ((command: unknown) =>
+      command === serverEnvironment.setScheduledTaskEnabled
+        ? state.toggle
+        : command === serverEnvironment.runScheduledTaskNow
+          ? state.run
+          : command === serverEnvironment.deleteScheduledTask
+            ? state.remove
+            : state.other) as never,
+  };
+});
+vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
+  ScheduledTaskEditorDialog: (({ task }: { task: ScheduledTask | null }) => (
+    <div role="dialog" aria-label="Automation editor">
+      {task === null ? "New automation" : `Editing ${task.title}`}
+    </div>
+  )) as never,
+}));
+
+import { render } from "../../../test/render";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { AutomationsTool } from "./AutomationsTool";
+
+const NOW = Date.parse("2026-12-09T12:00:00.000Z");
+const iso = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
+
+const task = (id: string, fields: Partial<Record<keyof ScheduledTask, unknown>>) =>
+  ({
+    id: ScheduledTaskId.make(id),
+    title: id,
+    prompt: `What ${id} does.`,
+    enabled: true,
+    projectId: "project",
+    threadId: null,
+    createdBy: "user",
+    schedule: { type: "interval", everyMs: 3_600_000 },
+    modelSelection: { instanceId: "codex", model: "gpt-5" },
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+    ...fields,
+  }) as ScheduledTask;
+
+function setup() {
+  state.tasks = [
+    task("Nightly gate", { nextRunAt: iso(600), lastRunAt: iso(-420), lastRunStatus: "failed" }),
+    task("Name new threads", { schedule: { type: "event", event: "thread_created" } }),
+    task("Idle check-in", { nextRunAt: iso(18) }),
+    task("Wake after landing", {
+      createdBy: "agent",
+      schedule: { type: "once", runAt: iso(-60) },
+      lastRunAt: iso(-60),
+      lastRunStatus: "succeeded",
+    }),
+  ];
+  state.runs = [
+    {
+      id: ScheduledTaskRunId.make("run-1"),
+      taskId: ScheduledTaskId.make("Idle check-in"),
+      startedAt: iso(-30),
+      endedAt: iso(-29),
+      status: "quiet",
+      trigger: { type: "schedule", summary: "Every hour" },
+      threadId: ThreadId.make("thread"),
+      messageId: null,
+      notifications: [],
+      error: null,
+    } satisfies Partial<ScheduledTaskRun> as unknown,
+  ];
+  for (const spy of [state.toggle, state.run, state.remove, state.other]) {
+    spy.mockReset().mockResolvedValue({ _tag: "Success" });
+  }
+  useThreadContextSidebarStore.setState({ automationSelection: null, automationThread: null });
+  return vi.spyOn(Date, "now").mockReturnValue(NOW);
+}
+
+// Escape leaves the detail only from inside the side panel.
+const Host = () => (
+  <div data-side-area>
+    <AutomationsTool threadRef={null} />
+  </div>
+);
+
+// Browser tests load no stylesheet, so sized controls such as switches have no box to hit.
+const click = async (locator: { element: () => Element }) => {
+  await expect.element(locator as never).toBeEnabled();
+  (locator.element() as HTMLElement).click();
+};
+
+const titles = () =>
+  Array.from(document.querySelectorAll<HTMLElement>("[data-automation-row]")).map(
+    (row) => row.querySelector("span")?.textContent,
+  );
+
+it("lists rules soonest first and keeps agents' one-off wakes collapsed apart", async () => {
+  using _now = setup();
+  await using screen = await render(<Host />);
+  await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
+  expect(titles()).toEqual(["Idle check-in", "Nightly gate", "Name new threads"]);
+  expect(screen.getByText(/^Failed \d+[mhd] ago$/).elements().length).toBeGreaterThan(0);
+
+  await click(screen.getByRole("button", { name: /One-off wakes from agents/ }));
+  expect(titles()).toContain("Wake after landing");
+  await click(screen.getByRole("button", { name: "Clear 1 finished" }));
+  expect(state.remove).toHaveBeenCalledWith({
+    environmentId: "local",
+    input: { id: "Wake after landing" },
+  });
+});
+
+it("pauses, runs, edits and deletes a rule from its row", async () => {
+  using _now = setup();
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("switch", { name: "Pause Nightly gate" }));
+  expect(state.toggle).toHaveBeenCalledWith({
+    environmentId: "local",
+    input: { id: "Nightly gate", enabled: false },
+  });
+  await click(screen.getByRole("button", { name: "Run Nightly gate now" }));
+  expect(state.run).toHaveBeenCalledWith({ environmentId: "local", input: { id: "Nightly gate" } });
+
+  await click(screen.getByRole("button", { name: "Actions for Nightly gate" }));
+  await click(page.getByRole("menuitem", { name: "Edit" }));
+  await expect
+    .element(page.getByRole("dialog", { name: "Automation editor" }))
+    .toHaveTextContent("Editing Nightly gate");
+
+  await click(screen.getByRole("button", { name: "Actions for Name new threads" }));
+  await click(page.getByRole("menuitem", { name: "Delete" }));
+  expect(state.remove).toHaveBeenCalledWith({
+    environmentId: "local",
+    input: { id: "Name new threads" },
+  });
+});
+
+it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
+  using _now = setup();
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await expect.element(screen.getByRole("heading", { name: "Idle check-in" })).toBeInTheDocument();
+  await expect.element(screen.getByText("What Idle check-in does.")).toBeInTheDocument();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toHaveFocus();
+
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await click(screen.getByRole("button", { name: "All runs" }));
+  await expect
+    .element(screen.getByRole("combobox", { name: "Filter runs by automation" }))
+    .toHaveTextContent("Idle check-in");
+});

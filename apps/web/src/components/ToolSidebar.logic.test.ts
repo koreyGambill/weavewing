@@ -125,7 +125,7 @@ describe("side area", () => {
         toolOrder: ["alerts", "waiting", "checklist", "automations", "inbox", "calendar"],
       }).toolGroups,
     );
-    expect(order.slice(0, 3)).toEqual(["inbox", "checklist", "calendar"]);
+    expect(order.slice(0, 4)).toEqual(["inbox", "checklist", "automations", "calendar"]);
   });
 
   it("returns a floated tool to the still-open side panel", () => {
@@ -211,6 +211,7 @@ describe("side area", () => {
       "links",
       "details",
       "inbox",
+      "automations",
       "calendar",
       "throughput",
       "work-map",
@@ -451,7 +452,7 @@ describe("side area", () => {
     ["details", { view: "details" }],
     ["environments", { view: "details", section: "details:environments" }],
     ["inspect", { view: "details", section: "details:inspect" }],
-    ["automations", { view: "calendar" }],
+    ["automations", { view: "automations" }],
     ["waiting", { view: "inbox" }],
     ["inbox", { view: "inbox" }],
     ["calendar", { view: "calendar" }],

@@ -81,7 +81,9 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                 collapsedSections: state.collapsedSections.filter((entry) => entry !== section),
               }
             : {}),
-          ...(view === "calendar" ? { automationThread: target.thread ?? null } : {}),
+          ...(view === "calendar" || view === "automations"
+            ? { automationThread: target.thread ?? null }
+            : {}),
           ...(view === "artifacts"
             ? {
                 artifactSelection: target.artifactId

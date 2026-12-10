@@ -14,6 +14,7 @@ const THREAD_VIEW_IDS = [
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
   "inbox",
+  "automations",
   "calendar",
   "throughput",
   "work-map",
@@ -388,6 +389,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   links: "Links",
   details: "Details",
   inbox: "Feed",
+  automations: "Automations",
   calendar: "Calendar",
   throughput: "Throughput",
   "work-map": "Work",
@@ -623,8 +625,6 @@ const RETIRED_VIEWS: Partial<
   marks: { view: "links", section: "links:links" },
   ticket: { view: "links", section: "links:links" },
   context: { view: "details", section: "details:inspect" },
-  // Automations moved into the Calendar view.
-  automations: { view: "calendar" },
   // Status sources were removed; their alerts landed in the inbox.
   status: { view: "inbox" },
   // Alerts and Waiting on you merged into the Inbox as tabs.

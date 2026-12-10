@@ -81,6 +81,13 @@ export function AutomationsView({ threadRef }: { threadRef: ScopedThreadRef | nu
         taskId={selection.taskId}
         thread={thread}
         onBack={() => backToList(listRef, selectedKey)}
+        onEdit={(task) =>
+          void navigate({
+            to: "/settings/scheduled-tasks",
+            search: { environmentId: selection.environmentId as EnvironmentId, taskId: task.id },
+          })
+        }
+        onShowRuns={() => setView("history")}
       />
     );
   }

@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import {
   automationAppliesTo,
   automationOffForThread,
@@ -12,10 +11,10 @@ import {
   scheduledTaskThreadMode,
 } from "@weave/contracts";
 import { formatModelSlugName } from "@weave/shared/model";
-import { ArrowLeftIcon, MoreHorizontalIcon } from "lucide-react";
+import { ArrowLeftIcon, MoreHorizontalIcon, PencilIcon, PlayIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useProject, useProjects, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
@@ -24,8 +23,8 @@ import { SectionHeading } from "../ThreadToolViews";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AutomationRunList } from "./AutomationRunList";
+import { automationScopeLabel } from "./automationsTool.logic";
 import { automationHomeThread, THREAD_MODE_LABELS } from "./automationsView.logic";
 import { useAutomationActions, useOpenThread } from "./useAutomations";
 
@@ -34,11 +33,16 @@ export function AutomationDetail({
   taskId,
   thread,
   onBack,
+  onEdit,
+  onShowRuns,
 }: {
   environmentId: EnvironmentId;
   taskId: string;
   thread: AutomationThreadContext | null;
   onBack: () => void;
+  onEdit: (task: ScheduledTask) => void;
+  /** Opens this automation's full run history. */
+  onShowRuns: () => void;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
@@ -65,11 +69,15 @@ export function AutomationDetail({
           timeZone={query.data?.timeZone}
           thread={thread}
           onBack={onBack}
+          onEdit={onEdit}
+          onShowRuns={onShowRuns}
         />
       )}
     </div>
   );
 }
+
+const RECENT_RUNS = 5;
 
 function AutomationDetailBody({
   environmentId,
@@ -77,15 +85,18 @@ function AutomationDetailBody({
   timeZone,
   thread,
   onBack,
+  onEdit,
+  onShowRuns,
 }: {
   environmentId: EnvironmentId;
   task: ScheduledTask;
   timeZone: string | undefined;
   thread: AutomationThreadContext | null;
   onBack: () => void;
+  onEdit: (task: ScheduledTask) => void;
+  onShowRuns: () => void;
 }) {
   const actions = useAutomationActions(environmentId);
-  const navigate = useNavigate();
   const openThread = useOpenThread();
   const project = useProject(scopeProjectRef(environmentId, ProjectId.make(task.projectId)));
   const boundShell = useQuietThreadShell(
@@ -107,10 +118,20 @@ function AutomationDetailBody({
   const home = automationHomeThread(task, runList);
   const perThread = thread !== null && automationAppliesTo(task, thread) === "event";
   const offHere = perThread && automationOffForThread(task, thread.threadId);
+  const projects = useProjects();
   const scopeLabel =
-    task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
-      ? (boundShell?.title ?? "One thread")
-      : `in ${project?.title ?? "its project"}`;
+    task.schedule.type === "event"
+      ? automationScopeLabel(task, {
+          contextThreadId: thread?.threadId,
+          projectTitles: new Map(
+            projects
+              .filter((entry) => entry.environmentId === environmentId)
+              .map((entry) => [entry.id, entry.title] as const),
+          ),
+        })
+      : task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
+        ? (boundShell?.title ?? "One thread")
+        : (project?.title ?? "Its project");
   return (
     <div className="space-y-3">
       <div className="flex min-w-0 items-center gap-1">
@@ -147,32 +168,16 @@ function AutomationDetailBody({
             <MoreHorizontalIcon />
           </MenuTrigger>
           <MenuPopup align="end">
-            {task.schedule.type === "webhook" ? null : (
-              <MenuItem
-                disabled={task.lastRunStatus === "running"}
-                onClick={() => void actions.runNow(task)}
-              >
-                Run now
-              </MenuItem>
-            )}
-            <MenuItem
-              onClick={() =>
-                void navigate({
-                  to: "/settings/scheduled-tasks",
-                  search: { environmentId, taskId: task.id },
-                })
-              }
-            >
-              Edit
-            </MenuItem>
             {perThread ? (
-              <MenuItem
-                onClick={() => void actions.setThreadEnabled(task, thread.threadId, offHere)}
-              >
-                {offHere ? "On for this thread" : "Off for this thread"}
-              </MenuItem>
+              <>
+                <MenuItem
+                  onClick={() => void actions.setThreadEnabled(task, thread.threadId, offHere)}
+                >
+                  {offHere ? "On for this thread" : "Off for this thread"}
+                </MenuItem>
+                <MenuSeparator />
+              </>
             ) : null}
-            <MenuSeparator />
             <MenuItem
               variant="destructive"
               onClick={() =>
@@ -186,22 +191,55 @@ function AutomationDetailBody({
           </MenuPopup>
         </Menu>
       </div>
-      <Tooltip>
-        <TooltipTrigger
-          render={<h3 className="line-clamp-2 break-words text-sm font-medium text-foreground" />}
+      <h3 className="break-words text-sm font-medium text-foreground">{task.title}</h3>
+      <div className="flex flex-wrap gap-1.5">
+        {task.schedule.type === "webhook" ? null : (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!actions.canOperate || actions.busy || task.lastRunStatus === "running"}
+            onClick={() => void actions.runNow(task)}
+          >
+            <PlayIcon />
+            {task.lastRunStatus === "running" ? "Running" : "Run now"}
+          </Button>
+        )}
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!actions.canOperate || actions.busy}
+          onClick={() => onEdit(task)}
         >
-          {task.title}
-        </TooltipTrigger>
-        <TooltipPopup>{task.title}</TooltipPopup>
-      </Tooltip>
-      <dl className="space-y-0.5 text-muted-foreground [&_dd]:break-words [&_dt]:sr-only">
-        <dt>Trigger and scope</dt>
-        <dd>
-          {scheduleLabel(task.schedule, timeZone, task.nextRunAt)} · {scopeLabel}
-        </dd>
-        <dt>Model</dt>
+          <PencilIcon />
+          Edit
+        </Button>
+        {home !== null ? (
+          <>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void openThread(environmentId, home)}
+            >
+              Open thread
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void openThread(environmentId, home, true)}
+            >
+              Message…
+            </Button>
+          </>
+        ) : null}
+      </div>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 [&_dd]:break-words [&_dt]:text-muted-foreground">
+        <dt>When</dt>
+        <dd>{scheduleLabel(task.schedule, timeZone, task.nextRunAt)}</dd>
+        <dt>Where</dt>
+        <dd>{scopeLabel}</dd>
+        <dt>Agent</dt>
         <dd>{formatModelSlugName(task.modelSelection.model)}</dd>
-        <dt>Thread mode</dt>
+        <dt>Runs in</dt>
         <dd>{THREAD_MODE_LABELS[scheduledTaskThreadMode(task)]}</dd>
         {!task.enabled || offHere || task.blockedByPolicy !== undefined ? (
           <>
@@ -210,25 +248,17 @@ function AutomationDetailBody({
           </>
         ) : null}
       </dl>
+      <section aria-label="What it does" className="space-y-1">
+        <SectionHeading>What it does</SectionHeading>
+        <p className="whitespace-pre-wrap break-words rounded-md border bg-muted/30 px-2 py-1.5">
+          {task.prompt}
+        </p>
+      </section>
       {task.lastRunError ? (
         <p className="break-words text-destructive">{task.lastRunError}</p>
       ) : null}
-      {home !== null ? (
-        <div className="flex flex-wrap gap-1.5">
-          <Button size="xs" variant="outline" onClick={() => void openThread(environmentId, home)}>
-            Open thread
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => void openThread(environmentId, home, true)}
-          >
-            Message…
-          </Button>
-        </div>
-      ) : null}
-      <section className="space-y-1" aria-label="Runs">
-        <SectionHeading>Runs</SectionHeading>
+      <section className="space-y-1" aria-label="Recent runs">
+        <SectionHeading>Recent runs</SectionHeading>
         {runs.error !== null ? (
           <p className="text-destructive">Could not load runs: {runs.error}</p>
         ) : runs.data === null ? (
@@ -236,12 +266,13 @@ function AutomationDetailBody({
         ) : runList.length === 0 ? (
           <p className="text-muted-foreground">No runs yet.</p>
         ) : (
-          <AutomationRunList
-            environmentId={environmentId}
-            runs={runList}
-            hasMore={runs.data.hasMore}
-          />
+          <AutomationRunList environmentId={environmentId} runs={runList.slice(0, RECENT_RUNS)} />
         )}
+        {runList.length > 0 ? (
+          <Button size="xs" variant="ghost" onClick={onShowRuns}>
+            All runs
+          </Button>
+        ) : null}
       </section>
     </div>
   );
