@@ -497,6 +497,8 @@ export const OrchestrationV2SubagentCapabilities = Schema.Struct({
 export type OrchestrationV2SubagentCapabilities = typeof OrchestrationV2SubagentCapabilities.Type;
 
 export const OrchestrationV2ContextCapabilities = Schema.Struct({
+  // The adapter carries the owner's channel notes itself, so the turn starter leaves them out.
+  deliversChannelGuidance: Schema.optional(Schema.Boolean),
   acceptsSystemContext: Schema.Boolean,
   acceptsDeveloperContext: Schema.Boolean,
   acceptsSyntheticUserContext: Schema.Boolean,

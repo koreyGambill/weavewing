@@ -126,9 +126,6 @@ export const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
   cursor: "explicit-compact",
 };
 
-/** Drivers whose adapters deliver channel guidance through their own context channels. */
-const NATIVE_CHANNEL_GUIDANCE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
-
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
   {
@@ -1197,11 +1194,11 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
-      // Other drivers get the owner's notes inline on each prompted turn, as Claude and Codex
-      // get them on each prompt, and only where the Weave tools the notes name are attached.
+      // Adapters without their own channel for the owner's notes get them inline, and only where
+      // the Weave tools the notes name are attached.
       const channelGuidance =
         mcpSession === undefined ||
-        NATIVE_CHANNEL_GUIDANCE_DRIVERS.has(session.driver) ||
+        session.providerSession.capabilities.context.deliversChannelGuidance === true ||
         isDelegatedAppThread(projection.thread)
           ? ""
           : yield* readChannelGuidance(notifications);

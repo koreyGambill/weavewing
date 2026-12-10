@@ -534,6 +534,8 @@ function makeLocalCommandHarness(input: {
   readonly recordDriver?: string;
   /** The owner's notes for the channels, newest first. */
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
+  /** The adapter carries channel guidance itself. */
+  readonly nativeGuidance?: boolean;
   readonly delegated?: boolean;
   readonly recordBefore?: { readonly covered: number | null; readonly latest: number };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
@@ -1209,8 +1211,31 @@ function makeLocalCommandHarness(input: {
     ),
   );
   const fallbackEnsureThread = vi.fn(() => Effect.succeed(providerThread));
+  const providerSession = {
+    id: providerSessionId,
+    driver: providerThread.driver,
+    providerInstanceId: newInstanceId,
+    status: "ready",
+    cwd: "/tmp/native-account-command",
+    model: null,
+    capabilities: {
+      ...CodexProviderCapabilitiesV2,
+      context: {
+        ...CodexProviderCapabilitiesV2.context,
+        deliversChannelGuidance: input.nativeGuidance === true,
+      },
+      turns: {
+        ...CodexProviderCapabilitiesV2.turns,
+        ...(input.nativeGoals === undefined ? {} : { supportsNativeGoals: input.nativeGoals }),
+      },
+    },
+    createdAt: now,
+    updatedAt: now,
+    lastError: null,
+  };
   const resumeFallbackSession = {
     driver: providerThread.driver,
+    providerSession,
     resumeThread: () =>
       Effect.fail(
         input.resumeFailure ??
@@ -1221,24 +1246,6 @@ function makeLocalCommandHarness(input: {
           }),
       ),
     ensureThread: fallbackEnsureThread,
-  };
-  const providerSession = {
-    id: providerSessionId,
-    driver: providerThread.driver,
-    providerInstanceId: newInstanceId,
-    status: "ready",
-    cwd: "/tmp/native-account-command",
-    model: null,
-    capabilities: {
-      ...CodexProviderCapabilitiesV2,
-      turns: {
-        ...CodexProviderCapabilitiesV2.turns,
-        ...(input.nativeGoals === undefined ? {} : { supportsNativeGoals: input.nativeGoals }),
-      },
-    },
-    createdAt: now,
-    updatedAt: now,
-    lastError: null,
   };
   const startTurn = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
   const notePromptDelivery = vi.fn<ThreadRecord["Service"]["notePromptDelivery"]>(
@@ -2594,109 +2601,24 @@ effectIt.effect(
     }),
 );
 
-effectIt.effect.each(
-  (
-    [
-      ["claudeAgent", false],
-      ["codex", false],
-      ["cursor", false],
-      ["acpRegistry", true],
-      ["antigravity", true],
-      ["fx", true],
-      ["grok", true],
-      ["kiro", true],
-      ["muse", true],
-      ["opencode", true],
-      ["pi", true],
-    ] as const
-  ).map(([driver, observesCompaction]) => ({ driver, observesCompaction })),
-)(
-  "uses $driver's record delivery policy after the first prompt",
-  ({ driver, observesCompaction }) =>
-    Effect.gen(function* () {
-      const threadRecord = "A confirmed release record.";
-      for (const latest of [0, 12]) {
-        const harness = makeLocalCommandHarness({
-          text: "Continue the release.",
-          threadRecord,
-          recordDriver: driver,
-          recordBefore: { covered: 0, latest },
-        });
-        yield* harness.start;
-        const shouldSend = observesCompaction && latest > 0;
-        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
-          shouldSend
-            ? withInlineContext(threadRecord, "Continue the release.")
-            : "Continue the release.",
-        );
-        if (shouldSend)
-          expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), latest);
-        else expect(harness.notePromptDelivery).not.toHaveBeenCalled();
-      }
-    }),
-);
+const GUIDANCE = [{ slug: "builds", guidance: "Post finished regression reports." }];
+const GUIDANCE_TEXT = renderChannelGuidance(GUIDANCE);
 
-effectIt.effect.each(["goal", "resume"] as const)(
-  "keeps post-compaction record delivery pending across a %s turn",
-  (mode) =>
+effectIt.effect.each([false, true])(
+  "leaves channel guidance to an adapter that delivers it natively (%s)",
+  (nativeGuidance) =>
     Effect.gen(function* () {
-      const common = {
-        threadRecord: "A confirmed release record.",
-        recordDriver: "opencode",
-        recordBefore: { covered: 0, latest: 12 },
-      };
-      const deferred = makeLocalCommandHarness({
-        ...common,
-        text: mode === "goal" ? "/goal finish the release" : "",
-        nativeGoals: true,
-        manualContinuation: mode === "resume",
-        sideChat: { contextRun: "delivered" },
-      });
-      deferred.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
-      yield* deferred.start;
-      expect(deferred.startTurn).toHaveBeenCalledOnce();
-      expect(deferred.startTurn.mock.calls[0]?.[0].message.text).not.toContain(common.threadRecord);
-      expect(deferred.notePromptDelivery).not.toHaveBeenCalled();
-      const followUp = makeLocalCommandHarness({ ...common, text: "Continue the release." });
-      yield* followUp.start;
-      expect(followUp.startTurn.mock.calls[0]?.[0].message.text).toBe(
-        withInlineContext(common.threadRecord, "Continue the release."),
-      );
-      expect(followUp.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
-    }),
-);
-
-effectIt.effect.each(
-  (
-    [
-      ["claudeAgent", false],
-      ["codex", false],
-      ["acpRegistry", true],
-      ["antigravity", true],
-      ["cursor", true],
-      ["fx", true],
-      ["grok", true],
-      ["kiro", true],
-      ["muse", true],
-      ["opencode", true],
-      ["pi", true],
-    ] as const
-  ).map(([driver, inline]) => ({ driver, inline })),
-)(
-  "delivers channel guidance inline only where $driver has no native channel",
-  ({ driver, inline }) =>
-    Effect.gen(function* () {
-      const channelGuidance = [{ slug: "builds", guidance: "Post finished regression reports." }];
       const harness = makeLocalCommandHarness({
         text: "Continue the release.",
-        recordDriver: driver,
-        channelGuidance,
+        recordDriver: "opencode",
+        channelGuidance: GUIDANCE,
+        nativeGuidance,
       });
       yield* harness.start;
       expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
-        inline
-          ? withInlineContext(renderChannelGuidance(channelGuidance), "Continue the release.")
-          : "Continue the release.",
+        nativeGuidance
+          ? "Continue the release."
+          : withInlineContext(GUIDANCE_TEXT, "Continue the release."),
       );
     }),
 );

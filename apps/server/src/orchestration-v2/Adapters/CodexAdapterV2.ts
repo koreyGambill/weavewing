@@ -340,6 +340,7 @@ export const CodexProviderCapabilitiesV2 = {
     canForkSubagentThread: true,
   },
   context: {
+    deliversChannelGuidance: true,
     acceptsSystemContext: true,
     acceptsDeveloperContext: true,
     acceptsSyntheticUserContext: true,

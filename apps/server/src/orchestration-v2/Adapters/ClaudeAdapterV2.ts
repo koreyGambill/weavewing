@@ -612,6 +612,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     canForkSubagentThread: false,
   },
   context: {
+    deliversChannelGuidance: true,
     acceptsSystemContext: true,
     acceptsDeveloperContext: true,
     acceptsSyntheticUserContext: true,
