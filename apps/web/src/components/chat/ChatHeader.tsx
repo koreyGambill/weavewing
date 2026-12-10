@@ -47,6 +47,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { useDockedToolClearanceRef } from "../dockedToolClearance";
 import {
   ThreadRelationshipAction,
   ThreadRelationshipChip,
@@ -120,6 +121,7 @@ export const ChatHeader = memo(function ChatHeader({
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const dockedToolClearanceRef = useDockedToolClearanceRef();
   const [renaming, setRenaming] = useState<{
     threadId: ThreadId;
     environmentId: EnvironmentId;
@@ -236,6 +238,7 @@ export const ChatHeader = memo(function ChatHeader({
         !compact && "thread-header-controls-clearance",
         !compact && !rightPanelOpen && "thread-header-controls-clearance-wide",
       )}
+      ref={dockedToolClearanceRef}
       data-docked-tool-clearance
       onContextMenu={handleHeaderContextMenu}
     >

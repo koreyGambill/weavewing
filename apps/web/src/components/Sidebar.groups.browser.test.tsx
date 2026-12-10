@@ -510,6 +510,26 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     expect(clearance()).toBeCloseTo(collapsedClearance);
     header.style.removeProperty("min-width");
   });
+  // Streaming chat output adds subtrees constantly; the docked panel must not scan each one.
+  const querySelector = vi.spyOn(Element.prototype, "querySelector");
+  const matches = vi.spyOn(Element.prototype, "matches");
+  using _spies = {
+    [Symbol.dispose]: () => {
+      querySelector.mockRestore();
+      matches.mockRestore();
+    },
+  };
+  const streamed = document.createElement("div");
+  streamed.append(document.createElement("p"));
+  header.closest("[data-tool-sidebar-layout]")!.append(streamed);
+  // Mutation observer callbacks run in the microtask queued by the append.
+  await Promise.resolve();
+  streamed.remove();
+  await Promise.resolve();
+  const scanned = [...querySelector.mock.calls, ...matches.mock.calls].filter(([selector]) =>
+    selector.includes("data-docked-tool-clearance"),
+  );
+  expect(scanned).toEqual([]);
   await chip.click();
   await expect
     .element(page.getByRole("menuitem", { name: "Also here" }))

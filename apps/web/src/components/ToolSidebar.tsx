@@ -166,6 +166,11 @@ import { Switch } from "./ui/switch";
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
+  createDockedToolClearanceTargets,
+  DockedToolClearanceContext,
+  type DockedToolClearanceTargets,
+} from "./dockedToolClearance";
+import {
   WorkspaceContentVisible,
   WorkspaceTitlebarControlsHost,
   WorkspaceTitlebarHost,
@@ -175,7 +180,6 @@ import {
 export const SIDE_AREA_SETTLE_MS = 250;
 const SIDE_AREA_COVER_VARIABLE = "--side-area-cover-right";
 const DOCKED_TOOL_CLEARANCE = "--docked-tool-clearance";
-const DOCKED_TOOL_TARGET = "[data-docked-tool-clearance]";
 /** The strip's width with icons only, and with each view's name beside its icon. */
 const STRIP_WIDTH_PX = 34;
 const EXPANDED_STRIP_WIDTH_PX = 176;
@@ -284,6 +288,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const isWide = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const [titlebarHost, setTitlebarHost] = useState<HTMLElement | null>(null);
   const [titlebarControlsHost, setTitlebarControlsHost] = useState<HTMLElement | null>(null);
+  const [clearanceTargets] = useState(createDockedToolClearanceTargets);
   const floating = useToolSidebarStore((state) => state.floating) && isWide;
   const shortcut = shortcutLabelForCommand(keybindings, "toolSidebar.toggle");
   const { active: animatePanel, durationMs } = usePanelAnimationSettings();
@@ -454,7 +459,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         <WorkspaceContentVisible value={!coversContent}>
           <WorkspaceTitlebarHost value={titlebarHost}>
             <WorkspaceTitlebarControlsHost value={titlebarControlsHost}>
-              {children}
+              <DockedToolClearanceContext value={clearanceTargets}>
+                {children}
+              </DockedToolClearanceContext>
             </WorkspaceTitlebarControlsHost>
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
@@ -506,6 +513,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           fullWidth={availableWidth - panelStripWidth}
           maximizedWidth={document.documentElement.clientWidth - panelStripWidth}
           besideStrip={panelStripWidth > 0}
+          clearanceTargets={clearanceTargets}
         />
       ) : null}
     </div>
@@ -524,6 +532,7 @@ function SideArea({
   fullWidth,
   maximizedWidth,
   besideStrip,
+  clearanceTargets,
 }: {
   open: boolean;
   appearance: ToolAppearance;
@@ -536,6 +545,7 @@ function SideArea({
   fullWidth: number;
   maximizedWidth: number;
   besideStrip: boolean;
+  clearanceTargets: DockedToolClearanceTargets;
 }) {
   const storedView = useToolSidebarStore((state) => state.view);
   const locked = useToolSidebarStore((state) => state.locked);
@@ -661,29 +671,17 @@ function SideArea({
     };
     const watch = () => {
       clear();
-      targets = [...workspace.querySelectorAll<HTMLElement>(DOCKED_TOOL_TARGET)];
+      targets = clearanceTargets.current();
       measure();
       stopResize = observeResize([workspace, panel, ...targets], measure);
     };
     watch();
-    const observer = new MutationObserver((records) => {
-      if (
-        records.some((record) =>
-          [...record.addedNodes, ...record.removedNodes].some(
-            (node) =>
-              node instanceof Element &&
-              (node.matches(DOCKED_TOOL_TARGET) || node.querySelector(DOCKED_TOOL_TARGET)),
-          ),
-        )
-      )
-        watch();
-    });
-    observer.observe(workspace, { childList: true, subtree: true });
+    const stopTargets = clearanceTargets.subscribe(watch);
     return () => {
-      observer.disconnect();
+      stopTargets();
       clear();
     };
-  }, [panel, wide, open, floating, maximized, fullWidth]);
+  }, [panel, wide, open, floating, maximized, fullWidth, clearanceTargets]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {

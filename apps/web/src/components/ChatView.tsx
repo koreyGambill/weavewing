@@ -331,6 +331,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { GoalsStrip } from "./initiative/GoalsStrip";
+import { useDockedToolClearanceRef } from "./dockedToolClearance";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ComposerWhereLine } from "./chat/ComposerWhereLine";
@@ -1964,6 +1965,7 @@ export default function ChatView(props: ChatViewProps) {
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
+  const dockedToolClearanceRef = useDockedToolClearanceRef();
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
   const providerSubagentModelSlug = selectedProviderEntry
@@ -4163,7 +4165,11 @@ export default function ChatView(props: ChatViewProps) {
                             />
                           ) : null}
                           {composerMounted && isServerThread && (
-                            <div data-docked-tool-clearance className="docked-tool-clearance">
+                            <div
+                              ref={dockedToolClearanceRef}
+                              data-docked-tool-clearance
+                              className="docked-tool-clearance"
+                            >
                               <GoalsStrip environmentId={environmentId} threadId={threadId} />
                             </div>
                           )}
