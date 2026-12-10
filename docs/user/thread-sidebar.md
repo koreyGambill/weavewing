@@ -112,6 +112,8 @@ folder with the conversation carried over. Finish or stop any work before moving
 The thread's views open in the side panel on the right:
 
 - **Checklist**: the agent's checklist, your follow-up flags, and tracked answers.
+- **Waiting**: questions, answers to read and tasks waiting on you in every thread,
+  so you can answer from one list.
 - **Artifacts**: documents agents publish, with their questions.
 - **Links**: the ticket, pull requests, web links, files and the threads this
   one delegated to, forked, messaged or heard from.
@@ -189,7 +191,7 @@ an unanswered question or an unread alert.
 - **Waiting on you**: threads with a question, a change to check or a task waiting for
   you. Each names up to three of those items, such as `Q12 Keep the retry cap?`, and
   says where it runs when you have multiple machines connected. Choose an item to open
-  its thread; a question lands on the thread's Questions view. **Waiting on the agent**
+  its thread; a question opens Waiting on that thread's first question. **Waiting on the agent**
   lists threads where you are discussing something with the agent.
 - **Snoozed** and **Dismissed**: where you can unsnooze or restore notifications.
 
