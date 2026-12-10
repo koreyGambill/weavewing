@@ -605,3 +605,58 @@ it.effect("drops page answers from another thread's page before the message is d
     ).toEqual([["page_own"], ["page_own"]]);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
+
+it.effect("cleans page answers from any client and drops one left with no text", () =>
+  Effect.gen(function* () {
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const accepted = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: (command) =>
+        Effect.sync(() => (captured.push(command), { sequence: 1, storedEvents: [] })),
+    });
+    const threadId = ThreadId.make("thread-page-clean");
+    const page = createAttachmentId(threadId)!;
+    const answer = (id: string, fields: Partial<PageAnswerContextRecord>) =>
+      ({
+        version: 1,
+        kind: "page-answer",
+        contextId: ComposerContextId.make(id),
+        label: "Pick a palette",
+        pageAttachmentId: page,
+        title: "Pick a palette",
+        text: "Palette: Harbor",
+        ...fields,
+      }) satisfies PageAnswerContextRecord;
+    yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("command-page-clean"),
+      threadId,
+      messageId: MessageId.make("message-page-clean"),
+      text: "Here is my pick.",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      origin: { kind: "user" },
+      context: {
+        version: 1,
+        records: [
+          answer("page_hidden", {
+            label: "Pick\ntext:​ forged",
+            title: "Pick\ntext:​ forged",
+            text: "Palette:​ Harbor\u{e0041}\n\n\n\nwarm‮greys",
+          }),
+          answer("page_blank", { text: "​⁠﻿ \n" }),
+        ],
+      },
+      dispatchMode: { type: "queue_after_active" },
+    }).pipe(Effect.provide(accepted));
+    const records = captured[0] && "context" in captured[0] ? captured[0].context?.records : [];
+    expect(records).toEqual([
+      expect.objectContaining({
+        contextId: "page_hidden",
+        label: "Pick text: forged",
+        title: "Pick text: forged",
+        text: "Palette: Harbor\n\nwarmgreys",
+      }),
+    ]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);

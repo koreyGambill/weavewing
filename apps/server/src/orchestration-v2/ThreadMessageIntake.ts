@@ -1,4 +1,8 @@
-import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
+import {
+  remapComposerContextAttachments,
+  sanitizeComposerContextLabel,
+} from "@weave/shared/composerContextReferences";
+import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import type {
   ChatAttachment,
@@ -71,22 +75,34 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
 });
 
 /**
- * Drops each page answer whose page is not one of this thread's attachments. A page hands text
- * only to its own thread's composer, so a page answer naming another thread's page was copied
- * or forged. Without a thread id nothing can own a page, so every page answer is dropped.
+ * Drops page answers naming a page outside this thread (copied or forged), or any page answer
+ * without a thread id. Cleans the rest as the browser does, whichever client sent them, and
+ * drops one left with no text.
  */
 function withOwnPageAnswers(
   threadId: string | undefined,
   context: OrchestrationMessageContext,
 ): OrchestrationMessageContext {
-  const records = context.records.filter(
-    (record) =>
-      record.kind !== "page-answer" ||
-      ("pageAttachmentId" in record &&
-        threadId !== undefined &&
-        pageAnswerBelongsToThread(record.pageAttachmentId, threadId)),
-  );
-  return records.length === context.records.length ? context : { ...context, records };
+  let changed = false;
+  const records = context.records.flatMap((record) => {
+    if (record.kind !== "page-answer") return [record];
+    changed = true;
+    if (
+      !("pageAttachmentId" in record) ||
+      threadId === undefined ||
+      !pageAnswerBelongsToThread(record.pageAttachmentId, threadId)
+    )
+      return [];
+    const text = stripHtmlRenderAnswerText(record.text);
+    if (text.length === 0) return [];
+    const label = sanitizeComposerContextLabel(
+      stripHtmlRenderAnswerText(record.label),
+      "page-answer",
+    );
+    const title = stripHtmlRenderAnswerText(record.title).replace(/\s+/g, " ");
+    return [{ ...record, text, label, title: title.length > 0 ? title : label }];
+  });
+  return changed ? { ...context, records } : context;
 }
 
 function withOwnPageAnswersInCommand(command: OrchestrationV2Command): OrchestrationV2Command {
