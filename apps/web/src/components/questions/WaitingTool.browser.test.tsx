@@ -285,6 +285,11 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
   const writer = questionDraftWriter("env-1:thread-b");
   const saved = { chosenOptionIds: ["yes"], notes: "" };
   await writer.edit("Q3", saved, { notes: "Up to a minute" }, async () => null);
+  // The writer is module state, so a failed assertion must not leave Q3 failed for later tests.
+  await using _saved = {
+    [Symbol.asyncDispose]: () =>
+      writer.edit("Q3", saved, {}, async () => workspaces.get("thread-b") as ThreadWorkspace),
+  };
   using toast = vi.spyOn(toastManager, "add");
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
@@ -301,7 +306,6 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
   expect(
     useComposerDraftStore.getState().getComposerDraft(elsewhere)?.artifactAnswers ?? [],
   ).toEqual([]);
-  await writer.edit("Q3", saved, {}, async () => workspaces.get("thread-b") as ThreadWorkspace);
 });
 
 it("steps past the folded Set aside rows with J", async () => {

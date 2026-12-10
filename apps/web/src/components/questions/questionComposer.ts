@@ -120,5 +120,5 @@ export async function addDraftedAnswersToComposer(input: {
       title: `${records.length} ${records.length === 1 ? "answer" : "answers"} in ${elsewhere === null ? "the" : `${elsewhere}'s`} composer`,
       description: `They go with your next message${elsewhere === null ? "" : " there"}.`,
     });
-  return true;
+  return records.length > 0;
 }
