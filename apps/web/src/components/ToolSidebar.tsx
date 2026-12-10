@@ -559,7 +559,7 @@ function SideArea({
   const threadRef = useSideAreaThreadRef();
   const selectedThread = useSelectedThreadRef();
   // A stored view this connection may not use opens as the default view, as an unknown id does.
-  const view = useUnavailableViews(threadRef).includes(storedView)
+  const view = useUnavailableViews(selectedThread).includes(storedView)
     ? INITIAL_SIDE_AREA.view
     : storedView;
   const definition = viewDefinition(view);
@@ -1169,7 +1169,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
-  const unavailable = useUnavailableViews(thread);
+  const unavailable = useUnavailableViews(useSelectedThreadRef());
   const groups = useToolSidebarStore((state) => state.toolGroups);
   const items = railItems(
     groups,
@@ -2065,7 +2065,7 @@ function ViewPicker({
   const trigger = useSideAreaOpenFocus<HTMLButtonElement>();
   const hidden = useToolSidebarStore((state) => state.hidden);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
-  const unavailable = useUnavailableViews(target.threadRef);
+  const unavailable = useUnavailableViews(useSelectedThreadRef());
   const offered = PANEL_VIEW_DEFINITIONS.filter((entry) => !unavailable.includes(entry.id));
   const visibleViews = offered.filter((entry) => !hidden.includes(entry.id));
   const hiddenViews = offered.filter((entry) => hidden.includes(entry.id));

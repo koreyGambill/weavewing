@@ -348,7 +348,10 @@ export function viewDefinition<Id extends RegisteredViewId>(id: Id) {
 
 const unavailableViewsAtom = makeUnavailableViewsAtom(VIEW_DEFINITIONS);
 
-/** The views this connection may not use on the environment a global view beside `threadRef` reads. */
+/**
+ * The views this connection may not use on the environment a global view beside `threadRef` reads.
+ * Pass the thread on screen, not a side-panel lock: global views ignore a lock.
+ */
 export function useUnavailableViews(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<RegisteredViewId> {

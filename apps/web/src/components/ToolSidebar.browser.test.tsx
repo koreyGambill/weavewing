@@ -7,6 +7,7 @@ import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
+  EnvironmentId,
   MAX_CHANNEL_BODY_BYTES,
   MessageId,
   ThreadId,
@@ -1623,6 +1624,28 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
   expect(panel.getByRole("region", { name: "Throughput" }).query()).toBeNull();
   expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
   expect(summaryRequested).toBe(false);
+});
+
+it("offers Throughput by the thread on screen, not a lock on another environment", async () => {
+  using _summary = answerRpc(WS_METHODS.throughputSummary, () => Effect.never);
+  const { stack, screen } = await mountApp(
+    [threadWithHistory("throughput-here", 1)],
+    1280,
+    undefined,
+    async () => {
+      useToolSidebarStore.setState({
+        open: true,
+        pinned: true,
+        view: "throughput",
+        // This connection holds no grants on the locked thread's environment.
+        locked: scopeThreadRef(EnvironmentId.make("environment-elsewhere"), ThreadId.make("away")),
+      });
+    },
+  );
+  await using _app = stack;
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Throughput", level: 2 })).toBeVisible();
+  expect(document.querySelector('[data-strip-view="throughput"]')).not.toBeNull();
 });
 
 it("stops polling a Throughput tile while a maximized side panel covers the workspace", async () => {
