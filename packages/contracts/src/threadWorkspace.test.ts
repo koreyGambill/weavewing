@@ -82,7 +82,12 @@ describe("design groups", () => {
     revision: 2,
     items: [],
     artifacts: [],
-    questions: [question, grouped],
+    questions: [
+      question,
+      grouped,
+      { ...grouped, id: "Q3", state: "replaced", replacedBy: "Q4" },
+      { ...question, id: "Q4", state: "open", closedAt: null, answer: null, answeredBy: null },
+    ],
     designGroups: [
       { id: "G1", title: "Settings layout", summary: "", createdAt: "2026-01-01T00:00:00.000Z" },
     ],
@@ -91,7 +96,7 @@ describe("design groups", () => {
     updatedAt: null,
   };
 
-  it("reads a group with its choices in the order they were asked", () => {
+  it("reads a group with its current choices in the order they were asked", () => {
     const decoded = decodeWorkspace(workspace);
     const found = threadDesignGroup(decoded, "G1");
     expect(found?.group.title).toBe("Settings layout");

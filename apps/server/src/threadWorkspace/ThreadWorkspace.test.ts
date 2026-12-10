@@ -23,6 +23,7 @@ import {
   type WaitingItemContextRecord,
   type WaitingItemSummary,
   waitingMirror,
+  threadDesignGroup,
   type ThreadWorkspaceError,
 } from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -3012,13 +3013,23 @@ it.effect("asks a design group's choices as questions in one write, each a Waiti
       submittedAt: null,
     });
 
+    // A replacement asked with question_ask is a plain question outside the group.
+    const replaced = yield* h.service.questionAsk({
+      threadId,
+      questions: [{ prompt: "Where does search go now?", replaces: "Q2" }],
+    });
+    expect(replaced.questions.at(-1)).not.toHaveProperty("design");
+    expect(threadDesignGroup(replaced, "G1")?.questions.map((question) => question.id)).toEqual([
+      "Q1",
+    ]);
+
     const next = yield* h.writes.designAsk({
       threadId,
       title: "Empty state",
       summary: "",
       choices: [designChoice("What shows first?")],
     });
-    expect([next.groupId, next.questionIds]).toEqual(["G2", ["Q4"]]);
+    expect([next.groupId, next.questionIds]).toEqual(["G2", ["Q5"]]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

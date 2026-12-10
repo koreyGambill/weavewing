@@ -419,7 +419,11 @@ export const threadQuestionTitle = (prompt: string): string => {
   const title = words.slice(0, 8).join(" ").slice(0, 80);
   return title.length < prompt.trim().length ? `${title}…` : title;
 };
-/** A design group with its choices, in the order the agent asked them; undefined if unknown. */
+/**
+ * A design group with its current choices, in the order the agent asked them; undefined if
+ * unknown. A replaced choice leaves the group: `question_ask` with `replaces` asks a plain
+ * question outside it, so a group can shrink but never gains a question.
+ */
 export const threadDesignGroup = (
   workspace: Pick<ThreadWorkspace, "designGroups" | "questions">,
   groupId: string,
@@ -431,7 +435,9 @@ export const threadDesignGroup = (
     ? undefined
     : {
         group,
-        questions: workspace.questions.filter((question) => question.design?.groupId === groupId),
+        questions: workspace.questions.filter(
+          (question) => question.design?.groupId === groupId && question.state !== "replaced",
+        ),
       };
 };
 /** The `artifactId` of an answer record that answers a thread question rather than an artifact. */
