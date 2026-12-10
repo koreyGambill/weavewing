@@ -2614,16 +2614,17 @@ export const layer = Layer.effect(
           { taskId: id },
         );
       }
-      if (task.wake === true && existingTask === null) {
-        if (task.schedule.type === "once") {
-          const leadMs = Date.parse(task.schedule.runAt) - DateTime.toEpochMillis(yield* localNow);
-          if (leadMs < MIN_WAKE_DELAY_MS) {
-            return yield* taskError(
-              "A wake must be at least a minute away. For anything sooner, do it now.",
-              { taskId: id },
-            );
-          }
+      // A replayed set_wake can move a wake's time, so the floor holds for any new schedule.
+      if (task.wake === true && !scheduleUnchanged && task.schedule.type === "once") {
+        const leadMs = Date.parse(task.schedule.runAt) - DateTime.toEpochMillis(yield* localNow);
+        if (leadMs < MIN_WAKE_DELAY_MS) {
+          return yield* taskError(
+            "A wake must be at least a minute away. For anything sooner, do it now.",
+            { taskId: id },
+          );
         }
+      }
+      if (task.wake === true && existingTask === null) {
         const [pending] = yield* sql<{ count: number }>`
           SELECT COUNT(*) AS count FROM scheduled_tasks
           WHERE wake = 1 AND thread_id = ${task.threadId}

@@ -370,6 +370,26 @@ it.effect("refuses a wake under a minute away and a thread's twenty-first pendin
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("holds the one-minute floor when a replayed wake moves its time", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const wake = (runAt: string) =>
+        Effect.flatMap(
+          decode({ ...input, commandId: "replayed", schedule: { type: "once", runAt } }),
+          (decoded) => service.upsert(decoded, { wake: true }),
+        );
+      yield* wake("1970-01-01T00:05:00Z");
+      const refused = yield* wake("1970-01-01T00:00:30Z").pipe(Effect.flip);
+      expect(refused.message).toContain("a minute away");
+      expect((yield* service.list()).tasks).toEqual([
+        expect.objectContaining({ nextRunAt: "1970-01-01T00:05:00.000Z" }),
+      ]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("keeps a fired one-time automation that is not a wake", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
