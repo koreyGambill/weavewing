@@ -416,6 +416,11 @@ function nextRunAt(
   }
 }
 
+/** Pending wakes one thread may hold; a wake that fired or failed does not count. */
+const MAX_PENDING_WAKES_PER_THREAD = 20;
+/** How far ahead a timed wake must be, so it is not a slower way to act now. */
+const MIN_WAKE_DELAY_MS = 60_000;
+
 /**
  * A wake fires once in the thread that set it: at a time, or on one condition, with no limits of
  * its own. Anything else would run on as an automation no list shows.
@@ -2599,6 +2604,32 @@ export const layer = Layer.effect(
           "A wake runs once, at a time or on one condition, in the thread that set it.",
           { taskId: id },
         );
+      }
+      if (task.wake === true && existingTask === null) {
+        if (task.schedule.type === "once") {
+          const leadMs = Date.parse(task.schedule.runAt) - DateTime.toEpochMillis(yield* localNow);
+          if (leadMs < MIN_WAKE_DELAY_MS) {
+            return yield* taskError(
+              "A wake must be at least a minute away. For anything sooner, do it now.",
+              { taskId: id },
+            );
+          }
+        }
+        const [pending] = yield* sql<{ count: number }>`
+          SELECT COUNT(*) AS count FROM scheduled_tasks
+          WHERE wake = 1 AND thread_id = ${task.threadId}
+            AND (next_run_at IS NOT NULL OR last_run_status = 'running')
+        `.pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not count this thread's wakes.", { taskId: id, cause }),
+          ),
+        );
+        if ((pending?.count ?? 0) >= MAX_PENDING_WAKES_PER_THREAD) {
+          return yield* taskError(
+            `This thread already has ${MAX_PENDING_WAKES_PER_THREAD} pending wakes. Cancel one with cancel_wake first.`,
+            { taskId: id },
+          );
+        }
       }
       yield* saveTask(
         task,

@@ -314,6 +314,35 @@ it.effect("keeps a wake that failed to fire, with its error, and follows only ke
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("refuses a wake under a minute away and a thread's twenty-first pending wake", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const wake = (commandId: string, runAt: string) =>
+        Effect.flatMap(
+          decode({ ...input, commandId, schedule: { type: "once", runAt } }),
+          (decoded) => service.upsert(decoded, { wake: true }),
+        );
+      const refusal = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+      expect(yield* refusal(wake("soon", "1970-01-01T00:00:30Z"))).toContain("a minute away");
+      const ids = yield* Effect.forEach(
+        Array.from({ length: 20 }, (_, n) => n),
+        (n) => wake(`pending-${n}`, "1970-01-01T00:05:00Z").pipe(Effect.map(({ task }) => task.id)),
+      );
+      expect(yield* refusal(wake("one-more", "1970-01-01T00:05:00Z"))).toContain(
+        "20 pending wakes",
+      );
+      yield* service.delete({ id: ids[0]! });
+      yield* wake("one-more", "1970-01-01T00:05:00Z");
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("keeps a fired one-time automation that is not a wake", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
