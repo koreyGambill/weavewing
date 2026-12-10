@@ -107,6 +107,18 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
   const stack = new AsyncDisposableStack();
   try {
     const dispatched: ChannelDispatchInput[] = [];
+    // While set, dispatches wait on it, so a test can see the UI mid-save.
+    let held: Promise<void> | undefined;
+    const holdDispatches = () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return {
+        [Symbol.dispose]: () => {
+          held = undefined;
+          resolve();
+        },
+      };
+    };
     const emitChannels = (next: readonly Channel[]) => act(() => channelStream.emit(next));
     const postQueries: ChannelPostsInput[] = [];
     const channelStream = stack.use(answerStream<readonly Channel[]>(WS_METHODS.channelsSubscribe));
@@ -139,8 +151,9 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
     );
     stack.use(
       answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           dispatched.push(input);
+          await held;
         }),
       ),
     );
@@ -169,6 +182,7 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
     return {
       stack: stack.move(),
       dispatched,
+      holdDispatches,
       postQueries,
       emitChannels,
       feed: feedRegion,
@@ -729,6 +743,23 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
       settings: expect.objectContaining({ subscriptions: [{ event: "goal-finished" }] }),
     }),
   );
+});
+
+it("locks an open subscription chooser while the settings save", async () => {
+  const mounted = await mountFeed([feed], [post(1)]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  await dialog.getByRole("button", { name: "Add subscription" }).click();
+  const chooser = dialog.getByRole("group", { name: "Add subscription" });
+  await expect.element(chooser.getByRole("button", { name: "Add" })).toBeEnabled();
+  using _held = mounted.holdDispatches();
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await vi.waitFor(() => expect(mounted.dispatched).not.toHaveLength(0));
+  await expect.element(chooser.getByRole("combobox", { name: "Event" })).toBeDisabled();
+  await expect.element(chooser.getByRole("combobox", { name: "Only from" })).toBeDisabled();
+  await expect.element(chooser.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await expect.element(chooser.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
 });
 
 describe("a post video's original", () => {

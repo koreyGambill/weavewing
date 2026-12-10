@@ -124,6 +124,7 @@ export function ChannelSubscriptions({
             <Select
               items={events}
               value={draft.event}
+              disabled={disabled}
               onValueChange={(event) => {
                 if (event) setDraft({ ...draft, event });
               }}
@@ -145,6 +146,7 @@ export function ChannelSubscriptions({
             <Select
               items={sources}
               value={draft.source}
+              disabled={disabled}
               onValueChange={(source) => {
                 if (source) setDraft({ ...draft, source });
               }}
@@ -162,10 +164,16 @@ export function ChannelSubscriptions({
             </Select>
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(null)}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => setDraft(null)}
+            >
               Cancel
             </Button>
-            <Button type="button" size="sm" onClick={add}>
+            <Button type="button" size="sm" disabled={disabled} onClick={add}>
               Add
             </Button>
           </div>
