@@ -186,6 +186,8 @@ it("keeps a keystroke in an open card's note from re-rendering the other rows", 
   await userEvent.type(note, "Only after three tries");
   await expect.element(note).toHaveValue("Only after three tries");
   expect(rowRender).toHaveBeenCalledTimes(before);
+  // The note saves after a delay on a module-level writer, so it must land before the next test.
+  await vi.waitFor(() => expect(commands).toHaveBeenCalled());
 });
 
 it("shows an open row's age once, in its question card's header", async () => {
