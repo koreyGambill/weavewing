@@ -465,6 +465,37 @@ it("passes a good run and names every rule a bad run breaks", () => {
   ]);
 });
 
+it("does not count a refused wake or decision call as made", () => {
+  const record = { step: 0, tool: "decision_record", input: { text: "Never push to main." } };
+  const run = (calls: SampleRun["calls"]): SampleRun => ({
+    calls,
+    text: "",
+    stopReason: "end_turn",
+  });
+  const expect = {
+    calls: [{ tool: "decision_record", args: { text: "~main" } }],
+    maxCalls: { decision_record: 1 },
+  };
+  assert.deepEqual(failed(expect, run([record])), []);
+  assert.deepEqual(failed(expect, run([{ ...record, failed: true }])), [
+    'calls decision_record {"text":"~main"}',
+  ]);
+  assert.deepEqual(
+    failed(
+      expect,
+      run([
+        { ...record, failed: true },
+        { ...record, step: 1 },
+      ]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    failed({ notCalls: ["decision_record"] }, run([{ ...record, failed: true }])).length,
+    1,
+  );
+});
+
 it("grades a page passed by path on the file the agent last wrote there", () => {
   const expect = {
     calls: [{ tool: "html_render", args: { path: "/tmp/v.html", page: "~var(--" } }],

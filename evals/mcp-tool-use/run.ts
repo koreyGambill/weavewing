@@ -2494,7 +2494,10 @@ export const gradeSample = (
       call.failed ? new Map() : written[index]!,
     ),
   }));
-  const calls = attempted.filter((call) => !(call.failed && isPageTool(call.tool)));
+  // A refused page, wake or decision call did nothing, so it neither satisfies nor counts.
+  const calls = attempted.filter(
+    (call) => !(call.failed && (isPageTool(call.tool) || STRICT_WEAVE_TOOLS.has(call.tool))),
+  );
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
     calls.filter((call) => tool.split("|").includes(call.tool)).length;
