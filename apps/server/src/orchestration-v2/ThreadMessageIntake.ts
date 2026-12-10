@@ -10,7 +10,11 @@ import type {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { citedDiscussNotes, type DiscussNote } from "../threadWorkspace/questionDelivery.ts";
@@ -68,6 +72,50 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
     claimedPaths.filter((path) => !retained.has(path)),
   );
 });
+
+/**
+ * Drops each page answer whose page is not one of this thread's attachments. A page hands text
+ * only to its own thread's composer, so a page answer naming another thread's page was copied
+ * or forged. Without a thread id nothing can own a page, so every page answer is dropped.
+ */
+function withOwnPageAnswers(
+  threadId: string | undefined,
+  context: OrchestrationMessageContext,
+): OrchestrationMessageContext {
+  const segment = threadId === undefined ? null : toSafeThreadAttachmentSegment(threadId);
+  const records = context.records.filter(
+    (record) =>
+      record.kind !== "page-answer" ||
+      ("pageAttachmentId" in record &&
+        segment !== null &&
+        parseThreadSegmentFromAttachmentId(record.pageAttachmentId) === segment),
+  );
+  return records.length === context.records.length ? context : { ...context, records };
+}
+
+function withOwnPageAnswersInCommand(command: OrchestrationV2Command): OrchestrationV2Command {
+  switch (command.type) {
+    case "message.dispatch":
+    case "queued-run.edit":
+      return command.context === undefined
+        ? command
+        : { ...command, context: withOwnPageAnswers(command.threadId, command.context) };
+    case "thread.create": {
+      const message = command.initialMessage;
+      return message?.context === undefined
+        ? command
+        : {
+            ...command,
+            initialMessage: {
+              ...message,
+              context: withOwnPageAnswers(command.threadId, message.context),
+            },
+          };
+    }
+    default:
+      return command;
+  }
+}
 
 /** The keys of one kind of waiting item a user's message discusses, from its Discuss references. */
 function discussedKeys(
@@ -130,8 +178,9 @@ const recordTrackedMessages = Effect.fn("ThreadMessageIntake.recordTrackedMessag
  * card gave the note up when the message was first accepted.
  */
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
-  incoming: OrchestrationV2Command,
+  command: OrchestrationV2Command,
 ) {
+  const incoming = withOwnPageAnswersInCommand(command);
   if (incoming.type !== "queued-run.edit") return yield* dispatchAccepted(incoming);
   const workspace = yield* ThreadWorkspace;
   const before = yield* workspace
@@ -298,8 +347,12 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
 });
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
-  input: ThreadManagement.ThreadManagementSendInput,
+  request: ThreadManagement.ThreadManagementSendInput,
 ) {
+  const input =
+    request.context === undefined
+      ? request
+      : { ...request, context: withOwnPageAnswers(request.threadId, request.context) };
   const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
@@ -326,8 +379,19 @@ export type ThreadLaunchRequest = Omit<
 };
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
-  request: ThreadLaunchRequest,
+  incoming: ThreadLaunchRequest,
 ) {
+  const message = incoming.initialMessage;
+  const request =
+    message?.context === undefined
+      ? incoming
+      : {
+          ...incoming,
+          initialMessage: {
+            ...message,
+            context: withOwnPageAnswers(incoming.threadId, message.context),
+          },
+        };
   const requested = request.workspaceStrategy;
   // Under `worktreeProvider: "xwing"` an isolated launch gets an Xwing environment of its own.
   const prepared =

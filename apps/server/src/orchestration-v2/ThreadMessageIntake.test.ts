@@ -15,6 +15,7 @@ import {
   TurnItemId,
   ComposerContextId,
   type OrchestrationV2Command,
+  type PageAnswerContextRecord,
   type WaitingItemContextRecord,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -554,4 +555,53 @@ it.effect(
       ]);
       discussNotes.queued = [];
     }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("drops page answers from another thread's page before the message is dispatched", () =>
+  Effect.gen(function* () {
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const accepted = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: (command) =>
+        Effect.sync(() => (captured.push(command), { sequence: 1, storedEvents: [] })),
+    });
+    const threadId = ThreadId.make("thread-pages");
+    const answer = (id: string, pageAttachmentId: string | null): PageAnswerContextRecord => ({
+      version: 1,
+      kind: "page-answer",
+      contextId: ComposerContextId.make(id),
+      label: "Pick a palette",
+      pageAttachmentId: pageAttachmentId ?? "",
+      title: "Pick a palette",
+      text: "Palette: Harbor",
+    });
+    const own = answer("page_own", createAttachmentId(threadId));
+    const foreign = answer("page_foreign", createAttachmentId("thread-other"));
+    const records = [own, foreign];
+    yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("command-page-answer"),
+      threadId,
+      messageId: MessageId.make("message-page-answer"),
+      text: "Here is my pick.",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      origin: { kind: "user" },
+      context: { version: 1, records },
+      dispatchMode: { type: "queue_after_active" },
+    }).pipe(Effect.provide(accepted));
+    yield* dispatchCommand({
+      type: "queued-run.edit",
+      commandId: CommandId.make("command-page-answer-edit"),
+      threadId,
+      runId: RunId.make("run-page-answer"),
+      text: "Here is my pick.",
+      context: { version: 1, records },
+    }).pipe(Effect.provide(accepted));
+    expect(
+      captured.map((command) =>
+        "context" in command ? command.context?.records.map((record) => record.contextId) : null,
+      ),
+    ).toEqual([["page_own"], ["page_own"]]);
+  }).pipe(Effect.provide(layerIntakeTest)),
 );
