@@ -47,6 +47,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadRecordRead,
       WS_METHODS.threadRecordPreview,
       WS_METHODS.decisionsList,
+      WS_METHODS.decisionsOverview,
       WS_METHODS.threadTimelineGet,
       WS_METHODS.threadListRead,
       WS_METHODS.channelsSubscribe,
@@ -92,6 +93,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.decisionsCorrect,
       WS_METHODS.decisionsDiscard,
       WS_METHODS.decisionsWithdraw,
+      WS_METHODS.decisionsRestore,
     ]) {
       expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
@@ -276,6 +278,55 @@ describe("RPC scope middleware", () => {
     }),
   );
 });
+
+it.effect("lets a read-only token see a thread's decisions but not withdraw or restore one", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.decisionsOverview,
+      WS_METHODS.decisionsWithdraw,
+      WS_METHODS.decisionsRestore,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const handled: Array<string> = [];
+    const mutation = Effect.sync(() => handled.push("mutation")).pipe(Effect.andThen(Effect.never));
+    const overview = {
+      inForce: [],
+      history: [],
+      scopes: [],
+      sources: [],
+      newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
+    };
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.decisionsOverview, () => Effect.succeed(overview)),
+          group.toLayerHandler(WS_METHODS.decisionsWithdraw, () => mutation),
+          group.toLayerHandler(WS_METHODS.decisionsRestore, () => mutation),
+          RpcAuthorization.layer([AuthOrchestrationReadScope]),
+        ),
+      ),
+    );
+    expect(
+      yield* client[WS_METHODS.decisionsOverview]({ threadId: ThreadId.make("thread") }),
+    ).toEqual(overview);
+    const denied = {
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    };
+    expect(
+      yield* client[WS_METHODS.decisionsWithdraw]({ id: "D-1" }).pipe(Effect.flip),
+    ).toMatchObject(denied);
+    expect(
+      yield* client[WS_METHODS.decisionsRestore]({ id: "D-1" }).pipe(Effect.flip),
+    ).toMatchObject(denied);
+    expect(handled).toEqual([]);
+  }),
+);
 
 const summaryHandoffMethod = ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff;
 const summaryHandoffGroup = WsRpcGroup.omit(

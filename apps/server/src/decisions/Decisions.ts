@@ -9,6 +9,9 @@ import {
   type DecisionId,
   type DecisionList,
   type DecisionListInput,
+  type DecisionOverview,
+  type DecisionOverviewInput,
+  type DecisionRestoreInput,
   type DecisionScope,
   type DecisionScopeOption,
   type DecisionWithdrawInput,
@@ -23,7 +26,14 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DECISIONS_NONE_IN_FORCE, renderDecisions } from "./renderDecisions.ts";
+import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
+
+import {
+  DECISIONS_NONE_IN_FORCE,
+  DECISIONS_PROMPT_MAX_BYTES,
+  renderDecisions,
+  renderDecisionsBlock,
+} from "./renderDecisions.ts";
 
 export class Decisions extends Context.Service<
   Decisions,
@@ -34,6 +44,15 @@ export class Decisions extends Context.Service<
     readonly correct: (input: DecisionCorrectInput) => Effect.Effect<Decision, DecisionError>;
     readonly discard: (input: DecisionDiscardInput) => Effect.Effect<Decision, DecisionError>;
     readonly withdraw: (input: DecisionWithdrawInput) => Effect.Effect<Decision, DecisionError>;
+    /** Undo a withdraw: the decision applies again with its scope and expiry unchanged. */
+    readonly restore: (input: DecisionRestoreInput) => Effect.Effect<Decision, DecisionError>;
+    /**
+     * What applies to a thread and its history, with the decisions block a new thread in its
+     * project would receive, rendered as its first turn renders it.
+     */
+    readonly overview: (
+      input: DecisionOverviewInput,
+    ) => Effect.Effect<DecisionOverview, DecisionError>;
     /** The decisions a thread recorded, in every state, and the scopes the user can give them. */
     readonly list: (input: DecisionListInput) => Effect.Effect<DecisionList, DecisionError>;
     /** Confirmed, unexpired decisions whose scope reaches the thread, from threads not deleted. */
@@ -302,6 +321,75 @@ const make = Effect.gen(function* () {
       },
       (effect) => transaction(effect),
     ),
+    restore: Effect.fn("Decisions.restore")(
+      function* (input) {
+        const { nowMs, now } = yield* clock;
+        const current = yield* load(input.id, nowMs);
+        if (current.state !== "withdrawn") return yield* failure("restore");
+        const restored = yield* write({ ...current, state: "confirmed", updatedAt: now });
+        return stateAt(restored, nowMs);
+      },
+      (effect) => transaction(effect),
+    ),
+    overview: Effect.fn("Decisions.overview")(function* ({ threadId }) {
+      const thread = yield* requireThread(threadId);
+      const scopes = yield* scopeOptions(threadId);
+      const inForceNow = yield* inForce(threadId);
+      const { nowMs } = yield* clock;
+      // Decisions from other threads that never took effect never reached this one.
+      const history = yield* decodeRows(
+        yield* sql<Row>`
+          SELECT number, payload_json FROM decisions
+          WHERE source_thread_id = ${threadId}
+            OR (
+              state IN ('confirmed', 'withdrawn', 'replaced')
+              AND source_thread_id IN (
+                SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
+              AND (
+                (scope_kind = 'project' AND scope_target = ${thread.project_id})
+                OR scope_kind = 'everywhere'
+              )
+            )
+          ORDER BY number DESC
+        `.pipe(Effect.mapError(storage)),
+        nowMs,
+      );
+      const otherThreads = [
+        ...new Set(
+          history
+            .map(({ source }) => source.threadId)
+            .filter((sourceThreadId) => sourceThreadId !== threadId),
+        ),
+      ];
+      const sources =
+        otherThreads.length === 0
+          ? []
+          : yield* sql<{ thread_id: ThreadId; title: string; archived_at: string | null }>`
+              SELECT thread_id, title, archived_at FROM orchestration_v2_projection_threads
+              WHERE thread_id IN ${sql.in(otherThreads)}
+            `.pipe(Effect.mapError(storage));
+      const block = renderDecisionsBlock(
+        inForceNow.filter(({ scope }) => scope.kind !== "thread"),
+        { canList: true },
+      );
+      return {
+        inForce: inForceNow,
+        history,
+        scopes,
+        sources: sources.map((row) => ({
+          threadId: row.thread_id,
+          title: row.title,
+          archived: row.archived_at !== null,
+        })),
+        newThread: {
+          text: block.text,
+          bytes: new TextEncoder().encode(block.text).byteLength,
+          maxBytes: DECISIONS_PROMPT_MAX_BYTES,
+          estimatedTokens: estimateTextTokens(block.text),
+          shown: block.shown,
+        },
+      };
+    }),
     list: Effect.fn("Decisions.list")(function* ({ threadId }) {
       const scopes = yield* scopeOptions(threadId);
       const { nowMs } = yield* clock;

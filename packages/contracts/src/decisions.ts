@@ -149,8 +149,52 @@ export type DecisionDiscardInput = typeof DecisionDiscardInput.Type;
 export const DecisionWithdrawInput = Schema.Struct({ id: DecisionId });
 export type DecisionWithdrawInput = typeof DecisionWithdrawInput.Type;
 
+/** Put a withdrawn decision back in force, as it was before the withdraw. */
+export const DecisionRestoreInput = Schema.Struct({ id: DecisionId });
+export type DecisionRestoreInput = typeof DecisionRestoreInput.Type;
+
+export const DecisionOverviewInput = Schema.Struct({ threadId: ThreadId });
+export type DecisionOverviewInput = typeof DecisionOverviewInput.Type;
+
+/** A thread another thread's decision came from. An archived thread's decisions stay in force. */
+export const DecisionSourceThread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  archived: Schema.Boolean,
+});
+export type DecisionSourceThread = typeof DecisionSourceThread.Type;
+
+/** The decisions block a new thread in this thread's project would receive with its first turn. */
+export const DecisionNewThreadPreview = Schema.Struct({
+  text: Schema.String,
+  bytes: NonNegativeInt,
+  maxBytes: NonNegativeInt,
+  estimatedTokens: NonNegativeInt,
+  /** The decisions the text names; others in force for a new thread did not fit the cap. */
+  shown: Schema.Array(DecisionId),
+});
+export type DecisionNewThreadPreview = typeof DecisionNewThreadPreview.Type;
+
+/**
+ * What applies to a thread and why: the decisions in force for it, its history newest first,
+ * the reach of each scope, the threads received decisions came from, and what a new thread in
+ * its project would start with.
+ */
+export const DecisionOverview = Schema.Struct({
+  inForce: Schema.Array(Decision),
+  /**
+   * Every decision the thread recorded, in every state, and every decision from another thread
+   * that reached it at some point: in force, expired, withdrawn or replaced.
+   */
+  history: Schema.Array(Decision),
+  scopes: Schema.Array(DecisionScopeOption),
+  sources: Schema.Array(DecisionSourceThread),
+  newThread: DecisionNewThreadPreview,
+});
+export type DecisionOverview = typeof DecisionOverview.Type;
+
 export class DecisionError extends Schema.TaggedError<DecisionError>()("DecisionError", {
-  code: Schema.Literals(["not_found", "state", "scope", "expiry", "storage"]),
+  code: Schema.Literals(["not_found", "state", "restore", "scope", "expiry", "storage"]),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
@@ -159,6 +203,8 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
         return "The thread or decision is unavailable.";
       case "state":
         return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, only a confirmed one can be withdrawn, and a new decision can replace only one in force for its thread.";
+      case "restore":
+        return "Only a withdrawn decision can be put back in force.";
       case "scope":
         return "That scope is unavailable to this thread.";
       case "expiry":

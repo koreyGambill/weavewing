@@ -1,4 +1,9 @@
-import { type Decision, type DecisionScope, withoutInvisibleCharacters } from "@weave/contracts";
+import {
+  type Decision,
+  type DecisionId,
+  type DecisionScope,
+  withoutInvisibleCharacters,
+} from "@weave/contracts";
 
 /** The most bytes the decisions block adds to a prompt; past it the agent reads decision_list. */
 export const DECISIONS_PROMPT_MAX_BYTES = 2_000;
@@ -58,21 +63,37 @@ const morePointer = (left: number) =>
  */
 export function renderDecisions(
   decisions: ReadonlyArray<Decision>,
-  { canList }: { readonly canList: boolean },
+  options: { readonly canList: boolean },
 ): string {
-  if (decisions.length === 0) return "";
-  const rendered = decisions.map(renderDecision);
+  return renderDecisionsBlock(decisions, options).text;
+}
+
+/** The decisions block with the ids of the decisions it names. */
+export function renderDecisionsBlock(
+  decisions: ReadonlyArray<Decision>,
+  { canList }: { readonly canList: boolean },
+): { readonly text: string; readonly shown: ReadonlyArray<DecisionId> } {
+  if (decisions.length === 0) return { text: "", shown: [] };
+  const rendered = decisions.map((decision) => ({
+    id: decision.id,
+    line: renderDecision(decision),
+  }));
   const frame = bytes(heading) + bytes(closing);
-  const total = rendered.reduce((sum, line) => sum + bytes(line) + 1, frame);
-  if (total <= DECISIONS_PROMPT_MAX_BYTES) return `${heading}${rendered.join("\n")}${closing}`;
-  const lines: Array<string> = [];
+  const total = rendered.reduce((sum, { line }) => sum + bytes(line) + 1, frame);
+  if (total <= DECISIONS_PROMPT_MAX_BYTES)
+    return {
+      text: `${heading}${rendered.map(({ line }) => line).join("\n")}${closing}`,
+      shown: rendered.map(({ id }) => id),
+    };
+  const kept: Array<{ readonly id: DecisionId; readonly line: string }> = [];
   let used = frame + (canList ? bytes(morePointer(decisions.length)) : 0);
-  for (const line of rendered) {
-    if (used + bytes(line) + 1 > DECISIONS_PROMPT_MAX_BYTES) continue;
-    lines.push(line);
-    used += bytes(line) + 1;
+  for (const entry of rendered) {
+    if (used + bytes(entry.line) + 1 > DECISIONS_PROMPT_MAX_BYTES) continue;
+    kept.push(entry);
+    used += bytes(entry.line) + 1;
   }
-  if (canList) lines.push(morePointer(decisions.length - lines.length));
-  if (lines.length === 0) return "";
-  return `${heading}${lines.join("\n")}${closing}`;
+  const lines = kept.map(({ line }) => line);
+  if (canList) lines.push(morePointer(decisions.length - kept.length));
+  if (lines.length === 0) return { text: "", shown: [] };
+  return { text: `${heading}${lines.join("\n")}${closing}`, shown: kept.map(({ id }) => id) };
 }

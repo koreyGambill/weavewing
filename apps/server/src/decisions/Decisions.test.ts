@@ -211,6 +211,108 @@ it.effect("takes a decision out of force when the user withdraws it or deletes i
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("puts a withdrawn decision back in force, and restores nothing else", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const source = ThreadId.make("decision-restore-source");
+    const sibling = ThreadId.make("decision-restore-sibling");
+    yield* createThread(source);
+    yield* createThread(sibling);
+    const code = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
+      Effect.flip(effect).pipe(Effect.map((error) => error.code));
+    const projectScope = (yield* decisions.list({ threadId: source })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!.scope;
+    const recorded = yield* decisions.create(proposal(source));
+    expect(yield* code(decisions.restore({ id: recorded.id }))).toBe("restore");
+    const confirmed = yield* decisions.confirm({ id: recorded.id, scope: projectScope });
+    expect(yield* code(decisions.restore({ id: recorded.id }))).toBe("restore");
+
+    yield* decisions.withdraw({ id: recorded.id });
+    expect(yield* decisions.inForce(sibling)).toEqual([]);
+    expect(yield* decisions.restore({ id: recorded.id })).toMatchObject({
+      state: "confirmed",
+      scope: projectScope,
+      expiry: confirmed.expiry,
+      text: confirmed.text,
+    });
+    expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([recorded.id]);
+    expect(yield* code(decisions.restore({ id: "D-99" }))).toBe("not_found");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "shows a thread what applies, what it recorded or received, and what a new thread would get",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const sql = yield* SqlClient.SqlClient;
+      const here = ThreadId.make("overview-here");
+      const sibling = ThreadId.make("overview-sibling");
+      const elsewhere = ThreadId.make("overview-elsewhere");
+      const fresh = ThreadId.make("overview-fresh");
+      yield* createThread(here);
+      yield* createThread(sibling);
+      yield* createThread(elsewhere, "other-project");
+      const scopes = (yield* decisions.list({ threadId: sibling })).scopes;
+      const scope = (kind: string) => scopes.find((option) => option.scope.kind === kind)!.scope;
+      const confirm = (threadId: ThreadId, kind: string) =>
+        decisions
+          .create(proposal(threadId))
+          .pipe(Effect.flatMap(({ id }) => decisions.confirm({ id, scope: scope(kind) })));
+
+      const fromSibling = yield* confirm(sibling, "project");
+      const own = yield* confirm(here, "thread");
+      const awaitingHere = yield* decisions.create(proposal(here));
+      const fromElsewhere = yield* confirm(elsewhere, "everywhere");
+      yield* decisions.create(proposal(elsewhere));
+      const withdrawn = yield* confirm(sibling, "project");
+      yield* decisions.withdraw({ id: withdrawn.id });
+      yield* decisions.create(proposal(sibling));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${sibling}`;
+
+      const overview = yield* decisions.overview({ threadId: here });
+      expect(overview.inForce.map(({ id }) => id)).toEqual([
+        fromSibling.id,
+        own.id,
+        fromElsewhere.id,
+      ]);
+      expect(overview.history.map(({ id, state }) => [id, state])).toEqual([
+        [withdrawn.id, "withdrawn"],
+        [fromElsewhere.id, "confirmed"],
+        [awaitingHere.id, "awaiting"],
+        [own.id, "confirmed"],
+        [fromSibling.id, "confirmed"],
+      ]);
+      expect(overview.sources).toEqual(
+        expect.arrayContaining([
+          { threadId: sibling, title: "Thread", archived: true },
+          { threadId: elsewhere, title: "Thread", archived: false },
+        ]),
+      );
+      expect(overview.sources).toHaveLength(2);
+      expect(overview.scopes.map(({ threadCount }) => threadCount)).toEqual([1, 1, 2]);
+
+      yield* createThread(fresh);
+      const firstTurn = yield* decisions.promptDelivery({
+        threadId: fresh,
+        providerThreadId: ProviderThreadId.make("overview-fresh-conversation"),
+        nativeThreadId: "native",
+        canList: true,
+      });
+      expect(overview.newThread).toMatchObject({
+        text: firstTurn.text,
+        bytes: new TextEncoder().encode(firstTurn.text).byteLength,
+        maxBytes: DECISIONS_PROMPT_MAX_BYTES,
+        shown: [fromSibling.id, fromElsewhere.id],
+      });
+      expect(overview.newThread.estimatedTokens).toBeGreaterThan(0);
+      expect(
+        yield* Effect.flip(decisions.overview({ threadId: ThreadId.make("missing") })),
+      ).toMatchObject({ code: "not_found" });
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("rejects settling a decision twice, unknown scopes and past expiry dates", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
