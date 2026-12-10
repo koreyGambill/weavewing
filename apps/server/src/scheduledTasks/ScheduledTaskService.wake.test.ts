@@ -419,6 +419,43 @@ it.effect("keeps a wake that a restart interrupted failed after boot", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "gives a wake on a condition already met a minute's lead, and none on its own thread",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('child-run', 'thread:child', 1, 'codex', 'completed', '1970-01-01T00:00:00Z', '{}')`;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const wake = (threadId: string) =>
+          Effect.flatMap(
+            decode({
+              ...input,
+              commandId: `waits-on-${threadId}`,
+              schedule: {
+                type: "interval",
+                everyMs: 60_000,
+                wakeWhen: { type: "thread_finished", threadId },
+              },
+            }),
+            (decoded) => service.upsert(decoded, { wake: true }),
+          );
+        const ownThread = yield* wake(input.threadId).pipe(Effect.flip);
+        expect(ownThread.message).toContain("its own thread");
+        yield* wake("thread:child");
+        yield* f.tick;
+        yield* TestClock.adjust("59 seconds");
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(0);
+        yield* TestClock.adjust("1 second");
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      }).pipe(Effect.provide(f.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("refuses a wake under a minute away and a thread's twenty-first pending wake", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

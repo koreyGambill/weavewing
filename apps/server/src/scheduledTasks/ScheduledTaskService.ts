@@ -2601,7 +2601,11 @@ export const layer = Layer.effect(
         updatedAt: iso(now),
         nextRunAt: scheduleUnchanged
           ? existingTask.nextRunAt
-          : firstRunAt({ enabled: input.enabled, schedule }, now),
+          : // A wake on a condition already met would fire on the next pass, so it gets a
+            // timed wake's one-minute lead.
+            options?.wake === true && input.enabled && isEventDrivenWake(schedule)
+            ? iso(DateTime.addDuration(now, Duration.millis(MIN_WAKE_DELAY_MS)))
+            : firstRunAt({ enabled: input.enabled, schedule }, now),
         lastRunAt: existingTask?.lastRunAt ?? null,
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
@@ -2612,6 +2616,17 @@ export const layer = Layer.effect(
       if (task.wake === true && !isSingleRunWake(task)) {
         return yield* taskError(
           "A wake runs once, at a time or on one condition, in the thread that set it.",
+          { taskId: id },
+        );
+      }
+      if (
+        task.wake === true &&
+        task.schedule.type === "interval" &&
+        task.schedule.wakeWhen?.type === "thread_finished" &&
+        task.schedule.wakeWhen.threadId === task.threadId
+      ) {
+        return yield* taskError(
+          "A wake cannot wait for its own thread to finish, which happens when this turn ends. Set it on another thread, or use `at`.",
           { taskId: id },
         );
       }
