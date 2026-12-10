@@ -869,13 +869,17 @@ export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> 
   await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
 }
 
-/** Updates the connected fake server's media preference and emits its config snapshot. */
-export function setFakeAutoLoadRemoteMedia(enabled: boolean) {
+/** Updates the connected fake server's settings and emits its config snapshot. */
+export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]>) {
   baseServerConfig = {
     ...baseServerConfig,
-    settings: { ...baseServerConfig.settings, autoLoadRemoteMedia: enabled },
+    settings: { ...baseServerConfig.settings, ...settings },
   };
   for (const queue of serverConfigSubscribers) {
     Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));
   }
+}
+
+export function setFakeAutoLoadRemoteMedia(enabled: boolean) {
+  setFakeServerSettings({ autoLoadRemoteMedia: enabled });
 }

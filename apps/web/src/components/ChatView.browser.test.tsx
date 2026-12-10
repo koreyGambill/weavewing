@@ -11,6 +11,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type OrchestrationV2Subagent,
+  type ThreadQuestion,
+  type ThreadWorkspace,
   type VcsStatusResult,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
@@ -20,6 +22,7 @@ import {
   WorktreeMcpFailure,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -60,6 +63,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   threadWithQuestion,
+  setFakeServerSettings,
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
@@ -738,6 +742,145 @@ it.each(["before receipt", "after reopening"] as const)(
     );
   },
 );
+
+it("an answer chip and its card edit one draft, and Send carries it as it is then", async () => {
+  const thread = {
+    ...threadWithHistory("thread-answer-chip", 1),
+    // A waiting question with no tool item gets its card at the top of the timeline.
+    shell: {
+      waitingCounts: { question: 1, qa: 0 as const, task: 0 },
+      waiting: [
+        {
+          kind: "question" as const,
+          ref: "Q1",
+          key: "Q1",
+          title: "Merge checks",
+          state: "open" as const,
+        },
+      ],
+    },
+  };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const asked: ThreadQuestion = {
+    id: "Q1",
+    prompt: "Which checks should block a merge?",
+    options: ["Lint", "Type check", "Unit tests"].map((label, index) => ({
+      id: `check-${index + 1}`,
+      label,
+      description: "",
+    })),
+    recommendedOptionIds: [],
+    multiSelect: true,
+    state: "open",
+    createdAt: "2026-03-17T19:12:28.000Z",
+    closedAt: null,
+    answer: { chosenOptionIds: ["check-1"], notes: "", submittedAt: null, draftRevision: 1 },
+    answeredBy: null,
+    replacedBy: null,
+  };
+  // The server's workspace, which each draft save rewrites as the real one does once `saving`
+  // lets it through.
+  let workspace: ThreadWorkspace = {
+    threadId: thread.id,
+    revision: 1,
+    items: [],
+    artifacts: [],
+    questions: [asked],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: null,
+  };
+  let saving = Promise.resolve();
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  setFakeServerSettings({ waitingCardsEnabled: true });
+  using _read = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
+  using _save = answerRpc(
+    WS_METHODS.threadQuestionDraft,
+    (input: { readonly answers: Record<string, { chosenOptionIds: string[]; notes: string }> }) =>
+      Effect.promise(() => saving).pipe(
+        Effect.map(() => {
+          const revision = workspace.revision + 1;
+          workspace = {
+            ...workspace,
+            revision,
+            questions: workspace.questions.map((question) => {
+              const draft = input.answers[question.id];
+              return draft === undefined
+                ? question
+                : { ...question, answer: { ...draft, submittedAt: null, draftRevision: revision } };
+            }),
+          };
+          return workspace;
+        }),
+      ),
+  );
+  // Wide enough that the composer stays expanded rather than collapsing to its mobile preview.
+  await page.viewport(1280, 900);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const drafts = useComposerDraftStore.getState();
+  drafts.setPrompt(threadRef, "Here is my answer ");
+  drafts.setArtifactAnswers(threadRef, [threadQuestionAnswerRecord(thread.id, asked)!]);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const card = page.getByRole("region", { name: /^Q1: Which checks/ });
+  const chip = page.getByRole("button", { name: /^Q1 · Which checks should block a… · picked/ });
+  await expect.element(chip).toHaveAccessibleName(/picked 1\. Show/);
+
+  // A pick on the card shows in the chip.
+  await userEvent.click(card.getByText("Unit tests"));
+  await expect.element(chip).toHaveAccessibleName(/picked 1, 3\. Show/);
+
+  // A note written in the chip's popover is still saving when Send is pressed.
+  let releaseSaves = () => {};
+  saving = new Promise((resolve) => {
+    releaseSaves = resolve;
+  });
+  await userEvent.click(chip);
+  await userEvent.type(
+    page
+      .getByRole("dialog", { name: "Which checks should block a merge?" })
+      .getByRole("textbox", { name: "Note for Q1" }),
+    "Keep e2e advisory",
+  );
+  await expect.element(card.getByText("Updated from the composer")).toBeVisible();
+  await expect.element(chip).toHaveAccessibleName(/picked 1, 3, with a note\. Show/);
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  releaseSaves();
+
+  // The message carries the draft as saved at Send, and the card shows the composer's note.
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        context: expect.objectContaining({
+          records: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "artifact-answer",
+              questionId: "Q1",
+              choice: "Lint, Unit tests",
+              note: "Keep e2e advisory",
+              answerRevision: workspace.revision,
+            }),
+          ]),
+        }),
+      }),
+    ),
+  );
+  await expect
+    .element(card.getByRole("textbox", { name: "Note for Q1" }))
+    .toHaveValue("Keep e2e advisory");
+});
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
