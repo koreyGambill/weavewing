@@ -5,6 +5,8 @@ import {
   NotificationSource,
   ServerConfigStreamEvent,
   ServerSettings,
+  type SavedTileNode,
+  type TileLayoutArea,
   WEAVE_WIRE_LITERALS_CAPABILITY,
   WorktreeProvider,
   WS_METHODS,
@@ -322,8 +324,9 @@ describe("responses decode in the mobile build from before the Weave rename", ()
 });
 
 describe("saved tile layouts in the mobile build from before the Weave rename", () => {
-  const group = (area: string) => ({ kind: "group", areas: [area] });
-  const split = (ratio: number, first: unknown, second: unknown) => ({
+  type TileSettings = { readonly tileLayouts: ReadonlyArray<{ readonly root: SavedTileNode }> };
+  const group = (area: TileLayoutArea): SavedTileNode => ({ kind: "group", areas: [area] });
+  const split = (ratio: number, first: SavedTileNode, second: SavedTileNode): SavedTileNode => ({
     kind: "split",
     axis: "horizontal",
     ratio,
@@ -371,7 +374,7 @@ describe("saved tile layouts in the mobile build from before the Weave rename", 
   it("clamps split ratios into the range it accepts", () => {
     assert.isFalse(isPreRenameTileSettings(settings));
     for (const { method, response, settings: read } of responses(settings)) {
-      const mapped = read(respond(method, response)) as typeof settings;
+      const mapped = read(respond(method, response)) as TileSettings;
       assert.isTrue(isPreRenameTileSettings(mapped), method);
       assert.deepStrictEqual(
         mapped.tileLayouts.map((layout) => layout.root),
@@ -387,8 +390,8 @@ describe("saved tile layouts in the mobile build from before the Weave rename", 
     "sends split ratios unchanged to a client that declared %s",
     (declared) => {
       for (const { method, response, settings: read } of responses(settings)) {
-        const mapped = read(respond(method, response, declared)) as typeof settings;
-        assert.strictEqual(mapped.tileLayouts, settings.tileLayouts, method);
+        const mapped = read(respond(method, response, declared)) as TileSettings;
+        assert.strictEqual(mapped.tileLayouts, (settings as TileSettings).tileLayouts, method);
       }
     },
   );
