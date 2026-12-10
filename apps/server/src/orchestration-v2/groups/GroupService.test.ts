@@ -1168,6 +1168,35 @@ it.effect("makes the first thread a user starts in a leaderless initiative its l
     yield* createThread(delegated, projectId, { groupId: second, parentThreadId: parentThread });
     assert.isNull(yield* lead(second));
 
+    const remoteDelegated = ThreadId.make("remote-delegated-group-start");
+    const engine = yield* OrchestratorV2;
+    yield* engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${remoteDelegated}:create`),
+      threadId: remoteDelegated,
+      projectId,
+      title: remoteDelegated,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "agent",
+      creationSource: "mcp",
+      groupSource: { groupId: second },
+      linkOrigin: { sessionId: "link-session-1", label: "Laptop" },
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("another-environment"),
+        threadId: parentThread,
+        title: "Remote lead",
+      },
+    });
+    assert.isNull(yield* lead(second));
+
+    const secondLead = ThreadId.make("second-initiative-lead");
+    yield* createThread(secondLead, projectId, { groupId: second });
+    assert.deepEqual(yield* lead(second), { environmentId, threadId: secondLead });
+
     yield* createThread(ThreadId.make("plain-group-start"), projectId, { groupId: third });
     assert.isNull(yield* lead(third));
   }).pipe(Effect.provide(layer)),
