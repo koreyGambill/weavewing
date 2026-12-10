@@ -310,6 +310,43 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
     }),
   );
 
+  it.effect("copies a table with generated columns, such as the group projection", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-group-" });
+      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-group-dest-" });
+      const source = yield* createFixtureSource(sourceDir);
+      const payload = JSON.stringify({
+        kind: "initiative",
+        leadThread: { environmentId: "environment-local", threadId: "stopped-thread" },
+      });
+      yield* withDatabase(
+        source,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO orchestration_group_projection (group_id, payload_json)
+            VALUES ('group-1', ${payload})`;
+        }),
+      );
+
+      const result = yield* runMigrateDevDb(
+        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
+        { sharedHome: sourceDir },
+      );
+      const groups = yield* withDatabase(
+        result.databasePath,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql<{ group_id: string; kind: string; lead_thread_id: string }>`
+            SELECT group_id, kind, lead_thread_id FROM orchestration_group_projection`;
+        }),
+      );
+      assert.deepStrictEqual(groups, [
+        { group_id: "group-1", kind: "initiative", lead_thread_id: "stopped-thread" },
+      ]);
+    }),
+  );
+
   it.effect("upgrades a source from before the V2 thread tables", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

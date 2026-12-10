@@ -237,10 +237,20 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       const schema = yield* sql<{ type: string; name: string; sql: string }>`
         SELECT type, name, sql FROM src.sqlite_master
         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'`;
-      const threadColumns = yield* sql<{ name: string; notnull: number }>`
-        SELECT m.name, c."notnull" FROM src.sqlite_master m, pragma_table_info(m.name, 'src') c
-        WHERE m.type = 'table' AND c.name = 'thread_id'`;
-      const threadIdNullable = new Map(threadColumns.map((row) => [row.name, row.notnull === 0]));
+      // table_info leaves out generated columns, which INSERT cannot write but SELECT * returns.
+      const storedColumns = yield* sql<{ name: string; column: string; notnull: number }>`
+        SELECT m.name, c.name AS "column", c."notnull"
+        FROM src.sqlite_master m, pragma_table_info(m.name, 'src') c
+        WHERE m.type = 'table'
+        ORDER BY m.name, c.cid`;
+      const columnLists = new Map<string, string>();
+      const threadIdNullable = new Map<string, boolean>();
+      for (const { name, column, notnull } of storedColumns) {
+        const quoted = `"${column.replaceAll('"', '""')}"`;
+        const list = columnLists.get(name);
+        columnLists.set(name, list === undefined ? quoted : `${list}, ${quoted}`);
+        if (column === "thread_id") threadIdNullable.set(name, notnull === 0);
+      }
       // FTS5 makes its own shadow tables and contentless rows cannot be copied:
       // create the virtual table, skip its shadow tables and rows, and rebuild the
       // index once the messages and triggers are in.
@@ -311,8 +321,10 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
             : nullable === undefined || name === PROVIDER_SESSIONS_TABLE
               ? ""
               : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}`;
-        yield* sql.unsafe(`INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter}`)
-          .unprepared;
+        const columns = columnLists.get(name);
+        yield* sql.unsafe(
+          `INSERT INTO main."${name}" (${columns}) SELECT ${columns} FROM src."${name}" ${filter}`,
+        ).unprepared;
       }
       yield* sql`DELETE FROM main.sqlite_sequence`;
       yield* sql`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence`;
