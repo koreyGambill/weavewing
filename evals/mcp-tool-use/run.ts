@@ -1754,6 +1754,17 @@ export const weaveDefault = (
       );
       return { ids: Array.from({ length: asked }, (_, index) => `Q${last + index + 1}`) };
     }
+    case "design_ask": {
+      const asked = Array.isArray(input.choices) ? input.choices.length : 0;
+      const last = Math.max(
+        0,
+        ...(sample.testCase.setup.questions ?? []).map((question) => Number(question.id.slice(1))),
+      );
+      return {
+        group: "G1",
+        questionIds: Array.from({ length: asked }, (_, index) => `Q${last + index + 1}`),
+      };
+    }
     case "question_update":
       return { id: input.id, state: input.state };
     case "decision_record": {
