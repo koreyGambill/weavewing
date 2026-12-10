@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CLIENT_CAPABILITIES_QUERY_PARAM,
+  EXPIRED_CREDENTIAL_REASON_CAPABILITY,
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
@@ -19,6 +21,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -264,4 +267,25 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
       (environment) => Effect.promise(() => environment.dispose()),
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each([
+  ["/api/auth/websocket-ticket", "invalid_credential"],
+  [`/ws?${CLIENT_CAPABILITIES_QUERY_PARAM}=automations`, "invalid_credential"],
+  [
+    `/api/auth/websocket-ticket?${CLIENT_CAPABILITIES_QUERY_PARAM}=automations,${EXPIRED_CREDENTIAL_REASON_CAPABILITY}`,
+    "expired_credential",
+  ],
+] as const)("answers an expired session on %s with %s", ([path, expected]) =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      AuthHttp.failEnvironmentAuthInvalid("expired_credential").pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(new Request(`http://127.0.0.1${path}`)),
+        ),
+      ),
+    );
+    expect(error.reason).toBe(expected);
+  }),
 );

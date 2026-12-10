@@ -296,6 +296,8 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
   {
     diagnostic: Schema.optional(Schema.String),
     dpopFailureReason: Schema.optionalKey(DpopFailureReason),
+    /** Set only when an authentic credential's unrevoked session has expired. */
+    credentialExpired: Schema.optionalKey(Schema.Literal(true)),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -312,8 +314,12 @@ export type ServerAuthCredentialError = typeof ServerAuthCredentialError.Type;
 export const isServerAuthCredentialError = Schema.is(ServerAuthCredentialError);
 export const serverAuthCredentialReason = (
   error: ServerAuthCredentialError,
-): "missing_credential" | "invalid_credential" =>
-  error._tag === "ServerAuthMissingCredentialError" ? "missing_credential" : "invalid_credential";
+): "missing_credential" | "invalid_credential" | "expired_credential" =>
+  error._tag === "ServerAuthMissingCredentialError"
+    ? "missing_credential"
+    : error.credentialExpired === true
+      ? "expired_credential"
+      : "invalid_credential";
 
 export const serverAuthDpopFailureReason = (
   error: ServerAuthCredentialError,
@@ -551,7 +557,16 @@ const mapSessionVerificationErrors = <A, R>(
   effect.pipe(
     Effect.mapError((cause) =>
       SessionStore.isSessionCredentialInvalidError(cause)
-        ? new ServerAuthInvalidCredentialError({ cause })
+        ? new ServerAuthInvalidCredentialError({
+            cause,
+            // The store raises these only for an authentic credential (valid signature, or the
+            // reusable dev secret) whose session exists unrevoked. An expired WebSocket ticket is
+            // not an expired session, so it stays invalid.
+            ...(cause._tag === "SessionTokenExpiredError" ||
+            cause._tag === "WebSocketSessionExpiredError"
+              ? { credentialExpired: true as const }
+              : {}),
+          })
         : new ServerAuthSessionCredentialValidationError({ cause }),
     ),
   );

@@ -842,16 +842,7 @@ const make = Effect.gen(function* () {
             (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
           ),
         );
-      // An extending session's row carries its current expiry; the signed claim keeps the issued one.
-      const extendsOnUse = Option.isSome(row) && row.value.extendsOnUse;
-      let expiresAt = extendsOnUse ? row.value.expiresAt : claimedExpiresAt.value;
-      if (expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
-        return yield* new SessionTokenExpiredError({
-          sessionId: claims.sid,
-          expiresAt,
-          observedAt,
-        });
-      }
+      // Clients are told about expiry, so it is checked last: a revoked or unknown session never reads as expired.
       if (Option.isNone(row)) {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
@@ -859,6 +850,16 @@ const make = Effect.gen(function* () {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
+        });
+      }
+      // An extending session's row carries its current expiry; the signed claim keeps the issued one.
+      const extendsOnUse = row.value.extendsOnUse;
+      let expiresAt = extendsOnUse ? row.value.expiresAt : claimedExpiresAt.value;
+      if (expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
+        return yield* new SessionTokenExpiredError({
+          sessionId: claims.sid,
+          expiresAt,
+          observedAt,
         });
       }
 
@@ -1022,17 +1023,17 @@ const make = Effect.gen(function* () {
     if (Option.isNone(row)) {
       return yield* new UnknownWebSocketSessionError({ sessionId: claims.sid });
     }
+    if (row.value.revokedAt !== null) {
+      return yield* new WebSocketSessionRevokedError({
+        sessionId: claims.sid,
+        revokedAt: row.value.revokedAt,
+      });
+    }
     if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
       return yield* new WebSocketSessionExpiredError({
         sessionId: claims.sid,
         expiresAt: row.value.expiresAt,
         observedAt,
-      });
-    }
-    if (row.value.revokedAt !== null) {
-      return yield* new WebSocketSessionRevokedError({
-        sessionId: claims.sid,
-        revokedAt: row.value.revokedAt,
       });
     }
 

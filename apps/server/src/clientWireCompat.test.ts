@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
+  EnvironmentAuthInvalidReason,
+  EXPIRED_CREDENTIAL_REASON_CAPABILITY,
   Notification,
   NotificationSource,
   ServerConfigStreamEvent,
@@ -20,6 +22,7 @@ import * as Stream from "effect/Stream";
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 
 import {
+  clientAuthInvalidReason,
   legacyResponseMappers,
   readClientWireCapabilities,
   withClientWireCapabilities,
@@ -30,7 +33,8 @@ import {
 const BUILD_8_CAPABILITIES =
   "settingsSecretReferences,scheduledTaskSkippedStatus,peerLinkUnauthorizedStatus,terminalWorkspaceChangedError,scheduledTaskEventSchedule,assistantTextParts,automations";
 const RENAMED_CAPABILITIES = `${BUILD_8_CAPABILITIES},${BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY}`;
-const CURRENT_CAPABILITIES = `${RENAMED_CAPABILITIES},${WEAVE_WIRE_LITERALS_CAPABILITY}`;
+const WEAVE_LITERALS_CAPABILITIES = `${RENAMED_CAPABILITIES},${WEAVE_WIRE_LITERALS_CAPABILITY}`;
+const CURRENT_CAPABILITIES = `${WEAVE_LITERALS_CAPABILITIES},${EXPIRED_CREDENTIAL_REASON_CAPABILITY}`;
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
 const encodeSettingsValue = Schema.encodeSync(ServerSettings);
@@ -203,6 +207,11 @@ describe("client wire compatibility", () => {
 // these fields strictly, so one value outside a set fails the response. A new or renamed value
 // fails here until it gets a capability and a mapping in clientWireCompat.ts; never widen a set.
 const PRE_RENAME_WORKTREE_PROVIDERS: ReadonlyArray<string> = ["t3", "xwing", "off"];
+// Clients built before expired_credential, through the Weave-literals build, accept only these.
+const PRE_EXPIRY_AUTH_INVALID_REASONS: ReadonlyArray<string> = [
+  "missing_credential",
+  "invalid_credential",
+];
 const PreRenameNotificationSource = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("status-source"), sourceId: Schema.NonEmptyString }),
   Schema.Struct({
@@ -321,6 +330,34 @@ describe("responses decode in the mobile build from before the Weave rename", ()
       }
     },
   );
+});
+
+describe("auth failure reasons", () => {
+  it.each([BUILD_8_CAPABILITIES, RENAMED_CAPABILITIES, WEAVE_LITERALS_CAPABILITIES])(
+    "map every reason to one a client declaring %s accepts",
+    (declared) => {
+      for (const reason of currentLiterals(EnvironmentAuthInvalidReason)) {
+        assert.include(
+          PRE_EXPIRY_AUTH_INVALID_REASONS,
+          clientAuthInvalidReason(
+            reason as EnvironmentAuthInvalidReason,
+            readClientWireCapabilities(declared),
+          ),
+          reason,
+        );
+      }
+    },
+  );
+
+  it("keeps expired_credential for clients that declared it", () => {
+    assert.strictEqual(
+      clientAuthInvalidReason(
+        "expired_credential",
+        readClientWireCapabilities(CURRENT_CAPABILITIES),
+      ),
+      "expired_credential",
+    );
+  });
 });
 
 describe("saved tile layouts in the mobile build from before the Weave rename", () => {

@@ -113,6 +113,21 @@ pairing-code or peer-link subject before then also extends. The linking side mov
 a link's stored expiry the same way after each call the peer accepts, so it does
 not call a link expired while the peer still honors it.
 
+A rejected credential answers `auth_invalid`. Its reason is
+`expired_credential` only when the credential is authentic (its signature
+verifies, or it is the reusable dev credential), its session row exists, the
+session is not revoked, and the session's expiry has passed;
+[SessionStore](../../apps/server/src/auth/SessionStore.ts) checks expiry after
+the unknown and revoked checks, so a revoked session never reads as expired.
+Everything else, including a malformed, forged or wrongly signed token, an
+unknown or revoked session, and an expired WebSocket ticket, reads
+`invalid_credential`, so a caller without a genuine token learns nothing new.
+On the WebSocket upgrade the same rule applies to a bearer or cookie credential
+and to a ticket whose session has expired; the ticket's own short expiry stays
+`invalid_credential`. Older clients cannot decode the new reason, so the server
+sends it only to clients that declare `expiredCredentialReason` (see
+[connection runtime](connection-runtime.md#older-clients-decode-strictly)).
+
 ### Reusable dev credential
 
 Web development environments can accept one `WEAVE_DEV_AUTH_TOKEN` across

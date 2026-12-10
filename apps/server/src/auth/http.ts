@@ -1,6 +1,7 @@
 import {
   authScopeRequiredResponse,
   AuthAccessWriteScope,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
   AuthStandardClientScopes,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
@@ -37,6 +38,7 @@ import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { clientAuthInvalidReason, readClientWireCapabilities } from "../clientWireCompat.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -94,16 +96,31 @@ export const annotateEnvironmentRequest =
     });
   });
 
+/** The capabilities the requesting client declared in its URL; none outside a request. */
+const currentClientWireCapabilities = Effect.serviceOption(
+  HttpServerRequest.HttpServerRequest,
+).pipe(
+  Effect.map((request) =>
+    readClientWireCapabilities(
+      Option.getOrNull(
+        Option.flatMap(request, requestUrl).pipe(
+          Option.map((url) => url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)),
+        ),
+      ),
+    ),
+  ),
+);
+
 export function failEnvironmentAuthInvalid(
   reason: EnvironmentAuthInvalidReason,
   dpopFailureReason?: DpopFailureReason,
 ) {
-  return currentEnvironmentTraceId.pipe(
-    Effect.flatMap((traceId) =>
+  return Effect.all([currentEnvironmentTraceId, currentClientWireCapabilities]).pipe(
+    Effect.flatMap(([traceId, client]) =>
       Effect.fail(
         new EnvironmentAuthInvalidError({
           code: "auth_invalid",
-          reason,
+          reason: clientAuthInvalidReason(reason, client),
           ...(dpopFailureReason === undefined ? {} : { dpopFailureReason }),
           traceId,
         }),

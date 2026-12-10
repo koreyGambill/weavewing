@@ -3,10 +3,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { authScopeResponse, AuthStandardClientScopes, EnvironmentId } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
@@ -771,6 +773,95 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             bearer.sessionId,
           );
         }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("reports an expired session only for a signed, known, unrevoked credential", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
+        const revoked = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
+        yield* sessions.revoke(revoked.sessionId);
+        // Tickets that outlive their sessions reach the session's own expiry check on upgrade.
+        const ticket = (sessionId: typeof expiring.sessionId) =>
+          sessions
+            .issueWebSocketToken(sessionId, { ttl: Duration.minutes(30) })
+            .pipe(Effect.map(({ token }) => token));
+        const expiringTicket = yield* ticket(expiring.sessionId);
+        const revokedTicket = yield* ticket(revoked.sessionId);
+        const shortTicket = (yield* sessions.issueWebSocketToken(expiring.sessionId)).token;
+        // Same session id and an already-past exp, under the genuine token's signature.
+        const [payload, signature] = expiring.token.split(".");
+        const claims = JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8"));
+        const forged = `${Buffer.from(JSON.stringify({ ...claims, exp: 1 })).toString("base64url")}.${signature}`;
+        yield* TestClock.adjust(Duration.minutes(10));
+
+        const reason = <A, R>(
+          effect: Effect.Effect<
+            A,
+            EnvironmentAuth.ServerAuthCredentialError | EnvironmentAuth.ServerAuthInternalError,
+            R
+          >,
+        ) =>
+          Effect.flip(effect).pipe(
+            Effect.map((error) =>
+              EnvironmentAuth.isServerAuthCredentialError(error)
+                ? EnvironmentAuth.serverAuthCredentialReason(error)
+                : error._tag,
+            ),
+          );
+        const http = (token: string) =>
+          reason(serverAuth.authenticateHttpRequest(makeBearerRequest(token)));
+        const upgrade = (input: { readonly bearer?: string; readonly ticket?: string }) =>
+          reason(
+            serverAuth.authenticateWebSocketUpgrade(
+              {
+                url: input.ticket === undefined ? "/ws" : `/ws?wsTicket=${input.ticket}`,
+                cookies: {},
+                headers: {
+                  host: "127.0.0.1:3773",
+                  ...(input.bearer === undefined
+                    ? {}
+                    : { authorization: `Bearer ${input.bearer}` }),
+                },
+              } as never,
+              "rpc",
+            ),
+          );
+
+        expect({
+          http: {
+            expired: yield* http(expiring.token),
+            forged: yield* http(forged),
+            badSignature: yield* http(`${payload}.${"A".repeat(signature?.length ?? 43)}`),
+            revoked: yield* http(revoked.token),
+          },
+          upgrade: {
+            expiredBearer: yield* upgrade({ bearer: expiring.token }),
+            forgedBearer: yield* upgrade({ bearer: forged }),
+            revokedBearer: yield* upgrade({ bearer: revoked.token }),
+            expiredSessionTicket: yield* upgrade({ ticket: expiringTicket }),
+            revokedSessionTicket: yield* upgrade({ ticket: revokedTicket }),
+            expiredTicket: yield* upgrade({ ticket: shortTicket }),
+          },
+        }).toEqual({
+          http: {
+            expired: "expired_credential",
+            forged: "invalid_credential",
+            badSignature: "invalid_credential",
+            revoked: "invalid_credential",
+          },
+          upgrade: {
+            expiredBearer: "expired_credential",
+            forgedBearer: "invalid_credential",
+            revokedBearer: "invalid_credential",
+            expiredSessionTicket: "expired_credential",
+            revokedSessionTicket: "invalid_credential",
+            // A ticket is minted per connection; its own expiry says nothing about the session.
+            expiredTicket: "invalid_credential",
+          },
+        });
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("binds a DPoP session's RPC socket ticket to its proof key", () =>

@@ -43,6 +43,11 @@ export const ASSISTANT_TEXT_PARTS_CAPABILITY = "assistantTextParts";
 export const BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY = "bookmarkReminderNotifications";
 /** Settings may name the `weave` worktree provider; others receive its pre-rename name `t3`. */
 export const WEAVE_WIRE_LITERALS_CAPABILITY = "weaveWireLiterals";
+/**
+ * Auth failures may carry the `expired_credential` reason; others receive `invalid_credential`.
+ * HTTP requests declare it in the same `clientCapabilities` query parameter as the socket.
+ */
+export const EXPIRED_CREDENTIAL_REASON_CAPABILITY = "expiredCredentialReason";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",

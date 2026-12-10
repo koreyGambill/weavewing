@@ -1,5 +1,7 @@
 import {
   BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
+  type EnvironmentAuthInvalidReason,
+  EXPIRED_CREDENTIAL_REASON_CAPABILITY,
   WEAVE_WIRE_LITERALS_CAPABILITY,
   WS_METHODS,
 } from "@weave/contracts";
@@ -14,6 +16,7 @@ import type { RpcServer } from "effect/rpc";
 export interface ClientWireCapabilities {
   readonly weaveWireLiterals: boolean;
   readonly bookmarkReminderNotifications: boolean;
+  readonly expiredCredentialReason: boolean;
 }
 
 export function readClientWireCapabilities(param: string | null): ClientWireCapabilities {
@@ -21,7 +24,21 @@ export function readClientWireCapabilities(param: string | null): ClientWireCapa
   return {
     weaveWireLiterals: declared.has(WEAVE_WIRE_LITERALS_CAPABILITY),
     bookmarkReminderNotifications: declared.has(BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY),
+    expiredCredentialReason: declared.has(EXPIRED_CREDENTIAL_REASON_CAPABILITY),
   };
+}
+
+/**
+ * The auth failure reason a client can decode. Older clients know no `expired_credential`, and
+ * failing to decode a 401 would send them into a retry loop instead of asking to pair again.
+ */
+export function clientAuthInvalidReason(
+  reason: EnvironmentAuthInvalidReason,
+  client: ClientWireCapabilities,
+): EnvironmentAuthInvalidReason {
+  return reason === "expired_credential" && !client.expiredCredentialReason
+    ? "invalid_credential"
+    : reason;
 }
 
 type Mapper = (value: unknown) => unknown;
