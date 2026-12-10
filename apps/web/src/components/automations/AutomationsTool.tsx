@@ -290,7 +290,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             {finishedExpanded ? list.finished.map(row) : null}
           </SideToolTable>
         )}
-        <PendingWakesNote entries={inventory.entries} />
+        {scopeRef === null ? <PendingWakesNote entries={inventory.entries} /> : null}
       </div>
     );
 

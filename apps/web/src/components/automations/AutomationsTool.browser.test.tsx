@@ -252,7 +252,9 @@ it("offers starters when there are no automations", async () => {
 it("says when no automation reaches the scoped thread and offers a way out", async () => {
   using _now = setup();
   state.tasks = (state.tasks as ScheduledTask[]).filter(
-    (candidate) => candidate.schedule.type !== "event" && candidate.createdBy === "user",
+    (candidate) =>
+      candidate.wake === true ||
+      (candidate.schedule.type !== "event" && candidate.createdBy === "user"),
   );
   useThreadContextSidebarStore.setState({
     automationThread: {
@@ -265,12 +267,15 @@ it("says when no automation reaches the scoped thread and offers a way out", asy
   await expect
     .element(screen.getByText("2 automations apply to other threads and projects."))
     .toBeInTheDocument();
+  // Another thread's wake is not counted while the tool shows one thread.
+  expect(screen.getByText(/agent wake/).elements()).toHaveLength(0);
   await click(screen.getByRole("button", { name: "New for this thread" }));
   await expect
     .element(page.getByRole("dialog", { name: "Automation editor" }))
     .toHaveTextContent("New automation from thread:x continue");
   await click(screen.getByRole("button", { name: "Show all threads" }));
   await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
+  await expect.element(screen.getByText("1 agent wake pending on 1 thread")).toBeVisible();
 });
 
 it("returns from a rule's detail on Escape outside the side panel, as on its page or in a tile", async () => {
