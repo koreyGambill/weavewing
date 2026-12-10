@@ -478,15 +478,16 @@ function WaitingRowDetail({
   );
   switch (row.tab) {
     case "questions": {
-      const queued = (title: string) => {
+      const queued = (title: string, announced = false) => {
         // The composer that holds it is that thread's, so show it there.
         if (!onScreen) {
           openInThread(row, () => {});
-          toastManager.add({
-            type: "success",
-            title: `${title} in ${row.threadTitle}'s composer`,
-            description: "It goes with your next message there.",
-          });
+          if (!announced)
+            toastManager.add({
+              type: "success",
+              title: `${title} in ${row.threadTitle}'s composer`,
+              description: "It goes with your next message there.",
+            });
         }
       };
       const design = row.group === undefined ? undefined : threadDesignGroup(workspace, row.group);
@@ -498,7 +499,8 @@ function WaitingRowDetail({
             group={design.group}
             questions={design.questions}
             sentNotes={sentNotes}
-            onQueued={() => queued(`${design.group.id}'s answers are`)}
+            elsewhereTitle={onScreen ? null : row.threadTitle}
+            onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
             actions={openButton(() => revealQuestionInChat(key, row.itemKey))}
           />,
         );

@@ -22,12 +22,13 @@ const rowRender = vi.hoisted(() => vi.fn());
 const commands = vi.hoisted(() => vi.fn());
 const permission = vi.hoisted(() => ({ allowed: true }));
 
-const { ENV, here, elsewhere } = vi.hoisted(() => {
+const { ENV, here, elsewhere, designing } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
   return {
     ENV,
     here: { environmentId: ENV, threadId: "thread-a" as ThreadId },
     elsewhere: { environmentId: ENV, threadId: "thread-b" as ThreadId },
+    designing: { environmentId: ENV, threadId: "thread-c" as ThreadId },
   };
 });
 
@@ -116,7 +117,8 @@ vi.mock(import("./waitingToolState"), async (original) => {
     tab: "questions",
     thread,
     threadKey: `${thread.environmentId}:${thread.threadId}`,
-    threadTitle: thread === here ? "Retry toast" : "Webhook backoff",
+    threadTitle:
+      thread === here ? "Retry toast" : thread === designing ? "Settings page" : "Webhook backoff",
     projectId: "project-1" as ProjectId,
     ref,
     itemKey: ref,
@@ -126,6 +128,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
   });
   const lists: WaitingToolLists = {
     questions: [
+      { ...row(designing, "G1", "Settings page layout"), itemKey: "Q6", group: "G1" },
       row(here, "Q1", "Keep the retry cap?"),
       row(here, "Q2", "Toast on every retry?"),
       row(elsewhere, "Q3", "Back off exponentially?"),
@@ -171,6 +174,25 @@ function setup() {
       question("Q4", "Cap the delay?"),
     ]),
   );
+  const choice = (id: string, prompt: string): ThreadQuestion => ({
+    ...question(id, prompt),
+    answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
+    design: { groupId: "G1", options: [] },
+  });
+  workspaces.set("thread-c", {
+    ...workspace("thread-c", [
+      choice("Q6", "How should the sections sit?"),
+      choice("Q7", "Where does search go?"),
+    ]),
+    designGroups: [
+      {
+        id: "G1",
+        title: "Settings page layout",
+        summary: "",
+        createdAt: "2026-12-09T10:00:00.000Z",
+      },
+    ],
+  });
 }
 
 it("keeps a keystroke in an open card's note from re-rendering the other rows", async () => {
@@ -323,4 +345,19 @@ it("steps past the folded Set aside rows with J", async () => {
     .element(screen.getByRole("button", { name: /^Q4 Cap the delay/ }))
     .toHaveAttribute("aria-expanded", "true");
   expect(useWaitingToolStore.getState().openKey).toBe("env-1:thread-b:questions:Q4");
+});
+
+it("says once where Answer all put another thread's design answers", async () => {
+  setup();
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^G1 Settings page layout/ }).click();
+  await screen.getByRole("button", { name: "Answer G1" }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-c"));
+  expect(toast.mock.calls).toEqual([
+    [expect.objectContaining({ type: "success", title: "2 answers in Settings page's composer" })],
+  ]);
 });

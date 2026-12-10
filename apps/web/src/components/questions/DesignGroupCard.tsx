@@ -51,6 +51,7 @@ export function DesignGroupCard({
   inTimeline = false,
   actions,
   onQueued,
+  elsewhereTitle = null,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly workspace: ThreadWorkspace;
@@ -61,7 +62,10 @@ export function DesignGroupCard({
   readonly inTimeline?: boolean;
   /** Extra header controls, such as the Waiting view's Open in thread. */
   readonly actions?: ReactNode;
-  readonly onQueued?: () => void;
+  /** Called once answers are in the composer; `announced` when the card already said where. */
+  readonly onQueued?: (announced?: boolean) => void;
+  /** The composer's thread when it is not on screen, so Answer all says where the answers went. */
+  readonly elsewhereTitle?: string | null;
 }) {
   const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
   const [viewed, setViewed] = useState<Readonly<Record<string, string>>>({});
@@ -83,9 +87,10 @@ export function DesignGroupCard({
       writer: questionDraftWriter(scopedThreadKey(threadRef)),
       saveDraft,
       only: new Set(questions.map((question) => question.id)),
+      elsewhereTitle,
     });
     setAdding(false);
-    if (added) onQueued?.();
+    if (added) onQueued?.(true);
   };
 
   const renderOptions = (slot: QuestionOptionsSlot) =>
