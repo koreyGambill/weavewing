@@ -477,7 +477,7 @@ function PostActions({
     {
       label: "Delete post",
       run: () =>
-        Alert.alert("Delete post?", undefined, [
+        Alert.alert("Delete post?", `“${post.title}” will be deleted permanently.`, [
           { text: "Cancel", style: "cancel" },
           { text: "Delete", style: "destructive", onPress: () => action({ type: "delete" }) },
         ]),

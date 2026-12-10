@@ -8,6 +8,8 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { SelectableMarkdownTextProps } from "../../native/SelectableMarkdownText.types";
+import { Alert } from "react-native";
+import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
@@ -651,4 +653,52 @@ it("shows unread alerts from legacy connections beside the Feed channels", () =>
     />,
   );
   expect(html).toContain("Alerts from older servers · 2 unread");
+});
+
+it("names the post and the channel in their delete confirmations", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const click = async (label: string) => {
+    const target = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === label,
+    );
+    expect(target).toBeDefined();
+    await act(async () => target?.click());
+  };
+  vi.mocked(Alert.alert).mockClear();
+
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          channel={channel}
+          environmentId={environmentId}
+          canManage
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await click("Delete post");
+  await act(async () =>
+    root.render(
+      <FeedSettings
+        navigation={null}
+        environmentId={environmentId}
+        channel={channel}
+        onDone={() => {}}
+        onDelete={() => {}}
+      />,
+    ),
+  );
+  await click("Delete channel");
+
+  expect(vi.mocked(Alert.alert).mock.calls.map(([title, message]) => [title, message])).toEqual([
+    ["Delete post?", "“Post **title**” will be deleted permanently."],
+    ["Delete channel?", "“Channel <b>name</b>” and its posts will be deleted permanently."],
+  ]);
+  await act(async () => root.unmount());
+  registry.dispose();
 });

@@ -136,23 +136,27 @@ export function FeedSettings({
           tone="danger"
           disabled={saving}
           onPress={() =>
-            Alert.alert("Delete channel?", "This removes its posts.", [
-              { text: "Cancel", style: "cancel" },
-              {
-                text: "Delete",
-                style: "destructive",
-                onPress: () => {
-                  setSaving(true);
-                  void updateFeed(environmentId, {
-                    type: "channel.delete",
-                    channelId: channel.id,
-                  }).then((ok) => {
-                    if (ok) onDelete();
-                    else setSaving(false);
-                  });
+            Alert.alert(
+              "Delete channel?",
+              `“${channel.name}” and its posts will be deleted permanently.`,
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Delete",
+                  style: "destructive",
+                  onPress: () => {
+                    setSaving(true);
+                    void updateFeed(environmentId, {
+                      type: "channel.delete",
+                      channelId: channel.id,
+                    }).then((ok) => {
+                      if (ok) onDelete();
+                      else setSaving(false);
+                    });
+                  },
                 },
-              },
-            ])
+              ],
+            )
           }
         />
       ) : null}
