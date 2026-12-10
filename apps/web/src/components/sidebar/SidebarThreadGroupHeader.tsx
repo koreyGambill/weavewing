@@ -216,7 +216,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
           {/* The count yields its place to the menu button on hover, so the chevron never moves. */}
           <span
             className={cn(
-              "w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground group-hover/thread-group:invisible group-has-[[data-sidebar-action-for]:focus]/thread-group:invisible pointer-coarse:invisible",
+              "w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground group-hover/thread-group:invisible [:where([class~='group/thread-group']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible",
               props.initiative && "@max-[12rem]/thread-list:hidden",
             )}
           >

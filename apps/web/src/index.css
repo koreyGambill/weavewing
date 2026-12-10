@@ -3135,7 +3135,8 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
       border-inline-end: 0;
     }
 
-    [data-app-sidebar] [data-slot="sidebar-inner"] {
+    /* Not [data-slot]: with a :has() anchor above, Chromium restyles every [data-slot] element under it on a text edit. */
+    [data-app-sidebar] [data-sidebar="sidebar"] {
       background: var(--workspace-canvas-base);
     }
 

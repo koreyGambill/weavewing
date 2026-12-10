@@ -148,7 +148,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>
           </span>
         ) : null}
-        <span className="min-w-6 shrink-0 text-right text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
+        <span className="min-w-6 shrink-0 text-right text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible [:where([class~='group/project-folder']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible">
           {collapsed && hiddenThreads.length > 0 ? hiddenThreads.length : null}
         </span>
       </button>
