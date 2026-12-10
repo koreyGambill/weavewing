@@ -109,6 +109,7 @@ export function ThreadQuestionCard({
   replaces = null,
   sentNotes = [],
   onReveal,
+  onQueued,
 }: {
   readonly question: ThreadQuestion;
   readonly threadRef: ScopedThreadRef;
@@ -121,6 +122,8 @@ export function ThreadQuestionCard({
   readonly sentNotes?: ReadonlyArray<ThreadQuestionSentNote>;
   /** Shows another question's card; the chat's by default. */
   readonly onReveal?: (questionId: string) => void;
+  /** Runs once the answer is in the thread's composer. */
+  readonly onQueued?: () => void;
 }) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const saveDraft = useSaveQuestionDraft(threadRef, (id, reason) =>
@@ -262,8 +265,9 @@ export function ThreadQuestionCard({
     const flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
     const record = questionAnswerForComposer(threadRef.threadId, question, flushed);
-    if (record !== null) addQuestionAnswersToComposer(threadRef, [record]);
-    else if (flushed === null)
+    if (record !== null) {
+      if (addQuestionAnswersToComposer(threadRef, [record])) onQueued?.();
+    } else if (flushed === null)
       toastManager.add({
         type: "error",
         title: `${question.id}'s draft did not save`,

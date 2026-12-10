@@ -419,6 +419,7 @@ function WaitingRowDetail({
   readonly detailKeys: (keys: DetailKeys | null) => void;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
+  const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
   const key = scopedThreadKey(row.thread);
   const frame = (children: ReactNode) => (
@@ -449,6 +450,17 @@ function WaitingRowDetail({
           allQuestions={workspace.questions}
           sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
           detailKeys={detailKeys}
+          onQueued={() => {
+            // The composer that holds it is that thread's, so show it there.
+            if (!onScreen) {
+              openInThread(row, () => {});
+              toastManager.add({
+                type: "success",
+                title: `${question.id}'s answer is in ${row.threadTitle}'s composer`,
+                description: "It goes with your next message there.",
+              });
+            }
+          }}
           actions={openButton(() => revealQuestionInChat(key, question.id))}
         />,
       );
@@ -510,6 +522,7 @@ function QuestionDetail({
   allQuestions,
   sentNotes,
   detailKeys,
+  onQueued,
   actions,
 }: {
   readonly row: WaitingToolRow;
@@ -517,6 +530,7 @@ function QuestionDetail({
   readonly allQuestions: ReadonlyArray<ThreadQuestion>;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
   readonly detailKeys: (keys: DetailKeys | null) => void;
+  readonly onQueued: () => void;
   readonly actions: ReactNode;
 }) {
   const saveDraft = useSaveQuestionDraft(row.thread);
@@ -557,6 +571,7 @@ function QuestionDetail({
         threadRef={row.thread}
         replaces={threadQuestionReplaced(allQuestions, question.id)}
         sentNotes={sentNotes}
+        onQueued={onQueued}
         actions={actions}
       />
     </div>
