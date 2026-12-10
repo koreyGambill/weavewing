@@ -6,6 +6,7 @@ import {
   GroupMembershipId,
   type GroupCommand,
   type GroupCommandResult,
+  type Group,
   type GroupId,
   type GroupHistoryInput,
   type GroupHistoryPage,
@@ -26,6 +27,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import {
+  NotificationService,
+  type ChannelEventInput,
+} from "../../notifications/NotificationService.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { GroupDecision } from "./GroupDecision.ts";
 import {
@@ -100,8 +105,50 @@ function importCommands(
   return Result.succeed(commands);
 }
 
+/** Goals and initiatives this change finished, as events for subscribed channels. */
+function finishedEvents(
+  before: Pick<GroupProjection, "groups">,
+  after: Pick<GroupProjection, "groups">,
+  environmentId: string,
+  threadTitles: ReadonlyMap<ThreadId, string>,
+): ReadonlyArray<ChannelEventInput> {
+  const prior = new Map(before.groups.map((group) => [group.id, group]));
+  const current = new Map(after.groups.map((group) => [group.id, group]));
+  const localThread = (group: Group | undefined) =>
+    group?.leadThread?.environmentId === environmentId ? group.leadThread.threadId : null;
+  const events: ChannelEventInput[] = [];
+  for (const group of after.groups) {
+    if (group.status !== "done" || prior.get(group.id)?.status === "done") continue;
+    if (group.kind !== "goal" && group.kind !== "initiative") continue;
+    const parent = group.parentId === null ? undefined : current.get(group.parentId);
+    const threadId = localThread(group) ?? (group.kind === "goal" ? localThread(parent) : null);
+    const goals = after.groups.filter(
+      (child) => child.parentId === group.id && child.kind === "goal" && child.status === "done",
+    );
+    events.push({
+      kind: group.kind === "goal" ? "goal-finished" : "initiative-done",
+      subject: (threadId === null ? undefined : threadTitles.get(threadId)) ?? group.name,
+      title: group.name,
+      ...(group.kind === "initiative" && goals.length > 0
+        ? {
+            body: `${goals.length === 1 ? "1 goal" : `All ${goals.length} goals`} finished: ${goals
+              .map((goal) => goal.name)
+              .join(", ")}.`,
+          }
+        : {}),
+      threadId,
+      groupId: group.id,
+      projectId:
+        group.homeProject.environmentId === environmentId ? group.homeProject.projectId : null,
+      groupIds: group.parentId === null ? [group.id] : [group.id, group.parentId],
+    });
+  }
+  return events;
+}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const notifications = yield* NotificationService;
   const sink = yield* EventSinkV2;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
@@ -120,7 +167,8 @@ const make = Effect.gen(function* () {
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
-      return yield* sink.commitGroupChange(
+      let finished: ReadonlyArray<ChannelEventInput> = [];
+      const result = yield* sink.commitGroupChange(
         Effect.gen(function* () {
           const [receipt] = yield* sql<{
             readonly sequence: number;
@@ -209,19 +257,51 @@ const make = Effect.gen(function* () {
             if (failure !== undefined) return yield* failure;
           }
 
+          const after = decision.snapshot();
+          const untitled = finishedEvents(before, after, environmentId, new Map());
+          const leadIds = [
+            ...new Set(
+              untitled.flatMap((event) => (event.threadId === null ? [] : [event.threadId])),
+            ),
+          ];
+          const titles =
+            leadIds.length === 0
+              ? []
+              : yield* sql<{ readonly thread_id: ThreadId; readonly title: string }>`
+                SELECT thread_id, title FROM orchestration_v2_projection_threads
+                WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeIds(leadIds)}))
+              `;
+          finished = finishedEvents(
+            before,
+            after,
+            environmentId,
+            new Map(titles.map((row) => [row.thread_id, row.title])),
+          );
           return {
             committed: true,
             sequence: yield* recordGroupChange(sql, {
               type: input.type === "import" ? "groups.imported" : "groups.dispatched",
               command: { id: commandId, requestDigest },
               before,
-              after: decision.snapshot(),
+              after,
               now,
               actor: input.type === "dispatch" ? input.actor : userActor,
             }),
           };
         }),
       );
+      // A channel that cannot take the post must not undo the change that finished the goal.
+      yield* Effect.forEach(finished, (event) =>
+        notifications.postEvent(event).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not post a finished goal to its channels", {
+              kind: event.kind,
+              reason: error.reason,
+            }),
+          ),
+        ),
+      );
+      return result;
     },
     (effect) => effect.pipe(Effect.mapError(storageError)),
   );

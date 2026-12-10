@@ -2,11 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ChannelDispatchInput,
+  GroupId,
   MonitoringFindingId,
   NotificationId,
+  ProjectId,
   ScheduledTaskId,
   ThreadId,
   type ChannelList,
+  type ChannelSubscription,
   type NotificationSource,
   type NotificationStreamEvent,
 } from "@weave/contracts";
@@ -1571,5 +1574,163 @@ it.effect("stores owner guidance separately from reports and orders it by channe
     assert.deepStrictEqual(yield* service.channelGuidance(), [
       { slug: "first", guidance: "Finished first reports." },
     ]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const eventSettings = {
+  unreadDot: "list-only",
+  notify: "never",
+  historyDays: 90,
+  raiseBell: false,
+  mustAcknowledge: false,
+} as const;
+const initiativeId = GroupId.make("6f1f3c1e-6c55-4f4e-9d0e-0d6f2c1b9a11");
+const goalId = GroupId.make("0b6c3e9e-7f5e-4f0e-8d4c-2a9b3e1f6d22");
+const goalFinished = (thread: string, title = "Benchmark baseline recorded") => ({
+  kind: "goal-finished" as const,
+  subject: `${thread} lead`,
+  title,
+  threadId: ThreadId.make(thread),
+  groupId: goalId,
+  projectId: ProjectId.make("project-1"),
+  groupIds: [goalId, initiativeId],
+});
+
+it.effect("creates Progress once on the first finished goal and posts it about the thread", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    yield* service.postEvent({ ...goalFinished("t1"), kind: "initiative-done" });
+    assert.isUndefined((yield* service.listChannels()).find((item) => item.slug === "progress"));
+
+    yield* service.postEvent(goalFinished("t1"));
+    const progress = (yield* service.listChannels()).find((item) => item.slug === "progress")!;
+    assert.deepInclude(progress, { name: "Progress", unreadCount: 1 });
+    assert.deepStrictEqual(progress.settings, {
+      ...eventSettings,
+      postsPerHour: 100,
+      subscriptions: [{ event: "goal-finished" }],
+    });
+    const [post] = (yield* service.pageChannel({ channelId: progress.id })).posts;
+    assert.deepInclude(post, {
+      title: "Benchmark baseline recorded",
+      outcome: "ok",
+      author: { kind: "system", id: "weave" },
+      event: { kind: "goal-finished", subject: "t1 lead", threadId: "t1", groupId: goalId },
+    });
+
+    yield* service.dispatchChannel({ type: "channel.delete", channelId: progress.id }, owner);
+    yield* service.postEvent(goalFinished("t1"));
+    assert.isUndefined((yield* service.listChannels()).find((item) => item.slug === "progress"));
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "posts events only to channels whose subscription matches its project or initiative",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const owner = { kind: "user", id: "owner" } as const;
+      const create = (name: string, subscriptions: ReadonlyArray<ChannelSubscription>) =>
+        service.dispatchChannel(
+          { type: "channel.create", name, settings: { ...eventSettings, subscriptions } },
+          owner,
+        );
+      yield* create("Initiative", [
+        { event: "goal-finished", from: { kind: "initiative", groupId: initiativeId } },
+      ]);
+      yield* create("Other project", [
+        { event: "goal-finished", from: { kind: "project", projectId: ProjectId.make("other") } },
+      ]);
+      yield* create("Initiatives", [{ event: "initiative-done" }]);
+      yield* service.postEvent(goalFinished("t1"));
+      const unread = Object.fromEntries(
+        (yield* service.listChannels()).map((item) => [item.slug, item.unreadCount]),
+      );
+      assert.deepInclude(unread, {
+        initiative: 1,
+        "other-project": 0,
+        initiatives: 0,
+        progress: 1,
+      });
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("caps event posts about one thread per hour without limiting other threads", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    for (let index = 0; index < Service.THREAD_EVENT_POSTS_PER_HOUR + 2; index++) {
+      yield* service.postEvent(goalFinished("busy", `Goal ${index}`));
+    }
+    yield* service.postEvent(goalFinished("quiet"));
+    const progress = (yield* service.listChannels()).find((item) => item.slug === "progress")!;
+    assert.strictEqual(progress.unreadCount, Service.THREAD_EVENT_POSTS_PER_HOUR + 1);
+    yield* TestClock.adjust("1 hour");
+    yield* service.postEvent(goalFinished("busy", "Next hour"));
+    assert.strictEqual(
+      (yield* service.listChannels()).find((item) => item.slug === "progress")!.unreadCount,
+      Service.THREAD_EVENT_POSTS_PER_HOUR + 2,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("narrows a channel's pages to posts by or about one thread", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    yield* service.postEvent(goalFinished("t1", "About t1"));
+    yield* service.postEvent(goalFinished("t2", "About t2"));
+    yield* service.postChannel({ name: "Progress", title: "By t1" }, { kind: "agent", id: "t1" });
+    yield* service.postChannel({ name: "Progress", title: "By owner" }, { kind: "user", id: "t1" });
+    const progress = (yield* service.listChannels()).find((item) => item.slug === "progress")!;
+    const titles = (threadId?: string) =>
+      service
+        .pageChannel({ channelId: progress.id, ...(threadId === undefined ? {} : { threadId }) })
+        .pipe(Effect.map((page) => page.posts.map((post) => post.title)));
+    assert.deepStrictEqual(yield* titles("t1"), ["By t1", "About t1"]);
+    assert.deepStrictEqual(yield* titles(), ["By owner", "By t1", "About t2", "About t1"]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps subscriptions when settings omit them and refuses them on Alerts", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    yield* service.postEvent(goalFinished("t1"));
+    const channels = yield* service.listChannels();
+    const progress = channels.find((item) => item.slug === "progress")!;
+    const alerts = channels.find((item) => item.slug === "alerts")!;
+    yield* service.dispatchChannel(
+      { type: "channel.set-settings", channelId: progress.id, settings: eventSettings },
+      owner,
+    );
+    const subscriptions = () =>
+      service
+        .listChannels()
+        .pipe(
+          Effect.map(
+            (list) => list.find((item) => item.slug === "progress")!.settings.subscriptions,
+          ),
+        );
+    assert.deepStrictEqual(yield* subscriptions(), [{ event: "goal-finished" }]);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: progress.id,
+        settings: { ...eventSettings, subscriptions: [] },
+      },
+      owner,
+    );
+    assert.isUndefined(yield* subscriptions());
+    const refused = yield* service
+      .dispatchChannel(
+        {
+          type: "channel.set-settings",
+          channelId: alerts.id,
+          settings: { ...alerts.settings, subscriptions: [{ event: "goal-finished" }] },
+        },
+        owner,
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "invalid-input");
   }).pipe(Effect.provide(testLayer)),
 );

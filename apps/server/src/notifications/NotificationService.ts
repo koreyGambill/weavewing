@@ -4,8 +4,11 @@ import {
   ChannelDispatchInput,
   ChannelError,
   ChannelPost,
+  ChannelPostEvent,
   ChannelPostInput,
   ChannelPostsInput,
+  ChannelSubscription,
+  type ChannelEventKind,
   type ChannelList,
   type ChannelPostsPage,
   Notification,
@@ -18,6 +21,7 @@ import {
   type NotificationStreamEvent,
   type NotificationUpdateInput,
   type NotificationUpdateResult,
+  type GroupId,
   ProjectId,
   ScheduledTaskId,
   ThreadId,
@@ -71,6 +75,20 @@ export interface RaiseInput {
   readonly verification?: NotificationVerification | undefined;
 }
 
+/** A server event to post to every channel that subscribes to it. */
+export interface ChannelEventInput {
+  readonly kind: ChannelEventKind;
+  /** The thread or group name a post shows beside the event kind. */
+  readonly subject: string;
+  readonly title: string;
+  readonly body?: string | undefined;
+  readonly threadId: ThreadId | null;
+  readonly groupId: GroupId | null;
+  readonly projectId: ProjectId | null;
+  /** Groups the event belongs to, matched against initiative subscriptions. */
+  readonly groupIds: ReadonlyArray<GroupId>;
+}
+
 export interface RaiseResult {
   readonly notification: Notification;
   readonly status: "delivered" | "pending_verification" | "repeat";
@@ -101,6 +119,8 @@ export class NotificationService extends Context.Service<
       input: ChannelDispatchInput,
       author: ChannelPost["author"],
     ) => Effect.Effect<void, ChannelError>;
+    /** Posts an event to its subscribed channels, creating Progress for the first finished goal. */
+    readonly postEvent: (input: ChannelEventInput) => Effect.Effect<void, ChannelError>;
     readonly raise: (
       input: RaiseInput,
     ) => Effect.Effect<
@@ -145,6 +165,7 @@ interface Row {
   readonly snoozed_until: string | null;
   readonly verification_json: string | null;
   readonly repeat_count: number;
+  readonly event_json: string | null;
 }
 
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
@@ -153,6 +174,12 @@ const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
 const encodeChannelAuthor = Schema.encodeEffect(channelAuthorJson);
 const decodePost = Schema.decodeUnknownEffect(ChannelPost);
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
+const subscriptionsJson = Schema.fromJsonString(Schema.Array(ChannelSubscription));
+const decodeSubscriptions = Schema.decodeUnknownEffect(subscriptionsJson);
+const encodeSubscriptions = Schema.encodeEffect(subscriptionsJson);
+const eventJson = Schema.fromJsonString(ChannelPostEvent);
+const decodeEvent = Schema.decodeUnknownEffect(eventJson);
+const encodeEvent = Schema.encodeEffect(eventJson);
 const decodeNotification = Schema.decodeUnknownEffect(Notification);
 const decodeSource = Schema.decodeUnknownEffect(Schema.fromJsonString(NotificationSource));
 const decodeVerification = Schema.decodeUnknownEffect(
@@ -174,6 +201,9 @@ const MAX_POSTS = 500;
 const MAX_CHANNELS = 100;
 const MAX_UNACKNOWLEDGED = 1000;
 const FEED_POSTS_PER_HOUR = 100;
+export const THREAD_EVENT_POSTS_PER_HOUR = 10;
+const PROGRESS = { slug: "progress", name: "Progress" } as const;
+const EVENT_AUTHOR_ID = "weave";
 
 function channelBody(body: string | null) {
   const bytes = new TextEncoder().encode(body ?? "");
@@ -219,6 +249,8 @@ const make = Effect.gen(function* () {
   const mutations = yield* Semaphore.make(1);
   // Post times per channel. A restart forgets them, which only loosens the limit once.
   const postTimes = new Map<string, Array<number>>();
+  // Event posts about each thread, so one busy thread cannot fill a channel's hour.
+  const threadEventTimes = new Map<string, Array<number>>();
   const failed = (operation: string) => (cause: unknown) =>
     new NotificationError({ operation, cause });
   const raiseFailed = (cause: unknown) => Effect.fail(failed("raise")(cause));
@@ -727,7 +759,9 @@ const make = Effect.gen(function* () {
             kind: source.kind === "agent" ? "agent" : "system",
             id: sourceKey(source).slice(0, 256),
           };
+    const event = row.event_json === null ? undefined : yield* decodeEvent(row.event_json);
     return yield* decodePost({
+      ...(event === undefined ? {} : { event }),
       id: row.channel_sequence,
       channelId: row.channel_id,
       title: row.title,
@@ -756,6 +790,14 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // An empty list stores null, so a channel without subscriptions reads the same either way.
+  const subscriptionsColumn = (subscriptions: ReadonlyArray<ChannelSubscription> | undefined) =>
+    subscriptions === undefined || subscriptions.length === 0
+      ? Effect.succeed(null)
+      : encodeSubscriptions(subscriptions).pipe(
+          Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
+        );
+
   const channelGuidance = Effect.fn("NotificationService.channelGuidance")(
     function* () {
       return yield* sql<{ slug: string; guidance: string }>`
@@ -774,6 +816,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
+      c.subscriptions_json,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE
@@ -794,21 +837,28 @@ const make = Effect.gen(function* () {
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
       return yield* Effect.forEach(rows, (row) =>
-        decodeChannel({
-          ...row,
-          settings: {
-            unreadDot: row.unread_dot,
-            notify: row.notify,
-            historyDays: row.history_days,
-            raiseBell: row.raise_bell === 1,
-            mustAcknowledge: row.must_acknowledge === 1,
-            postsPerHour: row.posts_per_hour,
-            ...(row.guidance === null ? {} : { guidance: row.guidance }),
-          },
-          unreadHasIssues: Number(row.unreadIssues) > 0,
-          ...(row.kind === "alerts"
-            ? { unacknowledgedAlerts: { urgent: row.urgent, important: row.important } }
-            : {}),
+        Effect.gen(function* () {
+          const subscriptions =
+            typeof row.subscriptions_json === "string"
+              ? yield* decodeSubscriptions(row.subscriptions_json)
+              : undefined;
+          return yield* decodeChannel({
+            ...row,
+            settings: {
+              ...(subscriptions === undefined ? {} : { subscriptions }),
+              unreadDot: row.unread_dot,
+              notify: row.notify,
+              historyDays: row.history_days,
+              raiseBell: row.raise_bell === 1,
+              mustAcknowledge: row.must_acknowledge === 1,
+              postsPerHour: row.posts_per_hour,
+              ...(row.guidance === null ? {} : { guidance: row.guidance }),
+            },
+            unreadHasIssues: Number(row.unreadIssues) > 0,
+            ...(row.kind === "alerts"
+              ? { unacknowledgedAlerts: { urgent: row.urgent, important: row.important } }
+              : {}),
+          });
         }),
       );
     },
@@ -820,6 +870,7 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? 50;
       const before = input.before ?? null;
       const postId = input.postId ?? null;
+      const threadId = input.threadId ?? null;
       const notificationMatch =
         input.notificationId === undefined ? sql`1 = 1` : sql`id = ${input.notificationId}`;
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -830,6 +881,9 @@ const make = Effect.gen(function* () {
         AND (${postId} IS NULL OR channel_sequence = ${postId})
         AND (${input.unacknowledged !== true} OR (read_at IS NULL AND dismissed_at IS NULL AND ${awake(now)}))
         AND (${input.flagged !== true} OR flagged = 1)
+        AND (${threadId} IS NULL OR thread_id = ${threadId} OR (
+          json_extract(source_json, '$.authorKind') = 'agent'
+          AND json_extract(source_json, '$.authorId') = ${threadId}))
         AND ${retained(now)}
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
       const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
@@ -1017,12 +1071,15 @@ const make = Effect.gen(function* () {
         yield* requireChannelCapacity();
         const id = yield* random.uuidV4();
         const settings = input.settings;
+        const subscriptions = yield* subscriptionsColumn(settings?.subscriptions);
         const created = yield* sql`INSERT INTO channels (
-          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour, guidance
+          id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour, guidance,
+          subscriptions_json
         ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
           ${settings?.unreadDot ?? "list-only"}, ${settings?.notify ?? "never"},
           ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
-          ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}, ${settings?.guidance ?? null}
+          ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}, ${settings?.guidance ?? null},
+          ${subscriptions}
         WHERE NOT EXISTS (
           SELECT 1 FROM channels WHERE name = ${input.name} COLLATE NOCASE
             OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
@@ -1052,6 +1109,10 @@ const make = Effect.gen(function* () {
         }
         case "channel.set-settings": {
           const settings = input.settings;
+          if (alerts && settings.subscriptions !== undefined && settings.subscriptions.length > 0) {
+            return yield* new ChannelError({ reason: "invalid-input" });
+          }
+          const subscriptions = yield* subscriptionsColumn(settings.subscriptions);
           const now = DateTime.formatIso(yield* DateTime.now);
           yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -1061,7 +1122,9 @@ const make = Effect.gen(function* () {
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
           raise_bell = ${settings.raiseBell}, must_acknowledge = ${settings.mustAcknowledge},
           posts_per_hour = coalesce(${settings.postsPerHour ?? null}, posts_per_hour),
-          guidance = ${settings.guidance ?? null}
+          guidance = ${settings.guidance ?? null},
+          subscriptions_json = CASE WHEN ${settings.subscriptions === undefined}
+            THEN subscriptions_json ELSE ${subscriptions} END
           WHERE id = ${input.channelId}`;
               yield* pruneChannel(input.channelId, now);
             }),
@@ -1136,6 +1199,116 @@ const make = Effect.gen(function* () {
       serialized(effect).pipe(Effect.catchTags({ SqlError: failChannelStorage("dispatch") })),
   );
 
+  const subscribes = (subscription: ChannelSubscription, event: ChannelEventInput) =>
+    subscription.event === event.kind &&
+    (subscription.from === undefined ||
+      (subscription.from.kind === "project"
+        ? subscription.from.projectId === event.projectId
+        : event.groupIds.includes(subscription.from.groupId)));
+
+  const reserveThreadEvent = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const now = yield* Clock.currentTimeMillis;
+    const recent = (threadEventTimes.get(threadId) ?? []).filter((at) => at > now - HOUR_MS);
+    for (const [other, times] of threadEventTimes)
+      if (times.every((at) => at <= now - HOUR_MS)) threadEventTimes.delete(other);
+    if (recent.length >= THREAD_EVENT_POSTS_PER_HOUR) {
+      threadEventTimes.set(threadId, recent);
+      return false;
+    }
+    threadEventTimes.set(threadId, [...recent, now]);
+    return true;
+  });
+
+  // Progress is created by the first finished goal rather than on install, and only once, so a
+  // channel the owner deletes stays deleted.
+  const ensureProgress = Effect.fn("NotificationService.ensureProgress")(function* (now: string) {
+    const claimed = yield* sql`INSERT INTO standard_channels (slug, created_at)
+      VALUES (${PROGRESS.slug}, ${now}) ON CONFLICT (slug) DO NOTHING RETURNING slug`;
+    if (claimed.length === 0 || (yield* findChannelByName(PROGRESS.name)) !== undefined) return;
+    const [count] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM channels`;
+    if ((count?.count ?? 0) >= MAX_CHANNELS) return;
+    const id = yield* random.uuidV4();
+    const subscriptions = yield* encodeSubscriptions([{ event: "goal-finished" }]);
+    yield* sql`INSERT INTO channels (id, slug, name, unread_dot, notify, posts_per_hour, subscriptions_json)
+      VALUES (${id}, ${PROGRESS.slug}, ${PROGRESS.name}, 'list-only', 'never', ${FEED_POSTS_PER_HOUR}, ${subscriptions})`;
+  });
+
+  const postEvent = Effect.fn("NotificationService.postEvent")(
+    function* (event: ChannelEventInput) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const posted = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (event.kind === "goal-finished") yield* ensureProgress(now);
+          const channels = yield* sql<{
+            id: string;
+            name: string;
+            posts_per_hour: number;
+            subscriptions_json: string;
+          }>`SELECT id, name, posts_per_hour, subscriptions_json FROM channels
+            WHERE subscriptions_json IS NOT NULL AND id <> ${ALERTS_ID} ORDER BY id`;
+          const targets: Array<(typeof channels)[number]> = [];
+          for (const channel of channels) {
+            const subscriptions = yield* decodeSubscriptions(channel.subscriptions_json).pipe(
+              Effect.orElseSucceed((): ReadonlyArray<ChannelSubscription> => []),
+            );
+            if (subscriptions.some((subscription) => subscribes(subscription, event)))
+              targets.push(channel);
+          }
+          if (targets.length === 0) return false;
+          if (event.threadId !== null && !(yield* reserveThreadEvent(event.threadId))) {
+            yield* Effect.logInfo("Skipping an event post over its thread's hourly limit", {
+              kind: event.kind,
+            });
+            return false;
+          }
+          const source = yield* encodeSource({
+            kind: "report",
+            authorKind: "system",
+            authorId: EVENT_AUTHOR_ID,
+          });
+          const eventColumn = yield* encodeEvent({
+            kind: event.kind,
+            subject: event.subject.trim().slice(0, 512) || event.title,
+            threadId: event.threadId,
+            groupId: event.groupId,
+          });
+          const title = event.title.trim().slice(0, 120);
+          let wrote = false;
+          for (const channel of targets) {
+            const reserved = yield* reservePost(channel.id, channel.posts_per_hour).pipe(
+              Effect.as(true),
+              Effect.catch(() =>
+                Effect.logInfo("Skipping an event post over its channel's hourly limit", {
+                  channel: channel.name,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            if (!reserved) continue;
+            const id = `notification:${yield* random.uuidV4()}`;
+            yield* sql`INSERT INTO notifications (
+              id, created_at, updated_at, severity, title, body, source_json, dedupe_key,
+              thread_id, project_id, channel_id, outcome, event_json
+            ) VALUES (
+              ${id}, ${now}, ${now}, 'info', ${title}, ${event.body ?? null}, ${source}, ${id},
+              ${event.threadId}, ${event.projectId}, ${channel.id}, 'ok', ${eventColumn}
+            )`;
+            yield* pruneChannel(channel.id, now);
+            wrote = true;
+          }
+          return wrote;
+        }),
+      );
+      if (posted) yield* publishChannelSnapshot();
+    },
+    (effect) =>
+      serialized(effect).pipe(
+        Effect.catchTags({
+          SqlError: failChannelStorage("post event"),
+          SchemaError: failChannelStorage("post event"),
+        }),
+      ),
+  );
+
   return NotificationService.of({
     channelGuidance,
     listChannels,
@@ -1143,6 +1316,7 @@ const make = Effect.gen(function* () {
     pageChannelByName,
     postChannel,
     dispatchChannel,
+    postEvent,
     subscribeChannels: () =>
       Stream.unwrap(
         serialized(

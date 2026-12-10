@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
@@ -35,6 +36,7 @@ import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as Notifications from "../../notifications/NotificationService.ts";
 import * as Groups from "./GroupService.ts";
 
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
@@ -75,6 +77,7 @@ const layer = Groups.layer.pipe(
     Layer.mergeAll(
       orchestration,
       database,
+      Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
     ),
   ),
@@ -970,5 +973,89 @@ it.effect("thread lifecycle changes leave other environments' memberships alone"
       threadId: parentThread,
     });
     assert.deepEqual((yield* groups.list()).memberships, [member]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("posts a finished goal and initiative to subscribed channels once, about the lead", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    yield* (yield* OrchestrationEffectWorkerV2).drain();
+    const groups = yield* Groups.GroupService;
+    const notifications = yield* Notifications.NotificationService;
+    yield* notifications.dispatchChannel(
+      {
+        type: "channel.create",
+        name: "Milestones",
+        settings: {
+          unreadDot: "list-only",
+          notify: "never",
+          historyDays: 90,
+          raiseBell: false,
+          mustAcknowledge: false,
+          subscriptions: [{ event: "initiative-done", from: { kind: "project", projectId } }],
+        },
+      },
+      { kind: "user", id: "owner" },
+    );
+    yield* groups.dispatch({
+      commandId: CommandId.make("setup-finished-goal"),
+      commands: [
+        {
+          type: "group.create",
+          groupId: first,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Reliability",
+        },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Trace" },
+      ],
+    });
+    const finish = (commandId: string, groupId: GroupId) =>
+      groups.dispatch({
+        commandId: CommandId.make(commandId),
+        commands: [{ type: "group.set-status", groupId, status: "done" }],
+      });
+    yield* finish("finish-goal", goalId);
+    yield* groups.dispatch({
+      commandId: CommandId.make("rename-finished-goal"),
+      commands: [{ type: "group.rename", groupId: goalId, name: "Trace requests" }],
+    });
+    yield* finish("finish-initiative", first);
+    const channels = yield* notifications.listChannels();
+    const page = (slug: string) =>
+      notifications
+        .pageChannel({ channelId: channels.find((channel) => channel.slug === slug)!.id })
+        .pipe(
+          Effect.map(({ posts }) =>
+            posts.map(({ title, body, event }) => ({ title, body, event })),
+          ),
+        );
+    assert.deepStrictEqual(yield* page("progress"), [
+      {
+        title: "Trace",
+        body: "",
+        event: {
+          kind: "goal-finished",
+          subject: parentThread,
+          threadId: parentThread,
+          groupId: goalId,
+        },
+      },
+    ]);
+    assert.deepStrictEqual(yield* page("milestones"), [
+      {
+        title: "Reliability",
+        body: "1 goal finished: Trace requests.",
+        event: {
+          kind: "initiative-done",
+          subject: parentThread,
+          threadId: parentThread,
+          groupId: first,
+        },
+      },
+    ]);
   }).pipe(Effect.provide(layer)),
 );

@@ -93,6 +93,15 @@ export const Channel = Schema.Struct({
 });
 export type Channel = typeof Channel.Type;
 
+/** What happened and what it is about, on a post the server wrote for a subscribed event. */
+export const ChannelPostEvent = Schema.Struct({
+  kind: ChannelEventKind,
+  /** The thread or group name shown beside the event kind. */
+  subject: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  threadId: Schema.NullOr(ChannelThreadId),
+  groupId: Schema.NullOr(GroupId),
+});
+
 const postFields = {
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   body: ChannelBody,
@@ -121,16 +130,8 @@ export const ChannelPost = Schema.Struct({
       repeatCount: NonNegativeInt,
     }),
   ),
-  /** Set on a post the server wrote for a subscribed event: what happened and what it is about. */
-  event: Schema.optionalKey(
-    Schema.Struct({
-      kind: ChannelEventKind,
-      /** The thread or group name shown beside the event kind. */
-      subject: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
-      threadId: Schema.NullOr(ChannelThreadId),
-      groupId: Schema.NullOr(GroupId),
-    }),
-  ),
+  /** Set on a post the server wrote for a subscribed event. */
+  event: Schema.optionalKey(ChannelPostEvent),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
