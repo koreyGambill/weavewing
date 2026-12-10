@@ -421,8 +421,9 @@ an address you trust: the code is sent there.
   app asks first, because getting it back needs approval on that machine, or SSH.
 - Once the other machine refuses the link, after a removal, its square shows it
   as refused, even though that machine still answers.
-- Links last 30 days. Pick a level again on an expired or refused link to renew
-  it with a new pairing code.
+- A link stays signed in while its agents use it, and expires after 30 days
+  without use. Pick a level again on an expired or refused link to renew it
+  with a new pairing code.
 - When the other machine stops answering at a link's address, the link looks for
   it on ports within 8 of that address on the same host. This covers a desktop
   app's server or WSL environment that came back on another port after a
