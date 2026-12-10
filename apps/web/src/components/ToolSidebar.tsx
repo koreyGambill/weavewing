@@ -832,7 +832,7 @@ function SideArea({
             {definition.title}
           </h2>
         ) : (
-          <ViewPicker definition={definition} target={target} />
+          <ViewPicker definition={definition} />
         )}
         {floating && (
           <button
@@ -1420,6 +1420,7 @@ function ToolSettingsButton({
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => state.open && state.view === "tool-settings");
   const dispatch = useToolSidebarStore((state) => state.dispatch);
+  const countTarget: ViewTarget = { threadRef: useSideAreaThreadRef(), draft: null };
   return (
     <Tooltip>
       <TooltipTrigger
@@ -1438,7 +1439,7 @@ function ToolSettingsButton({
         <span className="relative flex">
           <EyeIcon />
           {hidden.map((id) => (
-            <StripViewMark key={id} entry={viewDefinition(id)} target={target} dot />
+            <StripViewMark key={id} entry={viewDefinition(id)} target={countTarget} dot />
           ))}
         </span>
       </TooltipTrigger>
@@ -2054,18 +2055,14 @@ function useSideAreaOpenFocus<Element extends HTMLElement>() {
   return trigger;
 }
 
-function ViewPicker({
-  definition,
-  target,
-}: {
-  definition: (typeof PANEL_VIEW_DEFINITIONS)[number];
-  target: ViewTarget;
-}) {
+function ViewPicker({ definition }: { definition: (typeof PANEL_VIEW_DEFINITIONS)[number] }) {
   const [open, setOpen] = useState(false);
   const trigger = useSideAreaOpenFocus<HTMLButtonElement>();
   const hidden = useToolSidebarStore((state) => state.hidden);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const unavailable = useUnavailableViews(useSelectedThreadRef());
+  // Counts are for the thread a view would show, as on the rail, which a lock may hold.
+  const countTarget: ViewTarget = { threadRef: useSideAreaThreadRef(), draft: null };
   const offered = PANEL_VIEW_DEFINITIONS.filter((entry) => !unavailable.includes(entry.id));
   const visibleViews = offered.filter((entry) => !hidden.includes(entry.id));
   const hiddenViews = offered.filter((entry) => hidden.includes(entry.id));
@@ -2123,7 +2120,7 @@ function ViewPicker({
                           {entry.title}
                           {open && entry.PickerCount ? (
                             <DeferEnvironmentQueries value>
-                              <entry.PickerCount target={target} />
+                              <entry.PickerCount target={countTarget} />
                             </DeferEnvironmentQueries>
                           ) : null}
                         </span>

@@ -982,6 +982,48 @@ it("files Waiting under Everywhere in the view picker, not This thread", async (
     .toBeVisible();
 });
 
+it("counts thread views in the narrow picker for the locked thread under Waiting", async () => {
+  const [here, locked] = [
+    threadWithHistory("picker-count-here", 1),
+    threadWithHistory("picker-count-locked", 1),
+  ];
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.succeed({
+      ...emptyWorkspace,
+      threadId: input.threadId,
+      items:
+        input.threadId === here.id
+          ? ["first", "second"].map((id) => ({
+              id,
+              text: id,
+              state: "open" as const,
+              owner: "agent" as const,
+              createdAt: "2026-11-13T00:00:00.000Z",
+              doneAt: null,
+              details: "",
+              parentId: null,
+              links: [],
+            }))
+          : [],
+    } satisfies ThreadWorkspace),
+  );
+  const { stack, screen } = await mountApp([here, locked], 390);
+  await using _app = stack;
+  const panel = useToolSidebarStore.getState();
+  await act(() => panel.dispatch({ type: "show", view: "checklist" }));
+  await act(() => panel.dispatch({ type: "show", view: "questions" }));
+  const checklist = page.getByRole("menuitemradio", { name: /^Checklist/ });
+  await userEvent.click(screen.getByRole("button", { name: /^View: Waiting/ }));
+  await expect.element(checklist.getByText("2")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await act(() =>
+    panel.dispatch({ type: "lock", thread: scopeThreadRef(ENVIRONMENT_ID, locked.id) }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^View: Waiting/ }));
+  await expect.element(checklist).toBeVisible();
+  await expect.element(checklist.getByText("2")).not.toBeInTheDocument();
+});
+
 it("aims Waiting at the thread on screen, with no lock control, under a lock", async () => {
   const here = threadWithHistory("waiting-here", 1);
   const other = threadWithHistory("waiting-locked", 1);
