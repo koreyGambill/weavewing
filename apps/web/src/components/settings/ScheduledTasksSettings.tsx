@@ -1862,9 +1862,12 @@ function ScheduledTaskEditorForm({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  // Editing a task never filters its targets, so it subscribes to no environment's grant.
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
-      environmentIdsKey(connectedEnvironments.map((entry) => entry.environmentId)),
+      environmentIdsKey(
+        task === null ? connectedEnvironments.map((entry) => entry.environmentId) : [],
+      ),
     ),
   );
   // A new task offers only permitted targets, plus the current one so the field still names it.
