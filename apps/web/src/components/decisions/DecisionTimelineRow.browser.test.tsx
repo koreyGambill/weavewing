@@ -87,6 +87,7 @@ it("shows what an awaiting decision replaces, and warns while it would apply mor
   };
   await using screen = await render(
     <DecisionTimelineRow threadRef={threadRef} decisionId="D-4" />,
+    // The card never navigates, so it needs no router.
     { router: false },
   );
   await expect.element(screen.getByText("Replaces")).toBeVisible();
@@ -113,6 +114,7 @@ it("withdraws a confirmed decision from its settled line", async () => {
   };
   await using screen = await render(
     <DecisionTimelineRow threadRef={threadRef} decisionId="D-5" />,
+    // The card never navigates, so it needs no router.
     { router: false },
   );
   await screen.getByRole("button", { name: "Withdraw" }).click();
@@ -129,6 +131,7 @@ it("confirms with the agent's date after the user picks a preset and then picks 
   };
   await using screen = await render(
     <DecisionTimelineRow threadRef={threadRef} decisionId="D-6" />,
+    // The card never navigates, so it needs no router.
     { router: false },
   );
   const until = screen.getByRole("combobox", { name: "Until" });
@@ -155,6 +158,7 @@ it("holds Correct and Save and confirm while a wider scope waits for the user", 
   };
   await using screen = await render(
     <DecisionTimelineRow threadRef={threadRef} decisionId="D-7" />,
+    // The card never navigates, so it needs no router.
     { router: false },
   );
   await screen.getByRole("button", { name: "Correct" }).click();
@@ -181,6 +185,7 @@ it("corrects the condition with the wording, so a cleared one is not kept", asyn
   };
   await using screen = await render(
     <DecisionTimelineRow threadRef={threadRef} decisionId="D-8" />,
+    // The card never navigates, so it needs no router.
     { router: false },
   );
   await screen.getByRole("button", { name: "Correct" }).click();

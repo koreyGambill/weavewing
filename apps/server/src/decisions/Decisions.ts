@@ -192,7 +192,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** Mark what a newly confirmed decision replaces, when that one is still in force. */
+  /** Mark what a newly confirmed decision replaces, when that one is confirmed, even if lapsed. */
   const retireReplaced = Effect.fn("Decisions.retireReplaced")(function* (
     decision: Decision,
     nowMs: number,
