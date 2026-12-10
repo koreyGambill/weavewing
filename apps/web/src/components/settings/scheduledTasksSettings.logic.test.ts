@@ -21,6 +21,7 @@ import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
+  listsScheduledTask,
   matchesScheduledTaskScope,
   scheduleDraftErrors,
   scheduleFromDraft,
@@ -135,6 +136,13 @@ describe("scheduled task settings scope", () => {
     ).toBe("b");
     expect(defaultScheduledTaskProjectId([project("x", null, at)], all)).toBe("");
     expect(defaultScheduledTaskProjectId([project("x", null, at)], scoped)).toBe("x");
+  });
+
+  it("lists automations in scope and no agent's wakes", () => {
+    const scope = resolveSettingsScope({}, groups, environments);
+    const projectId = ProjectId.make("weave");
+    expect(listsScheduledTask(scope, laptopId, { projectId })).toBe(true);
+    expect(listsScheduledTask(scope, laptopId, { projectId, wake: true })).toBe(false);
   });
 
   it("keeps tasks with removed projects manageable at environment scope", () => {

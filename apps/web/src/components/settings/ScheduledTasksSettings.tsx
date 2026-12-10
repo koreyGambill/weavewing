@@ -117,6 +117,7 @@ import {
   toDateTimeLocalValue,
   webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
+  listsScheduledTask,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduleLabel,
@@ -839,7 +840,7 @@ export function ScheduledTasksSettings(target: {
     (task) =>
       task.id === target.taskId &&
       linkedEnvironmentId !== undefined &&
-      matchesScheduledTaskScope(scope, linkedEnvironmentId, task.projectId),
+      listsScheduledTask(scope, linkedEnvironmentId, task),
   );
   // A `taskId` link opens its editor once, the first time the task loads. The editor then owns
   // the session until close, so a disconnect that disables the query cannot drop unsaved edits.
@@ -981,10 +982,8 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
-      tasks: data?.tasks.filter(
-        (task) =>
-          task.wake !== true &&
-          matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+      tasks: data?.tasks.filter((task) =>
+        listsScheduledTask(scope, environment.environmentId, task),
       ),
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause) : null,
     };
@@ -1123,7 +1122,7 @@ function ScheduledTaskEnvironmentSection({
       : null,
   );
   const tasks = tasksQuery.data?.tasks.filter((task) =>
-    matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+    listsScheduledTask(scope, environment.environmentId, task),
   );
   const linkedTask = tasks?.find((task) => task.id === taskId);
   return (

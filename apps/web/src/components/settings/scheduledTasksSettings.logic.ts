@@ -92,6 +92,15 @@ export function matchesScheduledTaskScope(
   return true;
 }
 
+/** A task these settings list: an automation in scope. An agent's wake belongs to its thread. */
+export function listsScheduledTask(
+  scope: ResolvedSettingsScope,
+  environmentId: EnvironmentId,
+  task: { readonly projectId: ProjectId; readonly wake?: boolean | undefined },
+): boolean {
+  return task.wake !== true && matchesScheduledTaskScope(scope, environmentId, task.projectId);
+}
+
 export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
   return {
     ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
