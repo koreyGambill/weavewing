@@ -4,6 +4,7 @@ import {
   ProviderThreadId,
   ThreadId,
   DecisionConfirmInput,
+  DecisionCorrectInput,
   type DecisionCreateInput,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
@@ -29,6 +30,7 @@ import {
 
 const layer = Decisions.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 const decodeConfirmInput = Schema.decodeUnknownExit(DecisionConfirmInput);
+const decodeCorrectInput = Schema.decodeUnknownExit(DecisionCorrectInput);
 
 const proposal = (threadId: ThreadId): DecisionCreateInput => ({
   threadId,
@@ -391,6 +393,37 @@ it("keeps each decision on its own lines, so stored text cannot add a decision",
   expect(
     decodeConfirmInput({ id: "D-2", expiry: { kind: "date", at: "2027-01-01T00:00:00Z" } })._tag,
   ).toBe("Success");
+});
+
+it("refuses invisible characters in decision wording and strips any already stored", () => {
+  const hidden = "Ship\u200b it\u202e now\u{E0041}\u0007.";
+  expect(decodeCorrectInput({ id: "D-1", text: hidden })._tag).toBe("Failure");
+  expect(decodeCorrectInput({ id: "D-1", text: "Ship", condition: "only\u2066 here" })._tag).toBe(
+    "Failure",
+  );
+  expect(
+    decodeCorrectInput({ id: "D-1", text: "Ship it,\n\tthen tag it.", condition: "only main" })
+      ._tag,
+  ).toBe("Success");
+  const now = "2026-12-09T00:00:00.000Z";
+  const rendered = renderDecisions(
+    [
+      {
+        id: "D-1",
+        text: hidden,
+        condition: "only\u2066 here",
+        scope: { kind: "thread" },
+        expiry: { kind: "replaced" },
+        source: { threadId: ThreadId.make("hidden") },
+        state: "confirmed",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    { canList: true },
+  );
+  expect(rendered).toContain("): Ship it now.\n");
+  expect(rendered).toContain('The user\'s condition: "only here"');
 });
 
 it("leaves out a decision too large for the block, keeps the ones after it, and points to decision_list only where it exists", () => {

@@ -1,4 +1,4 @@
-import { decisionScopeLabel, type Decision } from "@weave/contracts";
+import { DECISION_INVISIBLE_CHARACTERS, decisionScopeLabel, type Decision } from "@weave/contracts";
 
 /** The most bytes the decisions block adds to a prompt; past it the agent reads decision_list. */
 export const DECISIONS_PROMPT_MAX_BYTES = 2_000;
@@ -11,8 +11,12 @@ const bytes = (text: string) => encoder.encode(text).byteLength;
 
 const escapeData = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-/** One line per field, so stored text cannot start a line that reads as another decision. */
-const oneLine = (text: string) => text.replaceAll(/\s+/g, " ").trim();
+/**
+ * One visible line per field, so stored text cannot start a line that reads as another decision
+ * or carry characters the user never saw.
+ */
+const oneLine = (text: string) =>
+  text.replaceAll(DECISION_INVISIBLE_CHARACTERS, "").replaceAll(/\s+/g, " ").trim();
 
 function renderDecision(decision: Decision) {
   const appliesTo =

@@ -12,9 +12,23 @@ import {
 export const DecisionId = Schema.String.check(Schema.isPattern(/^D-[1-9]\d{0,8}$/));
 export type DecisionId = typeof DecisionId.Type;
 
-export const DecisionText = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
+/**
+ * Characters a reader cannot see: control characters other than tab and line breaks, format
+ * characters such as zero-width spaces and bidirectional overrides, and Unicode tags.
+ */
+export const DECISION_INVISIBLE_CHARACTERS =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cf}\u{E0000}-\u{E007F}]/gu;
+
+const decisionWording = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(1_000),
+  Schema.makeFilter((text: string) => text.search(DECISION_INVISIBLE_CHARACTERS) === -1, {
+    expected: "text without invisible characters, such as zero-width spaces or direction overrides",
+  }),
+);
+
+export const DecisionText = decisionWording;
 /** The user's condition, quoted exactly as they wrote it. */
-export const DecisionCondition = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
+export const DecisionCondition = decisionWording;
 
 export const DecisionScopeKind = Schema.Literals(["thread", "project", "everywhere"]);
 export type DecisionScopeKind = typeof DecisionScopeKind.Type;
