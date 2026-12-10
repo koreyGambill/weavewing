@@ -60,6 +60,7 @@ import {
   RunId,
   ThreadId,
   ThreadRecordDraft,
+  Decision,
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
@@ -75,6 +76,7 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { renderThreadRecord } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
+import { renderDecisions } from "../../apps/server/src/decisions/renderDecisions.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
 import {
   DECISION_TOOL_NAMES,
@@ -387,6 +389,8 @@ export const McpToolUseCase = Schema.Struct({
   setup: Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     threadRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Confirmed decisions in force, rendered as Weave delivers them at turn start. */
+    decisions: Schema.optional(Schema.Array(Decision)),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
     ),
@@ -1575,6 +1579,7 @@ export const buildMessages = (sample: Sample) => {
           owedAnswers: testCase.setup.owedAnswers,
         })
       : "",
+    renderDecisions(testCase.setup.decisions ?? []),
   ]
     .filter((part) => part !== "")
     .join("\n\n");

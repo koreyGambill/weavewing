@@ -6,6 +6,7 @@ import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
@@ -271,6 +272,7 @@ export const layer: Layer.Layer<
     const threadRecord = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
     );
+    const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -1225,6 +1227,16 @@ export const layer: Layer.Layer<
                   THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item",
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      // Decisions ride with the question tools, whose decision_list the block points to.
+      const decisionDelivery =
+        decisions === undefined || !available.questions
+          ? undefined
+          : yield* decisions
+              .promptDelivery({
+                ...recordDeliveryKey(providerThread),
+                threadId: projection.thread.id,
+              })
+              .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       // Preflight, the occupancy estimate and delivery name overlapping items; each row is read once.
       const sourceItems = new Map<string, OrchestrationV2HistoricalMessage | null>();
       const readSources = Effect.fn("ProviderTurnStartService.readSources")(function* (
@@ -1282,6 +1294,11 @@ export const layer: Layer.Layer<
             deliveryState.covered === null ||
             deliveryState.latest > deliveryState.covered);
         const record = deferred || input.resume || !recordDue ? "" : recordContext;
+        const decisionsDue =
+          decisionDelivery !== undefined &&
+          (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");
+        const decisionsContext =
+          deferred || input.resume || !decisionsDue ? "" : decisionDelivery.text;
         // Inline guidance stays in the agent's history, so it is sent again only to a new
         // conversation, after a compaction the agent may have dropped it in, or once it changes.
         const guidanceDue =
@@ -1300,6 +1317,7 @@ export const layer: Layer.Layer<
           questions,
           guidance,
           record,
+          decisionsContext,
         ]
           .filter((part) => part !== "")
           .join("\n\n");
@@ -1311,6 +1329,7 @@ export const layer: Layer.Layer<
           rewindSummaryContext,
           deliveredRecordOrdinal: record === "" ? undefined : (deliveryState?.latest ?? 0),
           deliveredGuidanceOrdinal: guidance === "" ? undefined : (deliveryState?.latest ?? 0),
+          deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
         };
       };
       // A one-character history stands in so the separators history brings are measured too.
@@ -2747,6 +2766,7 @@ export const layer: Layer.Layer<
               rewindSummary,
               rewindSummaryContext,
               deliveredRecordOrdinal,
+              deliveredDecisions,
               deliveredGuidanceOrdinal,
             } = promptFor({ ...promptShape, history: delivery.context });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -2794,6 +2814,23 @@ export const layer: Layer.Layer<
                         .pipe(
                           Effect.catch((cause) =>
                             Effect.logWarning("Failed to record accepted thread record delivery", {
+                              runId,
+                              cause,
+                            }),
+                          ),
+                        ),
+                    ]),
+                ...(decisions === undefined || deliveredDecisions === undefined
+                  ? []
+                  : [
+                      decisions
+                        .notePromptDelivery(
+                          recordDeliveryKey(runningProviderThread),
+                          deliveredDecisions,
+                        )
+                        .pipe(
+                          Effect.catch((cause) =>
+                            Effect.logWarning("Failed to record accepted decisions delivery", {
                               runId,
                               cause,
                             }),

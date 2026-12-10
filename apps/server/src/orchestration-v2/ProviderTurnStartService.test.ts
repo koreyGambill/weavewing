@@ -32,6 +32,7 @@ import {
 } from "@weave/contracts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
+import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
 import * as Cause from "effect/Cause";
@@ -542,6 +543,12 @@ function makeLocalCommandHarness(input: {
   readonly noMcpSession?: boolean;
   readonly delegated?: boolean;
   readonly recordBefore?: { readonly covered: number | null; readonly latest: number };
+  /** The decisions block Weave would deliver, and whether it is due in this conversation. */
+  readonly decisions?: {
+    readonly text: string;
+    readonly due: boolean;
+    readonly fingerprint: string;
+  };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
@@ -1255,6 +1262,9 @@ function makeLocalCommandHarness(input: {
   const notePromptDelivery = vi.fn<ThreadRecord["Service"]["notePromptDelivery"]>(
     () => Effect.void,
   );
+  const noteDecisionDelivery = vi.fn<Decisions.Decisions["Service"]["notePromptDelivery"]>(
+    () => Effect.void,
+  );
   const noteGuidanceDelivery = vi.fn<ThreadRecord["Service"]["noteGuidanceDelivery"]>(
     () => Effect.void,
   );
@@ -1487,6 +1497,12 @@ function makeLocalCommandHarness(input: {
           notePromptDelivery,
           noteGuidanceDelivery,
         }),
+        input.decisions === undefined
+          ? Layer.empty
+          : Layer.mock(Decisions.Decisions)({
+              promptDelivery: () => Effect.succeed({ ...input.decisions!, compactionOrdinal: 3 }),
+              notePromptDelivery: noteDecisionDelivery,
+            }),
         input.discovery === undefined
           ? Layer.empty
           : Layer.succeed(Discovery.DevelopmentEnvironmentDiscovery, input.discovery),
@@ -1611,6 +1627,7 @@ function makeLocalCommandHarness(input: {
     startTurn,
     compactThread,
     notePromptDelivery,
+    noteDecisionDelivery,
     noteGuidanceDelivery,
     forkThread,
     interruptTurn,
@@ -2583,6 +2600,38 @@ effectIt.effect("includes the record preview text in the first prompt of a new c
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       withInlineContext(record, "Continue the release."),
     );
+  }),
+);
+
+const decisionsBlock =
+  "<weave_decisions>\n- D-1 (applies to this thread, until replaced): Ship it.\n</weave_decisions>";
+
+// The harness prompts a new native conversation, which gets the decisions in force even when the
+// previous conversation already had them.
+effectIt.effect.each([
+  { name: "in force", text: decisionsBlock, fingerprint: "D-1@2026-12-09T00:00:00.000Z" },
+  { name: "none in force", text: "", fingerprint: "" },
+])("gives a new conversation the confirmed decisions in force ($name)", ({ text, fingerprint }) =>
+  Effect.gen(function* () {
+    const decisions = { text, due: false, fingerprint };
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      threadRecord: "",
+      questionTools: true,
+      decisions,
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    if (text === "") {
+      expect(prompt).toBe("Continue the release.");
+      expect(harness.noteDecisionDelivery).not.toHaveBeenCalled();
+    } else {
+      expect(prompt).toBe(withInlineContext(text, "Continue the release."));
+      expect(harness.noteDecisionDelivery).toHaveBeenCalledWith(expect.anything(), {
+        ...decisions,
+        compactionOrdinal: 3,
+      });
+    }
   }),
 );
 

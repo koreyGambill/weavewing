@@ -15,6 +15,7 @@ import {
   type DecisionScopeOption,
   type GroupId,
   type ProjectId,
+  type ProviderThreadId,
   type ThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
@@ -23,6 +24,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { DECISIONS_NONE_IN_FORCE, renderDecisions } from "./renderDecisions.ts";
 
 export class Decisions extends Context.Service<
   Decisions,
@@ -37,8 +40,33 @@ export class Decisions extends Context.Service<
     readonly list: (input: DecisionListInput) => Effect.Effect<DecisionList, DecisionError>;
     /** Confirmed, unexpired decisions whose scope reaches the thread. */
     readonly inForce: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Decision>, DecisionError>;
+    /**
+     * The decisions block for a provider conversation, and whether it is due: never delivered,
+     * a compaction since, or a different set in force than the one delivered.
+     */
+    readonly promptDelivery: (
+      key: PromptDeliveryKey & { readonly threadId: ThreadId },
+    ) => Effect.Effect<
+      {
+        readonly text: string;
+        readonly due: boolean;
+        readonly fingerprint: string;
+        readonly compactionOrdinal: number;
+      },
+      DecisionError
+    >;
+    /** Record the set and compaction a provider accepted with a prompt. */
+    readonly notePromptDelivery: (
+      key: PromptDeliveryKey,
+      delivered: { readonly fingerprint: string; readonly compactionOrdinal: number },
+    ) => Effect.Effect<void, DecisionError>;
   }
 >()("weave/decisions/Decisions") {}
+
+type PromptDeliveryKey = {
+  readonly providerThreadId: ProviderThreadId;
+  readonly nativeThreadId: string;
+};
 
 type Row = { readonly number: number; readonly payload_json: string };
 
@@ -234,6 +262,25 @@ const make = Effect.gen(function* () {
     (effect) => transaction(effect),
   );
 
+  const inForce = Effect.fn("Decisions.inForce")(function* (threadId: ThreadId) {
+    const thread = yield* requireThread(threadId);
+    const { nowMs } = yield* clock;
+    const rows = yield* sql<Row>`
+      SELECT number, payload_json FROM decisions
+      WHERE state = 'confirmed' AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
+        AND (
+          (scope_kind = 'thread' AND source_thread_id = ${threadId})
+          OR (scope_kind = 'group' AND scope_target IN (
+            SELECT group_id FROM orchestration_group_membership_projection
+            WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.relation') = 'member'))
+          OR (scope_kind = 'project' AND scope_target = ${thread.project_id})
+          OR scope_kind = 'everywhere'
+        )
+      ORDER BY number
+    `.pipe(Effect.mapError(storage));
+    return yield* decodeRows(rows, nowMs);
+  });
+
   return Decisions.of({
     create: Effect.fn("Decisions.create")(
       function* (input) {
@@ -303,23 +350,57 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
       return { decisions: yield* decodeRows(rows, nowMs), scopes };
     }),
-    inForce: Effect.fn("Decisions.inForce")(function* (threadId) {
-      const thread = yield* requireThread(threadId);
-      const { nowMs } = yield* clock;
-      const rows = yield* sql<Row>`
-        SELECT number, payload_json FROM decisions
-        WHERE state = 'confirmed' AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
-          AND (
-            (scope_kind = 'thread' AND source_thread_id = ${threadId})
-            OR (scope_kind = 'group' AND scope_target IN (
-              SELECT group_id FROM orchestration_group_membership_projection
-              WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.relation') = 'member'))
-            OR (scope_kind = 'project' AND scope_target = ${thread.project_id})
-            OR scope_kind = 'everywhere'
-          )
-        ORDER BY number
+    inForce,
+    promptDelivery: Effect.fn("Decisions.promptDelivery")(function* ({
+      threadId,
+      providerThreadId,
+      nativeThreadId,
+    }) {
+      const decisions = yield* inForce(threadId);
+      const fingerprint = decisions.map(({ id, updatedAt }) => `${id}@${updatedAt}`).join(";");
+      const [row] = yield* sql<{
+        covered: number | null;
+        fingerprint: string | null;
+        latest: number;
+      }>`
+        SELECT delivered.compaction_ordinal AS covered, delivered.fingerprint,
+          COALESCE((
+            SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThreadId}
+              AND type = 'compaction' AND status = 'completed'
+          ), 0) AS latest
+        FROM (SELECT 1) LEFT JOIN decision_prompt_deliveries AS delivered
+          ON delivered.provider_thread_id = ${providerThreadId}
+            AND delivered.native_thread_id = ${nativeThreadId}
       `.pipe(Effect.mapError(storage));
-      return yield* decodeRows(rows, nowMs);
+      const covered = row?.covered ?? null;
+      const delivered = row?.fingerprint ?? null;
+      const latest = row?.latest ?? 0;
+      const text =
+        fingerprint !== ""
+          ? renderDecisions(decisions)
+          : delivered !== null && delivered !== ""
+            ? DECISIONS_NONE_IN_FORCE
+            : "";
+      return {
+        text,
+        fingerprint,
+        compactionOrdinal: latest,
+        due: text !== "" && (covered === null || latest > covered || delivered !== fingerprint),
+      };
+    }),
+    notePromptDelivery: Effect.fn("Decisions.notePromptDelivery")(function* (
+      { providerThreadId, nativeThreadId },
+      { compactionOrdinal, fingerprint },
+    ) {
+      yield* sql`
+        INSERT INTO decision_prompt_deliveries
+          (provider_thread_id, native_thread_id, compaction_ordinal, fingerprint)
+        VALUES (${providerThreadId}, ${nativeThreadId}, ${compactionOrdinal}, ${fingerprint})
+        ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
+          compaction_ordinal = MAX(compaction_ordinal, excluded.compaction_ordinal),
+          fingerprint = excluded.fingerprint
+      `.pipe(Effect.mapError(storage));
     }),
   });
 });

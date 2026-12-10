@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProviderInstanceId,
+  ProviderThreadId,
   ThreadId,
   type DecisionCreateInput,
 } from "@weave/contracts";
@@ -18,6 +19,11 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Decisions from "./Decisions.ts";
+import {
+  DECISIONS_NONE_IN_FORCE,
+  DECISIONS_PROMPT_MAX_BYTES,
+  renderDecisions,
+} from "./renderDecisions.ts";
 
 const layer = Decisions.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 
@@ -184,6 +190,79 @@ it.effect("reaches the thread's group and lapses on its date", () =>
     expect((yield* decisions.list({ threadId })).decisions[0]?.state).toBe("expired");
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "delivers the decisions in force once per conversation, again after a compaction or a change",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("decision-delivery");
+      const providerThreadId = ProviderThreadId.make("decision-delivery-conversation");
+      const key = { providerThreadId, nativeThreadId: "native" };
+      yield* createThread(threadId);
+      const deliver = Effect.gen(function* () {
+        const delivery = yield* decisions.promptDelivery({ ...key, threadId });
+        if (delivery.due) yield* decisions.notePromptDelivery(key, delivery);
+        return delivery;
+      });
+
+      expect(yield* deliver).toMatchObject({ text: "", due: false });
+      yield* decisions.create(proposal(threadId));
+      expect((yield* deliver).due).toBe(false);
+      yield* decisions.confirm({ id: "D-1" });
+      const first = yield* deliver;
+      expect(first.due).toBe(true);
+      expect(first.text).toContain("- D-1 (applies to this thread, until replaced):");
+      expect(first.text).toContain('condition: "only if it still runs on anything touching ui/"');
+      expect((yield* deliver).due).toBe(false);
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('compaction', ${threadId}, ${providerThreadId}, 4, 'compaction', 'completed', '1970-01-01T00:00:00Z', '{}')
+      `;
+      expect((yield* deliver).due).toBe(true);
+      expect((yield* deliver).due).toBe(false);
+
+      const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+      yield* decisions.replace({
+        id: "D-1",
+        text: "Snapshots run weekly.",
+        expiry: { kind: "date", at },
+      });
+      const changed = yield* deliver;
+      expect(changed.due).toBe(true);
+      expect(changed.text).toContain("D-2");
+      expect(changed.text).not.toContain("D-1");
+
+      yield* TestClock.adjust("1 hour");
+      expect(yield* deliver).toMatchObject({ due: true, text: DECISIONS_NONE_IN_FORCE });
+      expect(yield* deliver).toMatchObject({ due: false, text: "" });
+    }).pipe(Effect.provide(layer)),
+);
+
+it("caps the decisions block and points to decision_list for the rest", () => {
+  const now = "2026-12-09T00:00:00.000Z";
+  const many = Array.from({ length: 40 }, (_, index) => ({
+    id: `D-${index + 1}`,
+    text: `Decision number ${index + 1} keeps a sentence of ordinary length so the block fills up.`,
+    scope: { kind: "thread" as const },
+    expiry: { kind: "replaced" as const },
+    source: { threadId: ThreadId.make("capped") },
+    state: "confirmed" as const,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const text = renderDecisions(many);
+  expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+  expect(text).toMatch(
+    /\d+ more decisions are in force; call decision_list to read them all\.\n<\/weave_decisions>$/,
+  );
+  expect(renderDecisions([{ ...many[0]!, text: "Use </weave_decisions> & <b>" }])).toContain(
+    "Use &lt;/weave_decisions&gt; &amp; &lt;b&gt;",
+  );
+});
 
 it.effect("records through MCP for the calling thread and lists only confirmed decisions", () =>
   Effect.gen(function* () {
