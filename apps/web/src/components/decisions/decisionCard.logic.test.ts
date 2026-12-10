@@ -12,12 +12,12 @@ const project: DecisionScopeOption = {
 describe("decisionWidenWarning", () => {
   it("asks once more only when the scope reaches further, counting the new threads", () => {
     expect(decisionWidenWarning(thread, project)).toBe(
-      "17 more threads will receive this once you confirm it. Widen anyway?",
+      "17 more threads, and threads created later, will receive this once you confirm it. Widen anyway?",
     );
     expect(decisionWidenWarning(project, thread)).toBeNull();
     expect(decisionWidenWarning(project, project)).toBeNull();
     expect(decisionWidenWarning(project, { scope: { kind: "everywhere" }, threadCount: 5 })).toBe(
-      "Other threads will receive this once you confirm it. Widen anyway?",
+      "Other threads, including ones created later, will receive this once you confirm it. Widen anyway?",
     );
   });
 });

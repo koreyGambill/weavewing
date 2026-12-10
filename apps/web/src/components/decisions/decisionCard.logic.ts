@@ -33,7 +33,8 @@ export function decisionScopeOptionLabel(option: DecisionScopeOption): string {
 
 /**
  * The question asked before a wider scope applies, or null when the scope does not widen. It
- * counts the threads that start receiving the decision.
+ * counts the threads that start receiving the decision; a wider scope also reaches threads
+ * created later.
  */
 export function decisionWidenWarning(
   current: DecisionScopeOption | undefined,
@@ -43,8 +44,8 @@ export function decisionWidenWarning(
   const more = next.threadCount - (current?.threadCount ?? 1);
   const reach =
     more > 0
-      ? `${more} more ${more === 1 ? "thread" : "threads"} will receive this`
-      : "Other threads will receive this";
+      ? `${more} more ${more === 1 ? "thread" : "threads"}, and threads created later, will receive this`
+      : "Other threads, including ones created later, will receive this";
   return `${reach} once you confirm it. Widen anyway?`;
 }
 
