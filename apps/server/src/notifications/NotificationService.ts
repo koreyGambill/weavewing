@@ -1222,16 +1222,22 @@ const make = Effect.gen(function* () {
 
   // Progress is created by the first finished goal rather than on install, and only once, so a
   // channel the owner deletes stays deleted.
+  // A full channel list leaves the slot unclaimed, so a later goal can still create Progress.
   const ensureProgress = Effect.fn("NotificationService.ensureProgress")(function* (now: string) {
-    const claimed = yield* sql`INSERT INTO standard_channels (slug, created_at)
-      VALUES (${PROGRESS.slug}, ${now}) ON CONFLICT (slug) DO NOTHING RETURNING slug`;
-    if (claimed.length === 0 || (yield* findChannelByName(PROGRESS.name)) !== undefined) return;
-    const [count] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM channels`;
-    if ((count?.count ?? 0) >= MAX_CHANNELS) return;
+    const [seeded] = yield* sql`SELECT 1 FROM standard_channels WHERE slug = ${PROGRESS.slug}`;
+    if (seeded !== undefined) return false;
+    const taken = (yield* findChannelByName(PROGRESS.name)) !== undefined;
+    if (!taken) {
+      const [count] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM channels`;
+      if ((count?.count ?? 0) >= MAX_CHANNELS) return false;
+    }
+    yield* sql`INSERT INTO standard_channels (slug, created_at) VALUES (${PROGRESS.slug}, ${now})`;
+    if (taken) return false;
     const id = yield* random.uuidV4();
     const subscriptions = yield* encodeSubscriptions([{ event: "goal-finished" }]);
     yield* sql`INSERT INTO channels (id, slug, name, unread_dot, notify, posts_per_hour, subscriptions_json)
       VALUES (${id}, ${PROGRESS.slug}, ${PROGRESS.name}, 'list-only', 'never', ${FEED_POSTS_PER_HOUR}, ${subscriptions})`;
+    return true;
   });
 
   const postEvent = Effect.fn("NotificationService.postEvent")(
@@ -1239,7 +1245,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
-          if (event.kind === "goal-finished") yield* ensureProgress(now);
+          const created = event.kind === "goal-finished" && (yield* ensureProgress(now));
           const channels = yield* sql<{
             id: string;
             name: string;
@@ -1255,12 +1261,12 @@ const make = Effect.gen(function* () {
             if (subscriptions.some((subscription) => subscribes(subscription, event)))
               targets.push(channel);
           }
-          if (targets.length === 0) return false;
+          if (targets.length === 0) return created;
           if (event.threadId !== null && !(yield* reserveThreadEvent(event.threadId))) {
             yield* Effect.logInfo("Skipping an event post over its thread's hourly limit", {
               kind: event.kind,
             });
-            return false;
+            return created;
           }
           const source = yield* encodeSource({
             kind: "report",
@@ -1276,6 +1282,12 @@ const make = Effect.gen(function* () {
           const title = event.title.trim().slice(0, 120);
           let wrote = false;
           for (const channel of targets) {
+            if (yield* channelBacklogFull(channel.id)) {
+              yield* Effect.logInfo("Skipping an event post to a channel awaiting acknowledgment", {
+                channel: channel.name,
+              });
+              continue;
+            }
             const reserved = yield* reservePost(channel.id, channel.posts_per_hour).pipe(
               Effect.as(true),
               Effect.catch(() =>
@@ -1296,7 +1308,7 @@ const make = Effect.gen(function* () {
             yield* pruneChannel(channel.id, now);
             wrote = true;
           }
-          return wrote;
+          return wrote || created;
         }),
       );
       if (posted) yield* publishChannelSnapshot();

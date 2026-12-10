@@ -1753,3 +1753,81 @@ it.effect("narrows a page to one thread past a post whose source does not parse"
     );
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("skips an event post to a channel whose acknowledgment backlog is full", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    yield* service.dispatchChannel(
+      {
+        type: "channel.create",
+        name: "Watch",
+        settings: {
+          ...eventSettings,
+          mustAcknowledge: true,
+          subscriptions: [{ event: "goal-finished" }],
+        },
+      },
+      { kind: "user", id: "owner" },
+    );
+    const watch = (yield* service.listChannels()).find((item) => item.slug === "watch")!;
+    yield* sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+      INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, channel_id)
+      SELECT 'backlog:' || i, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', 'info',
+        'Pending ' || i, '{"kind":"report","authorKind":"system","authorId":"fixture"}', 'backlog:' || i, ${watch.id}
+      FROM n`;
+    yield* service.postEvent(goalFinished("t1"));
+    const counts = Object.fromEntries(
+      (yield* service.listChannels()).map((item) => [item.slug, item.unacknowledgedCount]),
+    );
+    assert.strictEqual(counts.watch, 1000);
+    assert.strictEqual(
+      (yield* service.listChannels()).find((item) => item.slug === "progress")?.unreadCount,
+      1,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("announces a new Progress channel even when its first post is held back", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    yield* service.dispatchChannel(
+      {
+        type: "channel.create",
+        name: "Milestones",
+        settings: { ...eventSettings, subscriptions: [{ event: "initiative-done" }] },
+      },
+      { kind: "user", id: "owner" },
+    );
+    for (let index = 0; index < Service.THREAD_EVENT_POSTS_PER_HOUR; index++) {
+      yield* service.postEvent({ ...goalFinished("t1"), kind: "initiative-done" });
+    }
+    const lists = yield* Queue.unbounded<ChannelList>();
+    yield* Stream.runForEach(service.subscribeChannels(), (list) => Queue.offer(lists, list)).pipe(
+      Effect.forkScoped,
+    );
+    assert.isUndefined((yield* Queue.take(lists)).find((item) => item.slug === "progress"));
+    yield* service.postEvent(goalFinished("t1"));
+    const announced = (yield* Queue.take(lists)).find((item) => item.slug === "progress");
+    assert.deepInclude(announced, { name: "Progress", unreadCount: 0 });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("creates Progress on a later goal when the channel list was full at the first", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    for (let index = 0; index < 99; index++) {
+      yield* service.dispatchChannel({ type: "channel.create", name: `Fixture ${index}` }, owner);
+    }
+    yield* service.postEvent(goalFinished("t1"));
+    assert.isUndefined((yield* service.listChannels()).find((item) => item.slug === "progress"));
+    const spare = (yield* service.listChannels()).find((item) => item.slug === "fixture-0")!;
+    yield* service.dispatchChannel({ type: "channel.delete", channelId: spare.id }, owner);
+    yield* service.postEvent(goalFinished("t2"));
+    assert.deepInclude(
+      (yield* service.listChannels()).find((item) => item.slug === "progress"),
+      { name: "Progress", unreadCount: 1 },
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
