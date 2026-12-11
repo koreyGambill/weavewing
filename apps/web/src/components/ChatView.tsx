@@ -4530,9 +4530,10 @@ export default function ChatView(props: ChatViewProps) {
                     ) : null}
                   </div>
                   {!inlineSideChat && !showComposerRowAlone ? (
+                    // Frosted like the context strip, so the timeline scrolling under it never reads through.
                     <div
                       aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                      className="surface-glass h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
                     />
                   ) : null}
                 </div>
