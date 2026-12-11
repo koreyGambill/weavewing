@@ -42,7 +42,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   useProject: () => null,
   useThreadShell: () => null,
   useQuietThreadShell: ((ref: unknown) =>
-    ref === null
+    ref === null || (ref as { threadId: string }).threadId === "thread:gone"
       ? null
       : { id: "thread:x", environmentId: "local", projectId: "project", lineage: {} }) as never,
   useQuietThreadShells: () => [],
@@ -106,6 +106,7 @@ vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
 }));
 
 import { render } from "../../../test/render";
+import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { AutomationsTool } from "./AutomationsTool";
 
@@ -163,9 +164,9 @@ function setup() {
   for (const spy of [state.toggle, state.run, state.remove, state.other]) {
     spy.mockReset().mockResolvedValue({ _tag: "Success" });
   }
+  usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   useThreadContextSidebarStore.setState({
     automationSelection: null,
-    automationThread: null,
     automationTab: "rules",
   });
   return vi.spyOn(Date, "now").mockReturnValue(NOW);
@@ -281,10 +282,10 @@ it("says when no automation reaches the scoped thread and offers a way out", asy
       candidate.wake === true ||
       (candidate.schedule.type !== "event" && candidate.createdBy === "user"),
   );
-  useThreadContextSidebarStore.setState({
-    automationThread: {
-      environmentId: EnvironmentId.make("local"),
-      threadId: ThreadId.make("thread:x"),
+  usePanelThreadScopes.setState({
+    automations: {
+      kind: "thread",
+      thread: { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread:x") },
     },
   });
   await using screen = await render(<Host />);
@@ -303,32 +304,37 @@ it("says when no automation reaches the scoped thread and offers a way out", asy
   await expect.element(screen.getByText("1 agent wake pending on 1 thread")).toBeVisible();
 });
 
-it("opens on the rules that reach the thread on screen, and on every rule with none open", async () => {
+it("opens on the rules that reach the attached thread, and on every rule with none", async () => {
   using _now = setup();
-  useThreadContextSidebarStore.setState({
-    automationThread: useThreadContextSidebarStore.getInitialState().automationThread,
-  });
-  const onScreen = {
+  const attached = {
     environmentId: EnvironmentId.make("local"),
     threadId: ThreadId.make("thread:x"),
   };
-  const screen = await render(
+  await using screen = await render(
     <div data-side-area>
-      <AutomationsTool threadRef={onScreen} />
+      <AutomationsTool threadRef={attached} />
     </div>,
   );
   await expect.element(screen.getByText(/^This thread/)).toBeInTheDocument();
   await click(screen.getByRole("button", { name: "Show automations for every thread" }));
   await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
-  await screen.unmount();
-  screen.container.remove();
-  // Closing Automations forgets the choice, so it opens on the thread on screen again.
-  expect(useThreadContextSidebarStore.getState().automationThread).toBe("current");
-  await using elsewhere = await render(<Host />);
-  await expect
-    .element(elsewhere.getByRole("button", { name: /^Idle check-in/ }))
-    .toBeInTheDocument();
-  expect(elsewhere.getByText(/^This thread/).elements()).toHaveLength(0);
+  expect(screen.getByText(/^This thread/).elements()).toHaveLength(0);
+});
+
+it("shows no This thread badge while it lists every rule for an archived thread", async () => {
+  using _now = setup();
+  const gone = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("thread:gone"),
+  };
+  await using screen = await render(
+    <div data-side-area>
+      <AutomationsTool threadRef={gone} />
+    </div>,
+  );
+  await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
+  expect(titles()).toEqual(["Idle check-in", "Nightly gate", "Name new threads"]);
+  expect(screen.getByText(/^This thread/).elements()).toHaveLength(0);
 });
 
 it("returns from a rule's detail on Escape outside the side panel, as on its page or in a tile", async () => {

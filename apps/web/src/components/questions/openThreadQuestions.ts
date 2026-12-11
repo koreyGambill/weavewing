@@ -1,9 +1,8 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 
-import { scopedThreadKey } from "@weave/client-runtime/environment";
-
 import { useRightPanelStore } from "../../rightPanelStore";
-import { useToolSidebarStore } from "../../toolSidebarStore";
+import { readSelectedThreadRef } from "../../threadContextSidebar";
+import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 import { focusWaitingThread } from "./waitingToolState";
 
 /**
@@ -13,10 +12,12 @@ import { focusWaitingThread } from "./waitingToolState";
  * from every "waiting on you" indicator, even one shown while another thread is in view.
  */
 export function openThreadQuestions(ref: ScopedThreadRef, arriving = false) {
-  focusWaitingThread(scopedThreadKey(ref));
+  // The side area attaches Waiting to the selected thread: a focused side chat's, say.
+  const attachedTo = readSelectedThreadRef(arriving ? ref : readSideAreaContext().route);
   useToolSidebarStore
     .getState()
     .dispatch({ type: "show", view: "questions", thread: ref, arriving });
+  focusWaitingThread(ref, attachedTo);
 }
 
 /**
@@ -26,16 +27,17 @@ export function openThreadQuestions(ref: ScopedThreadRef, arriving = false) {
 export function keepWaitingOpenOn(ref: ScopedThreadRef) {
   useToolSidebarStore
     .getState()
-    .dispatch({ type: "show", view: "questions", thread: ref, arriving: true });
+    .dispatch({ type: "show", view: "questions", thread: ref, arriving: true, keepScope: true });
 }
 
-/** Opens the Waiting tool, which lists what waits on the user across every thread. */
+/** Opens the Waiting tool on the thread it is attached to; its filter widens it to every thread. */
 export function openWaitingTool() {
   useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
 }
 
 /** Opens Waiting as a tile beside the thread's chat, on that thread's first question. */
 export function openWaitingTile(ref: ScopedThreadRef) {
-  focusWaitingThread(scopedThreadKey(ref));
   useRightPanelStore.getState().open(ref, "questions", "tile-2");
+  // A tile belongs to the thread whose tiles hold it.
+  focusWaitingThread(ref, ref);
 }

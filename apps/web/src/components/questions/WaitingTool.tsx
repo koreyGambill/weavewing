@@ -17,11 +17,17 @@ import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react"
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
+  scopedThreadRef,
+  usePanelThreadScopes,
+} from "../../panelThreadScope";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { useProjects } from "../../state/entities";
+import { useProjects, useThreadShell } from "../../state/entities";
 import {
   threadQuestionDraft,
   threadQuestionUpdate,
@@ -53,14 +59,11 @@ import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
-import { useWaitingToolHost, useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
+import { chooseWaitingScope, useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
 import {
-  ALL_THREADS_SCOPE,
   filterWaitingLists,
-  THIS_THREAD_SCOPE,
   WAITING_TABS,
   waitingFilterThreads,
-  waitingScopeThreadKey,
   type WaitingTab,
   type WaitingToolRow,
 } from "./waitingTool.logic";
@@ -128,28 +131,29 @@ export function WaitingTool({
   const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
   const lists = useAtomValue(waitingToolListsAtom);
   const tab = useWaitingToolStore((state) => state.tab);
-  const scope = useWaitingToolStore((state) => state.scope);
+  const scope = usePanelThreadScopes((state) => state.questions);
   const currentKey = threadRef === null ? null : scopedThreadKey(threadRef);
-  const threadKey = waitingScopeThreadKey(scope, currentKey);
+  const scopedRef = scopedThreadRef(scope, threadRef);
+  const threadKey = scopedRef === null ? null : scopedThreadKey(scopedRef);
   const showsThisThread = threadKey !== null && threadKey === currentKey;
   const storedOpenKey = useWaitingToolStore((state) => state.openKey);
   const focusThreadKey = useWaitingToolStore((state) => state.focusThreadKey);
   const shown = filterWaitingLists(lists, threadKey);
   const rows = shown[tab];
+  // A row the list no longer shows, after a thread switch say, is not open.
+  const listed = tab === "questions" ? [...rows, ...shown.deferred] : rows;
   const openKey =
-    storedOpenKey ??
-    (focusThreadKey === null
-      ? null
-      : (shown.questions.find((row) => row.threadKey === focusThreadKey)?.key ?? null));
+    storedOpenKey !== null && listed.some((row) => row.key === storedOpenKey)
+      ? storedOpenKey
+      : focusThreadKey === null
+        ? null
+        : (shown.questions.find((row) => row.threadKey === focusThreadKey)?.key ?? null);
   const threads = waitingFilterThreads(lists);
   const onScreenKey = useRouteThreadKey();
-  const footerThread =
-    threadKey === null || showsThisThread
-      ? threadRef
-      : (threads.find((entry) => entry.key === threadKey)?.ref ?? null);
+  const footerThread = scopedRef ?? threadRef;
+  const scopedTitle = useThreadShell(scopedRef)?.title ?? null;
   const places = usePlaces();
   const [deferredOpen, setDeferredOpen] = useState(false);
-  useWaitingToolHost();
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -181,9 +185,7 @@ export function WaitingTool({
     label: TAB_LABELS[value],
     count: shown[value].length,
   }));
-  const chosenTitle = showsThisThread
-    ? "This thread"
-    : (threads.find((entry) => entry.key === threadKey)?.title ?? "Chosen thread");
+  const chosenTitle = showsThisThread ? "This thread" : (scopedTitle ?? "Chosen thread");
   // A chosen thread that is not on screen: the footer's actions land in its composer, so they open it.
   const footerKey = footerThread === null ? null : scopedThreadKey(footerThread);
   const elsewhereTitle =
@@ -245,18 +247,16 @@ export function WaitingTool({
                     value={
                       threadKey === null ? ALL_VALUE : showsThisThread ? THIS_VALUE : threadKey
                     }
-                    onValueChange={(value) =>
-                      useWaitingToolStore.setState({
-                        scope:
-                          value === ALL_VALUE
-                            ? ALL_THREADS_SCOPE
-                            : value === THIS_VALUE
-                              ? THIS_THREAD_SCOPE
-                              : { kind: "thread", threadKey: String(value), chosenOn: currentKey },
-                        openKey: null,
-                        focusThreadKey: null,
-                      })
-                    }
+                    onValueChange={(value) => {
+                      const picked = threads.find((entry) => entry.key === value);
+                      chooseWaitingScope(
+                        value === ALL_VALUE
+                          ? ALL_THREADS_SCOPE
+                          : value === THIS_VALUE || picked === undefined
+                            ? CURRENT_THREAD_SCOPE
+                            : { kind: "thread", thread: picked.ref },
+                      );
+                    }}
                   >
                     {currentKey === null ? null : (
                       <MenuRadioItem value={THIS_VALUE} closeOnClick>
@@ -304,7 +304,7 @@ export function WaitingTool({
                   <Button
                     size="xs"
                     variant="link"
-                    onClick={() => useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE })}
+                    onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
                   >
                     Show all threads
                   </Button>

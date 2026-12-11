@@ -7,6 +7,13 @@ import { PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
 import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
+  scopedThreadRef,
+  setPanelThreadScope,
+  usePanelThreadScopes,
+} from "../../panelThreadScope";
 import { useProjects, useThreadShell, useThreadTitles } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
@@ -80,11 +87,11 @@ function backToList(list: RefObject<HTMLDivElement | null>, rowKey: string | nul
 export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const thread = useThreadContext(threadRef);
   const selection = useThreadContextSidebarStore((state) => state.automationSelection);
-  const storedScope = useThreadContextSidebarStore((state) => state.automationThread);
-  const scopeRef = storedScope === "current" ? threadRef : storedScope;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a scope the user picks lasts while Automations is open; it opens on the thread on screen again
-  useEffect(() => () => useThreadContextSidebarStore.getState().setAutomationThread("current"), []);
-  const scopeContext = useThreadContext(scopeRef);
+  const scope = usePanelThreadScopes((state) => state.automations);
+  const wantedRef = scopedThreadRef(scope, threadRef);
+  const scopeContext = useThreadContext(wantedRef);
+  // An archived or deleted thread has no context to scope by, so the list shows every rule.
+  const scopeRef = scopeContext === null ? null : wantedRef;
   const scopeTitle = useThreadShell(scopeRef)?.title ?? null;
   const connected = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
@@ -166,7 +173,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       search: preferredEnvironmentId ? { environmentId: preferredEnvironmentId } : {},
     });
   const setScope = (on: boolean) =>
-    useThreadContextSidebarStore.getState().setAutomationThread(on ? "current" : null);
+    setPanelThreadScope("automations", on ? CURRENT_THREAD_SCOPE : ALL_THREADS_SCOPE);
 
   const projectTitles = (environmentId: EnvironmentId) =>
     new Map<ProjectId, string>(

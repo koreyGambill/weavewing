@@ -15,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { CODEX_PROVIDER } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
+import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { AutomationsTool } from "./AutomationsTool";
 
@@ -157,9 +158,9 @@ vi.mock(import("./useAutomationInventory"), () => ({
 function setup(tasks: ReadonlyArray<ScheduledTask>) {
   state.tasks = [...tasks];
   state.upsert.mockReset().mockResolvedValue({ _tag: "Success", value: { task: existing } });
+  usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   useThreadContextSidebarStore.setState({
     automationSelection: null,
-    automationThread: null,
     automationTab: "rules",
   });
 }

@@ -1,11 +1,18 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@weave/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
+import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
+  setPanelThreadScope,
+  usePanelThreadScopes,
+} from "../../panelThreadScope";
 import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
+import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { getTileGroups } from "../../threadTileLayout";
-import { openWaitingTile } from "./openThreadQuestions";
-import { ALL_THREADS_SCOPE, THIS_THREAD_SCOPE } from "./waitingTool.logic";
+import { useToolSidebarStore } from "../../toolSidebarStore";
+import { openThreadQuestions, openWaitingTile, openWaitingTool } from "./openThreadQuestions";
 import { useWaitingToolStore } from "./waitingToolState";
 
 it("opens Waiting as a tile on the thread's first question", () => {
@@ -23,14 +30,40 @@ it("opens Waiting as a tile on the thread's first question", () => {
   expect(groups.some((group) => group.activeTabId === "questions")).toBe(true);
 });
 
-it("returns a filter on another thread to the thread an indicator opens, and keeps All threads", () => {
-  const ref = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-b"));
-  useWaitingToolStore.setState({
-    scope: { kind: "thread", threadKey: "env-1:thread-a", chosenOn: scopedThreadKey(ref) },
-  });
-  openWaitingTile(ref);
-  expect(useWaitingToolStore.getState().scope).toEqual(THIS_THREAD_SCOPE);
-  useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE });
-  openWaitingTile(ref);
-  expect(useWaitingToolStore.getState().scope).toEqual(ALL_THREADS_SCOPE);
+const ref = (id: string) => scopeThreadRef("env-1" as EnvironmentId, ThreadId.make(id));
+
+// The side area remembers what had focus when it opened.
+function stubFocus() {
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("HTMLElement", Object);
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
+  return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+}
+
+it("lists the thread an indicator names when Waiting attaches to a focused side chat", () => {
+  using _focus = stubFocus();
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  const owner = ref("owner-with-side-chat");
+  useRightPanelStore.getState().openSideChat(owner, ThreadId.make("side"));
+  expect(readSelectedThreadRef(owner)?.threadId).toBe("side");
+  openThreadQuestions(owner, true);
+  expect(usePanelThreadScopes.getState().questions).toEqual({ kind: "thread", thread: owner });
+});
+
+it("opens on the attached thread when an indicator names the thread Waiting attaches to", () => {
+  using _focus = stubFocus();
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  openThreadQuestions(ref("plain"), true);
+  expect(usePanelThreadScopes.getState().questions).toEqual(CURRENT_THREAD_SCOPE);
+});
+
+it("opens Waiting from the palette on the attached thread, even while it is open", () => {
+  using _focus = stubFocus();
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  openWaitingTool();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  openWaitingTool();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" });
+  expect(usePanelThreadScopes.getState().questions).toEqual(CURRENT_THREAD_SCOPE);
 });

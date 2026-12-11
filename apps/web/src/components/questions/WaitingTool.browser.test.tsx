@@ -5,23 +5,24 @@ import {
   type ThreadWorkspace,
   type ThreadId,
 } from "@weave/contracts";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import {
+  ALL_THREADS_SCOPE,
+  setPanelThreadScope,
+  usePanelThreadScopes,
+} from "../../panelThreadScope";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { toastManager } from "../ui/toast";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { WaitingTool } from "./WaitingTool";
-import { useWaitingToolStore } from "./waitingToolState";
-import {
-  ALL_THREADS_SCOPE,
-  type WaitingThreadScope,
-  type WaitingToolLists,
-  type WaitingToolRow,
-} from "./waitingTool.logic";
+import { focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
+import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 
 const rowRender = vi.hoisted(() => vi.fn());
 const commands = vi.hoisted(() => vi.fn());
@@ -146,18 +147,13 @@ vi.mock(import("./waitingToolState"), async (original) => {
   return { ...actual, waitingToolListsAtom: Atom.make(lists) };
 });
 
-const chosenElsewhere: WaitingThreadScope = {
-  kind: "thread",
-  threadKey: "env-1:thread-b",
-  chosenOn: "env-1:thread-a",
-};
-
 function setup() {
   rowRender.mockClear();
   commands.mockClear();
   permission.allowed = true;
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
+  usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   const workspace = (threadId: string, questions: ThreadQuestion[]) => ({
     threadId,
     revision: 1,
@@ -241,7 +237,7 @@ it("shows an open row's age once, in its question card's header", async () => {
 
 it("answers another thread's question into that thread's composer and opens it there", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
@@ -264,7 +260,7 @@ it("answers another thread's question into that thread's composer and opens it t
 
 it("keeps another thread's open row and tab when it opens that thread", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
@@ -295,7 +291,7 @@ it("ignores the choose and defer keys where answering is not allowed", async () 
 
 it("opens the chosen thread when Refresh questions writes to its composer", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: chosenElsewhere });
+  setPanelThreadScope("questions", { kind: "thread", thread: elsewhere });
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
@@ -307,7 +303,7 @@ it("opens the chosen thread when Refresh questions writes to its composer", asyn
 
 it("opens the chosen thread when Answer queues its drafted answers", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: chosenElsewhere });
+  setPanelThreadScope("questions", { kind: "thread", thread: elsewhere });
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
@@ -318,7 +314,7 @@ it("opens the chosen thread when Answer queues its drafted answers", async () =>
 
 it("reports only the failure when Answer cannot save a drafted answer", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: chosenElsewhere });
+  setPanelThreadScope("questions", { kind: "thread", thread: elsewhere });
   const writer = questionDraftWriter("env-1:thread-b");
   const saved = { chosenOptionIds: ["yes"], notes: "" };
   await writer.edit("Q3", saved, { notes: "Up to a minute" }, async () => null);
@@ -348,7 +344,7 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
 
 it("steps past the folded Set aside rows with J", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
@@ -363,7 +359,7 @@ it("steps past the folded Set aside rows with J", async () => {
 
 it("says once where Answer all put another thread's design answers", async () => {
   setup();
-  useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   using toast = vi.spyOn(toastManager, "add");
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
@@ -377,11 +373,15 @@ it("says once where Answer all put another thread's design answers", async () =>
   ]);
 });
 
-it("opens on the thread on screen, and on it again after All threads was picked", async () => {
+const quiet = { environmentId: ENV, threadId: "thread-d" as ThreadId };
+const tool = (thread: typeof here, onClose = () => {}) => (
+  <WaitingTool threadRef={thread} active={false} onClose={onClose} />
+);
+const expanded = () => document.querySelectorAll('[data-waiting-row][aria-expanded="true"]');
+
+it("opens on the attached thread and widens to every thread from its filter", async () => {
   setup();
-  const screen = await render(<WaitingTool threadRef={here} active={false} onClose={() => {}} />, {
-    router: "/env-1/thread-a",
-  });
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
   const filter = screen.getByRole("button", { name: "Show threads: This thread" });
   await expect.element(filter).toBeVisible();
   await expect
@@ -391,36 +391,20 @@ it("opens on the thread on screen, and on it again after All threads was picked"
   await filter.click();
   await page.getByRole("menuitemradio", { name: "All threads" }).click();
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
-  await screen.unmount();
-  screen.container.remove();
-  await using reopened = await render(
-    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
-    { router: "/env-1/thread-a" },
-  );
-  await expect
-    .element(reopened.getByRole("button", { name: "Show threads: This thread" }))
-    .toBeVisible();
 });
 
-it("follows the thread on screen unless All threads was picked", async () => {
+it("follows the attached thread, and keeps a picked thread or All threads", async () => {
   setup();
-  const tool = (thread: typeof here) => (
-    <WaitingTool threadRef={thread} active={false} onClose={() => {}} />
-  );
-  const third = { environmentId: ENV, threadId: "thread-c" as ThreadId };
-  useWaitingToolStore.setState({
-    scope: { kind: "thread", threadKey: "env-1:thread-a", chosenOn: "env-1:thread-c" },
-  });
-  await using screen = await render(tool(third), { router: "/env-1/thread-c" });
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  await screen.rerender(tool(elsewhere));
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+  expect(document.body.textContent).not.toContain("Keep the retry cap");
+  setPanelThreadScope("questions", { kind: "thread", thread: here });
   await expect
     .element(screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain("Back off exponentially");
-  // A thread picked on thread C gives way to the thread on screen once the user moves.
-  await screen.rerender(tool(elsewhere));
-  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
-  expect(document.body.textContent).not.toContain("Keep the retry cap");
-  useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   await screen.rerender(tool(here));
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
   await expect
@@ -428,16 +412,69 @@ it("follows the thread on screen unless All threads was picked", async () => {
     .toBeVisible();
 });
 
+it("keeps the thread an opener named through a StrictMode mount", async () => {
+  setup();
+  focusWaitingThread(elsewhere, here);
+  await using screen = await render(<StrictMode>{tool(here)}</StrictMode>, {
+    router: "/env-1/thread-a",
+  });
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+  expect(document.body.textContent).not.toContain("Keep the retry cap");
+});
+
+it("keeps All threads when the tool moves from the side area to a tile", async () => {
+  setup();
+  const side = await render(tool(here), { router: "/env-1/thread-a" });
+  await side.getByRole("button", { name: "Show threads: This thread" }).click();
+  await page.getByRole("menuitemradio", { name: "All threads" }).click();
+  await side.unmount();
+  side.container.remove();
+  await using tile = await render(tool(here), { router: "/env-1/thread-a" });
+  await expect
+    .element(tile.getByRole("button", { name: "Show threads: All threads" }))
+    .toBeVisible();
+  await expect.element(tile.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+it("leaves the other copy's scope when one of two copies closes", async () => {
+  setup();
+  const first = await render(tool(here), { router: "/env-1/thread-a" });
+  await using second = await render(tool(here), { router: "/env-1/thread-a" });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await first.unmount();
+  first.container.remove();
+  // The first container is gone, so the second is found from the page.
+  expect(second.container.isConnected).toBe(true);
+  await expect
+    .element(page.getByRole("button", { name: "Show threads: All threads" }))
+    .toBeVisible();
+});
+
+it("closes on Escape once a thread switch hides the open row", async () => {
+  setup();
+  const onClose = vi.fn();
+  await using screen = await render(tool(here, onClose), { router: "/env-1/thread-a" });
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await screen.rerender(tool(elsewhere, onClose));
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+  screen.container.querySelector<HTMLElement>('[aria-label="Waiting"]')?.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("expands no row when Show all threads widens an empty thread's list", async () => {
+  setup();
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await screen.rerender(tool(quiet));
+  await screen.getByRole("button", { name: "Show all threads" }).click();
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+  expect(expanded()).toHaveLength(0);
+});
+
 it("shows This thread with a way to every thread when nothing waits in it", async () => {
   setup();
-  await using screen = await render(
-    <WaitingTool
-      threadRef={{ environmentId: ENV, threadId: "thread-z" as ThreadId }}
-      active={false}
-      onClose={() => {}}
-    />,
-    { router: "/env-1/thread-z" },
-  );
+  await using screen = await render(tool(quiet), { router: "/env-1/thread-d" });
   await expect
     .element(screen.getByRole("button", { name: "Show threads: This thread" }))
     .toBeVisible();

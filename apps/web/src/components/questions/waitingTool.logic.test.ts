@@ -8,12 +8,9 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  ALL_THREADS_SCOPE,
   filterWaitingLists,
-  THIS_THREAD_SCOPE,
   waitingBadge,
   waitingFilterThreads,
-  waitingScopeThreadKey,
   waitingToolLists,
   type WaitingToolSource,
 } from "./waitingTool.logic";
@@ -163,23 +160,5 @@ describe("waitingToolLists", () => {
       count: 1,
       blocking: false,
     });
-  });
-});
-
-describe("waitingScopeThreadKey", () => {
-  it("shows the thread on screen by default, and every thread when none is open", () => {
-    expect(waitingScopeThreadKey(THIS_THREAD_SCOPE, "env-a:one")).toBe("env-a:one");
-    expect(waitingScopeThreadKey(THIS_THREAD_SCOPE, null)).toBeNull();
-  });
-
-  it("keeps All threads across a move to another thread", () => {
-    expect(waitingScopeThreadKey(ALL_THREADS_SCOPE, "env-a:one")).toBeNull();
-    expect(waitingScopeThreadKey(ALL_THREADS_SCOPE, "env-a:two")).toBeNull();
-  });
-
-  it("keeps a picked thread until another thread is on screen, then follows it", () => {
-    const picked = { kind: "thread", threadKey: "env-a:other", chosenOn: "env-a:one" } as const;
-    expect(waitingScopeThreadKey(picked, "env-a:one")).toBe("env-a:other");
-    expect(waitingScopeThreadKey(picked, "env-a:two")).toBe("env-a:two");
   });
 });

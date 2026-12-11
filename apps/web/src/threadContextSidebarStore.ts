@@ -4,7 +4,19 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
 import type { TodoFilter } from "./components/reviews/todoList.logic";
 import { isGlobalViewId, type ViewId, type ViewSectionId } from "./components/ToolSidebar.logic";
-import { adoptRetiredRailSelection, useToolSidebarStore } from "./toolSidebarStore";
+import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
+  openerThreadScope,
+  setPanelThreadScope,
+  type PanelThreadScope,
+} from "./panelThreadScope";
+import { readSelectedThreadRef } from "./threadContextSidebar";
+import {
+  adoptRetiredRailSelection,
+  readSideAreaContext,
+  useToolSidebarStore,
+} from "./toolSidebarStore";
 
 export interface ShowTarget {
   /**
@@ -38,15 +50,9 @@ interface ThreadContextSidebarState {
   /** The artifact the Artifacts view opens on, for its thread only; null lists them all. */
   artifactSelection: { thread: ScopedThreadRef | null; id: string } | null;
   automationSelection: AutomationSelection | null;
-  /**
-   * The thread Automations lists only the automations of: `current` follows the thread on screen,
-   * and null lists every automation. Closing Automations returns it to `current`.
-   */
-  automationThread: ScopedThreadRef | "current" | null;
   /** Whether Automations shows its rules or their run history. */
   automationTab: "rules" | "runs";
   setAutomationTab: (tab: "rules" | "runs") => void;
-  setAutomationThread: (thread: ScopedThreadRef | "current" | null) => void;
   selectAutomation: (selection: AutomationSelection | null) => void;
   /** Sections of merged views the viewer collapsed; every other section is expanded. */
   collapsedSections: ReadonlyArray<ViewSectionId>;
@@ -60,17 +66,29 @@ interface ThreadContextSidebarState {
   selectEnvironment: (thread: ScopedThreadRef, id: string | null) => void;
 }
 
+/**
+ * The scope an opener of Automations sets. One that opens a rule, chosen just before, lists every
+ * rule so that rule is among them; one that names a thread lists that thread's rules.
+ */
+function automationsOpenerScope(
+  target: ShowTarget,
+  state: Pick<ThreadContextSidebarState, "automationSelection">,
+): PanelThreadScope {
+  if (target.thread === undefined)
+    return state.automationSelection === null ? CURRENT_THREAD_SCOPE : ALL_THREADS_SCOPE;
+  const route = target.arriving ? target.thread : readSideAreaContext().route;
+  return openerThreadScope(target.thread, readSelectedThreadRef(route));
+}
+
 export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       todoFilter: "all",
       todoShowClosed: false,
       todoScope: "thread",
       environmentSelection: null,
       artifactSelection: null,
       automationSelection: null,
-      automationThread: "current",
-      setAutomationThread: (automationThread) => set({ automationThread }),
       automationTab: "rules",
       setAutomationTab: (automationTab) => set({ automationTab }),
       collapsedSections: [],
@@ -95,7 +113,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                 collapsedSections: state.collapsedSections.filter((entry) => entry !== section),
               }
             : {}),
-          ...(view === "automations" ? { automationThread: target.thread ?? null } : {}),
           ...(view === "artifacts"
             ? {
                 artifactSelection: target.artifactId
@@ -127,6 +144,8 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
               }
             : {}),
         });
+        if (view === "automations")
+          setPanelThreadScope(view, automationsOpenerScope(target, get()));
       },
       selectArtifact: (thread, id) => set({ artifactSelection: id ? { thread, id } : null }),
       setTodoFilter: (todoFilter) => set({ todoFilter }),

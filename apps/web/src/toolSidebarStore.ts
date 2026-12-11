@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
+import { CURRENT_THREAD_SCOPE, isScopedPanel, setPanelThreadScope } from "./panelThreadScope";
 import {
   INITIAL_SIDE_AREA,
   SIDE_AREA_WIDE_MEDIA_QUERY,
@@ -45,6 +46,11 @@ export function provideSideAreaContext(reader: () => SideAreaContext): () => voi
   };
 }
 
+/** The route's thread and the thread the side area follows there, at call time. */
+export function readSideAreaContext(): SideAreaContext {
+  return readContext();
+}
+
 /** How many requests to open a view have been made; changes when an action opens or switches one. */
 export function sideAreaOpenRequests(): number {
   return openRequests;
@@ -82,7 +88,9 @@ export function requestSideAreaHandoff(
   section?: ViewSectionId,
 ) {
   handoff = { from, toIndex };
-  useToolSidebarStore.getState().dispatch({ type: "show", view, ...(section ? { section } : {}) });
+  useToolSidebarStore
+    .getState()
+    .dispatch({ type: "show", view, keepScope: true, ...(section ? { section } : {}) });
 }
 
 /** Drops a pending handoff unless `route` is the entry it goes to. */
@@ -128,7 +136,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
           request.type === "show" && request.thread !== undefined && request.context === undefined
             ? { ...request, context: readContext() }
             : request;
-        const wasOpen = get().open;
+        const { open: wasOpen, view: wasView } = get();
         const next = transitionSideArea(get(), action);
         const stripPress = action.type === "pressStripView";
         if (stripPress && next.open && document.activeElement instanceof HTMLElement) {
@@ -159,6 +167,15 @@ export const useToolSidebarStore = create<SideAreaStore>()(
           active === document.body ||
           active.closest("[data-side-area]") !== null;
         set(next);
+        // Opening a panel with a thread scope shows the thread it is attached to; an opener that
+        // names another thread or an item sets its own scope after this.
+        if (
+          next.open &&
+          (!wasOpen || next.view !== wasView || action.type === "show") &&
+          isScopedPanel(next.view) &&
+          !(action.type === "show" && action.keepScope)
+        )
+          setPanelThreadScope(next.view, CURRENT_THREAD_SCOPE);
         if (wasOpen && !next.open) {
           const target = returnFocus;
           returnFocus = null;

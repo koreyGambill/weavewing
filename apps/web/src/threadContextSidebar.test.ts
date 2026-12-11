@@ -7,6 +7,13 @@ import {
   withDelegates,
   threadToolsAttention,
 } from "./threadContextSidebar";
+import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
+  scopedThreadRef,
+  setPanelThreadScope,
+  usePanelThreadScopes,
+} from "./panelThreadScope";
 import { applyTileAction, syncTileLayout } from "./threadTileLayout";
 import { useThreadContextSidebarStore } from "./threadContextSidebarStore";
 import { provideSideAreaContext, useToolSidebarStore } from "./toolSidebarStore";
@@ -256,6 +263,7 @@ describe("thread tool views", () => {
 
 describe("thread views store", () => {
   const reset = () => {
+    usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
     useThreadContextSidebarStore.setState(useThreadContextSidebarStore.getInitialState());
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   };
@@ -281,7 +289,7 @@ describe("thread views store", () => {
       { thread: owner },
       lockedElsewhere,
       { view: "automations", locked: child },
-      { automationThread: owner },
+      {},
     ],
     [
       "title menu: checklist, the followed thread",
@@ -305,16 +313,9 @@ describe("thread views store", () => {
       { thread: child },
       {},
       { view: "automations", locked: null },
-      { automationThread: child },
-    ],
-    [
-      "automation marker",
-      "automations",
       {},
-      {},
-      { view: "automations" },
-      { automationThread: null },
     ],
+    ["automation marker", "automations", {}, {}, { view: "automations" }, {}],
     [
       "review reminder, from another thread",
       "artifacts",
@@ -375,6 +376,58 @@ describe("thread views store", () => {
     useThreadContextSidebarStore.getState().show(view, target);
     expect(useToolSidebarStore.getState()).toMatchObject({ open: true, ...after });
     expect(useThreadContextSidebarStore.getState()).toMatchObject(remembered);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [
+      "palette or composer chip, the thread on screen",
+      { thread: owner },
+      null,
+      CURRENT_THREAD_SCOPE,
+    ],
+    ["title menu, another thread", { thread: child }, null, { kind: "thread", thread: child }],
+    ["automation marker, one rule", {}, { environmentId: "e", taskId: "t" }, ALL_THREADS_SCOPE],
+    ["no rule and no thread", {}, null, CURRENT_THREAD_SCOPE],
+  ] as const)("opens Automations from the %s with its scope", (_entry, target, rule, scope) => {
+    reset();
+    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("HTMLElement", Object);
+    using _context = {
+      [Symbol.dispose]: provideSideAreaContext(() => ({ route: owner, selected: owner })),
+    };
+    setPanelThreadScope("automations", ALL_THREADS_SCOPE);
+    const store = useThreadContextSidebarStore.getState();
+    store.selectAutomation(rule);
+    store.show("automations", target);
+    expect(usePanelThreadScopes.getState().automations).toEqual(scope);
+    vi.unstubAllGlobals();
+  });
+
+  it("follows the attached thread after the palette opens Automations on it", () => {
+    reset();
+    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("HTMLElement", Object);
+    using _context = {
+      [Symbol.dispose]: provideSideAreaContext(() => ({ route: owner, selected: owner })),
+    };
+    useThreadContextSidebarStore.getState().show("automations", { thread: owner });
+    expect(scopedThreadRef(usePanelThreadScopes.getState().automations, child)).toEqual(child);
+    vi.unstubAllGlobals();
+  });
+
+  it("opens a scoped panel from the rail on its attached thread, and keeps a moved view's scope", () => {
+    reset();
+    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("HTMLElement", Object);
+    const side = useToolSidebarStore.getState();
+    setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+    side.dispatch({ type: "pressStripView", view: "questions" });
+    expect(usePanelThreadScopes.getState().questions).toEqual(CURRENT_THREAD_SCOPE);
+    side.dispatch({ type: "close" });
+    setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+    side.dispatch({ type: "show", view: "questions", keepScope: true });
+    expect(usePanelThreadScopes.getState().questions).toEqual(ALL_THREADS_SCOPE);
     vi.unstubAllGlobals();
   });
 

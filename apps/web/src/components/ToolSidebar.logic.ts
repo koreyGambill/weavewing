@@ -529,6 +529,8 @@ export type SideAreaAction =
       arriving?: boolean;
       /** Where the request was made: the route's thread and the thread the panel follows there. */
       context?: SideAreaContext;
+      /** The view keeps its thread scope: it moves here from a tile or its page, or stays open. */
+      keepScope?: true;
     }
   /** The route moved to another thread: closes unless pinned or this is an awaited arrival. */
   | { type: "routeChanged"; context: SideAreaContext }

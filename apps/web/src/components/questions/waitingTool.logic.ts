@@ -160,28 +160,6 @@ export function filterWaitingLists(
   };
 }
 
-/**
- * Which threads the tool lists. `this` follows the thread on screen. `thread` is one the user
- * picked while `chosenOn` was on screen; moving to another thread returns the filter to that one.
- */
-export type WaitingThreadScope =
-  | { readonly kind: "this" }
-  | { readonly kind: "all" }
-  | { readonly kind: "thread"; readonly threadKey: string; readonly chosenOn: string | null };
-
-export const THIS_THREAD_SCOPE: WaitingThreadScope = { kind: "this" };
-export const ALL_THREADS_SCOPE: WaitingThreadScope = { kind: "all" };
-
-/** The key of the one thread `scope` shows, or null for every thread, as no thread on screen gives. */
-export function waitingScopeThreadKey(
-  scope: WaitingThreadScope,
-  onScreenKey: string | null,
-): string | null {
-  if (scope.kind === "all") return null;
-  if (scope.kind === "thread" && scope.chosenOn === onScreenKey) return scope.threadKey;
-  return onScreenKey;
-}
-
 /** The threads the filter offers: each thread with a row, in list order. */
 export function waitingFilterThreads(
   lists: WaitingToolLists,

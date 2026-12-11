@@ -1,17 +1,21 @@
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
-import { useEffect } from "react";
 import { create } from "zustand";
 
+import {
+  openerThreadScope,
+  setPanelThreadScope,
+  type PanelThreadScope,
+} from "../../panelThreadScope";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import {
   NO_WAITING_ROWS,
   sameWaitingLists,
-  THIS_THREAD_SCOPE,
   waitingToolLists,
   type WaitingTab,
-  type WaitingThreadScope,
 } from "./waitingTool.logic";
 
 /**
@@ -44,8 +48,6 @@ export const waitingToolListsAtom = Atom.make((get) => {
 
 interface WaitingToolState {
   readonly tab: WaitingTab;
-  /** Which threads are listed; it returns to the thread on screen when the last host closes. */
-  readonly scope: WaitingThreadScope;
   /** The row open under itself, by row key; one at a time. */
   readonly openKey: string | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
@@ -55,37 +57,25 @@ interface WaitingToolState {
 /** Shared by every host of the tool, so the panel and a tile show the same tab and open row. */
 export const useWaitingToolStore = create<WaitingToolState>(() => ({
   tab: "questions",
-  scope: THIS_THREAD_SCOPE,
   openKey: null,
   focusThreadKey: null,
 }));
 
 /**
- * Lands the Waiting tool on a thread's first question, as an indicator for that thread asks. Every
- * indicator opens it beside that thread, so a filter on another thread gives way to this thread.
+ * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks. The
+ * tool lists that thread: as `current` when it will be attached to it, else as a picked thread.
  */
-export function focusWaitingThread(threadKey: string) {
-  useWaitingToolStore.setState((state) => ({
+export function focusWaitingThread(thread: ScopedThreadRef, attachedTo: ScopedThreadRef | null) {
+  setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
+  useWaitingToolStore.setState({
     tab: "questions",
-    scope: state.scope.kind === "all" ? state.scope : THIS_THREAD_SCOPE,
     openKey: null,
-    focusThreadKey: threadKey,
-  }));
+    focusThreadKey: scopedThreadKey(thread),
+  });
 }
 
-let openHosts = 0;
-
-/**
- * Counts a mounted host of the tool, so a thread filter the user picks lasts while the tool is
- * open, and the tool opens on the thread on screen again once every host has closed.
- */
-export function useWaitingToolHost() {
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the filter's lifetime is the tool's: it resets when the last host unmounts
-  useEffect(() => {
-    openHosts += 1;
-    return () => {
-      openHosts -= 1;
-      if (openHosts === 0) useWaitingToolStore.setState({ scope: THIS_THREAD_SCOPE });
-    };
-  }, []);
+/** Changes which threads the tool lists, from its filter, and closes the open row with it. */
+export function chooseWaitingScope(scope: PanelThreadScope) {
+  setPanelThreadScope("questions", scope);
+  useWaitingToolStore.setState({ openKey: null, focusThreadKey: null });
 }

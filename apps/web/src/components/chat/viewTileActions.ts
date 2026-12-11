@@ -95,7 +95,12 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
   const tab = workTileTab(surface);
-  side.dispatch({ type: "show", view: surface.viewId, ...(tab ? { section: tab } : {}) });
+  side.dispatch({
+    type: "show",
+    view: surface.viewId,
+    keepScope: true,
+    ...(tab ? { section: tab } : {}),
+  });
   useRightPanelStore.getState().closeSurface(owner, surface.id);
   focusSideArea();
 }
