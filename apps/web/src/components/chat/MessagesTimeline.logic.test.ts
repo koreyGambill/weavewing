@@ -1326,10 +1326,82 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows.map((row) => row.id)).toEqual([
       "user",
       "turn-fold:turn-1",
-      "questions-1",
       "answer-1",
       "answer-2",
+      "questions-1",
     ]);
+  });
+
+  describe("question cards of an ended turn", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+    const msg = (id: string, role: "user" | "assistant", second: number): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second + 1),
+        streaming: false,
+      },
+    });
+    const card = (id: string, second: number): TimelineEntry => ({
+      id,
+      kind: "thread-questions",
+      createdAt: at(second),
+      runId,
+      questionIds: [id],
+    });
+    const rowsFor = (
+      timelineEntries: ReadonlyArray<TimelineEntry>,
+      running: boolean,
+    ): ReadonlyArray<Pick<MessagesTimelineRow, "id"> & { relocated?: true }> =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [...timelineEntries],
+        latestRun: running
+          ? { runId, status: "running", startedAt: at(0), completedAt: null }
+          : { runId, status: "completed", startedAt: at(0), completedAt: at(9) },
+        isWorking: running,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => ({
+        id: row.id,
+        ...(row.kind === "thread-questions" && row.relocated ? { relocated: row.relocated } : {}),
+      }));
+
+    it("follow the final reply in the order asked once the turn ends", () => {
+      const entries = [
+        msg("user", "user", 0),
+        card("q-1", 1),
+        card("g-1", 2),
+        msg("reply", "assistant", 3),
+      ];
+      expect(rowsFor(entries, false)).toEqual([
+        { id: "user" },
+        { id: "reply" },
+        { id: "q-1", relocated: true },
+        { id: "g-1", relocated: true },
+      ]);
+    });
+
+    it("stay where they were asked while the turn runs", () => {
+      const entries = [msg("user", "user", 0), card("q-1", 1), msg("reply", "assistant", 3)];
+      const ids = rowsFor(entries, true).map((row) => row.id);
+      expect(ids.filter((id) => entries.some((entry) => entry.id === id))).toEqual([
+        "user",
+        "q-1",
+        "reply",
+      ]);
+    });
+
+    it("stay where they were asked when the turn wrote no reply", () => {
+      const entries = [msg("user", "user", 0), card("q-1", 1)];
+      expect(rowsFor(entries, false)).toEqual([{ id: "user" }, { id: "q-1" }]);
+    });
   });
 
   it("keeps consecutive trailing assistant messages visible after a steer and under hideAll", () => {

@@ -673,6 +673,8 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       questionIds: ReadonlyArray<string>;
+      /** Drawn below its turn's reply rather than where the agent asked. */
+      relocated?: true;
     }
   | {
       kind: "thread-tasks";
@@ -2648,8 +2650,16 @@ export function deriveMessagesTimelineRows(input: {
     }
   }
 
-  const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, openFoldMemberIds),
+  const result = placeQuestionCardsAfterReply(
+    attachTrailingToolGroupsToAssistant(
+      attachCreatedThreadSummaries(nextRows, timelineEntries, openFoldMemberIds),
+    ),
+    (rowId) => {
+      const entry = timelineEntryById.get(rowId);
+      return entry === undefined ? null : timelineEntryRunId(entry);
+    },
+    (runId) => runId !== unsettledRunId && !runIdIsActiveResponse(runId),
+    terminalAssistantMessageIds,
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2664,6 +2674,54 @@ export function deriveMessagesTimelineRows(input: {
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
+}
+
+/**
+ * Agents ask partway through a turn and write the reply that explains the question afterwards, so
+ * once a turn has ended its question cards follow its final reply, in the order asked. A running
+ * turn keeps them where they were asked so nothing moves under the reader mid-stream, and a turn
+ * with no reply keeps them in place.
+ */
+function placeQuestionCardsAfterReply(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  rowRunId: (rowId: string) => RunId | null,
+  runEnded: (runId: RunId) => boolean,
+  terminalAssistantMessageIds: ReadonlySet<string>,
+): MessagesTimelineRow[] {
+  const replyEndByRunId = new Map<RunId, number>();
+  const replyRunIdByMessageId = new Map<string, RunId>();
+  for (const [index, row] of rows.entries()) {
+    if (
+      row.kind === "message" &&
+      row.message.role === "assistant" &&
+      row.message.runId != null &&
+      terminalAssistantMessageIds.has(row.message.id)
+    ) {
+      replyEndByRunId.set(row.message.runId, index);
+      replyRunIdByMessageId.set(row.message.id, row.message.runId);
+    }
+    const metaRunId =
+      row.kind === "assistant-meta" ? replyRunIdByMessageId.get(row.message.id) : undefined;
+    if (metaRunId !== undefined) replyEndByRunId.set(metaRunId, index);
+  }
+  const cardsByReplyEnd = new Map<number, MessagesTimelineRow[]>();
+  const movedIndexes = new Set<number>();
+  for (const [index, row] of rows.entries()) {
+    if (row.kind !== "thread-questions") continue;
+    const runId = rowRunId(row.id);
+    if (runId === null || !runEnded(runId)) continue;
+    const replyEnd = replyEndByRunId.get(runId);
+    if (replyEnd === undefined || replyEnd < index) continue;
+    movedIndexes.add(index);
+    const cards = cardsByReplyEnd.get(replyEnd) ?? [];
+    cards.push({ ...row, relocated: true });
+    cardsByReplyEnd.set(replyEnd, cards);
+  }
+  if (movedIndexes.size === 0) return [...rows];
+  return rows.flatMap((row, index) => [
+    ...(movedIndexes.has(index) ? [] : [row]),
+    ...(cardsByReplyEnd.get(index) ?? []),
+  ]);
 }
 
 function timelineRowIsOwnUserMessage(
@@ -3091,7 +3149,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "thread-questions": {
       const bq = b as typeof a;
-      return a.createdAt === bq.createdAt && a.questionIds.join() === bq.questionIds.join();
+      return (
+        a.createdAt === bq.createdAt &&
+        a.questionIds.join() === bq.questionIds.join() &&
+        a.relocated === bq.relocated
+      );
     }
 
     case "thread-tasks": {

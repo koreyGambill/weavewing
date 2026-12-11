@@ -1483,8 +1483,8 @@ describe("HTML renders in the timeline", () => {
     expect(rowsFor(entries, false)).toEqual([
       "message",
       "turn-fold",
-      "thread-questions",
       "message",
+      "thread-questions",
     ]);
     expect(turn(ask, false).some((entry) => entry.kind === "thread-questions")).toBe(false);
   });
