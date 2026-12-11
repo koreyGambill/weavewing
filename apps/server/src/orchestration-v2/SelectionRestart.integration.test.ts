@@ -656,24 +656,20 @@ it.live.each([
           assert.equal(refused.reason, "work-in-progress");
         }
 
-        const settled = yield* eventSink
-          .stream({
-            threadId,
-            afterSequence: yield* eventSink.latestSequence({ threadId }),
-          })
-          .pipe(
-            Stream.map((stored) => stored.event),
-            Stream.filter(
-              (event) =>
-                event.type === "run.updated" &&
-                event.payload.status !== "running" &&
-                event.payload.status !== "queued" &&
-                event.payload.status !== "starting",
-            ),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
+        const beforeHandoff = yield* eventSink.latestSequence({ threadId });
+        const settled = yield* eventSink.stream({ threadId, afterSequence: beforeHandoff }).pipe(
+          Stream.map((stored) => stored.event),
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.status !== "running" &&
+              event.payload.status !== "queued" &&
+              event.payload.status !== "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
         // What weave_worktree_handoff dispatches while the calling turn is still running.
         const handoff = {
           commandId: CommandId.make("command:workspace-handoff:rebind"),
@@ -695,13 +691,27 @@ it.live.each([
               },
         );
         // The detach can settle the run at once, so its follow-up must exist in the same commit.
+        const continuations = bound.storedEvents.flatMap(({ event }) =>
+          event.type === "run.created" ? [event] : [],
+        );
         assert.deepEqual(
-          bound.storedEvents.flatMap(({ event }) =>
-            event.type === "run.created" ? [event.payload.status] : [],
-          ),
+          continuations.map((event) => event.payload.status),
           ["queued"],
         );
         yield* Fiber.join(settled);
+        yield* worker.drain();
+        // The queue starts the continuation from a run-update reaction, after the checkpoint settles.
+        yield* eventSink.stream({ threadId, afterSequence: beforeHandoff }).pipe(
+          Stream.map((stored) => stored.event),
+          Stream.filter(
+            (event) =>
+              event.type === "provider-turn.updated" &&
+              event.runId === continuations[0]?.runId &&
+              event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
         yield* worker.drain();
         return yield* orchestrator.getThreadProjection(threadId);
       }).pipe(
