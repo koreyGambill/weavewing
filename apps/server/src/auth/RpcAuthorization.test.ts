@@ -58,6 +58,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.groupsSubscribe,
       WS_METHODS.groupsHistory,
       WS_METHODS.groupsOpenGoals,
+      WS_METHODS.groupsTicketStates,
       WS_METHODS.threadArtifactRead,
       WS_METHODS.threadArtifactList,
       WS_METHODS.messageFollowUpsList,

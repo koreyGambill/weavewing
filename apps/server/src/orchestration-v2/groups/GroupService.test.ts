@@ -38,6 +38,7 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import * as Groups from "./GroupService.ts";
+import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 const environmentId = EnvironmentId.make("environment:replay");
@@ -79,6 +80,20 @@ const layer = Groups.layer.pipe(
       database,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
+      Layer.mock(TicketTracker)({
+        get: (key) =>
+          Effect.succeed(
+            key === "BW-1" || key === "BW-2"
+              ? {
+                  key,
+                  title: key,
+                  stage: "done",
+                  url: "http://localhost/",
+                  terminal: key === "BW-1",
+                }
+              : null,
+          ),
+      }),
     ),
   ),
 );
@@ -1199,5 +1214,80 @@ it.effect("makes the first thread a user starts in a leaderless initiative its l
 
     yield* createThread(ThreadId.make("plain-group-start"), projectId, { groupId: third });
     assert.isNull(yield* lead(third));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("records who confirmed a goal and when, and confirms on unchanged notes", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    const groups = yield* Groups.GroupService;
+    yield* groups.dispatch({
+      commandId: CommandId.make("seed-goal"),
+      commands: [
+        { ...createGroup(first), kind: "initiative" },
+        { type: "group.create", groupId: goalId, kind: "goal", parentId: first, name: "Ship" },
+        { type: "group.set-notes", groupId: goalId, notes: "On track." },
+      ],
+    });
+    const seeded = (yield* groups.list()).groups.find(({ id }) => id === goalId)!;
+    assert.deepEqual(seeded.confirmed?.by, { kind: "user" });
+
+    const thread = { kind: "thread", environmentId, threadId: parentThread } as const;
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("confirm-goal"),
+        commands: [{ type: "group.confirm", groupId: goalId }],
+      },
+      thread,
+    );
+    const confirmed = (yield* groups.list()).groups.find(({ id }) => id === goalId)!;
+    assert.deepEqual(confirmed.confirmed?.by, thread);
+    assert.isAtLeast(Date.parse(confirmed.confirmed!.at), Date.parse(seeded.confirmed!.at));
+    assert.equal(confirmed.notesEditedAt, seeded.notesEditedAt);
+
+    yield* groups.dispatch({
+      commandId: CommandId.make("same-notes"),
+      commands: [{ type: "group.set-notes", groupId: goalId, notes: "On track." }],
+    });
+    const again = (yield* groups.list()).groups.find(({ id }) => id === goalId)!;
+    assert.deepEqual(again.confirmed?.by, { kind: "user" });
+    assert.equal(again.notesEditedAt, seeded.notesEditedAt);
+
+    const refused = yield* Effect.flip(
+      groups.dispatch({
+        commandId: CommandId.make("confirm-initiative"),
+        commands: [{ type: "group.confirm", groupId: first }],
+      }),
+    );
+    assert.equal(refused.reason, "goal-required");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reports whether each ticket linked to an initiative or its goals is done", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const groups = yield* Groups.GroupService;
+    const link = (id: GroupTrackerLinkId, key: string, target: "ticket" | "project" = "ticket") =>
+      ({ id, tracker: "bitwing", target, key }) as const;
+    const projectLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000008");
+    yield* groups.dispatch({
+      commandId: CommandId.make("seed-ticket-links"),
+      commands: [
+        { ...createGroup(first), kind: "initiative" },
+        { type: "group.create", groupId: goalId, kind: "goal", parentId: first, name: "Ship" },
+        { type: "group.add-tracker-link", groupId: first, link: link(trackerLink, "BW-1") },
+        { type: "group.add-tracker-link", groupId: goalId, link: link(anotherLink, "BW-2") },
+        {
+          type: "group.add-tracker-link",
+          groupId: first,
+          link: link(projectLink, "G-1", "project"),
+        },
+      ],
+    });
+    assert.deepEqual(yield* groups.ticketStates(first), [
+      { linkId: trackerLink, done: true },
+      { linkId: anotherLink, done: false },
+    ]);
   }).pipe(Effect.provide(layer)),
 );

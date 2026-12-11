@@ -12,6 +12,7 @@ import {
   type GroupHistoryPage,
   type GroupOpenGoals,
   type GroupProjection,
+  type GroupTicketStates,
   type ProjectId,
   type ThreadId,
 } from "@weave/contracts";
@@ -31,6 +32,7 @@ import {
   NotificationService,
   type ChannelEventInput,
 } from "../../notifications/NotificationService.ts";
+import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { GroupDecision } from "./GroupDecision.ts";
 import {
@@ -55,6 +57,7 @@ export class GroupService extends Context.Service<
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
+    readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
   }
@@ -158,6 +161,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const identity = yield* ServerEnvironmentIdentity;
+  const tracker = yield* TicketTracker;
   const environmentId = yield* identity.getEnvironmentId;
 
   const list = Effect.fn("GroupService.list")(function* (threadId?: ThreadId) {
@@ -316,6 +320,23 @@ const make = Effect.gen(function* () {
     history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
       readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),
     ),
+    ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
+      const { groups } = yield* list();
+      const links = [
+        ...groups.filter((group) => group.id === initiativeId),
+        ...groups
+          .filter((group) => group.kind === "goal" && group.parentId === initiativeId)
+          .toSorted((a, b) => a.order - b.order),
+      ].flatMap((group) => group.trackerLinks.filter((link) => link.target === "ticket"));
+      return yield* Effect.forEach(
+        links,
+        (link) =>
+          tracker
+            .get(link.key)
+            .pipe(Effect.map((ticket) => ({ linkId: link.id, done: ticket?.terminal ?? null }))),
+        { concurrency: 4 },
+      );
+    }),
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
       requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
     ),

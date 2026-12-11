@@ -65,6 +65,16 @@ export const GroupTrackerLink = Schema.Struct({
 });
 export type GroupTrackerLink = typeof GroupTrackerLink.Type;
 
+/** Attribution comes from the authenticated transport or the parent of an inherited membership. */
+export const GroupMembershipActor = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("user") }),
+  Schema.Struct({ kind: Schema.Literal("thread"), ...ScopedThreadRef.fields }),
+]);
+export type GroupMembershipActor = typeof GroupMembershipActor.Type;
+
+export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
+export type GroupConfirmation = typeof GroupConfirmation.Type;
+
 /** Group metadata. A null parent places the group at the root of its home project. */
 export const Group = Schema.Struct({
   id: GroupId,
@@ -80,17 +90,12 @@ export const Group = Schema.Struct({
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
+  /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
+  confirmed: Schema.optionalKey(GroupConfirmation),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 export type Group = typeof Group.Type;
-
-/** Attribution comes from the authenticated transport or the parent of an inherited membership. */
-export const GroupMembershipActor = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("user") }),
-  Schema.Struct({ kind: Schema.Literal("thread"), ...ScopedThreadRef.fields }),
-]);
-export type GroupMembershipActor = typeof GroupMembershipActor.Type;
 
 /** One independently ordered appearance of a thread in a group. */
 export const GroupMembership = Schema.Struct({
@@ -142,6 +147,8 @@ export const GroupCommand = Schema.Union([
     name: GroupName,
   }),
   Schema.Struct({ type: Schema.Literal("group.set-notes"), ...GroupTarget, notes: GroupNotes }),
+  /** Record that a goal is still right without changing it. Setting notes also confirms. */
+  Schema.Struct({ type: Schema.Literal("group.confirm"), ...GroupTarget }),
   Schema.Struct({ type: Schema.Literal("group.set-kind"), ...GroupTarget, kind: GroupKind }),
   Schema.Struct({
     type: Schema.Literal("group.set-status"),
@@ -283,6 +290,13 @@ export const GroupOpenGoals = Schema.Array(
   }),
 );
 export type GroupOpenGoals = typeof GroupOpenGoals.Type;
+
+export const GroupTicketStatesInput = Schema.Struct({ initiativeId: GroupId });
+/** Ticket links of an initiative and its goals. Null when the tracker cannot say. */
+export const GroupTicketStates = Schema.Array(
+  Schema.Struct({ linkId: GroupTrackerLinkId, done: Schema.NullOr(Schema.Boolean) }),
+);
+export type GroupTicketStates = typeof GroupTicketStates.Type;
 
 export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
   reason: Schema.Literals([

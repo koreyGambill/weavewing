@@ -222,8 +222,18 @@ export class GroupDecision {
         if (current.name !== command.name) update({ name: command.name });
         break;
       case "group.set-notes":
-        if (current.notes !== command.notes)
+        if (current.kind === "goal")
+          update({
+            notes: command.notes,
+            ...(current.notes === command.notes ? {} : { notesEditedAt: this.now }),
+            confirmed: { at: this.now, by: context.actor },
+          });
+        else if (current.notes !== command.notes)
           update({ notes: command.notes, notesEditedAt: this.now });
+        break;
+      case "group.confirm":
+        if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+        update({ confirmed: { at: this.now, by: context.actor } });
         break;
       case "group.set-kind":
         if (command.kind === "goal" && !this.goalParent(current.parentId)) {

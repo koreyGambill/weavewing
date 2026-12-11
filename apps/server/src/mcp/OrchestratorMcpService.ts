@@ -4295,6 +4295,7 @@ const make = Effect.gen(function* () {
           input.action === "rename" ||
           input.action === "set_status" ||
           input.action === "set_notes" ||
+          input.action === "confirm" ||
           input.action === "clear_lead"
         ) {
           const { parent, limits } = yield* loadCaller(scope, ["runs"]);
@@ -4349,6 +4350,9 @@ const make = Effect.gen(function* () {
               break;
             case "set_notes":
               commands.push({ type: "group.set-notes", groupId, notes: input.notes });
+              break;
+            case "confirm":
+              commands.push({ type: "group.confirm", groupId });
               break;
             case "set_status":
               commands.push({ type: "group.set-status", groupId, status: input.status });

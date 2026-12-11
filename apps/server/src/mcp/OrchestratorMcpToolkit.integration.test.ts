@@ -1,6 +1,7 @@
 import { EventId, GroupId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
@@ -319,6 +320,7 @@ describe("orchestrator MCP toolkit", () => {
               NotificationService.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
             ),
             Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(Layer.mock(TicketTracker)({ get: () => Effect.succeed(null) })),
             Layer.provide(
               Layer.succeed(ServerEnvironmentIdentity, {
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:mcp-replay")),
@@ -500,6 +502,14 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.notes).toBe(
             "Measure query latency.",
           );
+          const confirmed = yield* invoke("weave_thread_group_update", {
+            action: "confirm",
+            groupId: goalId,
+          });
+          expect(confirmed.isError).not.toBe(true);
+          expect(
+            (yield* groups.list()).groups.find(({ id }) => id === goalId)?.confirmed?.by,
+          ).toMatchObject({ kind: "thread", threadId: parentThreadId });
           const watched = yield* invoke("weave_thread_group_update", {
             action: "add",
             groupId: goalId,

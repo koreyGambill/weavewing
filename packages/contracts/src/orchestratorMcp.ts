@@ -727,6 +727,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     name: GoalName,
   }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GoalNotes }),
+  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("confirm") }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("set_status"),

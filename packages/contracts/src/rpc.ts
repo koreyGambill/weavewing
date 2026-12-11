@@ -14,6 +14,8 @@ import {
   GroupHistoryInput,
   GroupHistoryPage,
   GroupOpenGoalsInput,
+  GroupTicketStates,
+  GroupTicketStatesInput,
   GroupOpenGoals,
   GroupImportInput,
   GroupProjection,
@@ -671,6 +673,7 @@ export const WS_METHODS = {
   groupsSubscribe: "groups.subscribe",
   groupsHistory: "groups.history",
   groupsOpenGoals: "groups.openGoals",
+  groupsTicketStates: "groups.ticketStates",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
   threadArtifactAnswer: "threadWorkspace.artifactAnswer",
   threadArtifactSubmit: "threadWorkspace.artifactSubmit",
@@ -1960,6 +1963,11 @@ const WsGroupsOpenGoalsRpc = Rpc.make(WS_METHODS.groupsOpenGoals, {
   success: GroupOpenGoals,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
+const WsGroupsTicketStatesRpc = Rpc.make(WS_METHODS.groupsTicketStates, {
+  payload: GroupTicketStatesInput,
+  success: GroupTicketStates,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
 const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
   payload: Schema.Struct({}),
   success: GroupProjection,
@@ -3117,6 +3125,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsSubscribeRpc,
   WsGroupsHistoryRpc,
   WsGroupsOpenGoalsRpc,
+  WsGroupsTicketStatesRpc,
   WsThreadListReadRpc,
   WsThreadArtifactReadRpc,
   WsThreadArtifactListRpc,

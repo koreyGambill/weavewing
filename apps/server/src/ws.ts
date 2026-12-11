@@ -2036,6 +2036,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
+        [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           command.type === "thread.transfer"
             ? Option.match(threadHandoff, {

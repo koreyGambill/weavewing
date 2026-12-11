@@ -321,12 +321,13 @@ const layerContextRecordsProvided = ContextRecords.layer.pipe(
 const layerMonitoringSnapshotProvided = MonitoringSnapshot.layer.pipe(
   Layer.provide(layerContextRecordsProvided),
 );
+const layerTicketTrackerProvided = TicketTracker.layer.pipe(Layer.provide(ProcessRunner.layer));
 export const layerThreadWorkspaceProvided = ThreadWorkspace.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
       layerThreadManagementProvided,
-      TicketTracker.layer.pipe(Layer.provide(ProcessRunner.layer)),
+      layerTicketTrackerProvided,
     ),
   ),
 );
@@ -494,7 +495,7 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
-  GroupService.layer.pipe(Layer.provide(layerEventSink)),
+  GroupService.layer.pipe(Layer.provide(Layer.merge(layerEventSink, layerTicketTrackerProvided))),
   layerMessageSummaryProvided,
   layerMonitoringDialogueProvided,
   WorktreeBranchSync.layer.pipe(
