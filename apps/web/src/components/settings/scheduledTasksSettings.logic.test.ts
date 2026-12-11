@@ -27,6 +27,7 @@ import {
   scheduleFromDraft,
   scheduleLabel,
   taskToDraft,
+  eventKindPatch,
   grantFromDraft,
   limitsDraftErrors,
   unbindDraftFromThread,
@@ -192,6 +193,34 @@ describe("editing scheduled task branch settings", () => {
     const draft = taskToDraft(legacyTask);
     expect(draft.baseRef).toBe("release");
     expect(draft.startFromOrigin).toBe(false);
+  });
+});
+
+describe("choosing an event trigger kind", () => {
+  it("starts a new channel trigger with a 60-second cooldown and drops it when switching away", () => {
+    const draft = {
+      ...taskToDraft(legacyTask),
+      editingId: null,
+      scheduleMode: "event" as const,
+      eventCooldownSeconds: "",
+    };
+    const channel = { ...draft, ...eventKindPatch(draft, "channel_post") };
+    expect(channel.eventCooldownSeconds).toBe("60");
+    expect(scheduleFromDraft({ ...channel, eventChannelId: "channel:builds" })).toMatchObject({
+      event: "channel_post",
+      cooldownSeconds: 60,
+    });
+    expect(eventKindPatch(channel, "thread_created")).toEqual({
+      eventKind: "thread_created",
+      eventCooldownSeconds: "",
+    });
+  });
+
+  it("keeps a typed cooldown and a saved task's cooldown", () => {
+    const draft = { ...taskToDraft(legacyTask), editingId: null, eventCooldownSeconds: "5" };
+    expect(eventKindPatch(draft, "channel_post")).toEqual({ eventKind: "channel_post" });
+    const saved = { ...taskToDraft(legacyTask), eventCooldownSeconds: "" };
+    expect(eventKindPatch(saved, "channel_post")).toEqual({ eventKind: "channel_post" });
   });
 });
 

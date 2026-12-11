@@ -108,6 +108,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
   EVENT_DRAFT_DEFAULTS,
+  eventKindPatch,
   LIMIT_DRAFT_DEFAULTS,
   WEBHOOK_SIGNATURE_DEFAULTS,
   grantFromDraft,
@@ -434,7 +435,7 @@ function EventTriggerFields({
         <Select
           value={draft.eventKind}
           onValueChange={(value) => {
-            if (value !== null) update({ eventKind: value });
+            if (value !== null) update(eventKindPatch(draft, value));
           }}
           items={EVENT_KIND_LABELS}
         >

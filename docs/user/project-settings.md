@@ -206,7 +206,8 @@ posts it left out. Posts that arrive during **Cooldown** or over the hourly limi
 next run. Posts from the task's own runs, and from their subagents, never trigger it. Such a
 task runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a
 prompt that sends the news to the thread leading the work, or starts one; a small model is
-enough to run it. Agents' scheduling tool and mobile don't offer this trigger; saving from
+enough to run it. A new channel trigger, and the template, start with a 60-second **Cooldown**,
+so a burst of posts becomes one run. Agents' scheduling tool and mobile don't offer this trigger; saving from
 mobile keeps the channel.
 
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,

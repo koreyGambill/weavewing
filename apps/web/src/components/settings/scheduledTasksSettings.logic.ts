@@ -125,6 +125,7 @@ export type ScheduledTaskDraftPreset = Partial<
     | "scheduleMode"
     | "eventKind"
     | "eventChannelId"
+    | "eventCooldownSeconds"
     | "eventEveryTurns"
     | "eventContextPercent"
     | "eventUnlessToolUsed"
@@ -225,6 +226,25 @@ export const EVENT_DRAFT_DEFAULTS = {
   eventContextPercent: "",
   eventUnlessToolUsed: "",
 } as const;
+
+/** A new channel trigger waits a minute after a post, so a burst of posts becomes one run. */
+export const CHANNEL_POST_DRAFT_COOLDOWN_SECONDS = "60";
+
+/** The fields that change when the user picks a trigger kind; a saved task keeps its cooldown. */
+export function eventKindPatch(
+  draft: DraftState,
+  eventKind: ScheduledTaskEventKind,
+): Partial<DraftState> {
+  if (draft.editingId !== null) return { eventKind };
+  if (eventKind === "channel_post" && draft.eventCooldownSeconds === "")
+    return { eventKind, eventCooldownSeconds: CHANNEL_POST_DRAFT_COOLDOWN_SECONDS };
+  if (
+    draft.eventKind === "channel_post" &&
+    draft.eventCooldownSeconds === CHANNEL_POST_DRAFT_COOLDOWN_SECONDS
+  )
+    return { eventKind, eventCooldownSeconds: "" };
+  return { eventKind };
+}
 
 function parseWhole(value: string, minimum: number, maximum: number): number | null | undefined {
   const trimmed = value.trim();

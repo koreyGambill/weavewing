@@ -430,6 +430,7 @@ it("fills the channel routing template and saves it for the chosen channel", asy
             type: "event",
             event: "channel_post",
             channelId: "8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+            cooldownSeconds: 60,
           },
         }),
       },
