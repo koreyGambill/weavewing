@@ -381,7 +381,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 .dispatch({ type: "pressStripView", view: "shortcut-reference" });
             }}
           />
-          <SidebarUsageLimits />
+          <SidebarUsageLimits onOpen={closeMobileSidebar} />
         </>
       )}
       <SidebarThreadUndoNotice />

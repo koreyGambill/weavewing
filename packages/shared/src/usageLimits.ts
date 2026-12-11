@@ -735,7 +735,7 @@ export function limitsNotice(limits: ServerProviderUsageLimits): string | null {
 }
 
 /** Select the subscription window and its observation. Older reports use the snapshot time. */
-export function subscriptionLimitReading(limits: ServerProviderUsageLimits) {
+function subscriptionLimitReading(limits: ServerProviderUsageLimits) {
   if (limitsNotice(limits) !== null) return null;
 
   const window =

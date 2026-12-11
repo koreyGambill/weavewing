@@ -1,166 +1,160 @@
 import { minuteTickMs } from "@weave/client-runtime/clock";
-import { useAtomValue } from "@effect/atom-react";
 import {
-  collectLimitAccounts,
+  formatDuration,
+  formatResetsIn,
   limitsNotice,
-  remainingPercent,
   type LimitAccount,
 } from "@weave/shared/usageLimits";
-import { CircleAlertIcon, ClockIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { environmentPresentations } from "../../state/presentation";
-import { providerClients } from "../settings/providerDriverMeta";
-import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { LimitWindows } from "../usage/UsageLimits";
-import { accountInitials } from "../usage/usageProviders";
-import { sidebarLimitReading } from "../usage/sidebarUsageLimits.logic";
 import { cn } from "../../lib/utils";
-import { observeResize } from "../../lib/observeResize";
-import { fitPrefixCount } from "../../workspaceControlFit";
+import { useToolSidebarStore } from "../../toolSidebarStore";
+import { Button } from "../ui/button";
+import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
+import {
+  isPinned,
+  limitAccountLabel,
+  sidebarLimitReading,
+  type SidebarLimitLevel,
+} from "../usage/sidebarUsageLimits.logic";
+import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { useSidebarLimitAccounts, useSidebarUsagePins } from "../usage/sidebarUsagePins";
 
-function SubscriptionDetails({
+const LEVEL_FILL: Record<SidebarLimitLevel, string> = {
+  ok: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+};
+
+function LimitBar({ account }: { readonly account: LimitAccount }) {
+  const reading = sidebarLimitReading(account.limits);
+  const stale = useDeadlinePassed(reading?.staleAt ?? null);
+  if (!reading) {
+    return (
+      <span
+        data-limit-bar="unknown"
+        className="h-3.5 w-1.75 shrink-0 rounded-xs border border-dashed border-muted-foreground"
+      />
+    );
+  }
+  return (
+    <span
+      data-limit-bar={reading.level}
+      data-stale={stale || undefined}
+      className={cn(
+        "relative h-3.5 w-1.75 shrink-0 overflow-hidden rounded-xs bg-muted-foreground/25",
+        stale && "opacity-45",
+      )}
+    >
+      <span
+        className={cn("absolute inset-x-0 bottom-0", LEVEL_FILL[reading.level])}
+        style={{ height: `${reading.usedPercent}%` }}
+      />
+    </span>
+  );
+}
+
+function LimitSummaryRow({
   account,
-  name,
-  expired,
+  now,
 }: {
   readonly account: LimitAccount;
-  readonly name: string;
-  readonly expired: boolean;
+  readonly now: number;
 }) {
-  const now = minuteTickMs(useNowMinute());
-  const { limits } = account;
-  const notice = limitsNotice(limits);
-  const credits = limits.resetCredits?.availableCount;
-  const sources = [account.sourceLabel, ...account.environments.map(({ label }) => label)].filter(
-    Boolean,
-  );
+  const reading = sidebarLimitReading(account.limits);
+  const stale = reading !== null && now >= reading.staleAt;
+  const resets = reading ? formatResetsIn(reading.window, now) : null;
   return (
-    <div className="flex flex-col gap-3">
-      <header className="flex flex-col gap-1.5">
-        <PopoverTitle>{name} usage limits</PopoverTitle>
-        {account.plan || sources.length ? (
-          <p className="text-xs text-muted-foreground">
-            {[account.plan, ...sources].filter(Boolean).join(" · ")}
-          </p>
-        ) : null}
-      </header>
-      {expired ? (
-        <p className="text-xs text-warning-foreground">
-          Showing the last reported limits. They may be out of date.
-        </p>
-      ) : null}
-      {notice ? <p className="text-sm text-muted-foreground">{notice}</p> : null}
-      {limits.windows.length ? (
-        <LimitWindows
-          driver={account.driver}
-          accentColor={account.accentColor}
-          windows={limits.windows}
-          now={now}
-          compact
-        />
-      ) : null}
-      {credits !== undefined ? (
-        <p className="text-xs text-muted-foreground">
-          {credits} reset {credits === 1 ? "credit" : "credits"} available
-        </p>
-      ) : null}
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5">
+      <span className="truncate font-medium text-foreground">{limitAccountLabel(account)}</span>
+      <span className="text-end text-foreground tabular-nums">
+        {reading ? `${reading.usedPercent}% used` : "Unavailable"}
+      </span>
+      <span className="col-span-2 text-muted-foreground">
+        {reading
+          ? [
+              reading.window.label,
+              resets,
+              stale ? `read ${formatDuration(now - reading.observedAt)} ago` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : (limitsNotice(account.limits) ?? "No limits reported.")}
+      </span>
+    </li>
+  );
+}
+
+function LimitSummary({ accounts }: { readonly accounts: ReadonlyArray<LimitAccount> }) {
+  const now = minuteTickMs(useNowMinute());
+  return (
+    <div className="flex w-64 max-w-[calc(100vw-3rem)] flex-col gap-2 p-3 text-xs">
+      <span className="text-sm font-medium text-foreground">Usage limits</span>
+      <ul className="flex flex-col gap-2">
+        {accounts.map((account) => (
+          <LimitSummaryRow key={account.key} account={account} now={now} />
+        ))}
+      </ul>
     </div>
   );
 }
 
-function SubscriptionIndicator({ account }: { readonly account: LimitAccount }) {
-  const reading = sidebarLimitReading(account.limits);
-  const expired = useDeadlinePassed(reading?.deadline ?? null);
-  const provider =
-    account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver;
-  const name = account.email ? `${provider} (${accountInitials(account.email)})` : provider;
-  const remaining = reading && !expired ? remainingPercent(reading.window) : null;
-  const status = expired
-    ? "Usage out of date"
-    : remaining === null
-      ? "Usage unavailable"
-      : `${reading?.window.label} · ${remaining}% left`;
-
-  return (
-    <Popover>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <PopoverTrigger
-              render={<Button variant="ghost" size="icon-xs" aria-label={`${name}: ${status}`} />}
-            />
-          }
-        >
-          {remaining === null ? (
-            expired ? (
-              <ClockIcon className="size-3.5" aria-hidden />
-            ) : (
-              <CircleAlertIcon className="size-3.5" aria-hidden />
-            )
-          ) : (
-            <span
-              aria-hidden
-              className="size-3.5 rounded-full [mask:radial-gradient(farthest-side,transparent_calc(100%_-_1.5px),black_calc(100%_-_1px))]"
-              style={{
-                background: `conic-gradient(currentColor ${remaining}%, var(--color-muted) 0)`,
-              }}
-            />
-          )}
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          {name} · {status}
-        </TooltipPopup>
-      </Tooltip>
-      <PopoverPopup side="top" align="start" width="md">
-        <SubscriptionDetails account={account} name={name} expired={expired} />
-      </PopoverPopup>
-    </Popover>
+function chartLabel(accounts: ReadonlyArray<LimitAccount>): string {
+  const readings = accounts.flatMap((account) => {
+    const reading = sidebarLimitReading(account.limits);
+    return reading ? [{ account, reading }] : [];
+  });
+  const worst = readings.reduce<(typeof readings)[number] | undefined>(
+    (current, next) =>
+      !current || next.reading.usedPercent > current.reading.usedPercent ? next : current,
+    undefined,
   );
+  const unknown = accounts.length - readings.length;
+  const parts = [
+    worst
+      ? `${limitAccountLabel(worst.account)} ${worst.reading.window.label} ${worst.reading.usedPercent}% used`
+      : "unavailable",
+    worst && unknown > 0 ? `${unknown} unavailable` : null,
+  ];
+  return `Usage limits: ${parts.filter(Boolean).join(", ")}. Open Usage`;
 }
 
-/** Show each subscription once, using the same grouping as Usage → Limits. */
-export function SidebarUsageLimits() {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const accounts = collectLimitAccounts(presentations, {
-    includeUnavailable: true,
-    preferWindowObservation: true,
-  });
-  const root = useRef<HTMLDivElement | null>(null);
-  const [visibleCount, setVisibleCount] = useState(Infinity);
-  const accountKeys = accounts.map(({ key }) => key).join("\n");
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- fit rendered subscriptions to the measured space in the footer
-  useLayoutEffect(() => {
-    const row = root.current;
-    if (!row || !accountKeys) return;
-    const accounts = [...row.querySelectorAll<HTMLElement>("[data-footer-account]")];
-    const update = () =>
-      setVisibleCount(
-        fitPrefixCount(
-          row.clientWidth,
-          accounts.map((account) => account.offsetWidth),
-        ),
-      );
-    update();
-    return observeResize([row, ...accounts], update);
-  }, [accountKeys]);
-  if (accounts.length === 0) return null;
+/** One bar per pinned account, filled to its tightest limit. Opens the Usage panel. */
+export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void }) {
+  const accounts = useSidebarLimitAccounts();
+  const [pins] = useSidebarUsagePins();
+  const pinned = accounts.filter((account) => isPinned(pins, account.key));
+  if (pinned.length === 0) return null;
+
+  const openUsage = () => {
+    const preferences = readUsagePagePreferences();
+    if (preferences.metric !== "limits") {
+      saveUsagePagePreferences({ ...preferences, metric: "limits" });
+    }
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "usage" });
+    onOpen?.();
+  };
 
   return (
-    <div ref={root} className="relative ms-1 flex min-w-0 flex-1 items-center overflow-hidden">
-      {accounts.map((account, index) => (
-        <div
-          key={account.key}
-          data-footer-account
-          className={cn("w-max shrink-0", index >= visibleCount && "invisible absolute")}
+    <div className="ms-1 flex min-w-0 flex-1 items-center">
+      <PreviewCard>
+        <PreviewCardTrigger
+          delay={150}
+          render={
+            <Button variant="ghost" size="xs" aria-label={chartLabel(pinned)} onClick={openUsage} />
+          }
         >
-          <SubscriptionIndicator account={account} />
-        </div>
-      ))}
+          <span aria-hidden className="flex items-center gap-0.75">
+            {pinned.map((account) => (
+              <LimitBar key={account.key} account={account} />
+            ))}
+          </span>
+        </PreviewCardTrigger>
+        <PreviewCardPopup side="top" align="start">
+          <LimitSummary accounts={pinned} />
+        </PreviewCardPopup>
+      </PreviewCard>
     </div>
   );
 }

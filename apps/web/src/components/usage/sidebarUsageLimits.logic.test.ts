@@ -5,10 +5,14 @@ import {
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@weave/contracts";
-import { collectLimitAccounts, type LimitPresentations } from "@weave/shared/usageLimits";
+import {
+  collectLimitAccounts,
+  type LimitAccount,
+  type LimitPresentations,
+} from "@weave/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
 
-import { sidebarLimitReading } from "./sidebarUsageLimits.logic";
+import { isPinned, limitLevel, sidebarLimitReading, togglePin } from "./sidebarUsageLimits.logic";
 
 const checkedAt = "2026-11-19T15:00:00Z";
 const session: ServerProviderUsageWindow = {
@@ -24,14 +28,25 @@ const weekly: ServerProviderUsageWindow = {
   usedPercent: 75,
 };
 
-it("prefers the account-wide weekly window and expires it an hour after the reading", () => {
-  expect(
-    sidebarLimitReading({
-      checkedAt,
-      windows: [session, { ...weekly, id: "scoped", modelIds: ["special"] }, weekly],
-    }),
-  ).toEqual({ window: weekly, deadline: Date.UTC(2026, 10, 19, 16) });
-  expect(sidebarLimitReading({ checkedAt, windows: [session] })?.window).toBe(session);
+it("reads the tightest account-wide window and levels it at 80% and 90% used", () => {
+  const tight = { ...session, usedPercent: 92 };
+  const scoped = { ...weekly, id: "scoped", usedPercent: 100, modelIds: ["special"] };
+  expect(sidebarLimitReading({ checkedAt, windows: [tight, scoped, weekly] })).toEqual({
+    window: tight,
+    usedPercent: 92,
+    level: "critical",
+    observedAt: Date.UTC(2026, 10, 19, 15),
+    staleAt: Date.UTC(2026, 10, 19, 16),
+  });
+  expect(sidebarLimitReading({ checkedAt, windows: [scoped] })?.window).toBe(scoped);
+  expect([0, 79, 80, 89, 90, 100].map(limitLevel)).toEqual([
+    "ok",
+    "ok",
+    "warning",
+    "warning",
+    "critical",
+    "critical",
+  ]);
 });
 
 it("withholds readings when their timestamp is invalid or the subscription is unreadable", () => {
@@ -40,6 +55,15 @@ it("withholds readings when their timestamp is invalid or the subscription is un
   expect(
     sidebarLimitReading({ checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } }),
   ).toBeNull();
+});
+
+it("pins every account until the first choice, then only the chosen ones", () => {
+  const accounts = [{ key: "a" }, { key: "b" }] as unknown as ReadonlyArray<LimitAccount>;
+  expect(isPinned(null, "new")).toBe(true);
+  const unpinned = togglePin(null, "b", accounts);
+  expect(unpinned).toEqual({ pinned: ["a"] });
+  expect(isPinned(unpinned, "new")).toBe(false);
+  expect(togglePin(unpinned, "b", accounts)).toEqual({ pinned: ["a", "b"] });
 });
 
 function duplicateReadings(
@@ -80,13 +104,13 @@ it("prefers a valid duplicate reading over an earlier invalid reading", () => {
       { checkedAt: "invalid", windows: [weekly] },
       { checkedAt, windows: [weekly] },
     ),
-  ).toEqual([{ window: weekly, deadline: Date.UTC(2026, 10, 19, 16) }]);
+  ).toMatchObject([{ window: weekly, staleAt: Date.UTC(2026, 10, 19, 16) }]);
 });
 
 it("uses the newest weekly observation even when another report has a later session update", () => {
   const earlierWeekly = { ...weekly, observedAt: "2026-11-19T13:00:00Z" };
   const newerWeekly = { ...weekly, usedPercent: 90, observedAt: "2026-11-19T14:00:00Z" };
-  expect(sidebarLimitReading({ checkedAt, windows: [session, earlierWeekly] })?.deadline).toBe(
+  expect(sidebarLimitReading({ checkedAt, windows: [session, earlierWeekly] })?.staleAt).toBe(
     Date.UTC(2026, 10, 19, 14),
   );
   expect(
@@ -94,5 +118,5 @@ it("uses the newest weekly observation even when another report has a later sess
       { checkedAt, windows: [session, earlierWeekly] },
       { checkedAt: "2026-11-19T14:00:00Z", windows: [newerWeekly] },
     ),
-  ).toEqual([{ window: newerWeekly, deadline: Date.UTC(2026, 10, 19, 15) }]);
+  ).toMatchObject([{ window: newerWeekly, staleAt: Date.UTC(2026, 10, 19, 15) }]);
 });
