@@ -35,7 +35,8 @@ export function NoteImageGlyphs(props: {
   if (images.length === 0) return null;
   const groups = images.length > MAX_GLYPHS ? [images] : images.map((image) => [image] as const);
   return (
-    <span data-slot="note-image-glyphs" className="inline-flex items-center gap-0.5">
+    // Glyphs have no text baseline, so beside a baseline-aligned chip they centre on its line.
+    <span data-slot="note-image-glyphs" className="inline-flex items-center gap-0.5 self-center">
       {groups.map((group) => {
         const first = group[0];
         if (first === undefined) return null;
@@ -113,7 +114,7 @@ function NoteImagePreview(props: {
           Open
         </Button>
         {props.onRemove ? (
-          <Button size="xs" variant="ghost-destructive" onClick={() => props.onRemove?.(image.id)}>
+          <Button size="xs" variant="outline" onClick={() => props.onRemove?.(image.id)}>
             <Trash2Icon />
             Remove image
           </Button>
