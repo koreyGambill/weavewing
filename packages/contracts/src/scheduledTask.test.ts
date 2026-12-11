@@ -123,4 +123,11 @@ describe("ScheduledTaskAgentUpsertSchedule", () => {
     expect(decodeAgentSchedule(reminder)).not.toHaveProperty("unlessToolUsed");
     expect(decodeUpsertSchedule(reminder)).toMatchObject({ unlessToolUsed: "question_ask" });
   });
+
+  it("offers agents no channel post trigger, unlike the full upsert schedule", () => {
+    const channelId = "8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+    const trigger = { type: "event", event: "channel_post", channelId };
+    expect(() => decodeAgentSchedule(trigger)).toThrow();
+    expect(decodeUpsertSchedule(trigger)).toMatchObject({ channelId });
+  });
 });

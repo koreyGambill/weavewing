@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ServerConfig,
   ProviderDriverKind,
+  ChannelId,
   ProviderInstanceId,
   ProjectId,
   ScheduledTaskId,
@@ -267,6 +268,7 @@ describe("event trigger drafts", () => {
   const second = ProjectId.make("project-b");
   const gone = ProjectId.make("project-gone");
   const thread = ThreadId.make("thread-a");
+  const channel = ChannelId.make("8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b");
   const withEvent = (
     schedule: ScheduledTaskEventSchedule,
     edit: (event: EventTriggerDraft) => EventTriggerDraft = (event) => event,
@@ -285,6 +287,7 @@ describe("event trigger drafts", () => {
     { type: "event", event: "run_ended", threadIds: [thread], includeDescendants: true },
     { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
     { type: "event", event: "run_ended", everyTurns: 5 },
+    { type: "event", event: "channel_post", channelId: channel, cooldownSeconds: 300 },
   ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
     expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);
   });

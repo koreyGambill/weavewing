@@ -46,7 +46,7 @@ export function automationThreadContext(
 
 /**
  * How an automation reaches a thread: bound to it, or through its event filter. Mirrors the
- * server's event matching; status events and unbound schedules belong to no thread.
+ * server's event matching; status events, channel posts and unbound schedules belong to no thread.
  */
 export function automationAppliesTo(
   task: Pick<ScheduledTask, "threadId" | "schedule">,
@@ -54,7 +54,8 @@ export function automationAppliesTo(
 ): "bound" | "event" | null {
   if (task.threadId === thread.threadId) return "bound";
   const schedule = task.schedule;
-  if (schedule.type !== "event") return null;
+  // A channel post rule watches a channel, not threads.
+  if (schedule.type !== "event" || schedule.event === "channel_post") return null;
   if (!scheduledTaskEventMatchesProject(schedule, thread.projectId)) return null;
   if (schedule.threadIds === undefined || schedule.threadIds.length === 0) return "event";
   const watched = new Set<string>(schedule.threadIds);

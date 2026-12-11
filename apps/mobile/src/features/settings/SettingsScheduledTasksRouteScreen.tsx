@@ -502,11 +502,14 @@ function EventTriggerFields(props: {
         actions={
           disabled || props.onChangeKind === undefined
             ? []
-            : ScheduledTaskEventKind.literals.map((kind) => ({
-                id: kind,
-                title: scheduledTaskEventLabel({ type: "event", event: kind }),
-                state: kind === event.saved.event ? ("on" as const) : undefined,
-              }))
+            : // Mobile has no channel picker, so a channel post trigger is set up on the web.
+              ScheduledTaskEventKind.literals
+                .filter((kind) => kind !== "channel_post")
+                .map((kind) => ({
+                  id: kind,
+                  title: scheduledTaskEventLabel({ type: "event", event: kind }),
+                  state: kind === event.saved.event ? ("on" as const) : undefined,
+                }))
         }
         onSelect={(id) => {
           const kind = ScheduledTaskEventKind.literals.find((entry) => entry === id);

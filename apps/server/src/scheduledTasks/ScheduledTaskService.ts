@@ -825,6 +825,17 @@ export const layer = Layer.effect(
         Stream.runDrain,
       ),
     );
+    // Subscribed now, so posts committed before the fork starts still queue their runs.
+    const channelPosts = yield* notifications.subscribePosts();
+    yield* forkParked(
+      Stream.runForEach(channelPosts, ({ post, channelName }) =>
+        handleEventFact(EventTriggers.factFromChannelPost(post, channelName)).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not record a channel post for automations", { cause }),
+          ),
+        ),
+      ),
+    );
 
     const selectAllRows = () =>
       sql<ScheduledTaskRow>`
@@ -2458,6 +2469,21 @@ export const layer = Layer.effect(
         return yield* taskError("Only an event trigger can run in the thread that triggered it.", {
           taskId: id,
         });
+      }
+      if (input.schedule.type === "event" && input.schedule.event === "channel_post") {
+        if (threadMode === "triggering_thread") {
+          return yield* taskError(
+            "A channel post has no thread of its own, so choose another destination.",
+            { taskId: id },
+          );
+        }
+        if (input.schedule.channelId === undefined) {
+          return yield* taskError("Choose the channel whose posts run this automation.", {
+            taskId: id,
+          });
+        }
+      } else if (input.schedule.type === "event" && input.schedule.channelId !== undefined) {
+        return yield* taskError("Only a channel post trigger watches a channel.", { taskId: id });
       }
       let threadId =
         threadMode === "new_thread" || threadMode === "triggering_thread" ? null : keptThreadId;

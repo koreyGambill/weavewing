@@ -141,6 +141,17 @@ vi.mock(import("../../state/entities"), async (original) => ({
   useQuietThreadShell: () => null,
   useQuietThreadShells: () => [],
 }));
+vi.mock(import("../../state/channels"), async (original) => ({
+  ...(await original()),
+  channelsAtom: Atom.make(() => [
+    {
+      channel: { id: "8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", name: "Builds" },
+      environmentId: "laptop",
+      label: "Builds",
+      key: "laptop:8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+    },
+  ]) as never,
+}));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => DEFAULT_UNIFIED_SETTINGS) as never,
@@ -389,4 +400,40 @@ it("hides a new thread's settings while runs go to the triggering thread, and re
   await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
   await userEvent.click(page.getByRole("option", { name: "New thread each run" }));
   await expect.element(workspace).toHaveTextContent("Use the project checkout");
+});
+
+it("fills the channel routing template and saves it for the chosen channel", async () => {
+  setup([existing]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "New from template" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Route channel posts" }));
+  await userEvent.click(editor().getByRole("button", { name: "Create task" }));
+  expect(state.upsert).not.toHaveBeenCalled();
+  await userEvent.click(editor().getByRole("combobox", { name: "When a post arrives in" }));
+  await userEvent.click(page.getByRole("option", { name: "Builds" }));
+  await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  await expect
+    .element(page.getByRole("option", { name: "The thread that triggered the run" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(editor().getByRole("button", { name: "Create task" }));
+  await vi.waitFor(() =>
+    expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        environmentId,
+        input: expect.objectContaining({
+          title: "Route channel posts",
+          prompt: expect.stringMatching(/^A post arrived in a channel you watch\./),
+          threadMode: "new_thread",
+          schedule: {
+            type: "event",
+            event: "channel_post",
+            channelId: "8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+          },
+        }),
+      },
+      undefined,
+    ),
+  );
 });

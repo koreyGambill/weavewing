@@ -7,6 +7,7 @@ import {
   type ScheduledTaskEventKind,
 } from "@weave/contracts";
 import {
+  type ChannelId,
   EnvironmentId,
   MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
@@ -123,6 +124,7 @@ export type ScheduledTaskDraftPreset = Partial<
     | "prompt"
     | "scheduleMode"
     | "eventKind"
+    | "eventChannelId"
     | "eventEveryTurns"
     | "eventContextPercent"
     | "eventUnlessToolUsed"
@@ -180,6 +182,8 @@ export interface DraftState {
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
   readonly eventKind: ScheduledTaskEventKind;
+  /** The channel whose posts run a channel post trigger; blank until one is picked. */
+  readonly eventChannelId: string;
   readonly eventThreadIds: ReadonlyArray<string>;
   readonly eventIncludeDescendants: boolean;
   readonly eventProjectIds: ReadonlyArray<ProjectId> | null | undefined;
@@ -211,6 +215,7 @@ export const LIMIT_DRAFT_DEFAULTS = {
 
 export const EVENT_DRAFT_DEFAULTS = {
   eventKind: "run_ended",
+  eventChannelId: "",
   eventThreadIds: [],
   eventIncludeDescendants: false,
   eventProjectIds: undefined,
@@ -261,6 +266,16 @@ export function scheduleDraftErrors(draft: DraftState) {
   }
   if (draft.scheduleMode === "event") {
     const errors: Array<{ title: string; description: string }> = [];
+    if (draft.eventKind === "channel_post" && draft.threadMode === "triggering_thread")
+      errors.push({
+        title: "Choose another destination",
+        description: "A channel post has no thread of its own to run in.",
+      });
+    if (draft.eventKind === "channel_post" && !draft.eventChannelId)
+      errors.push({
+        title: "Choose a channel",
+        description: "Pick the channel whose posts run this automation.",
+      });
     if (parseWhole(draft.eventCooldownSeconds, 0, 86_400) === null)
       errors.push({
         title: "Invalid cooldown",
@@ -295,7 +310,7 @@ export function scheduleDraftErrors(draft: DraftState) {
           description: "A context percent can't be combined with a turn count.",
         });
     }
-    if (draft.eventProjectIds?.length === 0)
+    if (draft.eventKind !== "channel_post" && draft.eventProjectIds?.length === 0)
       errors.push({
         title: "Select trigger projects",
         description: "Choose at least one project or select All projects.",
@@ -409,6 +424,13 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
       ...(cooldownSeconds === undefined ? {} : { cooldownSeconds }),
       ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
     };
+    if (draft.eventKind === "channel_post")
+      return {
+        type: "event",
+        event: "channel_post",
+        channelId: draft.eventChannelId as ChannelId,
+        ...timing,
+      };
     const threadIds = draft.eventThreadIds.map((id) => id as ThreadId);
     const projectIds =
       draft.eventProjectIds === undefined
@@ -517,6 +539,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     ...(schedule.type === "event"
       ? {
           eventKind: schedule.event,
+          eventChannelId: schedule.channelId ?? "",
           eventThreadIds: schedule.threadIds ?? [],
           eventIncludeDescendants: schedule.includeDescendants === true,
           eventProjectIds:

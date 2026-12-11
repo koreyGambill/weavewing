@@ -75,6 +75,7 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
 import { useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { channelsAtom } from "../../state/channels";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
@@ -239,6 +240,7 @@ const EVENT_KIND_LABELS: Record<DraftState["eventKind"], string> = {
   run_ended: "A turn ends",
   thread_created: "A thread is created",
   thread_settled: "A thread settles",
+  channel_post: "A post arrives in a channel",
 };
 
 function EventThreadChip({
@@ -389,6 +391,15 @@ function EventTriggerFields({
 }) {
   const update = (patch: Partial<DraftState>) => setDraft((current) => ({ ...current, ...patch }));
   const environment = useEnvironment(environmentId);
+  const channelPost = draft.eventKind === "channel_post";
+  const channelItems = new Map(
+    useAtomValue(channelsAtom)
+      .filter((entry) => entry.environmentId === environmentId)
+      .map(({ channel }) => [channel.id as string, channel.name]),
+  );
+  if (draft.eventChannelId && !channelItems.has(draft.eventChannelId)) {
+    channelItems.set(draft.eventChannelId, "Deleted channel");
+  }
   const supportsMultipleProjects =
     environment?.serverConfig?.environment.capabilities.automationTriggerProjects === true;
   const allProjects = useProjects();
@@ -437,6 +448,32 @@ function EventTriggerFields({
           </SelectPopup>
         </Select>
       </Field>
+      {channelPost ? (
+        <Field label="When a post arrives in" htmlFor="scheduled-task-event-channel">
+          <Select
+            value={draft.eventChannelId || null}
+            onValueChange={(value) => {
+              if (value !== null) update({ eventChannelId: value });
+            }}
+            items={Object.fromEntries(channelItems)}
+          >
+            <SelectTrigger id="scheduled-task-event-channel">
+              <SelectValue placeholder="Choose a channel" />
+            </SelectTrigger>
+            <SelectPopup>
+              {[...channelItems].map(([id, name]) => (
+                <SelectItem key={id} value={id}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            A script can post here with weave channel post. Posts by this automation&apos;s own runs
+            never trigger it.
+          </p>
+        </Field>
+      ) : null}
       {draft.eventKind === "run_ended" ? (
         <Field label="Every" hint="turns" htmlFor="scheduled-task-event-every-turns">
           <Input
@@ -489,57 +526,61 @@ function EventTriggerFields({
           </p>
         </Field>
       ) : null}
-      <Field label="Trigger projects" htmlFor="scheduled-task-event-project">
-        <Menu>
-          <MenuTrigger
-            id="scheduled-task-event-project"
-            aria-label={`Trigger projects, ${projectSelectionLabel}`}
-            render={<Button variant="outline" size="sm" />}
-          >
-            {projectSelectionLabel}
-            <ChevronDownIcon />
-          </MenuTrigger>
-          <MenuPopup align="start">
-            <MenuCheckboxItem
-              checked={triggerProjects === null}
-              closeOnClick={false}
-              onCheckedChange={(checked) => update({ eventProjectIds: checked ? null : [] })}
+      {channelPost ? null : (
+        <Field label="Trigger projects" htmlFor="scheduled-task-event-project">
+          <Menu>
+            <MenuTrigger
+              id="scheduled-task-event-project"
+              aria-label={`Trigger projects, ${projectSelectionLabel}`}
+              render={<Button variant="outline" size="sm" />}
             >
-              All projects
-            </MenuCheckboxItem>
-            <MenuSeparator />
-            {[...projectItems].map(([id, title]) => (
+              {projectSelectionLabel}
+              <ChevronDownIcon />
+            </MenuTrigger>
+            <MenuPopup align="start">
               <MenuCheckboxItem
-                key={id}
-                checked={triggerProjects?.includes(id) ?? false}
-                closeOnClick={!supportsMultipleProjects}
-                onCheckedChange={(checked) => {
-                  const selected = triggerProjects ?? [];
-                  update({
-                    eventProjectIds: checked
-                      ? supportsMultipleProjects
-                        ? [...selected, id]
-                        : [id]
-                      : selected.filter((projectId) => projectId !== id),
-                  });
-                }}
+                checked={triggerProjects === null}
+                closeOnClick={false}
+                onCheckedChange={(checked) => update({ eventProjectIds: checked ? null : [] })}
               >
-                {title}
+                All projects
               </MenuCheckboxItem>
-            ))}
-          </MenuPopup>
-        </Menu>
-      </Field>
-      <Field label="Only these threads" hint="optional" htmlFor="scheduled-task-event-threads">
-        <EventThreadPicker
-          environmentId={environmentId}
-          projectIds={triggerProjects}
-          selected={draft.eventThreadIds}
-          disabled={triggerProjects?.length === 0}
-          onChange={(eventThreadIds) => update({ eventThreadIds })}
-        />
-      </Field>
-      {draft.eventThreadIds.length > 0 ? (
+              <MenuSeparator />
+              {[...projectItems].map(([id, title]) => (
+                <MenuCheckboxItem
+                  key={id}
+                  checked={triggerProjects?.includes(id) ?? false}
+                  closeOnClick={!supportsMultipleProjects}
+                  onCheckedChange={(checked) => {
+                    const selected = triggerProjects ?? [];
+                    update({
+                      eventProjectIds: checked
+                        ? supportsMultipleProjects
+                          ? [...selected, id]
+                          : [id]
+                        : selected.filter((projectId) => projectId !== id),
+                    });
+                  }}
+                >
+                  {title}
+                </MenuCheckboxItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        </Field>
+      )}
+      {channelPost ? null : (
+        <Field label="Only these threads" hint="optional" htmlFor="scheduled-task-event-threads">
+          <EventThreadPicker
+            environmentId={environmentId}
+            projectIds={triggerProjects}
+            selected={draft.eventThreadIds}
+            disabled={triggerProjects?.length === 0}
+            onChange={(eventThreadIds) => update({ eventThreadIds })}
+          />
+        </Field>
+      )}
+      {!channelPost && draft.eventThreadIds.length > 0 ? (
         <div className="flex items-center justify-between gap-4">
           <Label htmlFor="scheduled-task-event-descendants">
             Include forks, subagents and delegated threads
@@ -580,8 +621,9 @@ function EventTriggerFields({
         </Field>
       </div>
       <p className="text-xs text-muted-foreground">
-        Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events
-        over the hourly run limit wait. The run&apos;s prompt ends with what happened.
+        {channelPost
+          ? "Cooldown and coalescing apply per channel. Posts that arrive while the automation waits are kept, and its next run lists them all, marked as data rather than instructions."
+          : "Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events over the hourly run limit wait. The run's prompt ends with what happened."}
       </p>
     </div>
   );
@@ -2326,7 +2368,7 @@ function ScheduledTaskEditorForm({
               projectId={selectedProjectId}
               threadId={draft.threadId ? (draft.threadId as ThreadId) : null}
               threadMode={draft.threadMode}
-              eventTrigger={draft.scheduleMode === "event"}
+              eventTrigger={draft.scheduleMode === "event" && draft.eventKind !== "channel_post"}
               disabled={saving || !connected}
               onSelect={(thread) =>
                 setDraft((current) =>

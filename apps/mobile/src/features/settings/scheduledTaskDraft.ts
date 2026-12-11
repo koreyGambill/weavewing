@@ -302,7 +302,17 @@ export function eventScheduleFromDraft(
       : event.threadIds.length > 0 && event.includeDescendants
         ? { includeDescendants: true }
         : {};
-  return { type: "event", event: saved.event, ...projects, ...threads, ...descendants, ...timing };
+  // Mobile can't pick a channel, so an edit keeps the stored one.
+  const channel = saved.channelId === undefined ? {} : { channelId: saved.channelId };
+  return {
+    type: "event",
+    event: saved.event,
+    ...channel,
+    ...projects,
+    ...threads,
+    ...descendants,
+    ...timing,
+  };
 }
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {

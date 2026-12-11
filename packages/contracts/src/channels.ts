@@ -2,9 +2,10 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { GroupId, TrackerLinkUrl } from "./groups.ts";
 
-const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID()).pipe(
+export const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID()).pipe(
   Schema.brand("ChannelId"),
 );
+export type ChannelId = typeof ChannelId.Type;
 const ChannelPostId = Schema.Int.check(Schema.isGreaterThan(0));
 const ChannelName = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 const ChannelSlug = Schema.String.check(

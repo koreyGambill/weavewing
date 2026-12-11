@@ -28,6 +28,7 @@ it.each([
   ["every thread", event({}), "event"],
   ["its project", event({ projectId: "project:a" }), "event"],
   ["another project", event({ projectId: "project:b" }), null],
+  ["a channel's posts", event({ event: "channel_post", channelId: "channel" }), null],
   ["listed threads", event({ threadIds: ["thread:child"] }), "event"],
   ["an ancestor without descendants", event({ threadIds: ["thread:root"] }), null],
   [

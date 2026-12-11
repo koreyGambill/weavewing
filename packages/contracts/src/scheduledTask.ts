@@ -14,6 +14,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { ChannelId } from "./channels.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ScheduledTaskReviewAgent } from "./monitoring.ts";
 import {
@@ -221,8 +222,15 @@ export const ScheduledTaskEventKind = Schema.Literals([
   "run_ended",
   "thread_created",
   "thread_settled",
+  "channel_post",
 ]);
 export type ScheduledTaskEventKind = typeof ScheduledTaskEventKind.Type;
+/** The kinds agents' scheduling tool offers; a channel post trigger is set up in the editor. */
+const ScheduledTaskAgentEventKind = Schema.Literals([
+  "run_ended",
+  "thread_created",
+  "thread_settled",
+]);
 
 export const MAX_EVENT_FILTER_THREADS = 50;
 export const MAX_DISABLED_THREADS = 200;
@@ -265,16 +273,20 @@ export const MAX_EVENT_CONTEXT_PERCENT = 99;
 export const MAX_EVENT_TOOL_NAME_LENGTH = 128;
 
 /**
- * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns`, `contextPercent`
- * and `unlessToolUsed`, so that tool's schema stays as it was; a save without them keeps the
- * stored settings.
+ * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns`, `contextPercent`,
+ * `unlessToolUsed` and the channel post trigger, so that tool's schema stays as it was; a save
+ * without them keeps the stored settings.
  */
-const ScheduledTaskAgentEventSchedule = Schema.Struct(ScheduledTaskEventScheduleFields).annotate(
-  SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS,
-);
+const ScheduledTaskAgentEventSchedule = Schema.Struct({
+  ...ScheduledTaskEventScheduleFields,
+  event: ScheduledTaskAgentEventKind,
+}).annotate(SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS);
 
 export const ScheduledTaskEventSchedule = Schema.Struct({
   ...ScheduledTaskEventScheduleFields,
+  channelId: Schema.optional(ChannelId).annotate({
+    description: "channel_post only, and required there: the channel whose posts run the task.",
+  }),
   everyTurns: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_EVENT_EVERY_TURNS })),
   ).annotate({
@@ -756,6 +768,7 @@ const EVENT_LABELS: Record<ScheduledTaskEventKind, string> = {
   run_ended: "When a turn ends",
   thread_created: "When a thread is created",
   thread_settled: "When a thread settles",
+  channel_post: "When a post arrives in a channel",
 };
 
 export function eventCooldownSeconds(schedule: ScheduledTaskEventSchedule): number {

@@ -37,6 +37,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -89,6 +90,12 @@ export interface ChannelEventInput {
   readonly groupIds: ReadonlyArray<GroupId>;
 }
 
+/** A new post committed to a channel, with the channel's name when it was posted. */
+export interface CommittedChannelPost {
+  readonly post: ChannelPost;
+  readonly channelName: string;
+}
+
 export interface RaiseResult {
   readonly notification: Notification;
   readonly status: "delivered" | "pending_verification" | "repeat";
@@ -121,6 +128,15 @@ export class NotificationService extends Context.Service<
     ) => Effect.Effect<void, ChannelError>;
     /** Posts an event to its subscribed channels, creating Progress for the first finished goal. */
     readonly postEvent: (input: ChannelEventInput) => Effect.Effect<void, ChannelError>;
+    /**
+     * New posts that `postChannel` commits from now on. The subscription starts when this runs,
+     * so a caller that subscribes before posting misses none.
+     */
+    readonly subscribePosts: () => Effect.Effect<
+      Stream.Stream<CommittedChannelPost>,
+      never,
+      Scope.Scope
+    >;
     readonly raise: (
       input: RaiseInput,
     ) => Effect.Effect<
@@ -246,6 +262,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
   const channelChanges = yield* PubSub.sliding<ChannelList>(1);
+  const committedPosts = yield* PubSub.unbounded<CommittedChannelPost>();
   const mutations = yield* Semaphore.make(1);
   // Post times per channel. A restart forgets them, which only loosens the limit once.
   const postTimes = new Map<string, Array<number>>();
@@ -1033,10 +1050,18 @@ const make = Effect.gen(function* () {
           const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${postId}`;
           if (row === undefined) return yield* channelStorageError();
           yield* pruneChannel(row.channel_id, now);
-          return { post: yield* toPost(row), displaced };
+          return {
+            post: yield* toPost(row),
+            displaced,
+            created: repeat === undefined,
+            channelName: existing?.name ?? input.name,
+          };
         }),
       );
       const { post, displaced } = posted;
+      if (posted.created) {
+        yield* PubSub.publish(committedPosts, { post, channelName: posted.channelName });
+      }
       const rows =
         post.alert === undefined || post.notificationSuppressed === true
           ? []
@@ -1330,6 +1355,9 @@ const make = Effect.gen(function* () {
     postChannel,
     dispatchChannel,
     postEvent,
+    subscribePosts: Effect.fn("NotificationService.subscribePosts")(function* () {
+      return Stream.fromSubscription(yield* PubSub.subscribe(committedPosts));
+    }),
     subscribeChannels: () =>
       Stream.unwrap(
         serialized(

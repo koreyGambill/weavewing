@@ -4448,7 +4448,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           mcp.scheduleTask(client, {
             projectId,
             prompt: "Check exposure",
-            schedule: existing.schedule,
+            schedule: { type: "interval", everyMs: 3_600_000 },
             target: { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" },
           }),
         );
@@ -4553,7 +4553,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const input = {
           projectId,
           prompt: "Check exposure",
-          schedule: existing.schedule,
+          schedule: { type: "interval" as const, everyMs: 3_600_000 },
           clientRequestId: "retry-1",
           target: { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" },
         };
