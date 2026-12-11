@@ -2722,7 +2722,11 @@ function placeQuestionCardsAfterReply(
   const cardsByReplyEnd = new Map<number, MessagesTimelineRow[]>();
   const wokenByReplyEnd = new Map<number, Array<{ row: MessagesTimelineRow; at: number }>>();
   const replacedRows = new Map<number, MessagesTimelineRow | null>();
-  const placeAfterOwnReply = (index: number, row: MessagesTimelineRow, runId: RunId | null) => {
+  const placeAfterOwnReply = (
+    index: number,
+    row: Extract<MessagesTimelineRow, { kind: "thread-questions" }>,
+    runId: RunId | null,
+  ) => {
     const replyEnd = runId !== null && runEnded(runId) ? replyEndByRunId.get(runId) : undefined;
     if (replyEnd === undefined || replyEnd < index) return false;
     const cards = cardsByReplyEnd.get(replyEnd) ?? [];

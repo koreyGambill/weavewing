@@ -1407,7 +1407,7 @@ describe("deriveMessagesTimelineRows", () => {
       const inRun = (entry: TimelineEntry, run: string): TimelineEntry =>
         entry.kind === "message"
           ? { ...entry, message: { ...entry.message, runId: RunId.make(run) } }
-          : { ...entry, runId: RunId.make(run) };
+          : entry;
       const entries = [
         msg("user-1", "user", 0),
         { ...card("asked", 1), questionIds: ["Q1", "Q2"] },
