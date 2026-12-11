@@ -1,8 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { ThreadWorkspace } from "@weave/contracts";
-import { Atom } from "effect/reactivity";
-
-import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useSyncExternalStore } from "react";
 
 export interface QuestionDraft {
   readonly chosenOptionIds: ReadonlyArray<string>;
@@ -51,6 +48,8 @@ export function createQuestionDraftWriter<R>(
   onChange: (id: string, state: QuestionDraftState) => void = () => {},
 ) {
   const entries = new Map<string, Entry<R>>();
+  // Each question's state as last published, one object per change, so readers can compare it.
+  const views = new Map<string, QuestionDraftState>();
   let lastResult: R | null = null;
   const entryOf = (id: string): Entry<R> => {
     let entry = entries.get(id);
@@ -70,12 +69,16 @@ export function createQuestionDraftWriter<R>(
     }
     return entry;
   };
-  const stateOf = (id: string): QuestionDraftState => {
+  const publish = (id: string) => {
     const entry = entries.get(id);
-    return entry === undefined || (entry.unsaved === null && !entry.failed)
-      ? SAVED_STATE
-      : { unsaved: entry.unsaved, failed: entry.failed };
+    const state =
+      entry === undefined || (entry.unsaved === null && !entry.failed)
+        ? SAVED_STATE
+        : { unsaved: entry.unsaved, failed: entry.failed };
+    views.set(id, state);
+    onChange(id, state);
   };
+  const stateOf = (id: string): QuestionDraftState => views.get(id) ?? SAVED_STATE;
   const flush = (id: string, save: SaveQuestionDraft<R>) => {
     const entry = entryOf(id);
     if (entry.timer !== null) {
@@ -100,7 +103,7 @@ export function createQuestionDraftWriter<R>(
         entry.saved = result;
         if (entry.edits === edits) entry.unsaved = null;
       }
-      onChange(id, stateOf(id));
+      publish(id);
       for (const resolve of waiters) resolve(result !== null);
       return result;
     });
@@ -129,7 +132,7 @@ export function createQuestionDraftWriter<R>(
       entry.edits += 1;
       entry.latest = { ...(entry.unsaved ?? saved), ...change };
       entry.unsaved = entry.latest;
-      onChange(id, stateOf(id));
+      publish(id);
       const done = new Promise<boolean>((resolve) => entry.waiters.push(resolve));
       if (entry.timer !== null) timers.clear(entry.timer);
       entry.timer = null;
@@ -161,18 +164,16 @@ export function createQuestionDraftWriter<R>(
 }
 
 const writers = new Map<string, ReturnType<typeof createQuestionDraftWriter<ThreadWorkspace>>>();
-const draftStateAtom = Atom.family((_key: string) =>
-  Atom.make<QuestionDraftState>(SAVED_STATE).pipe(Atom.keepAlive),
-);
-const draftStateKey = (threadKey: string, questionId: string) => `${threadKey}\u0000${questionId}`;
+const listeners = new Map<string, Set<() => void>>();
+const listenerKey = (threadKey: string, questionId: string) => `${threadKey}\u0000${questionId}`;
 
 /** The writer every card and panel of one thread shares, so Send sees the cards' edits. */
 export function questionDraftWriter(threadKey: string) {
   let writer = writers.get(threadKey);
   if (writer === undefined) {
-    writer = createQuestionDraftWriter<ThreadWorkspace>(undefined, (id, state) =>
-      appAtomRegistry.set(draftStateAtom(draftStateKey(threadKey, id)), state),
-    );
+    writer = createQuestionDraftWriter<ThreadWorkspace>(undefined, (id) => {
+      for (const listener of listeners.get(listenerKey(threadKey, id)) ?? []) listener();
+    });
     writers.set(threadKey, writer);
   }
   return writer;
@@ -180,5 +181,16 @@ export function questionDraftWriter(threadKey: string) {
 
 /** One question's unsaved state, the same for every editor of it. */
 export function useQuestionDraftState(threadKey: string, questionId: string): QuestionDraftState {
-  return useAtomValue(draftStateAtom(draftStateKey(threadKey, questionId)));
+  const key = listenerKey(threadKey, questionId);
+  return useSyncExternalStore(
+    (listener) => {
+      const set = listeners.get(key) ?? new Set();
+      listeners.set(key, set.add(listener));
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) listeners.delete(key);
+      };
+    },
+    () => questionDraftWriter(threadKey).state(questionId),
+  );
 }

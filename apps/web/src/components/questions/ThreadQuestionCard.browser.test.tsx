@@ -1,9 +1,10 @@
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
   type MessageId,
   type ResolvedKeybindingsConfig,
   type ThreadQuestion,
+  type ThreadWorkspace,
   ThreadId,
 } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
@@ -20,6 +21,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { questionDraftWriter } from "./questionDraftWriter";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
@@ -427,6 +429,15 @@ it("keeps what was typed, on the card and once it closes, when the server refuse
   });
   const refreshesBefore = writes.refreshes;
   writes.refuseNext = "Q8 is withdrawn; reopen it to answer.";
+  // The writer is module state, so the refused note must not stay unsaved for later tests.
+  await using _saved = {
+    [Symbol.asyncDispose]: async () => {
+      await questionDraftWriter(scopedThreadKey(threadRef)).flush(
+        "Q8",
+        async () => ({ revision: 0 }) as ThreadWorkspace,
+      );
+    },
+  };
   const note = screen.getByRole("textbox", { name: "Note for Q8" });
   await userEvent.type(note, "Still needed");
   await userEvent.tab();
