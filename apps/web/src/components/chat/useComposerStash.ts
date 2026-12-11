@@ -236,6 +236,9 @@ export function useComposerStash(input: {
       });
     }
 
+    // Restoring chips appends their references to the stored prompt; the stashed prompt below
+    // carries them already, so it goes after the prompt as it was before any of them.
+    const currentPrompt = promptRef.current;
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
@@ -267,7 +270,6 @@ export function useComposerStash(input: {
           ? ""
           : reference.source;
     });
-    const currentPrompt = promptRef.current;
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt
