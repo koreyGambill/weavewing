@@ -27,6 +27,8 @@ import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 const rowRender = vi.hoisted(() => vi.fn());
 const commands = vi.hoisted(() => vi.fn());
 const permission = vi.hoisted(() => ({ allowed: true }));
+// While set, every draft save is refused, as a server that cannot store one does.
+const refusal = vi.hoisted(() => ({ drafts: false }));
 
 const { ENV, here, elsewhere, designing } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
@@ -80,6 +82,10 @@ vi.mock(import("../../state/use-atom-command"), () => ({
       };
     }) => {
       commands(input);
+      if (refusal.drafts) {
+        const { fail } = await import("effect/Cause");
+        return { _tag: "Failure", cause: fail(new Error("Disk full.")) };
+      }
       const workspace = workspaces.get(input.threadId) as ThreadWorkspace;
       return {
         _tag: "Success",
@@ -151,6 +157,7 @@ function setup() {
   rowRender.mockClear();
   commands.mockClear();
   permission.allowed = true;
+  refusal.drafts = false;
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
@@ -318,9 +325,12 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
   const writer = questionDraftWriter("env-1:thread-b");
   const saved = { chosenOptionIds: ["yes"], notes: "" };
   await writer.edit("Q3", saved, { notes: "Up to a minute" }, async () => null);
+  // Answer sends the refused edit again; the server still refuses it.
+  refusal.drafts = true;
   // The writer is module state, so a failed assertion must not leave Q3 failed for later tests.
   await using _saved = {
     [Symbol.asyncDispose]: async () => {
+      refusal.drafts = false;
       await writer.edit("Q3", saved, {}, async () => workspaces.get("thread-b") as ThreadWorkspace);
     },
   };

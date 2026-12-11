@@ -256,14 +256,14 @@ export function threadQuestionDiscussRecord(
 
 /**
  * A composer's question records brought up to date with a workspace snapshot at least as new as
- * each chip's draft, so the images their notes mark stay attached: an answer follows a newer
- * draft and stays when it has none, since its chip shows why it cannot send; a discussion follows
- * a newer note and leaves once its question closed. Null when nothing changed.
+ * each chip's draft: each follows a newer draft or note, and one whose question closed, was sent
+ * or emptied leaves, unless `keepAnswers` keeps answers whose chips show that. Null when unchanged.
  */
 export function syncComposerQuestionAnswers(
   threadId: string,
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
   workspace: { readonly revision: number; readonly questions: ReadonlyArray<ThreadQuestion> },
+  options: { readonly keepAnswers?: boolean } = {},
 ): ArtifactAnswerContextRecord[] | null {
   let changed = false;
   const next = records.flatMap((record) => {
@@ -276,7 +276,7 @@ export function syncComposerQuestionAnswers(
       ? threadQuestionAnswerRecord(threadId, question)
       : threadQuestionDiscussRecord(threadId, question);
     if (fresh === null) {
-      if (isQuestionAnswer(record)) return [record];
+      if (options.keepAnswers === true && isQuestionAnswer(record)) return [record];
       changed = true;
       return [];
     }

@@ -297,7 +297,8 @@ describe("thread questions", () => {
     expect(syncComposerQuestionAnswers("t1", [record], snapshot(3, moved))).toEqual([
       threadQuestionAnswerRecord("t1", moved),
     ]);
-    // Closed or sent in any snapshot: the chip stays to say so, and Send refuses it.
+    // Closed or sent in any snapshot: the chip leaves, unless kept to say so; an artifact answer
+    // stays either way.
     for (const gone of [
       question("Q1", "withdrawn", {
         answer: draft(["a"]),
@@ -306,8 +307,16 @@ describe("thread questions", () => {
       question("Q1", "replaced", { answer: draft(["a"]) }),
       question("Q1", "answered", { answer: draft(["a"]), answeredBy: "agent" }),
       question("Q1", "open", { answer: draft(["a"]), sentInMessageId: sentIn }),
-    ])
-      expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(1, gone))).toBeNull();
+    ]) {
+      expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(1, gone))).toEqual([
+        other,
+      ]);
+      expect(
+        syncComposerQuestionAnswers("t1", [record, other], snapshot(1, gone), {
+          keepAnswers: true,
+        }),
+      ).toBeNull();
+    }
     // The agent withdrew it: still answerable, so the chip stays.
     expect(
       syncComposerQuestionAnswers(
@@ -316,9 +325,17 @@ describe("thread questions", () => {
         snapshot(1, question("Q1", "withdrawn", { answer: draft(["a"]) })),
       ),
     ).toBeNull();
-    // Unticking the only pick keeps the chip, so its popover stays open on it.
+    // A draft cleared in a snapshot at least as new as the chip removes it, unless kept, as the
+    // web composer keeps it so unticking the only pick leaves the chip and its popover open.
     const cleared = question("Q1", "open", { answer: draft([], "", 2) });
-    expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(2, cleared))).toBeNull();
+    expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(2, cleared))).toEqual([
+      other,
+    ]);
+    expect(
+      syncComposerQuestionAnswers("t1", [record, other], snapshot(2, cleared), {
+        keepAnswers: true,
+      }),
+    ).toBeNull();
   });
 
   it("lets no older snapshot from another tile change a chip", () => {

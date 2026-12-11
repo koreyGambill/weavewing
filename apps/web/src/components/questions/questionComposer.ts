@@ -73,7 +73,10 @@ export function syncQuestionAnswersInComposer(
   threadRef: ScopedThreadRef,
   workspace: Pick<ThreadWorkspace, "revision" | "questions">,
 ) {
-  const next = syncComposerQuestionAnswers(threadRef.threadId, answersOf(threadRef), workspace);
+  // An answer chip stays to say why it cannot send, and Send refuses it.
+  const next = syncComposerQuestionAnswers(threadRef.threadId, answersOf(threadRef), workspace, {
+    keepAnswers: true,
+  });
   if (next !== null) useComposerDraftStore.getState().setArtifactAnswers(threadRef, next);
 }
 
