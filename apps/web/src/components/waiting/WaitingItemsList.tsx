@@ -18,7 +18,6 @@ import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
 import { cn } from "~/lib/utils";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
 import {
@@ -37,6 +36,7 @@ import { toastManager } from "../ui/toast";
 import { removeWaitingItemDiscuss, useWaitingItemsInComposer } from "./waitingItemComposer";
 import { WAITING_KIND_ICON } from "./waitingKindIcon";
 import { WAITING_KIND_HEADING, type WaitingDisplayItem } from "./waitingStrip.logic";
+import { openWaitingTile } from "../questions/openThreadQuestions";
 
 /**
  * Moves focus from a row the user just settled to the next row's title, or the previous one's,
@@ -111,11 +111,7 @@ export function WaitingItemsList({
         <p className="flex flex-wrap items-center gap-x-1 px-2 pb-1 text-xs text-muted-foreground">
           <span>{unlisted} more not listed here. See them in</span>
           {hasQuestions ? (
-            <Button
-              variant="link"
-              size="micro"
-              onClick={() => useRightPanelStore.getState().open(threadRef, "questions", "tile-2")}
-            >
+            <Button variant="link" size="micro" onClick={() => openWaitingTile(threadRef)}>
               Questions
             </Button>
           ) : null}
@@ -150,9 +146,7 @@ function WaitingItemRow({
   const threadKey = scopedThreadKey(threadRef);
   const show = () => {
     if (item.kind === "question")
-      revealQuestionInChat(threadKey, item.key, () =>
-        useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
-      );
+      revealQuestionInChat(threadKey, item.key, () => openWaitingTile(threadRef));
     else
       revealTaskInChat(threadKey, item.ref, () =>
         useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),

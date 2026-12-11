@@ -20,7 +20,6 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
 import { revealQuestionInChat } from "../questions/questionReveal";
 import {
@@ -34,6 +33,7 @@ import { findRevealRef } from "./markdownFindContext";
 import { questionReferenceElementId } from "./questionReferences";
 import { useQuestionReferenceMark } from "./questionReferenceReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { openWaitingTile } from "../questions/openThreadQuestions";
 
 interface SentContextExpansion {
   readonly messageId: string;
@@ -215,7 +215,7 @@ function ShowQuestionButton({ questionId }: { questionId: string }) {
       className="ms-auto"
       onClick={() =>
         revealQuestionInChat(scopedThreadKey(threadRef), questionId, () =>
-          useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
+          openWaitingTile(threadRef),
         )
       }
     >

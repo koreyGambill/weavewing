@@ -13,7 +13,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { useComposerArtifactAnswers } from "../../composerDraftStore";
 import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { serverEnvironment } from "../../state/server";
 import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { removeWaitingItemDiscusses, syncWaitingItemDiscusses } from "./waitingItemComposer";
@@ -35,6 +34,7 @@ import {
   trackedAnswerCountLabel,
   waitingStripSummary,
 } from "./waitingStrip.logic";
+import { openWaitingTile } from "../questions/openThreadQuestions";
 
 /**
  * The one strip above the composer for what waits on the user: questions, landed changes to
@@ -195,13 +195,7 @@ export function useWaitingOnYouStrip(input: {
                 </Button>
               ) : null}
               {summary.hasQuestions ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    useRightPanelStore.getState().open(threadRef, "questions", "tile-2")
-                  }
-                >
+                <Button size="xs" variant="outline" onClick={() => openWaitingTile(threadRef)}>
                   Open panel
                 </Button>
               ) : null}

@@ -133,7 +133,6 @@ import {
   taskRevealRef,
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadAnswerCard } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
@@ -188,6 +187,7 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
+import { openWaitingTile } from "../questions/openThreadQuestions";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -2051,9 +2051,7 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
       }}
       onAsked={() => {
         if (ask.about?.kind === "question")
-          revealQuestionInChat(key, ask.about.ref, () =>
-            useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
-          );
+          revealQuestionInChat(key, ask.about.ref, () => openWaitingTile(threadRef));
         else if (ask.about?.kind === "task")
           revealTaskInChat(key, ask.about.ref, () =>
             useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),

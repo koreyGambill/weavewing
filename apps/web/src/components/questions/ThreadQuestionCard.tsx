@@ -73,13 +73,13 @@ import {
   transferHasImage,
   useQuestionNoteImages,
 } from "./questionNoteImages";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { revealQuestionInChat, threadQuestionElementId } from "./questionReveal";
 import {
   removeWaitingItemDiscuss,
   toggleWaitingItemDiscuss,
   useWaitingItemsInComposer,
 } from "../waiting/waitingItemComposer";
+import { openWaitingTile } from "./openThreadQuestions";
 
 const NOTE_SAVE_DELAY_MS = 600;
 const NO_CHOICE: ReadonlyArray<string> = [];
@@ -327,9 +327,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const reveal =
     onReveal ??
     ((id: string) =>
-      revealQuestionInChat(scopedThreadKey(threadRef), id, () =>
-        useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
-      ));
+      revealQuestionInChat(scopedThreadKey(threadRef), id, () => openWaitingTile(threadRef)));
   const nextReference = (
     <NextReferenceButton
       item={{ kind: "question", questionId: question.id }}
