@@ -725,14 +725,15 @@ export const make = Effect.gen(function* () {
         ? Effect.void
         : attemptLog.record(request, rejectedCredentialOutcome(error));
   // Runs only once a credential has failed verification, so a valid session is never delayed.
-  // A request with no credential is neither counted nor refused.
+  // A request with no credential is neither counted nor refused, and neither is an authentic
+  // session that expired: it is no guess, and a 429 would hide that the device must pair again.
   const backOffRejectedCredential =
     (request: HttpServerRequest.HttpServerRequest) =>
     <A, E, R>(effect: Effect.Effect<A, E | ServerAuthInvalidCredentialError, R>) =>
       Effect.catchIf(
         effect,
         (error): error is ServerAuthInvalidCredentialError =>
-          isServerAuthInvalidCredentialError(error),
+          isServerAuthInvalidCredentialError(error) && error.credentialExpired !== true,
         (error) =>
           backoff
             .check(request)

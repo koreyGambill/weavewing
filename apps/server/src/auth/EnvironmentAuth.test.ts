@@ -785,6 +785,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect(
+      "does not count an expired session toward the sign-in backoff, but a revoked one",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
+          const revoked = yield* serverAuth.issueSession();
+          yield* sessions.revoke(revoked.sessionId);
+          yield* TestClock.adjust(Duration.minutes(10));
+          const fromAddress = (token: string, remoteAddress: string) =>
+            ({
+              cookies: {},
+              headers: { authorization: `Bearer ${token}` },
+              source: { remoteAddress },
+            }) as never;
+          const outcome = (token: string, remoteAddress: string) =>
+            serverAuth.authenticateHttpRequest(fromAddress(token, remoteAddress)).pipe(
+              Effect.flip,
+              Effect.map((error) =>
+                error._tag === "AuthAttemptBackoffError"
+                  ? "backoff"
+                  : EnvironmentAuth.isServerAuthCredentialError(error)
+                    ? EnvironmentAuth.serverAuthCredentialReason(error)
+                    : error._tag,
+              ),
+            );
+
+          const expired: Array<string> = [];
+          for (let i = 0; i < 10; i++) expired.push(yield* outcome(expiring.token, "192.0.2.40"));
+          expect(new Set(expired)).toEqual(new Set(["expired_credential"]));
+
+          const refused: Array<string> = [];
+          for (let i = 0; i < 6; i++) refused.push(yield* outcome(revoked.token, "192.0.2.41"));
+          expect(refused).toEqual([...Array(5).fill("invalid_credential"), "backoff"]);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("reports an expired session only for a signed, known, unrevoked credential", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
