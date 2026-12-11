@@ -102,7 +102,8 @@ On web and desktop, open **Automations** (the lightning icon) in the side panel.
 the threads it applies to, how its last run went and when it runs next. Use the
 switch to pause or resume one, the play button to run it now, and its menu to
 edit or delete it. Choose a rule to see what it does and its recent runs, and
-**All runs** for the rest. Filter to **Only this thread**, or by on and paused
+**All runs** for the rest. It opens on the rules that reach the thread you are
+in; clear **Only this thread** to see every rule, or filter by on and paused
 rules. Finished one-time schedules are under **Finished**. Wakes that agents
 set for themselves are kept apart under **One-off wakes from agents**, where
 **Clear finished** deletes the ones that already fired or were missed. **Runs**
