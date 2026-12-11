@@ -303,6 +303,34 @@ it("says when no automation reaches the scoped thread and offers a way out", asy
   await expect.element(screen.getByText("1 agent wake pending on 1 thread")).toBeVisible();
 });
 
+it("opens on the rules that reach the thread on screen, and on every rule with none open", async () => {
+  using _now = setup();
+  useThreadContextSidebarStore.setState({
+    automationThread: useThreadContextSidebarStore.getInitialState().automationThread,
+  });
+  const onScreen = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("thread:x"),
+  };
+  const screen = await render(
+    <div data-side-area>
+      <AutomationsTool threadRef={onScreen} />
+    </div>,
+  );
+  await expect.element(screen.getByText(/^This thread/)).toBeInTheDocument();
+  await click(screen.getByRole("button", { name: "Show automations for every thread" }));
+  await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
+  await screen.unmount();
+  screen.container.remove();
+  // Closing Automations forgets the choice, so it opens on the thread on screen again.
+  expect(useThreadContextSidebarStore.getState().automationThread).toBe("current");
+  await using elsewhere = await render(<Host />);
+  await expect
+    .element(elsewhere.getByRole("button", { name: /^Idle check-in/ }))
+    .toBeInTheDocument();
+  expect(elsewhere.getByText(/^This thread/).elements()).toHaveLength(0);
+});
+
 it("returns from a rule's detail on Escape outside the side panel, as on its page or in a tile", async () => {
   using _now = setup();
   await using screen = await render(<AutomationsTool threadRef={null} />);

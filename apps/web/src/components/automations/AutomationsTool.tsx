@@ -74,12 +74,16 @@ function backToList(list: RefObject<HTMLDivElement | null>, rowKey: string | nul
 
 /**
  * The rules that act on their own: each with its trigger, the threads it reaches, how its last run
- * went and when it fires next, then their run history.
+ * went and when it fires next, then their run history. It lists only the rules that reach the
+ * thread on screen until the user shows every thread, or opens it on one rule.
  */
 export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const thread = useThreadContext(threadRef);
   const selection = useThreadContextSidebarStore((state) => state.automationSelection);
-  const scopeRef = useThreadContextSidebarStore((state) => state.automationThread);
+  const storedScope = useThreadContextSidebarStore((state) => state.automationThread);
+  const scopeRef = storedScope === "current" ? threadRef : storedScope;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a scope the user picks lasts while Automations is open; it opens on the thread on screen again
+  useEffect(() => () => useThreadContextSidebarStore.getState().setAutomationThread("current"), []);
   const scopeContext = useThreadContext(scopeRef);
   const scopeTitle = useThreadShell(scopeRef)?.title ?? null;
   const connected = useConnectedEnvironmentIds();
@@ -162,7 +166,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       search: preferredEnvironmentId ? { environmentId: preferredEnvironmentId } : {},
     });
   const setScope = (on: boolean) =>
-    useThreadContextSidebarStore.getState().setAutomationThread(on ? threadRef : null);
+    useThreadContextSidebarStore.getState().setAutomationThread(on ? "current" : null);
 
   const projectTitles = (environmentId: EnvironmentId) =>
     new Map<ProjectId, string>(

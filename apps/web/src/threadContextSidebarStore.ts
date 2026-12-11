@@ -38,12 +38,15 @@ interface ThreadContextSidebarState {
   /** The artifact the Artifacts view opens on, for its thread only; null lists them all. */
   artifactSelection: { thread: ScopedThreadRef | null; id: string } | null;
   automationSelection: AutomationSelection | null;
-  /** The thread Automations lists only the automations of; null lists every automation. */
-  automationThread: ScopedThreadRef | null;
+  /**
+   * The thread Automations lists only the automations of: `current` follows the thread on screen,
+   * and null lists every automation. Closing Automations returns it to `current`.
+   */
+  automationThread: ScopedThreadRef | "current" | null;
   /** Whether Automations shows its rules or their run history. */
   automationTab: "rules" | "runs";
   setAutomationTab: (tab: "rules" | "runs") => void;
-  setAutomationThread: (thread: ScopedThreadRef | null) => void;
+  setAutomationThread: (thread: ScopedThreadRef | "current" | null) => void;
   selectAutomation: (selection: AutomationSelection | null) => void;
   /** Sections of merged views the viewer collapsed; every other section is expanded. */
   collapsedSections: ReadonlyArray<ViewSectionId>;
@@ -66,7 +69,7 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
       environmentSelection: null,
       artifactSelection: null,
       automationSelection: null,
-      automationThread: null,
+      automationThread: "current",
       setAutomationThread: (automationThread) => set({ automationThread }),
       automationTab: "rules",
       setAutomationTab: (automationTab) => set({ automationTab }),
