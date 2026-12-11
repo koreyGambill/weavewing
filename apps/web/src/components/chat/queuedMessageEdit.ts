@@ -1,5 +1,13 @@
 import { resolveQueuedEditExit } from "@weave/client-runtime/queued-run-edit";
-import type { ChatAttachment } from "@weave/contracts";
+import type {
+  ChatAttachment,
+  EnvironmentContextRecord,
+  OrchestrationMessageContext,
+  PageAnswerContextRecord,
+  ThreadContextRecord,
+  WaitingItemContextRecord,
+} from "@weave/contracts";
+import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import {
   composerDraftHasUserContent,
   useComposerDraftStore,
@@ -8,6 +16,54 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
+import { isResponseContextRecord } from "../../lib/composerContextRecords";
+import {
+  collectInlineContextIds,
+  removeInlineContextReference,
+} from "../../lib/composerContextReferences";
+import { restoreTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
+
+/**
+ * Replaces a draft with a message's text and the context chips a composer can hold again, and
+ * returns the text it restored.
+ */
+export function restoreMessageDraft(input: {
+  readonly target: ComposerThreadTarget;
+  readonly text: string;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly trackedAsks: Parameters<typeof restoreTrackedAnswerDraft>[2];
+}): string {
+  const { target, context } = input;
+  const sentText = stripAttachmentOnlyBootstrapPrompt(input.text);
+  const referenced = new Set(collectInlineContextIds(sentText));
+  const records = (context?.records ?? []).filter((record) => referenced.has(record.contextId));
+  // A reply shows above the composer while its message is edited, not as a chip in the text.
+  // Only the reply the text still points at: a removed or replaced one stays behind as a record.
+  const reply = records.find(isResponseContextRecord);
+  const text = reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText;
+  const store = useComposerDraftStore.getState();
+  store.clearComposerContent(target);
+  store.setPrompt(target, text);
+  store.setThreadContexts(
+    target,
+    records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
+  );
+  store.setEnvironmentContexts(
+    target,
+    records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
+  );
+  store.setWaitingItems(
+    target,
+    records.filter((record): record is WaitingItemContextRecord => record.kind === "waiting-item"),
+  );
+  store.setPageAnswers(
+    target,
+    records.filter((record): record is PageAnswerContextRecord => record.kind === "page-answer"),
+  );
+  if (reply) store.setReplyTo(target, reply);
+  restoreTrackedAnswerDraft(target, context, input.trackedAsks);
+  return text;
+}
 
 /** Staged attachments upload as soon as they are added, so a dropped edit must release them. */
 export function discardQueuedEditDraft(target: ComposerThreadTarget): void {

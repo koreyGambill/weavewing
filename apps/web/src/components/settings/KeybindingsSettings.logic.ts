@@ -458,6 +458,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (command === "composer.sendAlternate") return "Composer: Opposite Queue or Steer Action";
   if (command === "composer.sendBackground") return "Composer: Start in Background";
   if (command === "composer.sendAndNewThread") return "Composer: Send and Start New Thread";
+  if (command === "composer.sendLater") return "Composer: Send Later";
   if (command === "composer.dictation") return "Composer: Start or Finish Dictation";
   if (command === "composer.trackAnswer") return "Composer: Track Answer";
   if (command === "thread.steerQueuedMessage") return "Queue: Send First Queued Message";

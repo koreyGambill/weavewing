@@ -25,6 +25,7 @@ import {
 import { isUsageLimitsCommand } from "@weave/shared/usageLimits";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   CommandId,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -110,7 +111,8 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -406,6 +408,10 @@ export function useComposerSend(input: ComposerSendInput) {
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+  const scheduleMessage = useAtomCommand(serverEnvironment.upsertScheduledTask, {
+    label: "send later",
+    reportFailure: false,
+  });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
@@ -445,8 +451,44 @@ export function useComposerSend(input: ComposerSendInput) {
       image: ComposerImageAttachment | null;
     },
     prepared?: QuestionSendPrepared,
+    /** Schedules the message for this time instead of sending it now. */
+    sendLater?: { readonly runAt: string },
   ) => {
     e?.preventDefault();
+    if (sendLater !== undefined) {
+      const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
+      const prompt = promptRef.current;
+      const tracking = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget)?.trackedAnswer;
+      const reason =
+        config?.environment.capabilities.scheduledMessages !== true || activeEnvironmentUnavailable
+          ? "This server can't send messages later. Update it, or send now."
+          : !isServerThread
+            ? "Send the first message now. Later messages in this thread can wait."
+            : queuedRunEdit.isEditing || activePendingUserInput
+              ? "Finish what the composer is doing first."
+              : directAnnotation !== undefined ||
+                  (tracking?.track ?? false) ||
+                  (tracking?.discuss.length ?? 0) > 0 ||
+                  (composerRef.current?.getSendContext()?.multipleModelSelections ?? null) !==
+                    null ||
+                  parseSideChatCommand(prompt) !== null ||
+                  isUsageLimitsCommand(prompt) ||
+                  isClearComposerCommand(prompt.trim())
+                ? "This message can only be sent now."
+                : null;
+      if (reason !== null) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Can't send this later",
+            description: reason,
+          }),
+        );
+        return;
+      }
+    }
     const discussNotes = prepared?.discussNotes ?? NO_DISCUSS_NOTES;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
@@ -1140,6 +1182,80 @@ export function useComposerSend(input: ComposerSendInput) {
           draftTarget: composerDraftTarget,
         });
       }
+    }
+
+    if (sendLater !== undefined) {
+      const finish = (error: string | null) => {
+        sendInFlightRef.current = false;
+        if (error !== null) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Message not scheduled",
+              description: error,
+            }),
+          );
+        }
+      };
+      const prepared = await settlePromise(() =>
+        prepareTurnAttachments({
+          environmentId,
+          attachments: composerAttachmentsSnapshot,
+          usesAttachmentUploads: turnUsesAttachmentUploads,
+          draftTarget: composerDraftTarget,
+        }),
+      );
+      if (prepared._tag === "Failure") {
+        const cause = squashAtomCommandFailure(prepared);
+        return finish(cause instanceof Error ? cause.message : String(cause));
+      }
+      const attachments = prepared.value.filter(
+        (attachment): attachment is ChatAttachment => !("dataUrl" in attachment),
+      );
+      if (attachments.length !== prepared.value.length) {
+        return finish("This server can't keep these files until later. Send now instead.");
+      }
+      if (draftChangedDuringPreparation()) {
+        return finish("The draft changed while its files uploaded. Review it and try again.");
+      }
+      const result = await scheduleMessage({
+        environmentId,
+        input: {
+          commandId: CommandId.make(randomUUID()),
+          title: "Scheduled message",
+          prompt: "Scheduled message",
+          enabled: true,
+          schedule: { type: "once", runAt: sendLater.runAt },
+          projectId: activeProject.id,
+          threadId: threadIdForSend,
+          threadMode: "continue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: ctxSelectedModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          message: {
+            attachments,
+            ...withMessageContext({
+              text: outgoingMessageText,
+              context: buildOutgoingMessageContext(
+                boundAttachmentIds(attachments, composerAttachmentsSnapshot),
+              ),
+            }),
+          },
+        },
+      });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return finish(null);
+        const cause = squashAtomCommandFailure(result);
+        return finish(cause instanceof Error ? cause.message : String(cause));
+      }
+      finish(null);
+      clearComposerDraftContent(composerDraftTarget, { retainTrackedAnswer: true });
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      return;
     }
 
     if (
@@ -1846,6 +1962,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       sendInFlightRef.current ||
       queuedRunEdit.isEditing ||
+      args[5] !== undefined ||
       questionThreadRef === null ||
       (!answers.some(isThreadQuestionRecord) &&
         !waitingItems.some((record) => record.itemKind === "question"))
@@ -1877,5 +1994,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (prepared === null) return;
     return routeSendLatest(event, dispatchMode, submissionIntent, directAnnotation, prepared);
   };
-  return { onSend: onSendWithRouting };
+  const onSendLater = (runAt: string) =>
+    onSendWithRouting(undefined, "auto", "foreground", undefined, undefined, { runAt });
+  return { onSend: onSendWithRouting, onSendLater };
 }

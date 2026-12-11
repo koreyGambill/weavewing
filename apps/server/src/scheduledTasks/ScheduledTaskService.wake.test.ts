@@ -238,6 +238,120 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+const scheduledMessage = {
+  text: "  Check the deploy, then [notes.txt](weave-context://v1/file/ctx_1).",
+  attachments: [
+    { type: "file", id: "att_2", name: "notes.txt", mimeType: "text/plain", sizeBytes: 12 },
+  ],
+  context: {
+    version: 1,
+    records: [
+      {
+        version: 1,
+        contextId: "ctx_1",
+        label: "notes.txt",
+        kind: "file",
+        attachmentId: "att_2",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 12,
+      },
+    ],
+  },
+} as const;
+const sendLater = { type: "once", runAt: "1970-01-01T00:05:00Z" } as const;
+
+it.effect("sends a scheduled message once, as the user's own message, after a restart", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decode({ ...input, schedule: sendLater, message: scheduledMessage }),
+      );
+      // Clients before scheduled messages list and cancel it as a wake.
+      expect(task).toMatchObject({ wake: true, title: "Scheduled message" });
+      const summaries = Option.getOrThrow(yield* service.subscribeSummaries().pipe(Stream.runHead));
+      expect(summaries.tasks).toEqual([
+        expect.objectContaining({
+          wake: true,
+          message: {
+            preview: "Check the deploy, then [notes.txt](weave-context://v1/file/ctx_1).",
+            attachmentCount: 1,
+          },
+        }),
+      ]);
+    }).pipe(Effect.provide(f.layer));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* TestClock.adjust("4 minutes");
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(0);
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      const sent = yield* Ref.get(f.sends);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({
+        origin: { kind: "user" },
+        mode: "queue",
+        text: scheduledMessage.text,
+        attachments: scheduledMessage.attachments,
+        context: scheduledMessage.context,
+      });
+      // Not an automation's message, so it links to no task.
+      expect(sent[0]?.scheduledTaskId).toBeUndefined();
+      expect((yield* service.list()).tasks).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("hands a scheduled message back on delete, sends it now, and refuses edits", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const schedule = (commandId: string) =>
+        Effect.flatMap(
+          decode({ ...input, commandId, schedule: sendLater, message: scheduledMessage }),
+          (decoded) => service.upsert(decoded),
+        );
+      const first = yield* schedule("message-1");
+      const returned = yield* service.delete({ id: first.task.id });
+      expect(returned.message).toEqual(scheduledMessage);
+      expect((yield* service.list()).tasks).toEqual([]);
+
+      const second = yield* schedule("message-2");
+      const edit = yield* decode({ ...input, id: second.task.id, schedule: sendLater }).pipe(
+        Effect.flatMap((decoded) => service.upsert(decoded)),
+        Effect.flip,
+      );
+      expect(edit.message).toContain("scheduled message");
+      expect(
+        yield* decode({
+          ...input,
+          commandId: "empty",
+          schedule: sendLater,
+          message: { text: " ", attachments: [] },
+        }).pipe(
+          Effect.flatMap((decoded) => service.upsert(decoded)),
+          Effect.flip,
+          Effect.map((error) => error.message),
+        ),
+      ).toBe("A scheduled message needs text or a file.");
+      yield* service.runNow({ id: second.task.id });
+      expect(yield* Ref.get(f.sends)).toEqual([
+        expect.objectContaining({ origin: { kind: "user" }, text: scheduledMessage.text }),
+      ]);
+      expect((yield* service.list()).tasks).toEqual([]);
+      const agentRun = yield* schedule("message-3").pipe(
+        Effect.flatMap(({ task }) => service.runNow({ id: task.id }, { byAgent: true })),
+        Effect.flip,
+      );
+      expect(agentRun.message).toContain("wake");
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("keeps a wake a single run in its thread and lets no client make or reshape one", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

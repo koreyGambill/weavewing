@@ -106,10 +106,12 @@ import {
   TextSearchIcon,
   HourglassIcon,
   ZapIcon,
+  CalendarClockIcon,
   CalendarDaysIcon,
   CalendarPlusIcon,
   ExternalLinkIcon,
 } from "lucide-react";
+import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -2312,6 +2314,18 @@ function OpenCommandPaletteDialog(props: {
         <span className="text-muted-foreground">{tracking.track ? "On" : "Off"}</span>
       ),
       run: async () => toggleTrackAnswer(trackDraftTarget),
+    });
+  }
+  if (activeThread !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:send-later",
+      title: "Send later",
+      searchTerms: ["schedule", "message", "later", "delay"],
+      icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.sendLater",
+      // The composer opens its picker; a thread whose composer cannot schedule ignores it.
+      run: async () => dispatchMenuAction("composer.sendLater"),
     });
   }
   if (activeThread !== null && waitingCardsEnvironmentIds.includes(activeThread.environmentId)) {

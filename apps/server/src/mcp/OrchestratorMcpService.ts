@@ -424,10 +424,15 @@ function wakeSummary(task: ScheduledTask): OrchestratorMcpWake {
   };
 }
 
+/** An agent's wake. A user's scheduled message is stored as a wake but is not the agent's. */
+function isAgentWake(task: ScheduledTask): boolean {
+  return task.wake === true && task.message === undefined;
+}
+
 /** A wake that can still fire: one with a run ahead, or one running now. */
 function isPendingWake(task: ScheduledTask, threadId: ThreadId): boolean {
   return (
-    task.wake === true &&
+    isAgentWake(task) &&
     task.threadId === threadId &&
     (task.nextRunAt !== null || task.lastRunStatus === "running")
   );
@@ -3216,13 +3221,13 @@ const make = Effect.gen(function* () {
         );
       const wakes = tasks.filter(
         (task) =>
-          task.wake === true &&
+          isAgentWake(task) &&
           task.threadId === parent.thread.id &&
           (input.wakeId === undefined || task.id === input.wakeId),
       );
       if (input.wakeId !== undefined && wakes.length === 0) {
         const left = tasks.filter(
-          (task) => task.wake === true && task.threadId === parent.thread.id,
+          (task) => isAgentWake(task) && task.threadId === parent.thread.id,
         );
         return yield* failure(
           "task_not_found",

@@ -56,6 +56,8 @@ interface ComposerPrimaryActionsProps {
   canResume?: boolean;
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
+  /** Shift-click on Send opens Send later. */
+  canSendLater?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
@@ -232,6 +234,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canResume = false,
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
+  canSendLater = false,
   onSubmitMessage,
   onResume,
   onPreviousPendingQuestion,
@@ -378,7 +381,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     (queuesOffline ? "Queue until reconnected" : null) ??
     (isRunning && !isEditingQueuedMessage && canSteer
       ? `Click to ${followUpBehavior}, ${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}-click${alternateShortcutLabel ? ` or ${alternateShortcutLabel}` : ""} to ${alternateAction}`
-      : submitLabel);
+      : canSendLater && !showResume && !isEditingQueuedMessage
+        ? `${submitLabel}, Shift-click to send later`
+        : submitLabel);
 
   const sendButton = (
     <button

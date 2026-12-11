@@ -1,7 +1,12 @@
 import { ScheduledTaskId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadWakes, summarizeThreadWakes, wakeWaitsOnDetail } from "./threadWakes.ts";
+import {
+  resolveThreadScheduledMessages,
+  resolveThreadWakes,
+  summarizeThreadWakes,
+  wakeWaitsOnDetail,
+} from "./threadWakes.ts";
 
 describe("resolveThreadWakes", () => {
   const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -84,5 +89,41 @@ describe("resolveThreadWakes", () => {
     expect(summarizeThreadWakes(wakes, NOW)?.description).toBe(
       "2 wakes: Check the deploy (In 2h), Check the deploy (Failed)",
     );
+  });
+});
+
+describe("resolveThreadScheduledMessages", () => {
+  const threadId = ThreadId.make("thread-a");
+  const message = (id: string, runAt: string, extra: object = {}) => ({
+    id: ScheduledTaskId.make(id),
+    title: "Scheduled message",
+    threadId,
+    enabled: true,
+    wake: true,
+    schedule: { type: "once" as const, runAt },
+    nextRunAt: runAt,
+    message: { preview: id, attachmentCount: 0 },
+    ...extra,
+  });
+
+  it("lists this thread's messages soonest first, failed ones last, and leaves out wakes", () => {
+    const later = message("later", "2026-12-10T09:00:00.000Z");
+    const soon = message("soon", "2026-12-09T12:30:00.000Z");
+    const failed = message("failed", "2026-12-09T11:00:00.000Z", {
+      nextRunAt: null,
+      wakeError: "The thread is archived.",
+    });
+    const sent = message("sent", "2026-12-09T11:30:00.000Z", { nextRunAt: null });
+    const wake = { ...soon, id: ScheduledTaskId.make("wake"), message: undefined };
+    const elsewhere = { ...soon, id: ScheduledTaskId.make("b"), threadId: ThreadId.make("b") };
+    expect(
+      resolveThreadScheduledMessages(threadId, [failed, later, wake, sent, elsewhere, soon]).map(
+        (entry) => [entry.id, entry.failed],
+      ),
+    ).toEqual([
+      ["soon", null],
+      ["later", null],
+      ["failed", "The thread is archived."],
+    ]);
   });
 });

@@ -21,6 +21,9 @@ import {
   ScheduledTaskError,
   ScheduledTaskGrant,
   ScheduledTaskId,
+  ScheduledTaskMessage,
+  SCHEDULED_MESSAGE_TITLE,
+  scheduledMessagePreview,
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
@@ -203,6 +206,10 @@ const decodeModelSelectionJson = Schema.decodeUnknownEffect(
 );
 const decodeAgentJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ScheduledTaskAgent));
 const decodeGrantJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ScheduledTaskGrant));
+const MessageJson = Schema.fromJsonString(ScheduledTaskMessage);
+const decodeMessageJson = Schema.decodeUnknownEffect(MessageJson);
+// Its input was decoded by the same schema, so encoding it back cannot fail.
+const encodeMessageJson = Schema.encodeSync(MessageJson);
 const DisabledThreadsJson = Schema.fromJsonString(Schema.Array(ThreadId));
 const decodeDisabledThreadsJson = Schema.decodeUnknownOption(DisabledThreadsJson);
 const encodeDisabledThreadsJson = Schema.encodeSync(DisabledThreadsJson);
@@ -251,6 +258,7 @@ interface ScheduledTaskRow {
   readonly last_run_ended_at?: string | null;
   readonly turn_count?: number;
   readonly wake?: number;
+  readonly message_json?: string | null;
   readonly disabled_thread_ids_json?: string;
   readonly agent_json?: string | null;
   readonly grant_json?: string | null;
@@ -320,6 +328,8 @@ function sameSummaries(
         task.turnCount === other.turnCount &&
         task.wake === other.wake &&
         task.wakeError === other.wakeError &&
+        task.message?.preview === other.message?.preview &&
+        task.message?.attachmentCount === other.message?.attachmentCount &&
         JSON.stringify(task.schedule) === JSON.stringify(other.schedule) &&
         (task.disabledThreadIds ?? []).join("\n") === (other.disabledThreadIds ?? []).join("\n")
       );
@@ -536,6 +546,8 @@ const decodeRow = Effect.fnUntraced(
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
     const agent = row.agent_json == null ? undefined : yield* decodeAgentJson(row.agent_json);
     const grant = row.grant_json == null ? undefined : yield* decodeGrantJson(row.grant_json);
+    const message =
+      row.message_json == null ? undefined : yield* decodeMessageJson(row.message_json);
     // A damaged list switches nothing off rather than hiding the whole task.
     const disabledThreadIds = Option.getOrElse(
       decodeDisabledThreadsJson(row.disabled_thread_ids_json ?? "[]"),
@@ -571,6 +583,7 @@ const decodeRow = Effect.fnUntraced(
       ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
       ...(grant === undefined ? {} : { grant }),
       ...(row.wake === 1 ? { wake: true } : {}),
+      ...(message === undefined ? {} : { message }),
       ...(webhook === undefined ? {} : { webhook }),
     });
   },
@@ -864,6 +877,7 @@ export const layer = Layer.effect(
         last_run_ended_at,
         turn_count,
         wake,
+        message_json,
         disabled_thread_ids_json,
         agent_json,
         grant_json,
@@ -909,6 +923,7 @@ export const layer = Layer.effect(
         last_run_ended_at,
         turn_count,
         wake,
+        message_json,
         disabled_thread_ids_json,
         agent_json,
         grant_json,
@@ -994,6 +1009,7 @@ export const layer = Layer.effect(
           agent_json,
           grant_json,
           wake,
+          message_json,
           webhook_token,
           webhook_secret
         )
@@ -1022,6 +1038,7 @@ export const layer = Layer.effect(
           ${task.agent?.type === "review" ? JSON.stringify(task.agent) : null},
           ${task.grant === undefined ? null : JSON.stringify(task.grant)},
           ${task.wake === true ? 1 : 0},
+          ${task.message === undefined ? null : encodeMessageJson(task.message)},
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
@@ -1674,10 +1691,14 @@ export const layer = Layer.effect(
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const idleCheckin =
           active.schedule.type === "interval" && active.schedule.idleCheckin === true;
+        // A scheduled message is the user's own, so it reads as one rather than as a wake.
+        const scheduledMessage = active.message;
         const turnOrigin =
-          reason !== null || active.wake === true
-            ? { kind: "wake" as const, detail: reason ?? active.title }
-            : { kind: "scheduled-task" as const, title: active.title };
+          scheduledMessage !== undefined
+            ? { kind: "user" as const }
+            : reason !== null || active.wake === true
+              ? { kind: "wake" as const, detail: reason ?? active.title }
+              : { kind: "scheduled-task" as const, title: active.title };
         const body = webhook?.prompt ?? active.prompt + (eventFire?.prompt ?? "");
         // Only a run that starts its own thread gets the preface: a bound thread is a conversation
         // the user is in. A prompt already at the send limit goes without it rather than failing.
@@ -1713,11 +1734,18 @@ export const layer = Layer.effect(
               commandId,
               threadId,
               messageId,
-              scheduledTaskId: active.id,
+              ...(scheduledMessage === undefined ? { scheduledTaskId: active.id } : {}),
               origin: turnOrigin,
               ...(idleCheckin ? { idleCheckin: true } : {}),
-              text: prompt,
-              attachments: [],
+              ...(scheduledMessage === undefined
+                ? { text: prompt, attachments: [] }
+                : {
+                    text: scheduledMessage.text,
+                    attachments: scheduledMessage.attachments,
+                    ...(scheduledMessage.context === undefined
+                      ? {}
+                      : { context: scheduledMessage.context }),
+                  }),
               mode: "queue",
               ...(runModel === undefined ? {} : { modelSelection: runModel }),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
@@ -2327,9 +2355,13 @@ export const layer = Layer.effect(
         readonly last_run_status: string;
         readonly last_run_error: string | null;
         readonly disabled_thread_ids_json: string | null;
+        readonly message_text: string | null;
+        readonly message_attachments: number | null;
       }>`
         SELECT task_id, title, thread_id, enabled, schedule_json, next_run_at, turn_count, wake,
-          last_run_status, last_run_error, disabled_thread_ids_json
+          last_run_status, last_run_error, disabled_thread_ids_json,
+          substr(json_extract(message_json, '$.text'), 1, 1000) AS message_text,
+          json_array_length(message_json, '$.attachments') AS message_attachments
         FROM scheduled_tasks
         ORDER BY created_at DESC, task_id ASC
       `.pipe(
@@ -2358,6 +2390,14 @@ export const layer = Layer.effect(
                     : {}),
                   ...(disabledThreadIds.length === 0 ? {} : { disabledThreadIds }),
                   ...(row.wake === 1 ? { wake: true } : {}),
+                  ...(row.message_attachments === null
+                    ? {}
+                    : {
+                        message: {
+                          preview: scheduledMessagePreview({ text: row.message_text ?? "" }),
+                          attachmentCount: row.message_attachments,
+                        },
+                      }),
                   // A failed wake set again is pending, so its old error no longer applies.
                   ...(row.wake === 1 && row.next_run_at === null && row.last_run_status === "failed"
                     ? { wakeError: row.last_run_error ?? "The wake could not fire." }
@@ -2440,13 +2480,33 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
-      if (existingTask !== null && (existingTask.wake === true) !== (options?.wake === true)) {
+      const message = input.message;
+      // A scheduled message is a wake the user set: it sends once, in its thread.
+      const asWake = options?.wake === true || message !== undefined;
+      if (
+        existingTask !== null &&
+        ((existingTask.wake === true) !== asWake ||
+          (existingTask.message === undefined) !== (message === undefined))
+      ) {
         return yield* taskError(
-          existingTask.wake === true
-            ? "This is an agent's wake, which fires once in its thread. Cancel it instead of editing it."
-            : "A task with this id already exists.",
+          existingTask.message !== undefined
+            ? "This is a scheduled message. Send it now, or edit it in the composer."
+            : existingTask.wake === true
+              ? "This is an agent's wake, which fires once in its thread. Cancel it instead of editing it."
+              : "A task with this id already exists.",
           { taskId: id },
         );
+      }
+      if (message !== undefined) {
+        if (options?.wake === true || input.schedule.type !== "once") {
+          return yield* taskError("A message is scheduled for one time.", { taskId: id });
+        }
+        if (message.text.trim() === "" && message.attachments.length === 0) {
+          return yield* taskError("A scheduled message needs text or a file.", { taskId: id });
+        }
+        if (message.text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+          return yield* taskError("This message is too long to send.", { taskId: id });
+        }
       }
       // A review reads threads and starts none, so it is never bound to one.
       const agent = input.agent ?? existingTask?.agent;
@@ -2691,11 +2751,13 @@ export const layer = Layer.effect(
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
       const task: ScheduledTask = {
         id,
-        title: input.title,
+        title: message === undefined ? input.title : SCHEDULED_MESSAGE_TITLE,
         prompt:
-          schedule.type === "interval" && schedule.idleCheckin
-            ? idleCheckinPrompt(id)
-            : input.prompt,
+          message !== undefined
+            ? scheduledMessagePreview(message) || SCHEDULED_MESSAGE_TITLE
+            : schedule.type === "interval" && schedule.idleCheckin
+              ? idleCheckinPrompt(id)
+              : input.prompt,
         // A new context review starts paused, so its first run is a choice.
         enabled: review?.kind === "context-review" && existingTask === null ? false : input.enabled,
         schedule,
@@ -2715,7 +2777,7 @@ export const layer = Layer.effect(
           ? existingTask.nextRunAt
           : // A wake on a condition already met would fire on the next pass, so it gets a
             // timed wake's one-minute lead.
-            options?.wake === true && input.enabled && isEventDrivenWake(schedule)
+            asWake && input.enabled && isEventDrivenWake(schedule)
             ? iso(DateTime.addDuration(now, Duration.millis(MIN_WAKE_DELAY_MS)))
             : firstRunAt({ enabled: input.enabled, schedule }, now),
         lastRunAt: existingTask?.lastRunAt ?? null,
@@ -2723,7 +2785,8 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
         ...(grant === undefined ? {} : { grant }),
-        ...(options?.wake === true ? { wake: true } : {}),
+        ...(asWake ? { wake: true } : {}),
+        ...(message === undefined ? {} : { message }),
       };
       if (task.wake === true && !isSingleRunWake(task)) {
         return yield* taskError(
@@ -2736,7 +2799,9 @@ export const layer = Layer.effect(
         const leadMs = Date.parse(task.schedule.runAt) - DateTime.toEpochMillis(yield* localNow);
         if (leadMs < MIN_WAKE_DELAY_MS) {
           return yield* taskError(
-            "A wake must be at least a minute away. For anything sooner, do it now.",
+            task.message === undefined
+              ? "A wake must be at least a minute away. For anything sooner, do it now."
+              : "Pick a time at least a minute away, or send the message now.",
             { taskId: id },
           );
         }
@@ -2751,6 +2816,7 @@ export const layer = Layer.effect(
       // A new wake, or a replay that re-arms a spent one, takes a place under the cap.
       if (
         task.wake === true &&
+        task.message === undefined &&
         task.nextRunAt !== null &&
         (existingTask === null || existingTask.nextRunAt === null)
       ) {
@@ -2759,7 +2825,8 @@ export const layer = Layer.effect(
         yield* Effect.gen(function* () {
           const [pending] = yield* sql<{ count: number }>`
             SELECT COUNT(*) AS count FROM scheduled_tasks
-            WHERE wake = 1 AND thread_id = ${task.threadId} AND task_id != ${id}
+            WHERE wake = 1 AND message_json IS NULL AND thread_id = ${task.threadId}
+              AND task_id != ${id}
               AND (next_run_at IS NOT NULL OR last_run_status = 'running')
           `;
           if ((pending?.count ?? 0) >= MAX_PENDING_WAKES_PER_THREAD) {
@@ -2941,12 +3008,42 @@ export const layer = Layer.effect(
         { discard: true },
       );
 
-    const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
-      deleteRow(input.id).pipe(
-        Effect.andThen(forgetWebhookTask(input.id)),
-        Effect.andThen(notifyChanged),
-        Effect.as({ id: input.id }),
-      );
+    const deleteTask: ScheduledTaskService["Service"]["delete"] = Effect.fn(
+      "ScheduledTaskService.delete",
+    )(function* (input) {
+      // Read and delete together, so a message that starts sending is not also handed back.
+      const messageJson = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [row] = yield* sql<{
+              readonly message_json: string | null;
+              readonly last_run_status: string;
+            }>`SELECT message_json, last_run_status FROM scheduled_tasks WHERE task_id = ${input.id}`;
+            if (row?.message_json != null && row.last_run_status === "running") {
+              return yield* taskError("This message is sending now.", { taskId: input.id });
+            }
+            yield* deleteRow(input.id);
+            return row?.message_json ?? null;
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            isScheduledTaskError(cause)
+              ? cause
+              : taskError("Could not delete schedule task.", { taskId: input.id, cause }),
+          ),
+        );
+      yield* forgetWebhookTask(input.id);
+      yield* notifyChanged;
+      const message =
+        messageJson === null
+          ? undefined
+          : yield* decodeMessageJson(messageJson).pipe(Effect.option);
+      return {
+        id: input.id,
+        ...(message === undefined || Option.isNone(message) ? {} : { message: message.value }),
+      };
+    });
 
     const deleteForThread = Effect.fn("ScheduledTaskService.deleteForThread")(function* (
       threadId: ThreadId,
@@ -2980,8 +3077,9 @@ export const layer = Layer.effect(
       "ScheduledTaskService.runNow",
     )(function* (input: ScheduledTaskRunNowInput, options?: { readonly byAgent?: boolean }) {
       const task = yield* loadTask(input.id);
-      // A wake fires once, on its own time or condition; nothing runs it early.
-      if (task.wake === true)
+      // A wake fires once, on its own time or condition; nothing runs it early. A user's
+      // scheduled message can be sent now.
+      if (task.wake === true && (task.message === undefined || options?.byAgent === true))
         return yield* taskError(wakeIsNotATask(task.id), { taskId: input.id });
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {

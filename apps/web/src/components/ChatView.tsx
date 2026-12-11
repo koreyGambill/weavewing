@@ -93,6 +93,7 @@ import {
   type MessageId,
   type RunId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ServerProvider,
@@ -386,6 +387,8 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import { restoreMessageDraft } from "./chat/queuedMessageEdit";
+import { ScheduledMessagesControl } from "./chat/ScheduledMessagesControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -3150,7 +3153,7 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const { onSend } = useComposerSend({
+  const { onSend, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
     environmentId,
@@ -3239,6 +3242,27 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
+  const onComposerSendLaterStable = useStableCallback((runAt: string) => {
+    void onSendLater(runAt);
+  });
+  const sendLaterAvailable =
+    isServerThread && serverConfig?.environment.capabilities.scheduledMessages === true;
+  const composerHasDraft = useComposerDraftStore((store) =>
+    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+  );
+  const restoreScheduledMessage = (message: {
+    readonly text: string;
+    readonly context: OrchestrationMessageContext | undefined;
+  }) => {
+    restoreMessageDraft({
+      target: composerDraftTarget,
+      text: message.text,
+      context: message.context,
+      trackedAsks: [],
+    });
+    scheduleComposerFocusStable();
+  };
+  const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3276,6 +3300,19 @@ export default function ChatView(props: ChatViewProps) {
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
+        <ScheduledMessagesControl
+          environmentId={activeThread.environmentId}
+          threadId={activeThread.id}
+          timestampFormat={timestampFormat}
+          editBlockedReason={
+            queuedRunEdit.isEditing
+              ? "Finish editing the queued message first."
+              : composerHasDraft
+                ? "Send or clear the composer's draft first."
+                : null
+          }
+          onEdit={restoreScheduledMessageStable}
+        />
         <QueuedRunsControl
           ref={queuedRunsControlRef}
           steerShortcutLabel={shortcutLabelForCommand(keybindings, "thread.steerQueuedMessage", {
@@ -4350,6 +4387,9 @@ export default function ChatView(props: ChatViewProps) {
                               trackAnswerSession={threadAnswerToolSession(serverProjection)}
                               trackAnswerDelegated={isSubagentThread}
                               onSend={onComposerSendStable}
+                              {...(sendLaterAvailable
+                                ? { onSendLater: onComposerSendLaterStable }
+                                : {})}
                               onResume={onComposerResumeStable}
                               onInterrupt={onInterruptStable}
                               onSelectActivePendingUserInputOption={

@@ -5,7 +5,8 @@ import { customSnoozeAt, snoozePresetAt, snoozeRequest, snoozeTurns } from "./qu
 describe("snooze menu values", () => {
   const now = new Date(2026, 11, 10, 22, 30);
 
-  it("wakes the time presets an hour, four hours, or at nine the next morning", () => {
+  it("wakes the time presets half an hour, an hour, four hours, or at nine the next morning", () => {
+    expect(snoozePresetAt("30m", now)).toBe(new Date(2026, 11, 10, 23, 0).toISOString());
     expect(snoozePresetAt("1h", now)).toBe(new Date(2026, 11, 10, 23, 30).toISOString());
     expect(snoozePresetAt("4h", now)).toBe(new Date(2026, 11, 11, 2, 30).toISOString());
     expect(snoozePresetAt("tomorrow", now)).toBe(new Date(2026, 11, 11, 9, 0).toISOString());

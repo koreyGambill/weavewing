@@ -165,11 +165,32 @@ export function pendingWakes(entries: ReadonlyArray<AutomationEntry>): {
   let count = 0;
   const threads = new Map<string, ScopedThreadRef>();
   for (const { environmentId, task } of entries) {
-    if (task.wake !== true || task.threadId === null || task.nextRunAt === null) continue;
+    if (
+      task.wake !== true ||
+      task.message !== undefined ||
+      task.threadId === null ||
+      task.nextRunAt === null
+    )
+      continue;
     count += 1;
     threads.set(`${environmentId}\n${task.threadId}`, { environmentId, threadId: task.threadId });
   }
   return { count, threads: [...threads.values()] };
+}
+
+/** The user's scheduled messages that have not sent, soonest first, with the thread each goes to. */
+export function pendingScheduledMessages(entries: ReadonlyArray<AutomationEntry>): ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly task: ScheduledTask;
+  readonly thread: ScopedThreadRef;
+}> {
+  return entries
+    .flatMap(({ environmentId, task }) =>
+      task.message === undefined || task.threadId === null
+        ? []
+        : [{ environmentId, task, thread: { environmentId, threadId: task.threadId } }],
+    )
+    .sort((a, b) => (a.task.nextRunAt ?? "~").localeCompare(b.task.nextRunAt ?? "~"));
 }
 
 /** Which threads a rule reaches, in words: a thread, a project, or every project. */

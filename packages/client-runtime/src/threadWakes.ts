@@ -21,7 +21,7 @@ export interface ThreadWake {
 
 type ThreadWakeSource = Pick<
   ScheduledTaskSummary,
-  "id" | "title" | "threadId" | "schedule" | "nextRunAt" | "wake" | "wakeError"
+  "id" | "title" | "threadId" | "schedule" | "nextRunAt" | "wake" | "wakeError" | "message"
 >;
 
 /** What an untimed wake waits on, naming a watched thread by its title when the client knows it. */
@@ -100,4 +100,45 @@ export function summarizeThreadWakes(
     next: wakeWaitsOnDetail(first, nowMs),
     description: `${wakes.length === 1 ? "Wake" : `${wakes.length} wakes`}: ${list.join(", ")}`,
   };
+}
+
+/** A message the user scheduled in a thread, as the row above its composer shows it. */
+export interface ThreadScheduledMessage {
+  readonly id: ScheduledTaskId;
+  /** The ISO time it sends at. */
+  readonly at: string;
+  readonly preview: string;
+  readonly attachmentCount: number;
+  /** Why it could not send; it stays until it is sent again, edited or cancelled. */
+  readonly failed: string | null;
+}
+
+/** The thread's scheduled messages, soonest first, then those that failed to send. */
+export function resolveThreadScheduledMessages(
+  threadId: ThreadId,
+  tasks: ReadonlyArray<ThreadWakeSource> | null,
+): ReadonlyArray<ThreadScheduledMessage> {
+  if (tasks === null) return [];
+  return tasks
+    .flatMap((task) =>
+      task.message === undefined ||
+      task.threadId !== threadId ||
+      task.schedule?.type !== "once" ||
+      (task.nextRunAt === null && task.wakeError === undefined)
+        ? []
+        : [
+            {
+              id: task.id,
+              at: task.schedule.runAt,
+              preview: task.message.preview,
+              attachmentCount: task.message.attachmentCount,
+              failed: task.nextRunAt === null ? (task.wakeError ?? null) : null,
+            },
+          ],
+    )
+    .sort(
+      (a, b) =>
+        Number(a.failed !== null) - Number(b.failed !== null) ||
+        Date.parse(a.at) - Date.parse(b.at),
+    );
 }

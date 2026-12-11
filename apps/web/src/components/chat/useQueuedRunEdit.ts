@@ -22,10 +22,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import {
-  restoreAttachmentOnlyBootstrapPrompt,
-  stripAttachmentOnlyBootstrapPrompt,
-} from "@weave/shared/composerContextReferences";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import type { RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -36,7 +33,6 @@ import {
   type ComposerImageAttachment,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
-import { restoreTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
@@ -47,14 +43,10 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import {
   buildMessageContext,
-  isResponseContextRecord,
   terminalContextReference,
   unattachedContextMessage,
 } from "../../lib/composerContextRecords";
-import {
-  collectInlineContextIds,
-  removeInlineContextReference,
-} from "../../lib/composerContextReferences";
+import { removeInlineContextReference } from "../../lib/composerContextReferences";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
@@ -75,6 +67,7 @@ import {
   discardQueuedEditDraft,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
+  restoreMessageDraft,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 
@@ -288,39 +281,15 @@ export function useQueuedRunEdit(input: {
     if (activeThreadId === null) return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
-    const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const context = serverProjection?.messages.find(
       (message) => message.id === request.messageId,
     )?.context;
-    const referenced = new Set(collectInlineContextIds(sentText));
-    const records = (context?.records ?? []).filter((record) => referenced.has(record.contextId));
-    // A reply shows above the composer while its message is edited, not as a chip in the text.
-    // Only the reply the text still points at: a removed or replaced one stays behind as a record.
-    const reply = records.find(isResponseContextRecord);
-    const text = reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText;
-    const store = useComposerDraftStore.getState();
-    store.clearComposerContent(target);
-    store.setPrompt(target, text);
-    store.setThreadContexts(
+    const text = restoreMessageDraft({
       target,
-      records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
-    );
-    store.setEnvironmentContexts(
-      target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
-    );
-    store.setWaitingItems(
-      target,
-      records.filter(
-        (record): record is WaitingItemContextRecord => record.kind === "waiting-item",
-      ),
-    );
-    store.setPageAnswers(
-      target,
-      records.filter((record): record is PageAnswerContextRecord => record.kind === "page-answer"),
-    );
-    if (reply) store.setReplyTo(target, reply);
-    restoreTrackedAnswerDraft(target, context, serverProjection?.thread.trackedAsks ?? []);
+      text: request.text,
+      context,
+      trackedAsks: serverProjection?.thread.trackedAsks ?? [],
+    });
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,

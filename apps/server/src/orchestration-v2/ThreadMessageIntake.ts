@@ -5,12 +5,14 @@ import {
 } from "@weave/shared/composerContextReferences";
 import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
-import type {
-  ChatAttachment,
-  OrchestrationMessageContext,
-  OrchestrationV2Command,
-  OrchestrationV2ConversationMessage,
-  ThreadId,
+import {
+  type ChatAttachment,
+  type OrchestrationMessageContext,
+  type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
+  ScheduledTaskError,
+  type ScheduledTaskUpsertInput,
+  type ThreadId,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +28,7 @@ import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -412,6 +415,47 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
         : Effect.void,
     ),
   );
+});
+
+/**
+ * Saves a scheduled task. A scheduled message's uploads are claimed into its thread now, because
+ * an unclaimed upload is swept after a day and the message can wait longer than that.
+ */
+export const upsertScheduledTask = Effect.fn("ThreadMessageIntake.upsertScheduledTask")(function* (
+  input: ScheduledTaskUpsertInput,
+) {
+  const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+  const message = input.message;
+  if (
+    message === undefined ||
+    !message.attachments.some(AttachmentClaims.attachmentIsPendingUpload)
+  )
+    return yield* scheduledTasks.upsert(input);
+  if (input.threadId == null) {
+    return yield* new ScheduledTaskError({ message: "A scheduled message needs its thread." });
+  }
+  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+    threadId: input.threadId,
+    attachments: message.attachments,
+  }).pipe(Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })));
+  return yield* scheduledTasks
+    .upsert({
+      ...input,
+      message: {
+        ...message,
+        attachments: claimed.attachments,
+        ...(message.context === undefined
+          ? {}
+          : {
+              context: remapComposerContextAttachments(
+                message.context,
+                message.attachments,
+                claimed.attachments,
+              ),
+            }),
+      },
+    })
+    .pipe(Effect.tapError(() => AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)));
 });
 
 /**

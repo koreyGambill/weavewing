@@ -15,6 +15,8 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { ChannelId } from "./channels.ts";
+import { ChatAttachment } from "./chatAttachment.ts";
+import { OrchestrationMessageContext } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ScheduledTaskReviewAgent } from "./monitoring.ts";
 import {
@@ -458,6 +460,28 @@ export function scheduledTaskMaxRunsPerHour(
   );
 }
 
+/**
+ * A message the user wrote and scheduled for later. It is stored as a wake on its thread, so it
+ * sends once and clients that predate scheduled messages list and cancel it as one.
+ */
+export const ScheduledTaskMessage = Schema.Struct({
+  text: Schema.String,
+  attachments: Schema.Array(ChatAttachment),
+  context: Schema.optional(OrchestrationMessageContext),
+});
+export type ScheduledTaskMessage = typeof ScheduledTaskMessage.Type;
+
+export const SCHEDULED_MESSAGE_TITLE = "Scheduled message";
+const SCHEDULED_MESSAGE_PREVIEW_CHARS = 200;
+
+/** The start of a scheduled message's text, bounded for summaries every client receives. */
+export function scheduledMessagePreview(message: Pick<ScheduledTaskMessage, "text">): string {
+  const text = message.text.trim();
+  return text.length > SCHEDULED_MESSAGE_PREVIEW_CHARS
+    ? `${text.slice(0, SCHEDULED_MESSAGE_PREVIEW_CHARS - 1)}…`
+    : text;
+}
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -495,6 +519,8 @@ export const ScheduledTask = Schema.Struct({
    * stays out of automation lists. Absent: an automation.
    */
   wake: Schema.optional(Schema.Boolean),
+  /** Set on a user's scheduled message, which is also a `wake`. */
+  message: Schema.optional(ScheduledTaskMessage),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -531,6 +557,10 @@ export const ScheduledTaskSummary = Schema.Struct({
   wake: Schema.optional(Schema.Boolean),
   /** Why a wake could not fire. It stays, with this error, until it is cancelled. */
   wakeError: Schema.optional(Schema.String),
+  /** A user's scheduled message: its text's start and how many files it carries. */
+  message: Schema.optional(
+    Schema.Struct({ preview: Schema.String, attachmentCount: NonNegativeInt }),
+  ),
 });
 export type ScheduledTaskSummary = typeof ScheduledTaskSummary.Type;
 
@@ -563,6 +593,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored grant. Null: remove it. */
   grant: Schema.optional(Schema.NullOr(ScheduledTaskGrant)),
+  /** Schedules this message, once, in `threadId`. A scheduled message cannot be edited in place. */
+  message: Schema.optional(ScheduledTaskMessage),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
 });
@@ -741,6 +773,8 @@ export type ScheduledTaskMutationResult = typeof ScheduledTaskMutationResult.Typ
 
 export const ScheduledTaskDeleteResult = Schema.Struct({
   id: ScheduledTaskId,
+  /** A deleted scheduled message's content, so a client can return it to the composer. */
+  message: Schema.optional(ScheduledTaskMessage),
 });
 export type ScheduledTaskDeleteResult = typeof ScheduledTaskDeleteResult.Type;
 

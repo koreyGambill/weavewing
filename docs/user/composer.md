@@ -286,6 +286,18 @@ you had typed in the composer before starting the edit is restored afterwards. I
 message starts or is removed while you are editing, the edit ends: changed content moves into the
 composer when it is empty, and is discarded otherwise.
 
+## Send later
+
+On web and desktop, Shift-click the send button, press `Alt+Shift+Enter`, or choose **Send later**
+in the command palette to pick a time: in 30 minutes, in an hour, tomorrow at 9:00, or a date and
+time you choose. The composer clears, and the message waits above it with its send time.
+
+The server sends it at that time, even with every window closed. If the agent is working then, the
+message queues like any other. **Send now** sends it right away, the pencil puts it back in the
+composer, and the cross cancels it. Messages with files can be sent now or cancelled, but not edited.
+Scheduled messages are also listed, and can be cancelled, under **Automations**. Mobile shows them
+as wakes on the thread, which you can cancel there.
+
 ## Commands and skills
 
 Type `/` for commands or `$` to add a skill from the selected environment and

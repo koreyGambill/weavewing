@@ -90,7 +90,8 @@ const threadWakesAtom = Atom.family((threadKey: string) =>
     const tasks = get(scheduledTaskSummariesByEnvironmentAtom).get(ref.environmentId) ?? null;
     const wakes = resolveThreadWakes(
       ref.threadId,
-      tasks,
+      // Scheduled messages have their own row above the composer.
+      tasks?.filter((task) => task.message === undefined) ?? null,
       (threadId) =>
         get(
           environmentThreadShells.quietThreadShellAtom({

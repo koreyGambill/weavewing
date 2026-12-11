@@ -1,4 +1,6 @@
 import { resolveThreadAgentTools } from "@weave/shared/projectSettings";
+import { registerCommands, registerMenuAction } from "../../shortcuts/dispatcher";
+import { SendLaterMenu } from "./SendLaterMenu";
 import { useQuietThreadShell } from "../../state/entities";
 import { providerAgentTools } from "@weave/contracts";
 import { VoiceInputSetup } from "./VoiceInputSetup";
@@ -509,6 +511,8 @@ export interface ChatComposerProps {
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
   ) => void;
+  /** Schedules the composer's message for a time; absent where a message cannot wait. */
+  onSendLater?: (runAt: string) => void;
   onResume: () => void;
   onInterrupt: () => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => void;
@@ -614,6 +618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollRelease,
     onCompactContext,
     onSend,
+    onSendLater,
     onResume,
     onInterrupt,
     onSelectActivePendingUserInputOption,
@@ -2493,8 +2498,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     },
   });
+  const [sendLaterOpen, setSendLaterOpen] = useState(false);
+  const openSendLater = () => {
+    if (onSendLater === undefined || isSendBusy) return false;
+    setSendLaterOpen(true);
+    return true;
+  };
+  const openSendLaterStable = useStableCallback(openSendLater);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the Send later shortcut and palette action while this composer is mounted
+  useEffect(() => {
+    if (backgroundThread || onSendLater === undefined) return;
+    const stopShortcut = registerCommands(
+      { "composer.sendLater": () => openSendLaterStable() },
+      { capture: true },
+    );
+    const stopAction = registerMenuAction("composer.sendLater", () => openSendLaterStable());
+    return () => {
+      stopShortcut();
+      stopAction();
+    };
+  }, [backgroundThread, onSendLater, openSendLaterStable]);
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
+    if (event.shiftKey && openSendLater()) return;
     const running = phase === "running" || phase === "connecting";
     const alternateModifier = event.metaKey || event.ctrlKey;
     submitComposer(
@@ -4076,6 +4102,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
+            {onSendLater === undefined ? null : (
+              <SendLaterMenu
+                open={sendLaterOpen}
+                onOpenChange={setSendLaterOpen}
+                anchor={composerFormRef}
+                onPick={onSendLater}
+              />
+            )}
             {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
               <div
                 data-chat-composer-footer="true"
@@ -4162,6 +4196,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canResume={showResumeAction}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
+                    canSendLater={onSendLater !== undefined}
                     onSubmitMessage={handleSubmitMessageStable}
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}

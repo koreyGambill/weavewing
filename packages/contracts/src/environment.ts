@@ -196,6 +196,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Shared MCP configuration and environment/project skill switches. */
   agentTools: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `message` on `scheduledTasks.upsert`; older servers would save it as an automation. */
+  scheduledMessages: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.setThreadToolOverrides`; hide the thread tools control where it is absent. */

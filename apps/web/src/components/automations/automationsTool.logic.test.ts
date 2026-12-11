@@ -160,7 +160,7 @@ describe("labels", () => {
 });
 
 describe("pendingWakes", () => {
-  it("counts wakes that can still fire and names each thread once", () => {
+  it("counts agents' wakes that can still fire, not scheduled messages, and names each thread once", () => {
     const wake = (id: string, threadId: string, nextRunAt: string | null) =>
       task(id, { wake: true, createdBy: "agent", threadId, nextRunAt });
     const entries = [
@@ -169,6 +169,15 @@ describe("pendingWakes", () => {
       { environmentId: remote, task: wake("c", "thread:1", "2026-12-09T14:00:00.000Z") },
       { environmentId: local, task: wake("failed", "thread:2", null) },
       { environmentId: local, task: task("rule", { nextRunAt: "2026-12-09T13:00:00.000Z" }) },
+      {
+        environmentId: local,
+        task: task("message", {
+          wake: true,
+          threadId: "thread:3",
+          nextRunAt: "2026-12-09T13:00:00.000Z",
+          message: { text: "Check the deploy", attachments: [] },
+        }),
+      },
     ];
     expect(pendingWakes(entries)).toEqual({
       count: 3,

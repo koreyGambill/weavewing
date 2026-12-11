@@ -1,6 +1,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { untilLabel } from "@weave/client-runtime/relative-time";
 import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
@@ -54,13 +55,14 @@ import {
   type AutomationEntry,
   type AutomationListRow,
   automationList,
+  pendingScheduledMessages,
   pendingWakes,
 } from "./automationsTool.logic";
 import type { AutomationStatusFilter } from "./automationsView.logic";
 import { useAutomationInventory, useCreatableEnvironments } from "./useAutomationInventory";
 import { AutomationsFirstRun, AutomationsThreadEmpty } from "./AutomationsEmpty";
 import type { ScheduledTaskDraftPreset } from "../settings/scheduledTasksSettings.logic";
-import { automationRowKey, useThreadContext } from "./useAutomations";
+import { automationRowKey, useAutomationActions, useThreadContext } from "./useAutomations";
 
 const ScheduledTaskEditorDialog = lazy(async () => ({
   default: (await import("../settings/ScheduledTasksSettings")).ScheduledTaskEditorDialog,
@@ -309,6 +311,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             {finishedExpanded ? list.finished.map(row) : null}
           </SideToolTable>
         )}
+        {scopeRef === null ? <ScheduledMessagesList entries={inventory.entries} /> : null}
         {scopeRef === null ? <PendingWakesNote entries={inventory.entries} /> : null}
       </div>
     );
@@ -465,6 +468,74 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         </Suspense>
       ) : null}
     </Tabs.Root>
+  );
+}
+
+/**
+ * Messages the user scheduled are not automations either; they are listed with their thread and
+ * time so they can be cancelled here as well as above their thread's composer.
+ */
+function ScheduledMessagesList({ entries }: { entries: ReadonlyArray<AutomationEntry> }) {
+  const messages = pendingScheduledMessages(entries);
+  const titles = useThreadTitles(messages.map((entry) => entry.thread));
+  const nowMs = minuteTickMs(useNowMinute());
+  if (messages.length === 0) return null;
+  return (
+    <section aria-label="Scheduled messages" className="flex flex-col px-2.5 py-2">
+      <h3 className="py-1 text-xs font-medium text-muted-foreground">Scheduled messages</h3>
+      {messages.map((entry) => (
+        <ScheduledMessageRow
+          key={automationRowKey(entry.environmentId, entry.task.id)}
+          entry={entry}
+          title={titles.get(scopedThreadKey(entry.thread)) ?? "Untitled thread"}
+          nowMs={nowMs}
+        />
+      ))}
+    </section>
+  );
+}
+
+function ScheduledMessageRow(props: {
+  entry: ReturnType<typeof pendingScheduledMessages>[number];
+  title: string;
+  nowMs: number;
+}) {
+  const { task, thread, environmentId } = props.entry;
+  const actions = useAutomationActions(environmentId);
+  const when =
+    task.nextRunAt === null
+      ? `Not sent${task.lastRunError ? `: ${task.lastRunError}` : ""}`
+      : untilLabel(Date.parse(task.nextRunAt), props.nowMs);
+  return (
+    <div className="flex min-w-0 items-center gap-2 py-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <ThreadTitle thread={thread}>{props.title}</ThreadTitle>
+        <Tooltip>
+          <TooltipTrigger render={<span className="truncate text-xs text-muted-foreground" />}>
+            {when} · {task.prompt}
+          </TooltipTrigger>
+          <TooltipPopup className="max-w-80 whitespace-pre-wrap">
+            {task.message?.text ?? task.prompt}
+          </TooltipPopup>
+        </Tooltip>
+      </div>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label="Cancel scheduled message"
+              disabled={actions.busy || !actions.canOperate}
+              onClick={() => void actions.cancelWake(task)}
+            />
+          }
+        >
+          <XIcon />
+        </TooltipTrigger>
+        <TooltipPopup>Cancel</TooltipPopup>
+      </Tooltip>
+    </div>
   );
 }
 
