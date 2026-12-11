@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { ArrowLeftIcon, ArrowRightIcon, LaptopIcon, ServerIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -51,58 +52,65 @@ export function EnvironmentMap({
 
   return (
     <SettingsSection title="Environment map">
-      <div className="space-y-3 px-3 py-3 sm:px-4">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Map focus">
-          {sources.map((party) => (
-            <Button
-              key={party.id}
-              size="sm"
-              variant={party.id === source.id ? "secondary" : "outline"}
-              aria-pressed={party.id === source.id}
-              onClick={() => setSelectedId(party.id)}
-            >
-              {party.kind === "app" ? <LaptopIcon /> : <ServerIcon />}
-              {party.label}
-              {needsRenewal(party) ? (
-                <span
-                  role="img"
-                  aria-label="a link needs renewing"
-                  className="size-1.5 shrink-0 rounded-full bg-warning"
-                />
-              ) : null}
-            </Button>
-          ))}
-        </div>
-        {routes.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No other servers in this map.</p>
-        ) : (
-          <ul
-            className="space-y-2 border-l border-border pl-3"
-            aria-label={`Routes for ${source.label}`}
-          >
-            {routes.map(({ party, outbound, inbound }) => (
-              <li key={party.id} className="rounded-lg border border-border bg-muted/30 px-3 py-2">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="flex min-w-32 items-center gap-2 text-sm font-medium">
-                    <ServerIcon aria-hidden className="size-4 text-muted-foreground" />
-                    {party.label}
-                  </span>
-                  {outbound && <MapRoute square={outbound} inbound={false} change={change} />}
-                  {inbound && <MapRoute square={inbound} inbound change={change} />}
-                </div>
-                {[outbound, inbound].map((square) =>
-                  square ? (
-                    <RouteFooter
-                      key={squareKey(square.from.id, square.to.id)}
-                      square={square}
-                      change={change}
-                    />
-                  ) : null,
-                )}
-              </li>
+      <div className="px-3 py-3 sm:px-4">
+        <Tabs.Root value={source.id} onValueChange={(value) => setSelectedId(String(value))}>
+          <Tabs.List className="flex flex-wrap gap-2" aria-label="Map focus">
+            {sources.map((party) => (
+              <Tabs.Tab
+                key={party.id}
+                value={party.id}
+                render={
+                  <Button size="sm" variant={party.id === source.id ? "secondary" : "ghost"} />
+                }
+              >
+                {party.kind === "app" ? <LaptopIcon /> : <ServerIcon />}
+                {party.label}
+                {needsRenewal(party) ? (
+                  <span
+                    role="img"
+                    aria-label="a link needs renewing"
+                    className="size-1.5 shrink-0 rounded-full bg-warning"
+                  />
+                ) : null}
+              </Tabs.Tab>
             ))}
-          </ul>
-        )}
+          </Tabs.List>
+          <Tabs.Panel value={source.id} className="mt-3">
+            {routes.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No other servers in this map.</p>
+            ) : (
+              <ul
+                className="space-y-2 border-l border-border pl-3"
+                aria-label={`Routes for ${source.label}`}
+              >
+                {routes.map(({ party, outbound, inbound }) => (
+                  <li
+                    key={party.id}
+                    className="rounded-lg border border-border bg-muted/30 px-3 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span className="flex min-w-32 items-center gap-2 text-sm font-medium">
+                        <ServerIcon aria-hidden className="size-4 text-muted-foreground" />
+                        {party.label}
+                      </span>
+                      {outbound && <MapRoute square={outbound} inbound={false} change={change} />}
+                      {inbound && <MapRoute square={inbound} inbound change={change} />}
+                    </div>
+                    {[outbound, inbound].map((square) =>
+                      square ? (
+                        <RouteFooter
+                          key={squareKey(square.from.id, square.to.id)}
+                          square={square}
+                          change={change}
+                        />
+                      ) : null,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Tabs.Panel>
+        </Tabs.Root>
       </div>
     </SettingsSection>
   );

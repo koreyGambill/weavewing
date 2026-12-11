@@ -314,7 +314,7 @@ function PartyName({ label }: { readonly label: string }) {
   return (
     <span className="flex min-w-0">
       <span className="min-w-0 truncate">{label.slice(0, split)}</span>
-      <span className="shrink-0 text-muted-foreground">{label.slice(split)}</span>
+      <span className="shrink-0 whitespace-pre text-muted-foreground">{label.slice(split)}</span>
     </span>
   );
 }

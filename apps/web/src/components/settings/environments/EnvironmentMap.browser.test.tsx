@@ -76,15 +76,18 @@ function setup(alphaToBeta: Partial<PeerLinkSummary>, alpha: Partial<ReachServer
 }
 
 describe("EnvironmentMap", () => {
-  it("marks the tab holding an expired link, and its row says expired and offers Renew", async () => {
+  it("selects one tab at a time, marks the tab holding an expired link, and offers Renew", async () => {
     const { model, change, request } = setup({ status: "expired" });
     await using _screen = await render(<EnvironmentMap model={model} change={change} />);
 
-    await expect.element(page.getByRole("button", { name: "This app", exact: true })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Alpha a link needs renewing" }))
-      .toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Alpha a link needs renewing" }));
+    const app = page.getByRole("tab", { name: "This app", exact: true });
+    const alpha = page.getByRole("tab", { name: "Alpha a link needs renewing" });
+    await expect.element(app).toHaveAttribute("aria-selected", "true");
+    await expect.element(alpha).toHaveAttribute("aria-selected", "false");
+    await userEvent.click(alpha);
+    await expect.element(alpha).toHaveAttribute("aria-selected", "true");
+    await expect.element(app).toHaveAttribute("aria-selected", "false");
+    await expect.element(page.getByRole("tabpanel")).toBeVisible();
     await expect.element(page.getByText("expired", { exact: true })).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Renew" }));
 
@@ -101,7 +104,7 @@ describe("EnvironmentMap", () => {
     const { model, change } = setup({ status: "expired" }, { canManage: false });
     await using _screen = await render(<EnvironmentMap model={model} change={change} />);
 
-    await userEvent.click(page.getByRole("button", { name: "Alpha a link needs renewing" }));
+    await userEvent.click(page.getByRole("tab", { name: "Alpha a link needs renewing" }));
     await expect.element(page.getByText("expired", { exact: true })).toBeVisible();
     await expect
       .element(page.getByText("Renew it from a device with full access to Alpha."))
@@ -113,7 +116,7 @@ describe("EnvironmentMap", () => {
     const { model, change } = setup({ expiresAt: DateTime.makeUnsafe(3 * DAY_MS - 1) });
     await using _screen = await render(<EnvironmentMap model={model} change={change} />);
 
-    await userEvent.click(page.getByRole("button", { name: "Beta a link needs renewing" }));
+    await userEvent.click(page.getByRole("tab", { name: "Beta a link needs renewing" }));
     await expect.element(page.getByText("expires in 3 days")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Renew" })).toBeVisible();
   });
@@ -122,7 +125,7 @@ describe("EnvironmentMap", () => {
     const { model, change } = setup({});
     await using _screen = await render(<EnvironmentMap model={model} change={change} />);
 
-    await expect.element(page.getByRole("button", { name: "Alpha", exact: true })).toBeVisible();
+    await expect.element(page.getByRole("tab", { name: "Alpha", exact: true })).toBeVisible();
     await expect
       .element(page.getByRole("img", { name: "a link needs renewing" }))
       .not.toBeInTheDocument();
