@@ -43,7 +43,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("keeps the question card and composer clear of a docked side panel but leaves message text in place", async () => {
-  // A thread waiting on Q1, whose answer is already in the composer, so the card shows Cancel.
+  // A thread waiting on Q1, whose answer is already in the composer, so the card shows Remove from message.
   const thread = {
     ...threadWithHistory("docked-panel", 1),
     shell: {
@@ -108,7 +108,7 @@ it("keeps the question card and composer clear of a docked side panel but leaves
 
   const cancel = page
     .getByRole("region", { name: /^Q1: Which checks/ })
-    .getByRole("button", { name: "Cancel", exact: true });
+    .getByRole("button", { name: "Remove from message", exact: true });
   const submit = page.getByRole("button", { name: "Submit message", exact: true });
   const messageText = page.getByText(`Answer 0 for ${thread.id}.`);
   await expect.element(cancel).toBeVisible();
