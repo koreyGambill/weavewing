@@ -1359,7 +1359,7 @@ describe("deriveMessagesTimelineRows", () => {
     const rowsFor = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
       running: boolean,
-    ): ReadonlyArray<Pick<MessagesTimelineRow, "id"> & { relocated?: true }> =>
+    ): ReadonlyArray<Pick<MessagesTimelineRow, "id"> & { relocated?: string }> =>
       deriveMessagesTimelineRows({
         timelineEntries: [...timelineEntries],
         latestRun: running
@@ -1383,8 +1383,8 @@ describe("deriveMessagesTimelineRows", () => {
       expect(rowsFor(entries, false)).toEqual([
         { id: "user" },
         { id: "reply" },
-        { id: "q-1", relocated: true },
-        { id: "g-1", relocated: true },
+        { id: "q-1", relocated: "reply" },
+        { id: "g-1", relocated: "reply" },
       ]);
     });
 

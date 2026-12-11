@@ -960,7 +960,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     wokenQuestionAt,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
-  useRecordRelocatedRows(rows, rowIsRelocated, listIdentityKey);
+  // A list read before its questions loaded is a different list, so their first placement on
+  // opening a thread is not taken for a move.
+  useRecordRelocatedRows(
+    rows,
+    rowPlacement,
+    `${listIdentityKey}\0${questionsWorkspace ? "questions" : ""}`,
+  );
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -2020,21 +2026,21 @@ function QuestionDismissedRow({ questionId, title }: { questionId: string; title
   ) : null;
 }
 
-function rowIsRelocated(row: MessagesTimelineRow) {
-  return row.kind === "thread-questions" && row.relocated === true;
+function rowPlacement(row: MessagesTimelineRow) {
+  return row.kind === "thread-questions" ? (row.relocated ?? null) : null;
 }
 
 function ThreadQuestionsRow({
   rowId,
   questionIds,
-  relocated,
+  placement,
 }: {
   rowId: string;
   questionIds: ReadonlyArray<string>;
-  relocated: boolean;
+  placement: string | null;
 }) {
   const ctx = use(TimelineRowCtx);
-  const pulseRef = useRelocationPulse<HTMLDivElement>(rowId, relocated);
+  const pulseRef = useRelocationPulse<HTMLDivElement>(rowId, placement);
   return ctx.threadRef ? (
     <ThreadQuestionsTimelineRow
       ref={pulseRef}
@@ -2224,7 +2230,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         <ThreadQuestionsRow
           rowId={row.id}
           questionIds={row.questionIds}
-          relocated={row.relocated === true}
+          placement={row.relocated ?? null}
         />
       ) : null}
       {row.kind === "thread-tasks" ? <ThreadTasksRow taskRefs={row.taskRefs} /> : null}

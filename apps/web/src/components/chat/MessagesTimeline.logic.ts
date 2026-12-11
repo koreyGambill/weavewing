@@ -673,8 +673,11 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       questionIds: ReadonlyArray<string>;
-      /** Drawn below its turn's reply rather than where the agent asked. */
-      relocated?: true;
+      /**
+       * Where it is drawn instead of where the agent asked: `reply` below its turn's reply, or
+       * `woken:<time>` below the last reply before that wake. A change of value is a move.
+       */
+      relocated?: string;
     }
   | {
       kind: "thread-tasks";
@@ -2731,7 +2734,7 @@ function placeQuestionCardsAfterReply(
     const replyEnd = runId !== null && runEnded(runId) ? replyEndByRunId.get(runId) : undefined;
     if (replyEnd === undefined || replyEnd < index) return false;
     const cards = cardsByReplyEnd.get(replyEnd) ?? [];
-    cards.push({ ...row, relocated: true });
+    cards.push({ ...row, relocated: "reply" });
     cardsByReplyEnd.set(replyEnd, cards);
     return true;
   };
@@ -2740,9 +2743,10 @@ function placeQuestionCardsAfterReply(
     const runId = rowRunId(row.id);
     const askedAt = Date.parse(row.createdAt);
     const woken = row.questionIds.flatMap((id) => {
-      const at = Date.parse(wokenQuestionAt.get(id) ?? "");
+      const wokenAt = wokenQuestionAt.get(id) ?? "";
+      const at = Date.parse(wokenAt);
       const replyEnd = at > askedAt ? replyEndBefore(at, index) : null;
-      return replyEnd === null ? [] : [{ id, at, replyEnd }];
+      return replyEnd === null ? [] : [{ id, at, wokenAt, replyEnd }];
     });
     if (woken.length === 0) {
       if (placeAfterOwnReply(index, row, runId)) replacedRows.set(index, null);
@@ -2757,7 +2761,7 @@ function placeQuestionCardsAfterReply(
           ...row,
           id: entry === latest ? row.id : `${row.id}:woken:${entry.id}`,
           questionIds: [entry.id],
-          relocated: true,
+          relocated: `woken:${entry.wokenAt}`,
         },
         at: entry.at,
       });

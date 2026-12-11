@@ -3684,6 +3684,53 @@ describe("question cards of a turn", () => {
     );
   });
 
+  it("pulses a card below its reply once when it wakes below a later reply, and not on reopening", async () => {
+    const laterRunId = RunId.make("run-later");
+    const later = "2026-03-17T19:20:00.000Z";
+    const twoTurns = [
+      ...entries("The nightly build runs cold."),
+      message("Now tidy the logs", { runId: laterRunId, createdAt: later }, "ask-later"),
+      message("Logs tidied.", { role: "assistant", runId: laterRunId, createdAt: later }, "later"),
+    ];
+    const laterEnded = {
+      isWorking: false,
+      latestRun: {
+        runId: laterRunId,
+        status: "completed",
+        startedAt: later,
+        completedAt: later,
+      },
+    } as const;
+    const order = (container: HTMLElement) =>
+      [...container.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
+        .map((row) => row.dataset.timelineRowId)
+        .filter((id) => id === "questions-q1" || id === "entry-reply" || id === "entry-later");
+    setup({ questions: [askedQuestion] });
+    const props = baseProps();
+    const timeline = () => (
+      <MessagesTimeline {...props} {...laterEnded} timelineEntries={[...twoTurns]} />
+    );
+    await using screen = await renderElement(timeline());
+    await vi.waitFor(() =>
+      expect(order(screen.container)).toEqual(["entry-reply", "questions-q1", "entry-later"]),
+    );
+    expect(pulsing(screen.container)).toBe(false);
+
+    const woken = { ...askedQuestion, wokenAt: "2026-03-17T19:30:00.000Z" };
+    setup({ questions: [woken] });
+    await screen.rerender(timeline());
+    await vi.waitFor(() =>
+      expect(order(screen.container)).toEqual(["entry-reply", "entry-later", "questions-q1"]),
+    );
+    expect(pulsing(screen.container)).toBe(true);
+
+    await using reopened = await renderTimeline(twoTurns, laterEnded);
+    await vi.waitFor(() =>
+      expect(order(reopened.container)).toEqual(["entry-reply", "entry-later", "questions-q1"]),
+    );
+    expect(pulsing(reopened.container)).toBe(false);
+  });
+
   it("opens an ended turn with its cards below the reply and no pulse", async () => {
     setup({ questions: [askedQuestion] });
     await using screen = await renderTimeline(entries("The nightly build runs cold."), ended);
