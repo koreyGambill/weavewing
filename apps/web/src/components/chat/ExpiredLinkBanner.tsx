@@ -26,9 +26,7 @@ function linkRenewalTitle(links: ReadonlyArray<LinkNeedingRenewal>): string {
  * A notice while the thread's environment holds a link its agents can no longer use, with the
  * way to renew it. Renewing happens in Settings, where the link's confirm and failure show.
  */
-export function useExpiredLinkBanner(
-  environmentId: EnvironmentId,
-): ComposerBannerStackItem | null {
+export function useExpiredLinkBanner(environmentId: EnvironmentId): ComposerBannerStackItem | null {
   const navigate = useNavigate();
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const offered = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
@@ -43,7 +41,11 @@ export function useExpiredLinkBanner(
     title: linkRenewalTitle(links),
     description: "Agents here cannot reach it until it is renewed.",
     actions: (
-      <Button size="xs" variant="outline" onClick={() => void navigate({ to: "/settings/connections" })}>
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() => void navigate({ to: "/settings/connections" })}
+      >
         Renew
       </Button>
     ),
