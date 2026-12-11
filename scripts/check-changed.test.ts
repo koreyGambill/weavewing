@@ -175,6 +175,15 @@ describe("check:changed", () => {
     }
   });
 
+  it("runs the remote media guard when a mobile source file changes", () => {
+    const guard = "apps/mobile/src/features/threads/remoteMediaWiring.test.ts";
+    assert.deepStrictEqual(unscannedTests(["apps/mobile/src/features/feed/FeedPostBody.tsx"], []), [
+      guard,
+    ]);
+    assert.deepStrictEqual(unscannedTests(["apps/mobile/package.json"], []), []);
+    assert.isTrue(NodeFS.existsSync(NodePath.join(import.meta.dirname, "..", guard)), guard);
+  });
+
   it("hides brand suggestions but keeps the error that failed the typecheck step", () => {
     const output = [
       "~/apps/desktop$ effect-tsgo tsrs --noEmit ◉ cache hit, replaying",
