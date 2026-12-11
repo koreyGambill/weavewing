@@ -35,11 +35,14 @@ export function ContextChipShell({
   icon,
   label,
   tooltip,
+  trailing,
   ...props
 }: Omit<ComponentProps<typeof ContextChip>, "className" | "render"> & {
   icon: ReactNode;
   label: string;
   tooltip?: ReactNode;
+  /** A mark after the label, such as a note glyph. */
+  trailing?: ReactNode;
 }) {
   const chip = (
     <ContextChip
@@ -49,6 +52,7 @@ export function ContextChipShell({
     >
       {icon}
       <ContextChipLabel>{label}</ContextChipLabel>
+      {trailing}
     </ContextChip>
   );
   if (!tooltip) return chip;

@@ -24,6 +24,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { removeQuestionAnswerFromComposer } from "./questionComposer";
+import { QuestionDraftNotSaved } from "./QuestionDraftNotSaved";
 import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
 import {
@@ -66,6 +67,7 @@ function StagedQuestionChip(props: {
       {...(props.answer?.status === "closed" ? { state: "unresolved" as const } : {})}
       icon={discuss ? <MessageCircleIcon /> : <CircleHelpIcon />}
       label={label.text}
+      trailing={label.note ? <NotebookTextIcon aria-hidden="true" /> : undefined}
       aria-label={`${label.text}${label.note ? ", with a note" : ""}`}
       tooltip={[`${record.questionId}: ${record.question}`, record.choice, record.note]
         .filter(Boolean)
@@ -107,6 +109,7 @@ function EditableQuestionAnswerChip(props: {
   readonly question: ThreadQuestion;
 }) {
   const { record, threadRef, question } = props;
+  const composerTarget = use(ComposerContextActionsContext).composerTarget ?? threadRef;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
     toastManager.add({
@@ -134,27 +137,36 @@ function EditableQuestionAnswerChip(props: {
         }
       : props.answer;
   const label = threadQuestionChipLabel(record, shown);
-  const choose = (next: ReadonlyArray<string>) => {
-    markQuestionEditedFromComposer(threadRef, question.id);
-    draft.choose(next);
-  };
-  const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) => {
-    markQuestionEditedFromComposer(threadRef, question.id);
-    draft.changeNotes(event.target.value, NOTE_SAVE_DELAY_MS);
-  };
+  // The card says the composer changed it only once the change saved.
+  const markOnSave = (saved: Promise<boolean>) =>
+    void saved.then((ok) => ok && markQuestionEditedFromComposer(threadRef, question.id));
+  const choose = (next: ReadonlyArray<string>) => markOnSave(draft.choose(next));
+  const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) =>
+    markOnSave(draft.changeNotes(event.target.value, NOTE_SAVE_DELAY_MS));
   if (label === null) return null;
-  const inert = status === "closed" || status === "empty";
+  const shownEmpty =
+    status !== "sent" && draft.chosenOptionIds.length === 0 && draft.notes.trim() === "";
+  const chipState = draft.failed
+    ? { state: "invalid" as const }
+    : status === "closed" || shownEmpty
+      ? { state: "unresolved" as const }
+      : {};
   const accessible = `${label.text}${label.note ? ", with a note" : ""}`;
-  const message = statusLine[status];
+  const message =
+    status === "sent" || status === "closed"
+      ? statusLine[status]
+      : shownEmpty
+        ? statusLine.empty
+        : null;
   return (
     <Popover>
       <PopoverTrigger
         render={
           <ContextChip
             kind="question"
-            {...(inert ? { state: "unresolved" as const } : {})}
+            {...chipState}
             render={<button type="button" />}
-            aria-label={`${accessible}. Show and edit the answer`}
+            aria-label={`${accessible}${draft.failed ? ", not saved" : ""}. Show and edit the answer`}
           />
         }
       >
@@ -195,18 +207,20 @@ function EditableQuestionAnswerChip(props: {
             onChange={typeNote}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground">
-              {message ?? `Edits here change the ${question.id} card too.`}
-            </p>
-            {status === "sent" ? null : (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => removeQuestionAnswerFromComposer(threadRef, question.id)}
-              >
-                Remove from message
-              </Button>
+            {draft.failed ? (
+              <QuestionDraftNotSaved questionId={question.id} onRetry={draft.retry} />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {message ?? `Edits here change the ${question.id} card too.`}
+              </p>
             )}
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
+            >
+              Remove from message
+            </Button>
           </div>
         </div>
       </PopoverPopup>

@@ -14,6 +14,7 @@ import {
 
 import {
   composerAttachmentCountWithQuestionChips,
+  type ComposerThreadTarget,
   useComposerArtifactAnswers,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -21,7 +22,7 @@ import { toastManager } from "../ui/toast";
 import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import type { questionDraftWriter, SaveQuestionDraft } from "./questionDraftWriter";
 
-const answersOf = (threadRef: ScopedThreadRef) =>
+const answersOf = (threadRef: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? [];
 
 /** What this device's composer for the thread holds per question: an answer, or an older comment. */
@@ -57,7 +58,10 @@ export function addQuestionAnswersToComposer(
 }
 
 /** Takes a question's answer out of the composer; its draft stays on the question. */
-export function removeQuestionAnswerFromComposer(threadRef: ScopedThreadRef, questionId: string) {
+export function removeQuestionAnswerFromComposer(
+  threadRef: ComposerThreadTarget,
+  questionId: string,
+) {
   const current = answersOf(threadRef);
   const next = withoutComposerQuestionAnswer(current, questionId);
   if (next.length !== current.length)

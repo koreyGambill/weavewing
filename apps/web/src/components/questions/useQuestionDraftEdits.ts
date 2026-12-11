@@ -3,20 +3,23 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionImagesWithoutMarkers } from "@weave/client-runtime/state/thread-questions";
 import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
-import { useState } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useSaveQuestionDraft } from "../../state/threadQuestions";
 import { dropQuestionNoteImages, useQuestionNoteImages } from "./questionNoteImages";
-import { questionDraftWriter, type QuestionDraft } from "./questionDraftWriter";
+import {
+  questionDraftWriter,
+  useQuestionDraftState,
+  type QuestionDraft,
+} from "./questionDraftWriter";
 
 export const NOTE_SAVE_DELAY_MS = 600;
 const NO_CHOICE: ReadonlyArray<string> = [];
 
 /**
  * One question's draft as an editor shows it, the card's or its answer chip's: the saved choice
- * and note, overlaid with this editor's edits until they save, and the calls that change them.
- * Every editor of a thread writes through its one shared writer, so the edits merge in order.
+ * and note under the thread writer's unsaved values for it, which every editor shares, and the
+ * calls that change them. `failed` says the newest values were refused; `retry` sends them again.
  */
 export function useQuestionDraftEdits(
   threadRef: ScopedThreadRef,
@@ -24,58 +27,49 @@ export function useQuestionDraftEdits(
   onRefused?: (questionId: string, reason: string) => void,
 ) {
   const saveDraft = useSaveQuestionDraft(threadRef, onRefused);
-  // Local until the server returns them, so typing and choosing never wait on a round trip.
-  const [pendingChoice, setPendingChoice] = useState<ReadonlyArray<string> | null>(null);
-  const [pendingNotes, setPendingNotes] = useState<string | null>(null);
+  const { unsaved, failed } = useQuestionDraftState(scopedThreadKey(threadRef), question.id);
   const heldImages = useQuestionNoteImages(threadRef, question.id);
-  const chosenOptionIds = pendingChoice ?? question.answer?.chosenOptionIds ?? NO_CHOICE;
-  const notes = pendingNotes ?? question.answer?.notes ?? "";
+  const chosenOptionIds = unsaved?.chosenOptionIds ?? question.answer?.chosenOptionIds ?? NO_CHOICE;
+  const notes = unsaved?.notes ?? question.answer?.notes ?? "";
   // Looked up where it is used: a writer held through the render reads as mutable to the
   // compiler, which then rebuilds every handler on each keystroke.
   const writer = () => questionDraftWriter(scopedThreadKey(threadRef));
+  /** Resolves with whether the write carrying this change saved. */
   const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
-    void writer()
-      .edit(
-        question.id,
-        {
-          chosenOptionIds: question.answer?.chosenOptionIds ?? [],
-          notes: question.answer?.notes ?? "",
-        },
-        change,
-        saveDraft,
-        delayMs,
-      )
-      .then((saved) => {
-        // A refused write keeps what was typed, so nothing the user wrote is lost.
-        if (!saved) return;
-        // A later edit keeps its own pending value; this write only clears what it carried.
-        setPendingChoice((current) => (current === change.chosenOptionIds ? null : current));
-        setPendingNotes((current) => (current === change.notes ? null : current));
-      });
-  const choose = (next: ReadonlyArray<string>) => {
-    setPendingChoice(next);
-    edit({ chosenOptionIds: next });
-  };
+    writer().edit(
+      question.id,
+      {
+        chosenOptionIds: question.answer?.chosenOptionIds ?? [],
+        notes: question.answer?.notes ?? "",
+      },
+      change,
+      saveDraft,
+      delayMs,
+    );
+  const choose = (next: ReadonlyArray<string>) => edit({ chosenOptionIds: next });
   const changeNotes = (next: string, delayMs?: number) => {
-    setPendingNotes(next);
-    edit({ notes: next }, delayMs);
+    const saved = edit({ notes: next }, delayMs);
     dropQuestionNoteImages(
       threadRef,
       question.id,
       threadQuestionImagesWithoutMarkers(question.id, heldImages, next),
     );
+    return saved;
   };
   const flushNote = () => void writer().flush(question.id, saveDraft);
+  const retry = () => void writer().flush(question.id, saveDraft);
   return {
     chosenOptionIds,
     notes,
-    pendingNotes,
+    pendingNotes: unsaved?.notes ?? null,
+    failed,
     heldImages,
     saveDraft,
     writer,
     choose,
     changeNotes,
     flushNote,
+    retry,
   };
 }
 

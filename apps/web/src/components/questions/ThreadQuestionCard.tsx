@@ -33,6 +33,7 @@ import { ComposerImageThumbnail } from "../chat/ComposerImageThumbnail";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { QuestionDraftNotSaved } from "./QuestionDraftNotSaved";
 import { QuestionNoteBox } from "./QuestionNoteBox";
 import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
@@ -166,6 +167,8 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     choose: chooseDraft,
     changeNotes: changeDraftNotes,
     flushNote,
+    failed,
+    retry,
   } = useQuestionDraftEdits(threadRef, question, (id, reason) =>
     toastManager.add({
       type: "error",
@@ -388,7 +391,9 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {actions}
           {replacesLink}
           {carryNoteButton}
-          {closed ? null : editedFromComposer ? (
+          {closed ? null : failed ? (
+            <QuestionDraftNotSaved questionId={question.id} onRetry={retry} />
+          ) : editedFromComposer ? (
             <span role="status" className="text-xs text-muted-foreground">
               Updated from the composer
             </span>

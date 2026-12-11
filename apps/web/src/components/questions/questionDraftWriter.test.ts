@@ -143,4 +143,91 @@ describe("question draft writer", () => {
     await writer.flushAll(save);
     expect(sent.map(([, draft]) => draft.chosenOptionIds)).toEqual([["b"], ["c"]]);
   });
+
+  describe("one unsaved state that every editor of a question shares", () => {
+    it("keeps a card edit and a popover edit made before the first save returns", async () => {
+      const writer = createQuestionDraftWriter<number>(manualTimers());
+      const { sent, save, started, release } = recordingSave(new Set(["Q1"]));
+
+      // The card picks while its save is held; the popover, still showing the saved answer,
+      // then types a note. Both editors pass the same stale saved draft.
+      void writer.edit("Q1", saved, { chosenOptionIds: ["a", "b"] }, save);
+      await started("Q1").promise;
+      void writer.edit("Q1", saved, { notes: "from the popover" }, save);
+      expect(writer.state("Q1").unsaved).toEqual({
+        chosenOptionIds: ["a", "b"],
+        notes: "from the popover",
+      });
+      release("Q1");
+      await writer.flushAll(save);
+
+      expect(sent.at(-1)).toEqual([
+        "Q1",
+        { chosenOptionIds: ["a", "b"], notes: "from the popover" },
+      ]);
+      expect(writer.state("Q1")).toEqual({ unsaved: null, failed: false });
+    });
+
+    it("shows a refused save to every editor and converges when another editor edits", async () => {
+      const changes: Array<[string, unknown]> = [];
+      const writer = createQuestionDraftWriter<number>(manualTimers(), (id, state) =>
+        changes.push([id, state]),
+      );
+      let refuse = true;
+      const sent: QuestionDraft[] = [];
+      const save = async (_id: string, draft: QuestionDraft) => {
+        sent.push(draft);
+        return refuse ? null : sent.length;
+      };
+
+      expect(await writer.edit("Q1", saved, { chosenOptionIds: ["b"] }, save)).toBe(false);
+      expect(writer.state("Q1")).toEqual({
+        unsaved: { chosenOptionIds: ["b"], notes: "" },
+        failed: true,
+      });
+      expect(changes.at(-1)).toEqual(["Q1", writer.state("Q1")]);
+
+      refuse = false;
+      expect(await writer.edit("Q1", saved, { notes: "other editor" }, save)).toBe(true);
+      expect(sent.at(-1)).toEqual({ chosenOptionIds: ["b"], notes: "other editor" });
+      expect(writer.state("Q1")).toEqual({ unsaved: null, failed: false });
+    });
+
+    it("retries a refused save on flush", async () => {
+      const writer = createQuestionDraftWriter<number>(manualTimers());
+      let refuse = true;
+      const sent: QuestionDraft[] = [];
+      const save = async (_id: string, draft: QuestionDraft) => {
+        sent.push(draft);
+        return refuse ? null : sent.length;
+      };
+      await writer.edit("Q1", saved, { notes: "kept" }, save);
+      expect(await writer.flush("Q1", save)).toBeNull();
+
+      refuse = false;
+      expect(await writer.flush("Q1", save)).toEqual({ saved: 3 });
+      expect(sent.at(-1)).toEqual({ chosenOptionIds: ["a"], notes: "kept" });
+      expect(writer.state("Q1").failed).toBe(false);
+    });
+
+    it("lets only the response to the newest edit clear the unsaved note", async () => {
+      const timers = manualTimers();
+      const writer = createQuestionDraftWriter<number>(timers);
+      const { save, started, release } = recordingSave(new Set(["Q1"]));
+
+      void writer.edit("Q1", saved, { notes: "a" }, save, 600);
+      void writer.edit("Q1", saved, { notes: "ab" }, save, 600);
+      timers.fireAll();
+      await started("Q1").promise;
+      // "ab" is in flight when the user deletes back to "a", the value an earlier write held.
+      void writer.edit("Q1", saved, { notes: "a" }, save, 600);
+      release("Q1");
+      await Promise.resolve();
+      await writer.flush("Q1", save);
+
+      // The "ab" response came back between; the field never read "ab" again.
+      expect(writer.state("Q1").unsaved).toBeNull();
+      expect(writer.pending("Q1")).toBeNull();
+    });
+  });
 });

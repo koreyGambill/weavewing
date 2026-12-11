@@ -787,6 +787,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     },
     threadRef: routeThreadRef,
+    composerTarget: composerDraftTarget,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     expandImage: previewDraftImage,
