@@ -238,6 +238,20 @@ export const splitTests = (tests: Iterable<string>) => {
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
+// Tests the import scan cannot select for a change. The agent context budget reads
+// files other than the ones beside it. Migrations.ts has more importing tests than
+// IMPORTING_TEST_LIMIT, so a migration change would otherwise leave to CI these
+// two, which migrate to the latest migration.
+const MIGRATION = /^apps\/server\/src\/persistence\/Migrations(?:\.ts$|\/)/;
+export const unscannedTests = (files: ReadonlyArray<string>, affected: ReadonlyArray<string>) => [
+  ...(affected.includes("weave") ? ["apps/server/src/provider/AgentContextBudget.test.ts"] : []),
+  ...(files.some((file) => MIGRATION.test(file))
+    ? [
+        "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
+        "apps/server/scripts/migrate-dev-db.test.ts",
+      ]
+    : []),
+];
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A flag wins over its environment variable; either must be a positive integer.
@@ -415,8 +429,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     catch: (error) => `check:changed: import scan failed: ${String(error)}`,
   });
   for (const test of importers.tests) tests.add(test);
-  // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("weave")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  for (const test of unscannedTests(files, affected)) tests.add(test);
   const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the

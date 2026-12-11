@@ -221,8 +221,10 @@ of the affected packages and their dependents, the test files beside the changed
 test files that import or mock a changed module (deleted and renamed ones included) or sit beside a
 module that does, directly or through a package entry such as `@weave/contracts`. A changed module
 or entry that would select more than 30 tests is left to CI, and the summary names it. It also
-runs the checks that read other files: the agent context budget when the server is affected, and
-React Compiler coverage for only the changed web and mobile files. It maps
+runs the checks that read other files: the agent context budget when the server is affected, the
+tests that migrate to the latest migration (`reconcileV2PreviewMigration.test.ts` and
+`migrate-dev-db.test.ts`) when a migration or the migration registry changes, and React Compiler
+coverage for only the changed web and mobile files. It maps
 files to packages with [ci-changes.cjs](../../.github/scripts/ci-changes.cjs), as CI does. It
 compares against the closest merge base with any remote's `main`, so a fork whose `main` lags
 upstream still compares against upstream, or with a ref you pass. It gates a landing; the full

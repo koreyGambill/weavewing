@@ -23,6 +23,7 @@ import {
   runSteps,
   splitTests,
   summarizeTypecheck,
+  unscannedTests,
   type Step,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
@@ -155,6 +156,23 @@ describe("check:changed", () => {
         ],
       },
     );
+  });
+
+  it("runs the tests that migrate to the latest migration when a migration changes", () => {
+    const migrationTests = [
+      "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
+      "apps/server/scripts/migrate-dev-db.test.ts",
+    ];
+    for (const file of [
+      "apps/server/src/persistence/Migrations.ts",
+      "apps/server/src/persistence/Migrations/142_ConnectionAttempts.ts",
+    ]) {
+      assert.deepStrictEqual(unscannedTests([file], []), migrationTests);
+    }
+    assert.deepStrictEqual(unscannedTests(["apps/server/src/persistence/Sqlite.ts"], []), []);
+    for (const test of migrationTests) {
+      assert.isTrue(NodeFS.existsSync(NodePath.join(import.meta.dirname, "..", test)), test);
+    }
   });
 
   it("hides brand suggestions but keeps the error that failed the typecheck step", () => {
