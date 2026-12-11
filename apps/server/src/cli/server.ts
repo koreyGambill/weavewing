@@ -1,4 +1,5 @@
 import * as HostProcess from "@weave/shared/HostProcess";
+import { CLI_COMMAND_NAME } from "@weave/shared/releaseIdentity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -53,25 +54,30 @@ const runServerCommand = Effect.fn("server.runServerCommand")(function* (
   );
 });
 
+/** Whether the default command's word names a directory to start in rather than a command. */
+export const isServerDirectoryArgument = Effect.fn("server.isServerDirectoryArgument")(function* (
+  word: string,
+) {
+  const cwd = word.trim();
+  const fs = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcess.Platform;
+  const explicitPath =
+    cwd === "." ||
+    cwd === ".." ||
+    cwd === "~" ||
+    /[/\\]/.test(cwd) ||
+    (platform === "win32" && /^[a-z]:/i.test(cwd));
+  return explicitPath || ((yield* fs.exists(cwd)) && (yield* fs.stat(cwd)).type === "Directory");
+});
+
 export const runDefaultServerCommand = Effect.fn("server.runDefaultServerCommand")(function* (
   flags: CliServerFlags,
 ) {
-  if (Option.isSome(flags.cwd)) {
-    const cwd = flags.cwd.value.trim();
-    const fs = yield* FileSystem.FileSystem;
-    const platform = yield* HostProcess.Platform;
-    const explicitPath =
-      cwd === "." ||
-      cwd === ".." ||
-      cwd === "~" ||
-      /[/\\]/.test(cwd) ||
-      (platform === "win32" && /^[a-z]:/i.test(cwd));
-    if (!explicitPath && (!(yield* fs.exists(cwd)) || (yield* fs.stat(cwd)).type !== "Directory")) {
-      return yield* new CliError.UserError({
-        cause: cwd,
-        userMessage: `Unknown command ${yield* encodeCommand(cwd)}. Use "weave --help" for commands or an explicit path such as "weave ./my-project" for a new directory.`,
-      });
-    }
+  if (Option.isSome(flags.cwd) && !(yield* isServerDirectoryArgument(flags.cwd.value))) {
+    return yield* new CliError.UserError({
+      cause: flags.cwd.value.trim(),
+      userMessage: `Unknown command ${yield* encodeCommand(flags.cwd.value.trim())}. Use "${CLI_COMMAND_NAME} --help" for commands or an explicit path such as "${CLI_COMMAND_NAME} ./my-project" for a new directory.`,
+    });
   }
   return yield* runServerCommand(flags, { rejectRunningServer: true });
 });

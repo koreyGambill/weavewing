@@ -97,7 +97,7 @@ const read = Command.make("read", {
   ),
 }).pipe(
   Command.withDescription(
-    "Read up to 10 posts, newest first. For example, weave channel read builds --limit 5.",
+    "Read up to 10 posts, newest first. For example, weavewing channel read builds --limit 5.",
   ),
   Command.withHandler((flags) =>
     withThreadTools(
@@ -194,7 +194,7 @@ const post = Command.make("post", {
   ),
 }).pipe(
   Command.withDescription(
-    'Post a report, creating the feed if needed. For example, weave channel post builds --title "Build finished" --outcome ok.',
+    'Post a report, creating the feed if needed. For example, weavewing channel post builds --title "Build finished" --outcome ok.',
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {

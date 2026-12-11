@@ -188,14 +188,15 @@ you save.
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a
 quiet channel costs nothing, and the script stays outside Weavewing and ends with
-`weave channel post`. For example, a cron job can post only when a repository's pull requests
-change:
+`weavewing channel post`, which exits with an error when the post fails or the installed
+version has no such command. For example, a cron job can post only when a repository's pull
+requests change:
 
 ```sh
 gh pr list --repo acme/app --json number,title,url > /tmp/prs.new
 cmp -s /tmp/prs.new /tmp/prs.json && exit 0
 mv /tmp/prs.new /tmp/prs.json
-weave channel post app-watch --title "acme/app pull requests changed" \
+weavewing channel post app-watch --title "acme/app pull requests changed" \
   --body-file /tmp/prs.json --link https://github.com/acme/app/pulls
 ```
 

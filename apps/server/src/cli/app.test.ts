@@ -21,7 +21,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
-import { makeCli } from "../binCli.ts";
+import { makeCli, runCliArgs } from "../binCli.ts";
 import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
 
 const liveProcess = Effect.acquireRelease(
@@ -179,6 +179,31 @@ describe("weave server command safety", () => {
         }
       }),
     ),
+  );
+
+  it.effect("fails an unknown command word even when help is asked for", () =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        runCliArgs(args).pipe(
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+      const nested = yield* run(["channel", "nope", "--help"]).pipe(Effect.flip);
+      expect(nested).toMatchObject({
+        _tag: "ShowHelp",
+        errors: [{ _tag: "UnknownSubcommand", subcommand: "nope" }],
+      });
+      expect(String(yield* run(["nope", "-h"]).pipe(Effect.flip))).toContain(
+        'Unknown command "nope"',
+      );
+      expect(yield* run(["nope", "post", "--help"]).pipe(Effect.flip)).toMatchObject({
+        _tag: "ShowHelp",
+      });
+      yield* run(["--help"]);
+      yield* run(["channel", "--help"]);
+      yield* run(["channel", "post", "--help"]);
+      expect((yield* TestConsole.logLines).join("\n")).toContain("weavewing channel post");
+    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
   );
 
   it.effect("does not offer auto-bootstrap in serve help, since serve never bootstraps", () =>

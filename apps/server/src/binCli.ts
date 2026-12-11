@@ -22,7 +22,12 @@ import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { channelCommand } from "./cli/channel.ts";
-import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
+import {
+  isServerDirectoryArgument,
+  runDefaultServerCommand,
+  serveCommand,
+  startCommand,
+} from "./cli/server.ts";
 import { updateCommand } from "./cli/update.ts";
 import {
   confirmCliInstall,
@@ -98,6 +103,37 @@ export const makeCli = () =>
 
 export const cli = makeCli();
 
+const HELP_FLAGS = new Set(["--help", "-h"]);
+
+/**
+ * The CLI framework answers `--help` before it reports an unknown subcommand, so `weavewing typo
+ * --help` would print help and exit 0. Dropping the help flag after an unknown word lets that word
+ * fail the command, so a script calling a command this version lacks sees an error.
+ */
+const resolveCliArgs = Effect.fn("cli.resolveCliArgs")(function* (args: ReadonlyArray<string>) {
+  const end = args.indexOf("--");
+  const head = end === -1 ? args : args.slice(0, end);
+  if (!head.some((arg) => HELP_FLAGS.has(arg))) return args;
+  let command: Command.Command.Any = cli;
+  for (const word of head) {
+    if (word.startsWith("-")) break;
+    const subcommands = command.subcommands.flatMap((group) => group.commands);
+    const next = subcommands.find((sub) => sub.name === word || sub.alias === word);
+    if (next !== undefined) {
+      command = next;
+      continue;
+    }
+    if (subcommands.length === 0) break;
+    if (command === cli && (yield* isServerDirectoryArgument(word))) break;
+    return args.filter((arg, index) => (end !== -1 && index >= end) || !HELP_FLAGS.has(arg));
+  }
+  return args;
+});
+
+/** Runs the CLI for these arguments, as the `weavewing` command does for its own. */
+export const runCliArgs = (args: ReadonlyArray<string>) =>
+  resolveCliArgs(args).pipe(Effect.flatMap(Command.runWith(cli, { version: packageJson.version })));
+
 export function runCli() {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
@@ -112,7 +148,7 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? Command.run(cli, { version: packageJson.version })
+        ? runCliArgs(process.argv.slice(2))
         : Effect.sync(() => {
             process.exitCode = 130;
           }),
