@@ -1,7 +1,9 @@
 import { ProviderDriverKind } from "@weave/contracts";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 import { render } from "../../../test/render";
 import { providerClients } from "./providerDriverMeta";
@@ -196,6 +198,7 @@ it.each([
 ] as const)(
   "explains the $name setting, recommends a value and opens its tradeoffs under Why",
   async ({ driver, role, name, explains, recommended, why }) => {
+    await page.viewport(1280, 800);
     await using screen = await render(<SettingsPageForm driver={driver} />);
     const field = screen.getByRole(role, { name });
     await expect.element(field).toHaveAccessibleDescription(expect.stringContaining(explains));
@@ -207,9 +210,17 @@ it.each([
     expect(whyButton.textContent).toBe("Why");
     expect(whyButton.getAttribute("aria-expanded")).toBe("false");
     expect(help.textContent).not.toContain(why);
+    // A disclosure, not plain text: it carries a chevron before it is hovered.
+    expect(whyButton.querySelector("svg")).not.toBeNull();
+    const row = field.element().closest<HTMLElement>('[data-slot="settings-row"]')!;
+    const controlOffset = () =>
+      field.element().getBoundingClientRect().top - row.getBoundingClientRect().top;
+    const controlTop = controlOffset();
 
     await userEvent.click(whyButton);
     await expect.element(whyButton).toHaveAttribute("aria-expanded", "true");
+    // The control stays where it was, rather than recentring on the taller row.
+    expect(controlOffset()).toBe(controlTop);
     expect(
       document.getElementById(whyButton.getAttribute("aria-controls")!)?.textContent,
     ).toContain(why);

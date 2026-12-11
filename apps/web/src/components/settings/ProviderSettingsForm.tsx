@@ -13,7 +13,7 @@ import {
   type ProviderSettingsFormSchemaAnnotation,
   type SecretReference,
 } from "@weave/contracts";
-import { PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { Button, InlineButton } from "../ui/button";
@@ -762,12 +762,15 @@ function ProviderSettingsFieldHelp({
           {recommended !== undefined ? <span>Recommended: {recommended}</span> : null}
           {field.why ? (
             <InlineButton
-              tone="muted"
               aria-expanded={whyOpen}
               aria-controls={whyId}
               onClick={() => setWhyOpen((open) => !open)}
             >
               Why
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("size-3 transition-transform", whyOpen && "rotate-180")}
+              />
             </InlineButton>
           ) : null}
         </span>
@@ -958,6 +961,8 @@ function ProviderSettingsFieldRow({
           hasHelp ? <ProviderSettingsFieldHelp field={field} id={descriptionId} /> : undefined
         }
         control={control}
+        // Opening Why grows the row; a centred control would move away from the pointer.
+        alignControl={field.why ? "start" : "center"}
         managed={managedReason}
       />
     );
