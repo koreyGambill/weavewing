@@ -111,7 +111,7 @@ import {
   CalendarPlusIcon,
   ExternalLinkIcon,
 } from "lucide-react";
-import { dispatchMenuAction } from "../shortcuts/dispatcher";
+import { dispatchMenuAction, hasMenuAction } from "../shortcuts/dispatcher";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -2316,7 +2316,11 @@ function OpenCommandPaletteDialog(props: {
       run: async () => toggleTrackAnswer(trackDraftTarget),
     });
   }
-  if (activeThread !== null) {
+  if (
+    activeThread !== null &&
+    activeThreadServerConfig?.environment.capabilities.scheduledMessages === true &&
+    hasMenuAction("composer.sendLater")
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:send-later",
@@ -2324,7 +2328,6 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["schedule", "message", "later", "delay"],
       icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "composer.sendLater",
-      // The composer opens its picker; a thread whose composer cannot schedule ignores it.
       run: async () => dispatchMenuAction("composer.sendLater"),
     });
   }

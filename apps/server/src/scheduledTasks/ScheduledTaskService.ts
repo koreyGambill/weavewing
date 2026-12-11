@@ -68,6 +68,7 @@ import * as Effect from "effect/Effect";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -79,6 +80,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import { releaseClaimedAttachments } from "../orchestration-v2/AttachmentClaims.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -657,6 +665,35 @@ export const layer = Layer.effect(
     const providerInstances = yield* Effect.serviceOption(
       ProviderInstanceRegistry.ProviderInstanceRegistry,
     );
+    const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const releaseMessageAttachments = (
+      threadId: ThreadId | null,
+      message: ScheduledTaskMessage | undefined,
+    ) => {
+      if (
+        threadId === null ||
+        message === undefined ||
+        message.attachments.length === 0 ||
+        Option.isNone(serverConfig) ||
+        Option.isNone(fileSystem)
+      ) {
+        return Effect.void;
+      }
+      const ownSegment = toSafeThreadAttachmentSegment(threadId);
+      if (ownSegment === null) return Effect.void;
+      const paths = message.attachments.flatMap((attachment) => {
+        if (parseThreadSegmentFromAttachmentId(attachment.id) !== ownSegment) return [];
+        const path = resolveAttachmentPath({
+          attachmentsDir: serverConfig.value.attachmentsDir,
+          attachment,
+        });
+        return path === null ? [] : [path];
+      });
+      return releaseClaimedAttachments(paths).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+      );
+    };
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -2486,7 +2523,8 @@ export const layer = Layer.effect(
       if (
         existingTask !== null &&
         ((existingTask.wake === true) !== asWake ||
-          (existingTask.message === undefined) !== (message === undefined))
+          (existingTask.message === undefined) !== (message === undefined) ||
+          (existingTask.message !== undefined && input.id !== undefined))
       ) {
         return yield* taskError(
           existingTask.message !== undefined
@@ -2497,7 +2535,16 @@ export const layer = Layer.effect(
           { taskId: id },
         );
       }
+      if (existingTask !== null && existingTask.message !== undefined) {
+        return { task: existingTask };
+      }
       if (message !== undefined) {
+        if (
+          (input.createdBy !== undefined && input.createdBy !== "user") ||
+          input.creationSource === "mcp"
+        ) {
+          return yield* taskError("Only the user can schedule a message.", { taskId: id });
+        }
         if (options?.wake === true || input.schedule.type !== "once") {
           return yield* taskError("A message is scheduled for one time.", { taskId: id });
         }
@@ -2794,6 +2841,22 @@ export const layer = Layer.effect(
           { taskId: id },
         );
       }
+      if (
+        task.message !== undefined &&
+        task.threadId !== null &&
+        task.message.attachments.length > 0
+      ) {
+        const ownSegment = toSafeThreadAttachmentSegment(task.threadId);
+        const foreign = task.message.attachments.some((attachment) => {
+          const segment = parseThreadSegmentFromAttachmentId(attachment.id);
+          return segment !== null && segment !== ownSegment;
+        });
+        if (foreign) {
+          return yield* taskError("A scheduled message's files must belong to its thread.", {
+            taskId: id,
+          });
+        }
+      }
       // A replayed set_wake can move a wake's time, so the floor holds for any new schedule.
       if (task.wake === true && !scheduleUnchanged && task.schedule.type === "once") {
         const leadMs = Date.parse(task.schedule.runAt) - DateTime.toEpochMillis(yield* localNow);
@@ -3012,18 +3075,19 @@ export const layer = Layer.effect(
       "ScheduledTaskService.delete",
     )(function* (input) {
       // Read and delete together, so a message that starts sending is not also handed back.
-      const messageJson = yield* sql
+      const deleted = yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const [row] = yield* sql<{
+              readonly thread_id: ThreadId | null;
               readonly message_json: string | null;
               readonly last_run_status: string;
-            }>`SELECT message_json, last_run_status FROM scheduled_tasks WHERE task_id = ${input.id}`;
+            }>`SELECT thread_id, message_json, last_run_status FROM scheduled_tasks WHERE task_id = ${input.id}`;
             if (row?.message_json != null && row.last_run_status === "running") {
               return yield* taskError("This message is sending now.", { taskId: input.id });
             }
             yield* deleteRow(input.id);
-            return row?.message_json ?? null;
+            return { threadId: row?.thread_id ?? null, messageJson: row?.message_json ?? null };
           }),
         )
         .pipe(
@@ -3036,9 +3100,12 @@ export const layer = Layer.effect(
       yield* forgetWebhookTask(input.id);
       yield* notifyChanged;
       const message =
-        messageJson === null
+        deleted.messageJson === null
           ? undefined
-          : yield* decodeMessageJson(messageJson).pipe(Effect.option);
+          : yield* decodeMessageJson(deleted.messageJson).pipe(Effect.option);
+      if (message !== undefined && Option.isSome(message)) {
+        yield* releaseMessageAttachments(deleted.threadId, message.value);
+      }
       return {
         id: input.id,
         ...(message === undefined || Option.isNone(message) ? {} : { message: message.value }),
@@ -3057,8 +3124,11 @@ export const layer = Layer.effect(
             DELETE FROM scheduled_task_webhook_deliveries
             WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
           `;
-            return yield* sql<{ task_id: ScheduledTaskId }>`
-            DELETE FROM scheduled_tasks WHERE thread_id = ${threadId} RETURNING task_id
+            return yield* sql<{
+              readonly task_id: ScheduledTaskId;
+              readonly message_json: string | null;
+            }>`
+            DELETE FROM scheduled_tasks WHERE thread_id = ${threadId} RETURNING task_id, message_json
           `;
           }),
         )
@@ -3067,9 +3137,25 @@ export const layer = Layer.effect(
             taskError("Could not delete thread's schedule tasks.", { cause }),
           ),
         );
-      yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
-        discard: true,
-      });
+      yield* Effect.forEach(
+        removed,
+        ({ task_id, message_json }) =>
+          forgetWebhookTask(task_id).pipe(
+            Effect.andThen(
+              message_json === null
+                ? Effect.void
+                : decodeMessageJson(message_json).pipe(
+                    Effect.option,
+                    Effect.flatMap((decoded) =>
+                      Option.isSome(decoded)
+                        ? releaseMessageAttachments(threadId, decoded.value)
+                        : Effect.void,
+                    ),
+                  ),
+            ),
+          ),
+        { discard: true },
+      );
       if (removed.length > 0) yield* notifyChanged;
     });
 

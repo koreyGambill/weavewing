@@ -15,9 +15,11 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput } from "@weave/contracts";
+import { ChatAttachmentId, ScheduledTaskUpsertInput } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -25,6 +27,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -326,6 +330,50 @@ it.effect("hands a scheduled message back on delete, sends it now, and refuses e
         Effect.flip,
       );
       expect(edit.message).toContain("scheduled message");
+      const editWithMessage = yield* decode({
+        ...input,
+        id: second.task.id,
+        schedule: sendLater,
+        message: scheduledMessage,
+      }).pipe(
+        Effect.flatMap((decoded) => service.upsert(decoded)),
+        Effect.flip,
+      );
+      expect(editWithMessage.message).toContain("scheduled message");
+      const byAgent = yield* decode({
+        ...input,
+        commandId: "agent-message",
+        schedule: sendLater,
+        createdBy: "agent",
+        creationSource: "mcp",
+        message: scheduledMessage,
+      }).pipe(
+        Effect.flatMap((decoded) => service.upsert(decoded)),
+        Effect.flip,
+      );
+      expect(byAgent.message).toContain("Only the user");
+      const foreignAttachmentId = createAttachmentId("thread:other", ".txt")!;
+      const foreignFile = yield* decode({
+        ...input,
+        commandId: "foreign-file",
+        schedule: sendLater,
+        message: {
+          text: "Read another thread's file",
+          attachments: [
+            {
+              type: "file",
+              id: ChatAttachmentId.make(foreignAttachmentId),
+              name: "secret.txt",
+              mimeType: "text/plain",
+              sizeBytes: 6,
+            },
+          ],
+        },
+      }).pipe(
+        Effect.flatMap((decoded) => service.upsert(decoded)),
+        Effect.flip,
+      );
+      expect(foreignFile.message).toContain("belong to its thread");
       expect(
         yield* decode({
           ...input,
@@ -350,6 +398,102 @@ it.effect("hands a scheduled message back on delete, sends it now, and refuses e
       expect(agentRun.message).toContain("wake");
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "keeps a failed scheduled message visible until retried and releases claimed files on delete",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      const stageClaimed = (name: string) =>
+        Effect.gen(function* () {
+          const attachment = {
+            type: "file" as const,
+            id: ChatAttachmentId.make(createAttachmentId(input.threadId, ".txt")!),
+            name,
+            mimeType: "text/plain",
+            sizeBytes: 5,
+          };
+          const filePath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment,
+          })!;
+          yield* fs.writeFileString(filePath, "hello");
+          yield* fs.writeFileString(`${filePath}.txt`, "hello");
+          return { attachment, filePath };
+        });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const failedFile = yield* stageClaimed("retry.txt");
+        yield* Ref.set(f.sendFails, true);
+        const { task: failing } = yield* service.upsert(
+          yield* decode({
+            ...input,
+            commandId: "failed-send",
+            schedule: sendLater,
+            message: { text: "Try later", attachments: [failedFile.attachment] },
+          }),
+        );
+        yield* TestClock.adjust("5 minutes");
+        yield* f.tick;
+        const summaries = Option.getOrThrow(
+          yield* service.subscribeSummaries().pipe(Stream.runHead),
+        );
+        expect(summaries.tasks).toEqual([
+          expect.objectContaining({
+            id: failing.id,
+            nextRunAt: null,
+            wakeError: expect.any(String),
+            message: { preview: "Try later", attachmentCount: 1 },
+          }),
+        ]);
+        expect(yield* fs.exists(failedFile.filePath)).toBe(true);
+
+        yield* Ref.set(f.sendFails, false);
+        yield* service.runNow({ id: failing.id });
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+        expect((yield* service.list()).tasks).toEqual([]);
+        expect(yield* fs.exists(failedFile.filePath)).toBe(true);
+
+        const cancelledFile = yield* stageClaimed("cancel.txt");
+        const { task: cancelled } = yield* service.upsert(
+          yield* decode({
+            ...input,
+            commandId: "cancel-me",
+            schedule: { type: "once", runAt: "1970-01-01T00:15:00Z" },
+            message: { text: "Cancel me", attachments: [cancelledFile.attachment] },
+          }),
+        );
+        yield* service.delete({ id: cancelled.id });
+        expect(yield* fs.exists(cancelledFile.filePath)).toBe(false);
+        expect(yield* fs.exists(`${cancelledFile.filePath}.txt`)).toBe(false);
+
+        const threadDeletedFile = yield* stageClaimed("thread-delete.txt");
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            commandId: "thread-delete",
+            schedule: { type: "once", runAt: "1970-01-01T00:15:00Z" },
+            message: { text: "Gone with thread", attachments: [threadDeletedFile.attachment] },
+          }),
+        );
+        yield* service.deleteForThread(ThreadId.make(input.threadId));
+        expect(yield* fs.exists(threadDeletedFile.filePath)).toBe(false);
+        expect(yield* fs.exists(`${threadDeletedFile.filePath}.txt`)).toBe(false);
+      }).pipe(Effect.provide(f.layer));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          ServerConfig.layerTest(process.cwd(), { prefix: "weave-scheduled-msg-" }).pipe(
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
+    ),
 );
 
 it.effect("keeps a wake a single run in its thread and lets no client make or reshape one", () =>

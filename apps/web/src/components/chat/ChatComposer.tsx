@@ -2507,7 +2507,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openSendLaterStable = useStableCallback(openSendLater);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the Send later shortcut and palette action while this composer is mounted
   useEffect(() => {
-    if (backgroundThread || onSendLater === undefined) return;
+    if (backgroundThread || onSendLater === undefined || isSendBusy) return;
     const stopShortcut = registerCommands(
       { "composer.sendLater": () => openSendLaterStable() },
       { capture: true },
@@ -2517,7 +2517,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       stopShortcut();
       stopAction();
     };
-  }, [backgroundThread, onSendLater, openSendLaterStable]);
+  }, [backgroundThread, isSendBusy, onSendLater, openSendLaterStable]);
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     if (event.shiftKey && openSendLater()) return;

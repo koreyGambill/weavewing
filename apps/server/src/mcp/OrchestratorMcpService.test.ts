@@ -6413,7 +6413,12 @@ describe("OrchestratorMcpService wakes", () => {
       const pending = stored("wake:pending", { title: "Check the deploy" });
       const fired = stored("wake:fired", { nextRunAt: null, lastRunStatus: "failed" });
       const elsewhere = stored("wake:elsewhere", { threadId: ThreadId.make("thread:other") });
-      const { result } = yield* run([pending, fired, elsewhere], (mcp) =>
+      const userMessage = stored("msg:user", {
+        title: "Scheduled message",
+        prompt: "Secret user note",
+        message: { text: "Secret user note", attachments: [] },
+      });
+      const { result } = yield* run([pending, fired, elsewhere, userMessage], (mcp) =>
         Effect.all([
           mcp.setWake(scope, { prompt: "Merge after review", at: "2026-12-10T15:00:00Z" }),
           mcp.cancelWake(scope, { wakeId: ScheduledTaskId.make("wake:typo") }).pipe(Effect.flip),
@@ -6430,6 +6435,8 @@ describe("OrchestratorMcpService wakes", () => {
       );
       assert.include(refused.message, fired.id);
       assert.notInclude(refused.message, elsewhere.id);
+      assert.notInclude(refused.message, userMessage.id);
+      assert.notInclude(refused.message, "Secret user note");
     }),
   );
 
@@ -6438,20 +6445,29 @@ describe("OrchestratorMcpService wakes", () => {
       const first = stored("wake:first", {});
       const second = stored("wake:second", {});
       const elsewhere = stored("wake:elsewhere", { threadId: ThreadId.make("thread:other") });
+      const userMessage = stored("msg:user", {
+        title: "Scheduled message",
+        prompt: "Private message",
+        message: { text: "Private message", attachments: [] },
+      });
       const rule = stored("rule", {
         schedule: { type: "interval", everyMs: 3_600_000 },
         wake: undefined,
       });
-      const { result, tasks } = yield* run([first, second, elsewhere, rule], (mcp) =>
+      const { result, tasks } = yield* run([first, second, elsewhere, userMessage, rule], (mcp) =>
         Effect.gen(function* () {
           const listed = yield* mcp.listScheduledTasks(scope, {});
           const one = yield* mcp.cancelWake(scope, { wakeId: first.id });
           const foreign = yield* mcp.cancelWake(scope, { wakeId: elsewhere.id }).pipe(Effect.flip);
+          const ownMessage = yield* mcp
+            .cancelWake(scope, { wakeId: userMessage.id })
+            .pipe(Effect.flip);
           const rest = yield* mcp.cancelWake(scope, {});
           return {
             listed: listed.tasks.map((task) => task.scheduledTaskId),
             one: one.cancelled,
             foreign: foreign.code,
+            ownMessage: ownMessage.code,
             rest: rest.cancelled,
           };
         }),
@@ -6460,11 +6476,12 @@ describe("OrchestratorMcpService wakes", () => {
         listed: [rule.id],
         one: [first.id],
         foreign: "task_not_found",
+        ownMessage: "task_not_found",
         rest: [second.id],
       });
       assert.deepEqual(
         tasks.map((task) => task.id),
-        [elsewhere.id, rule.id],
+        [elsewhere.id, userMessage.id, rule.id],
       );
     }),
   );

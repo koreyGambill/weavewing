@@ -9,8 +9,14 @@ import {
   CommandId,
   EventId,
   MessageId,
+  ProjectId,
+  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  type ScheduledTask,
+  ScheduledTaskError,
+  ScheduledTaskId,
+  type ScheduledTaskUpsertInput,
   ThreadId,
   TurnItemId,
   ComposerContextId,
@@ -37,8 +43,9 @@ import {
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorDispatchError,
 } from "./Orchestrator.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { dispatchCommand } from "./ThreadMessageIntake.ts";
+import { dispatchCommand, upsertScheduledTask } from "./ThreadMessageIntake.ts";
 import type { DiscussNote } from "../threadWorkspace/questionDelivery.ts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 
@@ -698,4 +705,212 @@ it.effect("logs only the kind and id of unavailable references, never message te
     ]);
     expect(JSON.stringify(warnings)).not.toContain("Secret");
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "claims scheduled message uploads, releases them on failure or replay, and refuses other threads' files",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
+      const threadId = ThreadId.make("thread-scheduled-intake");
+      const otherThreadId = ThreadId.make("thread-other-intake");
+
+      const pendingId = ChatAttachmentId.make(createPendingAttachmentId(".txt"));
+      const pendingAttachment = {
+        type: "file" as const,
+        id: pendingId,
+        name: "plan.txt",
+        mimeType: "text/plain",
+        sizeBytes: 4,
+      };
+      const pendingPath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: pendingAttachment,
+      })!;
+      NodeFS.writeFileSync(pendingPath, "plan");
+
+      const foreignId = ChatAttachmentId.make(createAttachmentId(otherThreadId, ".txt")!);
+      const foreignAttachment = {
+        type: "file" as const,
+        id: foreignId,
+        name: "secret.txt",
+        mimeType: "text/plain",
+        sizeBytes: 6,
+      };
+      const foreignPath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: foreignAttachment,
+      })!;
+      NodeFS.writeFileSync(foreignPath, "secret");
+
+      const baseUpsert = (
+        overrides: Partial<ScheduledTaskUpsertInput>,
+      ): ScheduledTaskUpsertInput => ({
+        commandId: CommandId.make("cmd-sched-1"),
+        title: "Scheduled message",
+        prompt: "Scheduled message",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-12-12T10:00:00.000Z" },
+        projectId: ProjectId.make("project-1"),
+        threadId,
+        threadMode: "continue",
+        workspaceStrategy: { type: "root" },
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        ...overrides,
+      });
+
+      const captured: ScheduledTaskUpsertInput[] = [];
+      let failUpsert = false;
+      let storedTask: ScheduledTask | null = null;
+      const mockScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+        upsert: (input) =>
+          Effect.gen(function* () {
+            captured.push(input);
+            if (failUpsert) {
+              return yield* new ScheduledTaskError({ message: "db busy" });
+            }
+            if (storedTask !== null) {
+              return { task: storedTask };
+            }
+            storedTask = {
+              id: ScheduledTaskId.make("scheduled-task:cmd-sched-1"),
+              title: input.title,
+              prompt: input.prompt,
+              enabled: input.enabled,
+              schedule: { type: "once", runAt: "2026-12-12T10:00:00.000Z" },
+              projectId: input.projectId,
+              threadId: input.threadId ?? null,
+              threadMode: input.threadMode,
+              workspaceStrategy: input.workspaceStrategy,
+              modelSelection: input.modelSelection,
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: "2026-12-11T00:00:00.000Z",
+              updatedAt: "2026-12-11T00:00:00.000Z",
+              nextRunAt: "2026-12-12T10:00:00.000Z",
+              lastRunAt: null,
+              lastRunStatus: "never",
+              lastRunError: null,
+              runCount: 0,
+              wake: true,
+              ...(input.message === undefined ? {} : { message: input.message }),
+            };
+            return { task: storedTask };
+          }),
+      });
+
+      // 1. Foreign thread's non-pending attachment is rejected before touching scheduledTasks or disk.
+      const foreignError = yield* upsertScheduledTask(
+        baseUpsert({
+          message: { text: "steal", attachments: [foreignAttachment] },
+        }),
+      ).pipe(Effect.provide(mockScheduledTasks), Effect.flip);
+      expect(foreignError.message).toContain("pending uploads");
+      expect(captured).toHaveLength(0);
+      expect(NodeFS.existsSync(foreignPath)).toBe(true);
+
+      // 2. Failed upsert releases newly claimed files.
+      failUpsert = true;
+      const failedError = yield* upsertScheduledTask(
+        baseUpsert({
+          message: { text: "retry", attachments: [pendingAttachment] },
+        }),
+      ).pipe(Effect.provide(mockScheduledTasks), Effect.flip);
+      expect(failedError.message).toBe("db busy");
+      const failedClaimed = captured[0]?.message?.attachments[0];
+      expect(failedClaimed).toBeDefined();
+      const failedPath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: failedClaimed!,
+      })!;
+      expect(NodeFS.existsSync(failedPath)).toBe(false);
+
+      // 3. Successful upsert claims pending upload, remaps context, and drops foreign page answers.
+      failUpsert = false;
+      const foreignPage = createAttachmentId(otherThreadId)!;
+      const ownPage = createAttachmentId(threadId)!;
+      const saved = yield* upsertScheduledTask(
+        baseUpsert({
+          message: {
+            text: "See plan",
+            attachments: [pendingAttachment],
+            context: {
+              version: 1,
+              records: [
+                {
+                  version: 1,
+                  contextId: ComposerContextId.make("ctx_file"),
+                  kind: "file",
+                  label: "plan.txt",
+                  attachmentId: pendingId,
+                  name: "plan.txt",
+                  mimeType: "text/plain",
+                  sizeBytes: 4,
+                },
+                {
+                  version: 1,
+                  contextId: ComposerContextId.make("page_foreign"),
+                  kind: "page-answer",
+                  label: "Foreign",
+                  pageAttachmentId: foreignPage,
+                  title: "Foreign",
+                  text: "Foreign",
+                },
+                {
+                  version: 1,
+                  contextId: ComposerContextId.make("page_own"),
+                  kind: "page-answer",
+                  label: "Own",
+                  pageAttachmentId: ownPage,
+                  title: "Own",
+                  text: "Own",
+                },
+              ],
+            },
+          },
+        }),
+      ).pipe(Effect.provide(mockScheduledTasks));
+      const keptAttachment = saved.task.message?.attachments[0];
+      expect(keptAttachment).toBeDefined();
+      expect(keptAttachment!.id).not.toBe(pendingId);
+      const keptPath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: keptAttachment!,
+      })!;
+      expect(NodeFS.existsSync(keptPath)).toBe(true);
+      expect(saved.task.message?.context?.records.map((record) => record.contextId)).toEqual([
+        "ctx_file",
+        "page_own",
+      ]);
+      const remappedFileRecord = saved.task.message?.context?.records[0];
+      expect(
+        remappedFileRecord && "attachmentId" in remappedFileRecord
+          ? remappedFileRecord.attachmentId
+          : null,
+      ).toBe(keptAttachment!.id);
+
+      // 4. Idempotent replay returning the original task releases the duplicate newly claimed file.
+      yield* upsertScheduledTask(
+        baseUpsert({
+          message: { text: "See plan", attachments: [pendingAttachment] },
+        }),
+      ).pipe(Effect.provide(mockScheduledTasks));
+      const duplicateClaimed = captured[2]?.message?.attachments[0];
+      expect(duplicateClaimed).toBeDefined();
+      expect(duplicateClaimed!.id).not.toBe(keptAttachment!.id);
+      const duplicatePath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: duplicateClaimed!,
+      })!;
+      expect(NodeFS.existsSync(duplicatePath)).toBe(false);
+      expect(NodeFS.existsSync(keptPath)).toBe(true);
+    }).pipe(Effect.provide(layerIntakeTest)),
 );

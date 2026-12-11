@@ -426,16 +426,33 @@ export const upsertScheduledTask = Effect.fn("ThreadMessageIntake.upsertSchedule
 ) {
   const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
   const message = input.message;
-  if (
-    message === undefined ||
-    !message.attachments.some(AttachmentClaims.attachmentIsPendingUpload)
-  )
-    return yield* scheduledTasks.upsert(input);
+  if (message === undefined) return yield* scheduledTasks.upsert(input);
   if (input.threadId == null) {
     return yield* new ScheduledTaskError({ message: "A scheduled message needs its thread." });
   }
+  const threadId = input.threadId;
+  const sanitizedContext =
+    message.context === undefined ? undefined : withOwnPageAnswers(threadId, message.context);
+  if (
+    message.attachments.some(
+      (attachment) => !AttachmentClaims.attachmentIsPendingUpload(attachment),
+    )
+  ) {
+    return yield* new ScheduledTaskError({
+      message: "Scheduled message attachments must be pending uploads.",
+    });
+  }
+  if (message.attachments.length === 0) {
+    return yield* scheduledTasks.upsert({
+      ...input,
+      message: {
+        ...message,
+        ...(sanitizedContext === undefined ? {} : { context: sanitizedContext }),
+      },
+    });
+  }
   const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: input.threadId,
+    threadId,
     attachments: message.attachments,
   }).pipe(Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })));
   return yield* scheduledTasks
@@ -444,18 +461,23 @@ export const upsertScheduledTask = Effect.fn("ThreadMessageIntake.upsertSchedule
       message: {
         ...message,
         attachments: claimed.attachments,
-        ...(message.context === undefined
+        ...(sanitizedContext === undefined
           ? {}
           : {
               context: remapComposerContextAttachments(
-                message.context,
+                sanitizedContext,
                 message.attachments,
                 claimed.attachments,
               ),
             }),
       },
     })
-    .pipe(Effect.tapError(() => AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)));
+    .pipe(
+      Effect.tap((result) =>
+        releaseUnusedClaims(claimed.claimedPaths, result.task.message?.attachments ?? []),
+      ),
+      Effect.onError(() => AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)),
+    );
 });
 
 /**
