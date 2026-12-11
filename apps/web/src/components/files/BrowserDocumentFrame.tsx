@@ -200,7 +200,7 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
-  readonly onContentWidth?: (width: number) => void;
+  readonly onContentWidth?: ((width: number) => void) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   /** Takes the page's `weave.answer` text; only a frame that knows its thread passes it. */

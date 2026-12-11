@@ -29,7 +29,7 @@ export function HtmlRenderFrame(props: {
   /** False when the parent supplies its own expand control, such as a clickable option tile. */
   readonly showFullscreenButton?: boolean;
   /** The page's own width, wider than the frame when it draws past the frame's edge. */
-  readonly onContentWidth?: (width: number) => void;
+  readonly onContentWidth?: ((width: number) => void) | undefined;
 }) {
   const { attachmentId, title } = props.htmlRender;
   const showFullscreenButton = props.showFullscreenButton ?? true;
