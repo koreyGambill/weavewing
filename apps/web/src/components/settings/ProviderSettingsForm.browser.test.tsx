@@ -162,3 +162,56 @@ it("shows a select's unsupported stored value unless its schema reads it as the 
     .element(screen.getByRole("combobox", { name: "Sign-in method" }))
     .toHaveTextContent("fixture-unsupported");
 });
+
+function SettingsPageForm({ driver }: { readonly driver: string }) {
+  const [value, setValue] = useState<Record<string, unknown> | undefined>(undefined);
+  return (
+    <ProviderSettingsForm
+      definition={providerClients.get(ProviderDriverKind.make(driver))!}
+      value={value}
+      idPrefix={driver}
+      variant="settings"
+      onChange={setValue}
+    />
+  );
+}
+
+it.each([
+  {
+    driver: "codex",
+    role: "switch",
+    name: "Let Codex run its own subagents",
+    explains: "On lets Codex start its own subagents inside a turn.",
+    recommended: "Recommended: Off",
+    why: "Delegated agents are separate threads",
+  },
+  {
+    driver: "claudeAgent",
+    role: "combobox",
+    name: "claude.ai connectors in new threads",
+    explains: "Whether new threads load the connectors on your Claude account.",
+    recommended: "Recommended: Off",
+    why: "about 3,200 tokens",
+  },
+] as const)(
+  "explains the $name setting, recommends a value and opens its tradeoffs under Why",
+  async ({ driver, role, name, explains, recommended, why }) => {
+    await using screen = await render(<SettingsPageForm driver={driver} />);
+    const field = screen.getByRole(role, { name });
+    await expect.element(field).toHaveAccessibleDescription(expect.stringContaining(explains));
+    await expect.element(field).toHaveAccessibleDescription(expect.stringContaining(recommended));
+
+    const descriptionId = (field.element() as HTMLElement).getAttribute("aria-describedby")!;
+    const help = document.getElementById(descriptionId)!;
+    const whyButton = help.querySelector("button")!;
+    expect(whyButton.textContent).toBe("Why");
+    expect(whyButton.getAttribute("aria-expanded")).toBe("false");
+    expect(help.textContent).not.toContain(why);
+
+    await userEvent.click(whyButton);
+    await expect.element(whyButton).toHaveAttribute("aria-expanded", "true");
+    expect(
+      document.getElementById(whyButton.getAttribute("aria-controls")!)?.textContent,
+    ).toContain(why);
+  },
+);

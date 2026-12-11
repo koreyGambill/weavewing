@@ -861,6 +861,10 @@ export interface ProviderSettingsFormAnnotation {
    * shows that option for such a stored value instead of the value itself.
    */
   readonly unofferedValuesReadAsFirst?: boolean | undefined;
+  /** The value Weavewing recommends for a switch or select; the form marks it "Recommended". */
+  readonly recommended?: boolean | string | undefined;
+  /** The tradeoffs behind the choice, in plain sentences, shown under a "Why" disclosure. */
+  readonly why?: string | undefined;
 }
 
 export function secretSettingsFields(schema: {
@@ -984,8 +988,13 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Let Codex run its own subagents",
         description:
-          "Codex's multi-agent tool duplicates Weave's delegate_task. On gives Codex its own subagents; off, the default, leaves the tool out while Weave's tools are attached. Applies when a thread's Codex session next starts.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+          "On lets Codex start its own subagents inside a turn. Off removes that ability whenever Weave's tools are attached, so Codex uses Weave's delegated agents instead. Applies when a thread's Codex session next starts.",
+        providerSettingsForm: {
+          control: "switch",
+          clearWhenEmpty: "omit",
+          recommended: false,
+          why: "Codex's own subagents live inside the turn that started them: stopping or restarting that turn stops them too, and a change that restarts the Codex session waits until they finish. Delegated agents are separate threads that work the same way with every provider. You can open one, send it a message or stop it on its own, and it reports back when it finishes.",
+        },
       }),
     ),
   },
@@ -1118,10 +1127,11 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Auto-compact after",
         description:
-          "Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default.",
+          "The conversation size, from 100,000 to 1,000,000 tokens, at which Claude summarizes older messages. Leave empty to use Claude's default.",
         providerSettingsForm: {
           placeholder: "e.g. 300000",
           clearWhenEmpty: "omit",
+          why: "Claude decides when to compact; this only sets the size it aims for. It compacts about 33,000 tokens before the number you enter, and a number at or above the model's context limit has no effect. A smaller number keeps the conversation shorter, but Claude replaces older detail with its summary sooner.",
         },
       }),
     ),
@@ -1161,8 +1171,13 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Let Claude rewind its context",
         description:
-          "Offers the context_rewind tool: Claude can replace its latest tool calls and their results with a summary it writes, and the thread keeps every item. Applies when a thread's Claude process next starts.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+          "Lets Claude replace the output of lookups it no longer needs with a summary it writes. The thread still shows every item. Applies when a thread's Claude process next starts.",
+        providerSettingsForm: {
+          control: "switch",
+          clearWhenEmpty: "omit",
+          recommended: true,
+          why: "Claude re-reads its whole context at every step, so dropping large search and file output makes later steps cheaper. A rewind restarts Claude's process and pays for the summary, so it is refused when it would remove less than about 15,000 tokens. Afterwards Claude remembers only its summary of what it removed.",
+        },
       }),
     ),
     claudeAiConnectors: ClaudeAiConnectorsSetting.pipe(
@@ -1170,9 +1185,11 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "claude.ai connectors in new threads",
         description:
-          "Whether threads load the connectors on your Claude account, about 3,200 tokens of context (an estimate). Each thread can switch them on or off for itself; one that has not follows this default. Claude Code in a terminal is unaffected. Applies when a thread's Claude process next starts.",
+          "Whether new threads load the connectors on your Claude account. Each thread can switch them on or off for itself with its Tools control; one that has not follows this default. Claude Code in a terminal is unaffected. Applies when a thread's Claude process next starts.",
         providerSettingsForm: {
           control: "select",
+          recommended: "off",
+          why: "Connectors are loaded when a thread's Claude process starts and add about 3,200 tokens (an estimate) to its context, whether the thread uses them or not. Leaving them off saves that in most threads; turn them on in the threads that need one.",
           options: CLAUDE_AI_CONNECTOR_MODES,
           // The decoder reads "inherit", from before this setting, and any other value as Off.
           unofferedValuesReadAsFirst: true,

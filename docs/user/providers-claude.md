@@ -53,7 +53,10 @@ Weavewing uses the Claude configuration on the connected server.
 Set **Auto-compact after** in the Claude provider settings to an integer between
 `100000` and `1000000`. For example, `300000` asks Claude to summarize at about
 300,000 tokens. This changes when compaction happens, not the model's context
-window. Leave it empty for Claude Code's default.
+window. Leave it empty for Claude Code's default. Claude still decides when to
+compact: it compacts about 33,000 tokens before the number you set, and a number
+at or above the model's context limit has no effect. A smaller number keeps the
+conversation shorter, but older detail is replaced by Claude's summary sooner.
 
 You can also send `/compact` in an existing conversation. Claude Code also
 compacts automatically. To see context usage, see
@@ -89,7 +92,9 @@ starts, which includes an existing thread resuming after a restart or an idle pe
 
 **claude.ai connectors in new threads** in the Claude provider settings decides whether threads
 load the connectors on your Claude account, an estimated 3,200 tokens of context. **Off**, the
-default, keeps them out; **On** loads them. Each thread can switch them on or off for itself with
+default and our recommendation, keeps them out; **On** loads them. Connectors load when a thread's
+Claude process starts, whether or not the thread uses them, so leave them off unless most of your
+threads need one. Each thread can switch them on or off for itself with
 its **Tools** control, and a thread that has not follows this setting, including when you change
 it later. Weavewing always decides for its own threads, so `~/.claude/settings.json` no longer
 does; Claude Code in a terminal is unaffected. This replaces the earlier **Leave to Claude Code**

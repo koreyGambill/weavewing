@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
@@ -16,7 +16,7 @@ import {
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -55,6 +55,8 @@ export interface ProviderSettingsFieldModel {
   readonly checklistStores?: "checked" | "unchecked" | undefined;
   /** A select whose schema reads a value it does not offer as its first option. */
   readonly unofferedValuesReadAsFirst?: boolean | undefined;
+  readonly recommended?: boolean | string | undefined;
+  readonly why?: string | undefined;
 }
 
 function titleizeFieldKey(key: string): string {
@@ -177,6 +179,10 @@ export function deriveProviderSettingsFields(
           ...(formAnnotation.control === "select" && formAnnotation.unofferedValuesReadAsFirst
             ? { unofferedValuesReadAsFirst: true }
             : {}),
+          ...(formAnnotation.recommended !== undefined
+            ? { recommended: formAnnotation.recommended }
+            : {}),
+          ...(formAnnotation.why !== undefined ? { why: formAnnotation.why } : {}),
           ...(formAnnotation.control === "checklist" && formAnnotation.presets
             ? { presets: formAnnotation.presets }
             : {}),
@@ -631,6 +637,7 @@ function ProviderSettingsSelect({
   field,
   value,
   inputId,
+  descriptionId,
   size,
   className,
   onChange,
@@ -638,6 +645,7 @@ function ProviderSettingsSelect({
   readonly field: ProviderSettingsFieldModel;
   readonly value: unknown;
   readonly inputId: string;
+  readonly descriptionId?: string | undefined;
   readonly size: "sm" | "xs";
   readonly className?: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
@@ -660,13 +668,22 @@ function ProviderSettingsSelect({
         onChange(nextProviderConfigWithFieldValue(value, field, next === fallback ? "" : next));
       }}
     >
-      <SelectTrigger id={inputId} size={size} className={className} aria-label={field.label}>
+      <SelectTrigger
+        id={inputId}
+        size={size}
+        className={className}
+        aria-label={field.label}
+        aria-describedby={descriptionId}
+      >
         <SelectValue>{label}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             {option.label}
+            {option.value === field.recommended ? (
+              <span className="ml-2 text-xs text-muted-foreground">Recommended</span>
+            ) : null}
           </SelectItem>
         ))}
       </SelectPopup>
@@ -718,6 +735,52 @@ function ProviderSettingsTextInput({
   );
 }
 
+function recommendedLabel(field: ProviderSettingsFieldModel): string | undefined {
+  if (typeof field.recommended === "boolean") return field.recommended ? "On" : "Off";
+  return field.options?.find((option) => option.value === field.recommended)?.label;
+}
+
+/** What the setting changes, the recommended value, and its tradeoffs behind a "Why" toggle. */
+function ProviderSettingsFieldHelp({
+  field,
+  id,
+  className,
+}: {
+  readonly field: ProviderSettingsFieldModel;
+  readonly id?: string | undefined;
+  readonly className?: string | undefined;
+}) {
+  const whyId = useId();
+  const [whyOpen, setWhyOpen] = useState(false);
+  const recommended = recommendedLabel(field);
+  if (!field.description && recommended === undefined && !field.why) return null;
+  return (
+    <span id={id} className={className}>
+      {field.description}
+      {recommended !== undefined || field.why ? (
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2">
+          {recommended !== undefined ? <span>Recommended: {recommended}</span> : null}
+          {field.why ? (
+            <InlineButton
+              tone="muted"
+              aria-expanded={whyOpen}
+              aria-controls={whyId}
+              onClick={() => setWhyOpen((open) => !open)}
+            >
+              Why
+            </InlineButton>
+          ) : null}
+        </span>
+      ) : null}
+      {field.why && whyOpen ? (
+        <span id={whyId} className="mt-1 block">
+          {field.why}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function FieldFrame(props: {
   readonly variant: ProviderSettingsFormProps["variant"];
   readonly children: ReactNode;
@@ -753,15 +816,17 @@ function ProviderSettingsFieldRow({
       ? "text-2xs text-muted-foreground"
       : "mt-1 block text-xs text-muted-foreground";
   const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
-  const description = field.description ? (
-    <span className={descriptionClassName}>{field.description}</span>
-  ) : null;
+  const description = <ProviderSettingsFieldHelp field={field} className={descriptionClassName} />;
 
   if (field.control === "checklist") {
     const disabled = managedReason !== undefined;
     if (variant === "settings") {
       return (
-        <SettingsRow title={field.label} description={field.description} managed={managedReason}>
+        <SettingsRow
+          title={field.label}
+          description={<ProviderSettingsFieldHelp field={field} />}
+          managed={managedReason}
+        >
           {/* Below the description, so the help text keeps the row's full width. */}
           <div className="mt-2">
             <ProviderSettingsChecklistActions
@@ -805,7 +870,9 @@ function ProviderSettingsFieldRow({
   }
 
   if (variant === "settings") {
-    const descriptionId = field.description ? `${inputId}-description` : undefined;
+    const hasHelp =
+      field.description !== undefined || field.recommended !== undefined || field.why !== undefined;
+    const descriptionId = hasHelp ? `${inputId}-description` : undefined;
     const secretConfigured =
       field.secret === true && readProviderConfigString(value, field.key).length > 0;
     const control =
@@ -823,6 +890,7 @@ function ProviderSettingsFieldRow({
           field={field}
           value={value}
           inputId={inputId}
+          descriptionId={descriptionId}
           size="sm"
           className="w-full max-w-full @min-[32rem]/settings-row:w-56"
           onChange={onChange}
@@ -887,7 +955,7 @@ function ProviderSettingsFieldRow({
           field.control === "switch" ? field.label : <label htmlFor={inputId}>{field.label}</label>
         }
         description={
-          field.description ? <span id={descriptionId}>{field.description}</span> : undefined
+          hasHelp ? <ProviderSettingsFieldHelp field={field} id={descriptionId} /> : undefined
         }
         control={control}
         managed={managedReason}

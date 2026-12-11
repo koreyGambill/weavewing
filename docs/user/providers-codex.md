@@ -128,11 +128,18 @@ applies when they are off.
 ## Let Codex run its own subagents
 
 Codex's multi-agent tool starts subagents of its own, which duplicates the
-subagents Weavewing's agents start for you. **Let Codex run its own subagents**
-in the Codex provider settings is off by default, which leaves that tool out of
-sessions that have Weavewing's tools. Turn it on to give Codex its own
-subagents; Weavewing still shows their work in the thread. A change applies when
-a thread's Codex session next starts.
+delegated agents Weavewing starts for you. **Let Codex run its own subagents**
+in the Codex provider settings is off by default, and we recommend leaving it
+off. Off leaves that tool out of sessions that have Weavewing's tools, so Codex
+delegates through Weavewing instead.
+
+Codex's own subagents live inside the turn that started them: stopping or
+restarting that turn stops them too, and a change that restarts the Codex
+session waits until they finish. Delegated agents are separate threads that work
+the same way with every provider; you can open one, message it or stop it on its
+own, and it reports back when it finishes. If you turn the setting on, Weavewing
+still shows Codex's subagent work in the thread. A change applies when a
+thread's Codex session next starts.
 
 ## Approve app access
 
