@@ -239,3 +239,44 @@ it("saves a turn-ended automation that runs at a context percent", async () => {
     ),
   );
 });
+
+it("does not offer the triggering thread as a destination for a timed automation", async () => {
+  setup([existing]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+  await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  await expect.element(page.getByRole("option", { name: "New thread each run" })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "The thread that triggered the run" }))
+    .not.toBeInTheDocument();
+});
+
+it("saves an event automation that runs in the thread that triggered it", async () => {
+  const eventTask: ScheduledTask = {
+    ...existing,
+    title: "Save record",
+    schedule: { type: "event", event: "run_ended", contextPercent: 80 },
+  };
+  setup([eventTask]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Save record" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+  await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  await userEvent.click(page.getByRole("option", { name: "The thread that triggered the run" }));
+  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await vi.waitFor(() =>
+    expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        environmentId,
+        input: expect.objectContaining({
+          id: eventTask.id,
+          threadId: null,
+          threadMode: "triggering_thread",
+        }),
+      },
+      undefined,
+    ),
+  );
+});

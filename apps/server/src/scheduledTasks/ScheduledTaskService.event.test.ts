@@ -1059,16 +1059,17 @@ it.effect("only a turn-ended trigger can count turns", () =>
 
 /** Records a finished run whose provider turn reported this context usage, then publishes it. */
 const endRunWithUsage = (
-  f: Fixture,
+  f: Pick<Fixture, "publish">,
   threadId: string,
   ordinal: number,
   usage: { readonly used: number; readonly max: number | null } | null,
-  providerThreadId = `provider-thread:${threadId}`,
+  userMessageId?: string,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runId = `run:${threadId}:${ordinal}`;
     const attemptId = `attempt:${runId}`;
+    const providerThreadId = `provider-thread:${threadId}`;
     yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider,
       provider_thread_id, status, requested_at, completed_at, payload_json)
       VALUES (${runId}, ${threadId}, ${ordinal}, 'codex', ${providerThreadId}, 'completed',
@@ -1089,7 +1090,9 @@ const endRunWithUsage = (
       provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
       VALUES (${`provider-turn:${runId}`}, ${threadId}, ${providerThreadId}, ${`node:${runId}`},
         ${attemptId}, ${ordinal}, 'completed', ${JSON.stringify({ tokenUsage })})`;
-    yield* f.publish(yield* runEnded(runId, threadId, `message:${runId}`, { ordinal }));
+    yield* f.publish(
+      yield* runEnded(runId, threadId, userMessageId ?? `message:${runId}`, { ordinal }),
+    );
   });
 
 const contextFires = (f: Fixture) =>
@@ -1216,6 +1219,174 @@ it.effect("a context usage rule keeps its threshold when an older client saves i
           .upsert(yield* decode({ ...input, schedule: { ...schedule, everyTurns: 3 } }))
           .pipe(Effect.flip);
         expect(error.message).toBe("A context usage trigger cannot also count turns.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const inTriggeringThread = (schedule: object) =>
+  decode({
+    ...input,
+    threadMode: "triggering_thread",
+    schedule: {
+      type: "event",
+      event: "run_ended",
+      threadIds: ["thread:a"],
+      cooldownSeconds: 0,
+      ...schedule,
+    },
+  });
+
+const markerTask = decode({
+  ...input,
+  title: "Marker",
+  schedule: { type: "event", event: "run_ended", threadIds: ["thread:marker"] },
+});
+
+/** Records the sent message as the task's, then ends the turn it started on its thread. */
+const recordAutomatedTurn = (
+  sql: SqlClient.SqlClient,
+  send: ThreadManagementService.ThreadManagementSendInput,
+  publish: Fixture["publish"],
+  ordinal: number,
+  usage: { readonly used: number; readonly max: number } | null,
+) =>
+  Effect.gen(function* () {
+    yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role,
+      streaming, created_at, updated_at, payload_json)
+      VALUES (${send.messageId}, ${send.threadId}, 'user', 0, '1970-01-01T00:00:00.000Z',
+        '1970-01-01T00:00:00.000Z', ${JSON.stringify({ scheduledTaskId: send.scheduledTaskId })})`;
+    yield* endRunWithUsage({ publish }, send.threadId, ordinal, usage, send.messageId).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
+  });
+
+it.effect("an event task queues its prompt as a labelled message in the triggering thread", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(yield* inTriggeringThread({}));
+        expect(task).toMatchObject({ threadId: null, threadMode: "triggering_thread" });
+        yield* f.publish(yield* runEnded("run:a1", "thread:a"));
+        yield* queued("thread:a", "run:run:a1");
+        yield* f.tick;
+        const [send] = yield* Ref.get(f.sends);
+        expect(send).toMatchObject({
+          threadId: "thread:a",
+          scheduledTaskId: task.id,
+          origin: { kind: "scheduled-task", title: "React" },
+          mode: "queue",
+        });
+        expect(send?.text).toContain("Look at what happened.");
+        expect(send?.text).toContain("A turn ended (completed) on thread thread:a.");
+        expect(send?.text).not.toContain("[Automated run");
+        expect(yield* Ref.get(f.launches)).toHaveLength(0);
+        // The thread is neither bound nor owned, so its next turn triggers the task again.
+        yield* f.publish(yield* runEnded("run:a2", "thread:a", "message:run:a2", { ordinal: 2 }));
+        yield* queued("thread:a", "run:run:a2");
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(2);
+        expect((yield* service.list()).tasks[0]).toMatchObject({ threadId: null });
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a counted task's own message in the triggering thread is not counted", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const f = yield* makeFixture({
+      onSend: (send, publish) =>
+        send.threadId === "thread:a"
+          ? recordAutomatedTurn(sql, send, publish, 3, null)
+          : Effect.void,
+    });
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:marker");
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        yield* service.upsert(yield* inTriggeringThread({ everyTurns: 2 }));
+        yield* service.upsert(yield* markerTask);
+        // Turn ends are handled in order, so a queued marker turn means earlier ones were handled.
+        const settleTurns = (marker: number) =>
+          endRunWithUsage(f, "thread:marker", marker, null).pipe(
+            Effect.andThen(queued("thread:marker", `run:run:thread:marker:${marker}`)),
+            Effect.andThen(f.tick),
+          );
+        yield* endRunWithUsage(f, "thread:a", 1, null);
+        yield* counted(1);
+        yield* endRunWithUsage(f, "thread:a", 2, null);
+        yield* queued("thread:a", "run:run:thread:a:2");
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+        yield* settleTurns(1);
+        // Had the task's own turn (ordinal 3) counted, this user turn would be the second.
+        yield* endRunWithUsage(f, "thread:a", 4, null);
+        yield* settleTurns(2);
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+        expect((yield* service.list()).tasks.find((task) => task.title === "React")).toMatchObject({
+          turnCount: 1,
+        });
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a context usage task's own message in the triggering thread does not refire it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const f = yield* makeFixture({
+      onSend: (send, publish) =>
+        send.threadId === "thread:a"
+          ? recordAutomatedTurn(sql, send, publish, 3, { used: 95, max: 100 })
+          : Effect.void,
+    });
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:marker");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        yield* service.upsert(yield* inTriggeringThread({ contextPercent: 80 }));
+        yield* service.upsert(yield* markerTask);
+        // Turn ends are handled in order, so a queued marker turn means earlier ones were handled.
+        const settleTurns = (marker: number) =>
+          endRunWithUsage(f, "thread:marker", marker, null).pipe(
+            Effect.andThen(queued("thread:marker", `run:run:thread:marker:${marker}`)),
+            Effect.andThen(f.tick),
+          );
+        yield* endRunWithUsage(f, "thread:a", 1, { used: 50, max: 100 });
+        yield* endRunWithUsage(f, "thread:a", 2, { used: 85, max: 100 });
+        yield* queued("thread:a", "run:run:thread:a:2");
+        yield* f.tick;
+        const [send] = yield* Ref.get(f.sends);
+        expect(send?.text).toContain("Context usage reached 85% of the window (threshold 80%).");
+        yield* settleTurns(1);
+        yield* endRunWithUsage(f, "thread:a", 4, { used: 96, max: 100 });
+        yield* settleTurns(2);
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("only an event trigger can run in the triggering thread", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const error = yield* service
+          .upsert(
+            yield* decode({
+              ...input,
+              threadMode: "triggering_thread",
+              schedule: { type: "interval", everyMs: 3_600_000 },
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(error.message).toBe(
+          "Only an event trigger can run in the thread that triggered it.",
+        );
       }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

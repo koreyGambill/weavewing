@@ -97,6 +97,13 @@ without the agent's context growing. To move a one-thread task, pick another
 thread in its project under **Destination**. Moving such a task to another
 project starts a new thread there on its next run.
 
+An **Event** task can also choose **The thread that triggered the run**. Each run then
+queues its prompt, with the event appended, as a message in the thread whose event fired
+it, labelled with the automation's name. If that thread is mid-turn, the message waits
+like a queued message of yours, and the thread's agent acts on it in its next turn. The
+turn that message starts never triggers the same automation again. Running such a task
+with the play button fails, because there is no triggering thread.
+
 On web and desktop, open **Automations** (the lightning icon) in the side panel.
 **Rules** lists every automation once, the next to fire first, with its trigger,
 the threads it applies to, how its last run went and when it runs next. Use the
@@ -156,13 +163,17 @@ To run when a thread's context fills up, set **At context** to a percent, such a
 runs when a turn ends with the thread's context window at least that full, and the prompt says
 the percentage it reached. It runs once per thread until usage drops below the percent, after
 a compaction or a new session, and then crosses it again. A thread whose provider reports no
-context window size never triggers it. It can't be combined with **Every**, and agents'
-scheduling tool does not offer it. Saving from mobile keeps the percent.
+context window size never triggers it. With **The thread that triggered the run** as its
+destination, it tells that thread's agent itself, for example "Update your Thread record
+with the goal, state and next step before compaction." It can't be combined with
+**Every**, and agents' scheduling tool does not offer it. Saving from mobile keeps the
+percent.
 
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. Open an existing event task there to
 edit its filters, cooldown, and coalesce time; use web or desktop to change which
-event starts a saved task or how many turns it counts. Saving there keeps the count.
+event starts a saved task, how many turns it counts, or to send runs to the triggering
+thread. Saving there keeps the count and the destination.
 
 **Limits** caps each run of the task: its cost in dollars, its tokens, how many
 subagents it may start, and runs per hour. In threads the task started, including

@@ -1674,6 +1674,7 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: "New thread each run",
   continue: "One thread, continuing the conversation",
   fresh_session: "One thread, fresh session each run",
+  triggering_thread: "The thread that triggered the run",
 };
 
 function useScheduledTaskThread(environmentId: EnvironmentId, threadId: ThreadId | null) {
@@ -1691,6 +1692,7 @@ function ScheduledTaskDestination({
   projectId,
   threadId,
   threadMode,
+  eventTrigger,
   disabled,
   onSelect,
   onThreadModeChange,
@@ -1699,6 +1701,8 @@ function ScheduledTaskDestination({
   readonly projectId: string;
   readonly threadId: ThreadId | null;
   readonly threadMode: ScheduledTaskThreadMode;
+  /** Only an event trigger has a thread that triggered the run. */
+  readonly eventTrigger: boolean;
   readonly disabled: boolean;
   readonly onSelect: (thread: { id: ThreadId; projectId: ProjectId } | null) => void;
   /** Absent on servers that predate thread modes. */
@@ -1736,16 +1740,22 @@ function ScheduledTaskDestination({
     setOpen(next);
     if (!next) setQuery("");
   };
+  const unbound = threadMode === "new_thread" || threadMode === "triggering_thread";
+  const modes = (Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).filter(
+    (mode) => mode !== "triggering_thread" || eventTrigger || threadMode === mode,
+  );
   const detail =
-    threadMode === "new_thread"
-      ? "Each run starts a new thread with the workspace and model below."
-      : ref === null
-        ? threadMode === "continue"
-          ? "The first run starts a thread with the workspace and model below. Later runs continue that conversation."
-          : "The first run starts a thread with the workspace and model below. Later runs post there, each in a fresh session without earlier runs' context."
-        : threadMode === "continue"
-          ? "Each run continues this conversation, in its workspace and with its current model."
-          : "Each run starts a fresh session in this thread, without earlier runs' context.";
+    threadMode === "triggering_thread"
+      ? "Each run queues its prompt in the thread whose event triggered it, as a message from this automation. That thread's agent acts on it in its next turn."
+      : threadMode === "new_thread"
+        ? "Each run starts a new thread with the workspace and model below."
+        : ref === null
+          ? threadMode === "continue"
+            ? "The first run starts a thread with the workspace and model below. Later runs continue that conversation."
+            : "The first run starts a thread with the workspace and model below. Later runs post there, each in a fresh session without earlier runs' context."
+          : threadMode === "continue"
+            ? "Each run continues this conversation, in its workspace and with its current model."
+            : "Each run starts a fresh session in this thread, without earlier runs' context.";
   return (
     <Field label="Destination" htmlFor="scheduled-task-destination">
       {onThreadModeChange ? (
@@ -1757,7 +1767,7 @@ function ScheduledTaskDestination({
             <SelectValue>{THREAD_MODE_LABELS[threadMode]}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
-            {(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map((mode) => (
+            {modes.map((mode) => (
               <SelectItem key={mode} value={mode}>
                 {THREAD_MODE_LABELS[mode]}
               </SelectItem>
@@ -1765,7 +1775,7 @@ function ScheduledTaskDestination({
           </SelectPopup>
         </Select>
       ) : null}
-      {!onThreadModeChange || threadMode !== "new_thread" ? (
+      {!onThreadModeChange || !unbound ? (
         <Combobox
           items={items}
           filteredItems={items}
@@ -1826,7 +1836,7 @@ function ScheduledTaskDestination({
       ) : null}
       <div className="space-y-1 text-sm">
         <p className="text-muted-foreground">{detail}</p>
-        {threadMode !== "new_thread" ? (
+        {!unbound ? (
           <p className="text-muted-foreground">Deleting the thread also deletes this task.</p>
         ) : null}
       </div>
@@ -2294,6 +2304,7 @@ function ScheduledTaskEditorForm({
               projectId={selectedProjectId}
               threadId={draft.threadId ? (draft.threadId as ThreadId) : null}
               threadMode={draft.threadMode}
+              eventTrigger={draft.scheduleMode === "event"}
               disabled={saving || !connected}
               onSelect={(thread) =>
                 setDraft((current) =>
@@ -2306,7 +2317,9 @@ function ScheduledTaskEditorForm({
                 offersThreadModes
                   ? (threadMode) =>
                       setDraft((current) => ({
-                        ...(threadMode === "new_thread" ? unbindDraftFromThread(current) : current),
+                        ...(threadMode === "new_thread" || threadMode === "triggering_thread"
+                          ? unbindDraftFromThread(current)
+                          : current),
                         threadMode,
                       }))
                   : undefined

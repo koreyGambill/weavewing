@@ -369,9 +369,15 @@ export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.T
 
 /**
  * Where runs go. One-thread modes launch their thread on the first run and keep it; `fresh_session`
- * starts each later run in a new provider session there.
+ * starts each later run in a new provider session there. `triggering_thread`, for event triggers
+ * only, queues each run's prompt as a message in the thread whose event fired it.
  */
-export const ScheduledTaskThreadMode = Schema.Literals(["new_thread", "continue", "fresh_session"]);
+export const ScheduledTaskThreadMode = Schema.Literals([
+  "new_thread",
+  "continue",
+  "fresh_session",
+  "triggering_thread",
+]);
 export type ScheduledTaskThreadMode = typeof ScheduledTaskThreadMode.Type;
 
 /** Servers before thread modes omit it; their bound tasks continue the conversation. */

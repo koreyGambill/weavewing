@@ -90,6 +90,7 @@ export const THREAD_MODE_LABELS = {
   new_thread: "New thread per run",
   continue: "Continues one thread",
   fresh_session: "One thread, fresh session per run",
+  triggering_thread: "The thread that triggered it",
 } as const;
 
 /** The run's whole price: the main agent's, plus the estimate for subagents and compaction. */

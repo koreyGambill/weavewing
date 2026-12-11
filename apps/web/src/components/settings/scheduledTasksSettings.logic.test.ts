@@ -345,6 +345,15 @@ describe("event scheduled tasks", () => {
     expect(created).not.toHaveProperty("contextPercent");
     expect(scheduleLabel(schedule)).toBe("When context reaches 80%");
   });
+  it("keeps the triggering thread for event triggers and rejects it for other triggers", () => {
+    const schedule = { type: "event", event: "run_ended", contextPercent: 80 } as const;
+    const draft = taskToDraft({ ...legacyTask, threadMode: "triggering_thread", schedule });
+    expect(draft.threadMode).toBe("triggering_thread");
+    expect(scheduleDraftErrors(draft)).toEqual([]);
+    expect(scheduleDraftErrors({ ...draft, scheduleMode: "interval" })).toEqual([
+      expect.objectContaining({ title: "Choose another destination" }),
+    ]);
+  });
 });
 
 describe("scheduled task limits", () => {

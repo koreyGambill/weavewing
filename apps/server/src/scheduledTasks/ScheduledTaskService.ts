@@ -1662,14 +1662,16 @@ export const layer = Layer.effect(
         const body = webhook?.prompt ?? active.prompt + (eventFire?.prompt ?? "");
         // Only a run that starts its own thread gets the preface: a bound thread is a conversation
         // the user is in. A prompt already at the send limit goes without it rather than failing.
+        const threadMode = scheduledTaskThreadMode(active);
         const preface =
-          active.threadId === null ? automationRunPreface(active.title, runTrigger) : "";
+          active.threadId === null && threadMode !== "triggering_thread"
+            ? automationRunPreface(active.title, runTrigger)
+            : "";
         const prompt = idleCheckin
           ? idleCheckinPrompt(active.id)
           : (preface + body).trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
             ? body
             : preface + body;
-        const threadMode = scheduledTaskThreadMode(active);
         // A limited automation's runs use its model in a thread it started; a thread the user
         // started keeps the model the user picked.
         const runModel =
@@ -1719,6 +1721,11 @@ export const layer = Layer.effect(
               }),
             );
 
+        const eventThreadId =
+          eventFire === null || eventFire.subject.startsWith("status:")
+            ? null
+            : ThreadId.make(eventFire.subject);
+
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const result =
@@ -1730,10 +1737,7 @@ export const layer = Layer.effect(
                         task: active,
                         runId: historyId,
                         // Thread events review the event's thread; status and timed runs their targets.
-                        threadId:
-                          eventFire === null || eventFire.subject.startsWith("status:")
-                            ? null
-                            : ThreadId.make(eventFire.subject),
+                        threadId: eventThreadId,
                       })
                       .pipe(
                         Effect.flatMap((outcome) => {
@@ -1750,64 +1754,77 @@ export const layer = Layer.effect(
                   : Effect.fail(taskError("Reviews are unavailable.", { taskId: active.id }))
                 ).pipe(Effect.as(null)),
               )
-            : active.threadId === null
+            : threadMode === "triggering_thread"
               ? yield* Effect.exit(
-                  threadLaunch
-                    .launch({
-                      commandId,
-                      threadId: AutomationLimits.automationThreadId(fireKey),
-                      projectId: active.projectId,
-                      title: active.title,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy: active.workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        origin: turnOrigin,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    })
-                    .pipe(
-                      Effect.catchTags({
-                        ThreadLaunchWorktreeProviderError: (cause) =>
-                          Effect.fail(
-                            taskError(scheduledWorktreeRefusal(cause.worktreeProvider), {
-                              taskId: active.id,
-                              cause,
-                            }),
-                          ),
-                      }),
-                      Effect.map((launched) => launched.threadId),
-                      Effect.tap((threadId) =>
-                        active.schedule.type === "event"
-                          ? EventTriggers.markOwnedThread(active.id, threadId).pipe(
-                              withSql,
-                              Effect.mapError((cause) =>
-                                taskError("Could not record the launched thread.", {
-                                  taskId: active.id,
-                                  cause,
-                                }),
-                              ),
-                            )
-                          : Effect.void,
-                      ),
-                      Effect.tap((threadId) =>
-                        threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                      ),
-                    ),
+                  Effect.gen(function* () {
+                    if (eventThreadId === null) {
+                      return yield* taskError(
+                        "This automation runs in the thread that triggered it, so only its event can run it.",
+                        { taskId: active.id },
+                      );
+                    }
+                    yield* sendBound(eventThreadId, active.projectId, 2);
+                    return eventThreadId;
+                  }),
                 )
-              : yield* Effect.exit(
-                  // The stored selection only seeds fresh threads. A bound run
-                  // follows the thread's current provider, so it passes none.
-                  sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                    Effect.as(ThreadId.make(active.threadId)),
-                  ),
-                );
+              : active.threadId === null
+                ? yield* Effect.exit(
+                    threadLaunch
+                      .launch({
+                        commandId,
+                        threadId: AutomationLimits.automationThreadId(fireKey),
+                        projectId: active.projectId,
+                        title: active.title,
+                        modelSelection: active.modelSelection,
+                        runtimeMode: active.runtimeMode,
+                        interactionMode: active.interactionMode,
+                        workspaceStrategy: active.workspaceStrategy,
+                        initialMessage: {
+                          messageId,
+                          scheduledTaskId: active.id,
+                          origin: turnOrigin,
+                          text: prompt,
+                          attachments: [],
+                        },
+                        createdBy: active.createdBy,
+                        creationSource: active.creationSource,
+                      })
+                      .pipe(
+                        Effect.catchTags({
+                          ThreadLaunchWorktreeProviderError: (cause) =>
+                            Effect.fail(
+                              taskError(scheduledWorktreeRefusal(cause.worktreeProvider), {
+                                taskId: active.id,
+                                cause,
+                              }),
+                            ),
+                        }),
+                        Effect.map((launched) => launched.threadId),
+                        Effect.tap((threadId) =>
+                          active.schedule.type === "event"
+                            ? EventTriggers.markOwnedThread(active.id, threadId).pipe(
+                                withSql,
+                                Effect.mapError((cause) =>
+                                  taskError("Could not record the launched thread.", {
+                                    taskId: active.id,
+                                    cause,
+                                  }),
+                                ),
+                              )
+                            : Effect.void,
+                        ),
+                        Effect.tap((threadId) =>
+                          threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                        ),
+                      ),
+                  )
+                : yield* Effect.exit(
+                    // The stored selection only seeds fresh threads. A bound run
+                    // follows the thread's current provider, so it passes none.
+                    sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                      Effect.as(ThreadId.make(active.threadId)),
+                    ),
+                  );
 
         if (
           idleCheckin &&
@@ -2429,7 +2446,13 @@ export const layer = Layer.effect(
       const keptThreadId = detachFromThread
         ? null
         : (input.threadId ?? existingTask?.threadId ?? null);
-      let threadId = threadMode === "new_thread" ? null : keptThreadId;
+      if (threadMode === "triggering_thread" && input.schedule.type !== "event") {
+        return yield* taskError("Only an event trigger can run in the thread that triggered it.", {
+          taskId: id,
+        });
+      }
+      let threadId =
+        threadMode === "new_thread" || threadMode === "triggering_thread" ? null : keptThreadId;
       if (
         threadId !== null &&
         threadId === existingTask?.threadId &&

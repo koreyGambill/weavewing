@@ -177,6 +177,7 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: "New thread each run",
   continue: "One thread, same conversation",
   fresh_session: "One thread, fresh session",
+  triggering_thread: "The thread that triggered it",
 };
 
 function describeSchedule(task: ScheduledTask, timeZone?: string): string {
@@ -1910,13 +1911,14 @@ function TaskForm({
               <SelectRow
                 label="Runs go to"
                 value={THREAD_MODE_LABELS[draft.threadMode]}
-                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
+                // Mobile can't choose the triggering thread yet; a task that has it keeps it.
+                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[])
+                  .filter((mode) => mode !== "triggering_thread")
+                  .map((mode) => ({
                     id: mode,
                     title: THREAD_MODE_LABELS[mode],
                     state: draft.threadMode === mode ? "on" : undefined,
-                  }),
-                )}
+                  }))}
                 onSelect={(id) => {
                   if (id === "new_thread")
                     setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
@@ -1925,7 +1927,8 @@ function TaskForm({
                 }}
               />
             ) : null}
-            {!offersThreadModes || draft.threadMode !== "new_thread" ? (
+            {!offersThreadModes ||
+            (draft.threadMode !== "new_thread" && draft.threadMode !== "triggering_thread") ? (
               <PickerRow
                 label="Thread"
                 borderTop={offersThreadModes}

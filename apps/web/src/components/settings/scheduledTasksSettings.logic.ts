@@ -233,6 +233,13 @@ export function toDateTimeLocalValue(date: Date): string {
 }
 
 export function scheduleDraftErrors(draft: DraftState) {
+  if (draft.threadMode === "triggering_thread" && draft.scheduleMode !== "event")
+    return [
+      {
+        title: "Choose another destination",
+        description: "Only an event trigger can run in the thread that triggered it.",
+      },
+    ];
   if (draft.scheduleMode === "once") {
     const runAt = new Date(draft.runAt);
     if (Number.isNaN(runAt.getTime()))
@@ -606,7 +613,10 @@ export function moveDraftToThread(
     threadId: thread.id,
     detachFromThread: false,
     projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
+    threadMode:
+      draft.threadMode === "new_thread" || draft.threadMode === "triggering_thread"
+        ? "continue"
+        : draft.threadMode,
   };
 }
 
