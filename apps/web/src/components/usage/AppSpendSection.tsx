@@ -33,7 +33,10 @@ export function AppSpendSection({
   );
   if (spends === null) return null;
   const totals = mergeAppSpend(spends, hiddenProviders);
-  const daily = window.resolution !== "hour" && days.length > 1;
+  const pricedProviders = totals.providers
+    .filter(({ costUsd }) => costUsd !== null)
+    .map(({ provider }) => provider);
+  const daily = window.resolution !== "hour" && days.length > 1 && pricedProviders.length > 0;
 
   return (
     <section aria-label="Spend through this app" className="flex flex-col gap-3">
@@ -78,7 +81,7 @@ export function AppSpendSection({
             <div className="flex min-w-0 flex-col gap-3">
               <h3 className="text-sm font-medium text-foreground">Daily estimated spend</h3>
               <UsageProviderChart
-                providers={totals.providers.map(({ provider }) => provider)}
+                providers={pricedProviders}
                 days={days}
                 daily={totals.daily}
                 hours={[]}

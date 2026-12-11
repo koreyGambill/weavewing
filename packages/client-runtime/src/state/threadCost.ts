@@ -108,7 +108,8 @@ export function threadCostLedgerRevision(
 ): string {
   return JSON.stringify(
     (turns ?? []).flatMap(({ id, providerThreadId, model, turnTokenUsage }) =>
-      turnTokenUsage === undefined || turnTokenUsage.localCommand === true
+      turnTokenUsage === undefined ||
+      (turnTokenUsage.localCommand === true && turnTokenUsage.reportedCostUsd === undefined)
         ? []
         : [[id, providerThreadId, model ?? null, turnTokenUsage]],
     ),

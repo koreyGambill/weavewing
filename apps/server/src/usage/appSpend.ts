@@ -24,6 +24,7 @@ import * as UsageService from "./UsageService.ts";
 const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTokenUsage));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_APP_SPEND_DAYS = 366;
 
 const providerByDriver = new Map<string, UsageProviderKind>(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ driverKind, usage }) =>
@@ -31,16 +32,34 @@ const providerByDriver = new Map<string, UsageProviderKind>(
   ),
 );
 
+function parseDayMs(day: string): number | null {
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(ms)) return null;
+  return DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10) === day ? ms : null;
+}
+
 function windowBounds(input: AppSpendInput) {
+  const sinceDayMs = parseDayMs(input.sinceDay);
+  const untilDayMs = parseDayMs(input.untilDay);
+  if (sinceDayMs === null || untilDayMs === null || sinceDayMs > untilDayMs) return null;
+  if ((untilDayMs - sinceDayMs) / DAY_MS + 1 > MAX_APP_SPEND_DAYS) return null;
+
+  if ((input.sinceTime === undefined) !== (input.untilTime === undefined)) return null;
   if (input.sinceTime !== undefined && input.untilTime !== undefined) {
     const sinceMs = Date.parse(input.sinceTime);
     const untilMs = Date.parse(input.untilTime);
-    return Number.isNaN(sinceMs) || Number.isNaN(untilMs) ? null : { sinceMs, untilMs };
+    if (
+      Number.isNaN(sinceMs) ||
+      Number.isNaN(untilMs) ||
+      sinceMs >= untilMs ||
+      untilMs - sinceMs > MAX_APP_SPEND_DAYS * DAY_MS
+    ) {
+      return null;
+    }
+    return { sinceMs, untilMs };
   }
   // A day in any zone lies within a day of its UTC date; the day filter trims the rest.
-  const sinceMs = Date.parse(`${input.sinceDay}T00:00:00Z`) - DAY_MS;
-  const untilMs = Date.parse(`${input.untilDay}T00:00:00Z`) + 2 * DAY_MS;
-  return Number.isNaN(sinceMs) || Number.isNaN(untilMs) ? null : { sinceMs, untilMs };
+  return { sinceMs: sinceDayMs - DAY_MS, untilMs: untilDayMs + 2 * DAY_MS };
 }
 
 interface DayGroup {

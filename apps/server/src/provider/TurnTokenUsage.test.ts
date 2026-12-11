@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   claudeLedgerDelta,
   claudeModelLedger,
+  nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
 } from "./ClaudeTurnTokenUsage.ts";
 import {
@@ -232,6 +233,55 @@ describe("billable native turn usage", () => {
     expect(claudeLedgerDelta(ledger(0.04, 0.01), ledger(0.07, 0.02))?.costUsd).toBeCloseTo(0.04);
     expect(claudeLedgerDelta(ledger(0.04, 0.01), ledger(0.07))?.costUsd).toBeUndefined();
     expect(claudeLedgerDelta(ledger(0.04, 0.01), ledger(0.03, 0.01))?.costUsd).toBeUndefined();
+  });
+
+  it("treats a model with token growth and zero reported cost as unpriced, not zero dollars", () => {
+    const first = claudeModelLedger({
+      "claude-sonnet-4-6": { inputTokens: 100, outputTokens: 10, costUSD: 0.04 },
+      "claude-haiku-4-5": { inputTokens: 50, outputTokens: 5, costUSD: 0.01 },
+    });
+    const unpricedModel = claudeModelLedger({
+      "gateway-model": { inputTokens: 100, outputTokens: 10, costUSD: 0 },
+    });
+    expect(claudeLedgerDelta(new Map(), unpricedModel)?.costUsd).toBeUndefined();
+
+    // An unchanged model from an earlier turn has zero growth and does not invalidate the turn.
+    const nextSonnetOnly = claudeModelLedger({
+      "claude-sonnet-4-6": { inputTokens: 200, outputTokens: 20, costUSD: 0.07 },
+      "claude-haiku-4-5": { inputTokens: 50, outputTokens: 5, costUSD: 0.01 },
+    });
+    expect(claudeLedgerDelta(first, nextSonnetOnly)?.costUsd).toBeCloseTo(0.03);
+
+    // A model whose cost went backwards cannot anchor the following turn.
+    const dipped = claudeModelLedger({
+      "claude-sonnet-4-6": { inputTokens: 200, outputTokens: 20, costUSD: 0.03 },
+      "claude-haiku-4-5": { inputTokens: 50, outputTokens: 5, costUSD: 0.01 },
+    });
+    const dippedGrowth = claudeLedgerDelta(first, dipped);
+    expect(dippedGrowth?.costUsd).toBeUndefined();
+    const afterDip = nextClaudeModelLedger(first, dipped, dippedGrowth);
+    const recovered = claudeModelLedger({
+      "claude-sonnet-4-6": { inputTokens: 300, outputTokens: 30, costUSD: 0.06 },
+      "claude-haiku-4-5": { inputTokens: 50, outputTokens: 5, costUSD: 0.01 },
+    });
+    const recoveryGrowth = claudeLedgerDelta(afterDip, recovered);
+    expect(recoveryGrowth?.costUsd).toBeUndefined();
+    const reanchored = nextClaudeModelLedger(afterDip, recovered, recoveryGrowth);
+    const steady = claudeModelLedger({
+      "claude-sonnet-4-6": { inputTokens: 400, outputTokens: 40, costUSD: 0.09 },
+      "claude-haiku-4-5": { inputTokens: 50, outputTokens: 5, costUSD: 0.01 },
+    });
+    expect(claudeLedgerDelta(reanchored, steady)?.costUsd).toBeCloseTo(0.03);
+
+    expect(
+      normalizeClaudeTurnTokenUsage(
+        { subtype: "success", usage: { input_tokens: 0, output_tokens: 0 } },
+        false,
+        "completed",
+        [],
+        { ledger: { inputTokens: 0, outputTokens: 0, costUsd: 0 } },
+      ),
+    ).not.toHaveProperty("reportedCostUsd");
   });
 
   it("stores the turn's ledger cost on every usage status", () => {

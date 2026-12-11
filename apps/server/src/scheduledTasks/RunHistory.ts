@@ -300,19 +300,38 @@ export function turnUsage(
   turnModel: string | null,
   otherModel: string | null,
 ) {
-  // Local commands' counters describe the command's result, not model work.
-  if (usage.localCommand === true) return null;
+  const model = usage.models?.[0] ?? turnModel;
+  const reported = usage.reportedCostUsd ?? null;
+  const other = usage.otherUsage;
+  // Local commands' counters describe the command's result, not model work; compaction still reports its API cost.
+  if (usage.localCommand === true) {
+    if (reported === null) return null;
+    return {
+      tokens: 0,
+      record: pricedRecord(
+        model ?? "",
+        {
+          uncachedInputTokens: 0,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+        reported,
+      ),
+      otherTokens: other === undefined ? null : other.inputTokens + other.outputTokens,
+      otherRecord: null,
+    };
+  }
   const input = usage.inputTokens ?? 0;
   const output = usage.outputTokens ?? 0;
   const cached = usage.cachedInputTokens ?? 0;
   const cacheCreation = usage.cacheCreationTokens ?? 0;
-  const model = usage.models?.[0] ?? turnModel;
-  const reported = usage.reportedCostUsd ?? null;
   const record =
-    model === null
+    model === null && reported === null
       ? null
       : pricedRecord(
-          model,
+          model ?? "",
           {
             uncachedInputTokens: Math.max(0, input - cached - cacheCreation),
             cachedInputTokens: cached,
@@ -322,7 +341,6 @@ export function turnUsage(
           },
           reported,
         );
-  const other = usage.otherUsage;
   const otherRecordModel = otherModel ?? model;
   const otherCached =
     other === undefined || input === 0 ? 0 : Math.round((other.inputTokens * cached) / input);

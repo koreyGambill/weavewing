@@ -120,18 +120,50 @@ export function claudeLedgerDelta(
   }
   for (const [model, after] of current) {
     const before = previous.get(model);
-    inputTokens += after.input - (before?.input ?? 0);
-    outputTokens += after.output - (before?.output ?? 0);
+    const deltaInput = after.input - (before?.input ?? 0);
+    const deltaOutput = after.output - (before?.output ?? 0);
+    inputTokens += deltaInput;
+    outputTokens += deltaOutput;
     const costBefore = before === undefined ? 0 : before.costUsd;
+    const deltaCost =
+      after.costUsd === undefined || costBefore === undefined
+        ? undefined
+        : after.costUsd - costBefore;
     costUsd =
       costUsd === undefined ||
-      after.costUsd === undefined ||
-      costBefore === undefined ||
-      after.costUsd < costBefore
+      deltaCost === undefined ||
+      deltaCost < 0 ||
+      (deltaCost === 0 && deltaInput + deltaOutput > 0)
         ? undefined
-        : costUsd + after.costUsd - costBefore;
+        : costUsd + deltaCost;
   }
   return { inputTokens, outputTokens, costUsd };
+}
+
+/**
+ * Next process ledger baseline. A token ledger that went backwards cannot anchor the next turn;
+ * a model whose cost went backwards while tokens did not loses only its cost anchor.
+ */
+export function nextClaudeModelLedger(
+  previous: ClaudeModelLedger | undefined,
+  current: ClaudeModelLedger | undefined,
+  growth: ClaudeLedgerUsage | undefined,
+): ClaudeModelLedger | undefined {
+  if (growth === undefined && previous !== undefined) return undefined;
+  if (previous === undefined || current === undefined) return current;
+  let cleared: Map<string, ClaudeLedgerEntry> | undefined;
+  for (const [model, after] of current) {
+    const before = previous.get(model);
+    if (
+      before?.costUsd !== undefined &&
+      after.costUsd !== undefined &&
+      after.costUsd < before.costUsd
+    ) {
+      cleared ??= new Map(current);
+      cleared.set(model, { ...after, costUsd: undefined });
+    }
+  }
+  return cleared ?? current;
 }
 
 export function addClaudeLedgerUsage(
@@ -177,7 +209,9 @@ export function normalizeClaudeTurnTokenUsage(
     ...(typeof result?.local_command === "string" && result.local_command.length > 0
       ? { localCommand: true }
       : {}),
-    ...(observed.ledger?.costUsd === undefined ? {} : { reportedCostUsd: observed.ledger.costUsd }),
+    ...(observed.ledger?.costUsd !== undefined && observed.ledger.costUsd > 0
+      ? { reportedCostUsd: observed.ledger.costUsd }
+      : {}),
   };
   const finalUsage = result?.usage as Record<string, unknown> | undefined;
   const usage = withEarlierSegmentUsage(finalUsage ?? {}, earlierSegmentUsage);

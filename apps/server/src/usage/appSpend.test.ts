@@ -157,12 +157,72 @@ it.effect("limits an hourly window to turns completed inside it", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("rejects a window that ends before it starts", () =>
+it.effect("counts reported cost on compaction and model-less turns without double counting", () =>
   Effect.gen(function* () {
-    const error = yield* readAppSpend(
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+      (provider_thread_id, thread_id, provider, provider_instance_id, status, updated_at, payload_json)
+      VALUES ('pt:compact', 'thread:compact', 'claudeAgent', 'claudeAgent', 'idle', '2026-01-01T00:00:00Z', '{}')`;
+    // Manual /compact reports localCommand=true with 0 main tokens and its API cost on the ledger.
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, completed_at, payload_json)
+      VALUES ('turn:compact', 'thread:compact', 'pt:compact', 'node:root', 1, 'completed', '2026-12-01T18:00:00.000Z',
+        ${JSON.stringify({
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            localCommand: true,
+            inputTokens: 0,
+            outputTokens: 0,
+            otherUsage: { inputTokens: 1_000, outputTokens: 200 },
+            reportedCostUsd: 0.03,
+          },
+        })})`;
+    // A turn with no root assistant model still carries its reported cost.
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, completed_at, payload_json)
+      VALUES ('turn:nomodel', 'thread:compact', 'pt:compact', 'node:root', 2, 'completed', '2026-12-01T19:00:00.000Z',
+        ${JSON.stringify({
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 1,
+            outputTokens: 1,
+            reportedCostUsd: 0.02,
+          },
+        })})`;
+
+    const spend = yield* readAppSpend(window({}));
+    assert.strictEqual(spend.days.length, 1);
+    assert.strictEqual(spend.days[0]?.provider, "claude");
+    assert.closeTo(spend.days[0]?.costUsd ?? 0, 0.05, 1e-9);
+    assert.strictEqual(spend.days[0]?.tokens, 1_202);
+    assert.strictEqual(spend.days[0]?.unpricedTokens, 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("rejects invalid or unbounded spend windows", () =>
+  Effect.gen(function* () {
+    const reversed = yield* readAppSpend(
       window({ sinceDay: UsageDay.make("2026-12-03"), untilDay: UsageDay.make("2026-12-01") }),
     ).pipe(Effect.flip);
+    assert.strictEqual(reversed.reason, "invalidWindow");
 
-    assert.strictEqual(error.reason, "invalidWindow");
+    const tooWide = yield* readAppSpend(
+      window({ sinceDay: UsageDay.make("2025-01-01"), untilDay: UsageDay.make("2026-12-31") }),
+    ).pipe(Effect.flip);
+    assert.strictEqual(tooWide.reason, "invalidWindow");
+
+    const halfTime = yield* readAppSpend(window({ sinceTime: "2026-12-01T18:30:00.000Z" })).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(halfTime.reason, "invalidWindow");
+
+    const badDate = yield* readAppSpend(
+      window({ sinceDay: UsageDay.make("2026-02-31"), untilDay: UsageDay.make("2026-03-01") }),
+    ).pipe(Effect.flip);
+    assert.strictEqual(badDate.reason, "invalidWindow");
   }).pipe(Effect.provide(layer)),
 );
