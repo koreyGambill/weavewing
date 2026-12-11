@@ -20,7 +20,10 @@ export function questionNoteDiscussBlock(notes: string): string | null {
     : null;
 }
 
-/** The answer a question carries as one line: chosen labels, then the note. Empty for none. */
+/**
+ * The answer a question carries as one line: chosen labels, then the note with its whitespace
+ * collapsed to single spaces. Empty for none.
+ */
 function questionAnswerLine(question: Pick<ThreadQuestion, "id" | "options" | "answer">): string {
   const answer = question.answer;
   if (answer === null) return "";
@@ -28,7 +31,9 @@ function questionAnswerLine(question: Pick<ThreadQuestion, "id" | "options" | "a
     .filter((option) => answer.chosenOptionIds.includes(option.id))
     .map((option) => option.label)
     .join(", ");
-  const note = threadQuestionNoteWithoutImageMarkers(question.id, answer.notes).trim();
+  const note = threadQuestionNoteWithoutImageMarkers(question.id, answer.notes)
+    .replace(/\s+/g, " ")
+    .trim();
   return [choice, note ? `“${note}”` : ""].filter(Boolean).join(" · ");
 }
 

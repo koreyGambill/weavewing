@@ -33,7 +33,8 @@ export function toggleQuestionOption(
 
 /**
  * What a closed question's one line says after its prompt, or null while it is open or deferred
- * and keeps its full card: an answer's chosen labels and note, or the outcome in a word.
+ * and keeps its full card: an answer's chosen labels and note, the note's whitespace collapsed
+ * to single spaces, or the outcome in a word.
  */
 export function closedQuestionOutcome(
   question: Pick<ThreadQuestion, "state" | "options" | "answer" | "replacedBy" | "userChangedAt">,
@@ -50,7 +51,7 @@ export function closedQuestionOutcome(
         .filter((option) => answer?.chosenOptionIds.includes(option.id))
         .map((option) => option.label)
         .join(", ");
-      const note = answer?.notes.trim() ?? "";
+      const note = answer?.notes.replace(/\s+/g, " ").trim() ?? "";
       return [choice, note ? `“${note}”` : ""].filter(Boolean).join(" · ") || "Answered";
     }
     case "withdrawn":

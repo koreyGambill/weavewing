@@ -43,6 +43,11 @@ describe("closedQuestionOutcome", () => {
       question("answered", { answer: answer(["a"], "check X [Q1 image 1]") }),
       "Exclude skills · “check X”",
     ],
+    [
+      "a note on one line with its whitespace collapsed",
+      question("answered", { answer: answer(["a"], "check X\n\nthen   Y\tlater") }),
+      "Exclude skills · “check X then Y later”",
+    ],
     ["an answer with nothing recorded", question("answered"), "Answered"],
     // The badge says Dismissed, so the line does not repeat it.
     [

@@ -68,6 +68,16 @@ describe("closedQuestionOutcome", () => {
     },
     {
       state: "answered" as const,
+      answer: {
+        chosenOptionIds: ["a"],
+        notes: "soon\n\nbut   not\tyet",
+        submittedAt: "2026-01-02T00:00:00Z",
+      },
+      replacedBy: null,
+      outcome: "Alpha · “soon but not yet”",
+    },
+    {
+      state: "answered" as const,
       answer: { chosenOptionIds: [], notes: "", submittedAt: "2026-01-02T00:00:00Z" },
       replacedBy: null,
       outcome: "Answered",
