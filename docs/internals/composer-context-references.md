@@ -209,11 +209,12 @@ A **page answer** (`page-answer`) is text an `html_render` page handed over thro
 `pageAttachmentId`, its one-line `title`, and the `text` (at most 4,000 characters, with control
 and invisible characters stripped). Each answer gets a fresh context id, so every answer is its own
 chip, and a page is heard at most once a second. Nothing sends it: it waits in the composer for
-the user. The agent reads
-it as an entry that says the page wrote the text and the user chose to forward it. A page answer
-belongs to the thread that shows its page: stashing keeps it in the entry, and pasting or
-restoring brings it back only into that thread and drops its link anywhere else. The server drops
-a page answer whose page belongs to another thread.
+the user, who can open the chip to edit its text. The agent reads it as an entry that says the
+page wrote the text and the user chose to forward it. A page answer belongs to the thread that
+made its page, so a fork refuses answers from the pages it inherited. Stashing keeps it in the
+entry; pasting or restoring cleans it again and brings it back only into that thread, dropping its
+link anywhere else, and mobile pastes it as plain text. The server drops a page answer whose page
+belongs to another thread.
 
 Context produced by other panels reaches the caret through `setContextInsertionHandler`: a
 mounted composer registers an inserter for its draft and the store falls back to appending.
