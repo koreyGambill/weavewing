@@ -11,7 +11,6 @@ import {
   setPanelThreadScope,
   type PanelThreadScope,
 } from "./panelThreadScope";
-import { readSelectedThreadRef } from "./threadContextSidebar";
 import {
   adoptRetiredRailSelection,
   readSideAreaContext,
@@ -76,8 +75,8 @@ function automationsOpenerScope(
 ): PanelThreadScope {
   if (target.thread === undefined)
     return state.automationSelection === null ? CURRENT_THREAD_SCOPE : ALL_THREADS_SCOPE;
-  const route = target.arriving ? target.thread : readSideAreaContext().route;
-  return openerThreadScope(target.thread, readSelectedThreadRef(route));
+  // Automations spans threads, so it stays on the thread the side area follows now.
+  return openerThreadScope(target.thread, readSideAreaContext().selected);
 }
 
 export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
