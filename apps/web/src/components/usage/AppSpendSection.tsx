@@ -49,7 +49,7 @@ export function AppSpendSection({
           No turns ran through this app in this period.
         </p>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+        <div className="grid gap-6 @3xl/usage-body:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4">
             {totals.providers.map(({ provider, costUsd, tokens, unpricedTokens }) => (
               <div key={provider} className="flex flex-col gap-1">

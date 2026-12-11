@@ -534,7 +534,7 @@ function UsageContent({ embedded = false }: { embedded?: boolean }) {
         </header>
 
         <ScrollArea className="min-h-0 flex-1">
-          <WorkspacePageContainer width="wide">
+          <WorkspacePageContainer width="wide" className="@container/usage-body">
             {selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0
@@ -682,7 +682,7 @@ function UsageOverview({
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+      <section className="grid gap-6 @3xl/usage-body:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
             <p
@@ -820,7 +820,7 @@ function UsageOverview({
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-foreground">Totals</h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 @2xl/usage-body:grid-cols-5">
           <Metric
             loading={loadingPartial}
             label="Processed tokens"
@@ -851,7 +851,10 @@ function UsageOverview({
 
       {merged.totalTokens > 0 ? (
         <section
-          className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
+          className={cn(
+            "grid gap-x-12 gap-y-8 @3xl/usage-body:grid-cols-2",
+            figureClass(loadingPartial),
+          )}
         >
           {metric === "tokens" ? (
             <UsageShareBar
@@ -911,7 +914,7 @@ function UsageOverview({
                 <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
                 <th className="w-full py-2 text-left font-normal">Model</th>
                 <th className="py-2 pl-6 font-normal">Cost</th>
-                <th className="hidden py-2 pl-6 font-normal sm:table-cell">Share</th>
+                <th className="hidden py-2 pl-6 font-normal @md/usage-body:table-cell">Share</th>
                 <th className="py-2 pr-2 pl-6 font-normal">Tokens</th>
               </tr>
             </thead>
@@ -966,7 +969,9 @@ function UsageOverview({
                           formatUsd(model.costUsd)
                         )}
                       </td>
-                      <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
+                      <td
+                        className={cn("hidden py-2.5 pl-6 @md/usage-body:table-cell", rowFigures)}
+                      >
                         {share === null ? "" : formatPercent(share)}
                       </td>
                       <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
@@ -1344,7 +1349,7 @@ function UsageProviderFilter({
 function UsageSkeleton() {
   return (
     <>
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+      <section className="grid gap-6 @3xl/usage-body:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex flex-col gap-5">
           <div className="flex flex-col gap-1">
             <Skeleton className="h-10 w-36" />
@@ -1381,7 +1386,7 @@ function UsageSkeleton() {
         />
       </section>
 
-      <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
+      <section className="grid gap-x-12 gap-y-8 @3xl/usage-body:grid-cols-2">
         <div className="flex flex-col gap-2.5">
           <Skeleton className="h-5 w-28" />
           <Skeleton className="h-2" />
@@ -1402,7 +1407,7 @@ function UsageSkeleton() {
 
 function MetricSkeletons({ labels }: { readonly labels: readonly string[] }) {
   return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
+    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 @2xl/usage-body:grid-cols-5">
       {labels.map((label) => (
         <div key={label} className="flex flex-col gap-0.5">
           <span className="text-xs text-muted-foreground">{label}</span>
